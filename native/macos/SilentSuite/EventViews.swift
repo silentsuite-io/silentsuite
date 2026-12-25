@@ -38,15 +38,18 @@ struct DayEvent: Identifiable {
     }
 }
 
-/// The colour of the calendar. A ring if the server has not confirmed the event yet.
-struct EventDot: View {
-    let event: DayEvent
+/// The colour of the calendar or list. A ring if the server has not confirmed the change yet.
+struct ColorDot: View {
+    let color: Color
+    let isWaiting: Bool
     let size: CGFloat
 
     var body: some View {
         Circle()
-            .strokeBorder(event.color, lineWidth: event.occurrence.waiting ? 1.5 : size / 2)
+            .strokeBorder(color, lineWidth: isWaiting ? 1.5 : size / 2)
             .frame(width: size, height: size)
+            .accessibilityLabel("Not synced yet")
+            .accessibilityHidden(!isWaiting)
     }
 }
 
@@ -84,7 +87,7 @@ struct EventLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 4) {
-                EventDot(event: event, size: 7)
+                ColorDot(color: event.color, isWaiting: event.occurrence.waiting, size: 7)
                 // The time shows only where the whole title fits beside it.
                 ViewThatFits(in: .horizontal) {
                     if let time = event.startText {

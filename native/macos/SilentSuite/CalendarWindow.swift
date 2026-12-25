@@ -7,33 +7,38 @@ struct CalendarWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(model.calendars, id: \.id) { calendar in
-                Toggle(isOn: isShown(calendar.id)) {
-                    HStack {
-                        Label {
-                            Text(calendar.name)
-                        } icon: {
-                            Image(systemName: "circle.fill").foregroundStyle(Color(hex: calendar.color))
-                        }
-                        if !calendar.canWrite {
-                            Spacer()
-                            Image(systemName: "lock")
-                                .foregroundStyle(.secondary)
-                                .help("Read-only")
-                        }
+            List(selection: Binding<WindowArea?>(get: { state.area }, set: { if let area = $0 { state.area = area } })) {
+                Section {
+                    ForEach(WindowArea.allCases, id: \.self) { area in
+                        Label { Text(area.title) } icon: { Image(systemName: area.symbol) }
+                            .tag(area)
                     }
                 }
-                .toggleStyle(.checkbox)
-                .accessibilityLabel(calendar.name)
-                .accessibilityHint(calendar.canWrite ? "" : String(localized: "Read-only"))
+                Section {
+                    switch state.area {
+                    case .calendar:
+                        ForEach(model.calendars, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
+                    case .tasks:
+                        ForEach(model.taskLists, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 200)
         } detail: {
             Group {
-                switch state.mode {
-                case .month: MonthView(model: model, state: state)
-                case .week: WeekView(model: model, state: state)
-                case .agenda: AgendaView(model: model, state: state)
+                switch state.area {
+                case .calendar:
+                    Group {
+                        switch state.mode {
+                        case .month: MonthView(model: model, state: state)
+                        case .week: WeekView(model: model, state: state)
+                        case .agenda: AgendaView(model: model, state: state)
+                        }
+                    }
+                    .navigationTitle(state.title)
+                case .tasks:
+                    TasksView(model: model, state: state)
+                        .navigationTitle(Text(WindowArea.tasks.title))
                 }
             }
             .overlay {
@@ -46,22 +51,19 @@ struct CalendarWindow: View {
                         Button("Try Again") { Task { try? await model.client.syncNow() } }
                     }
                     .background()
-                } else if model.failed {
-                    ContentUnavailableView("Could Not Load the Calendar", systemImage: "exclamationmark.triangle")
+                } else if hasFailed {
+                    ContentUnavailableView("Could Not Load Your Data", systemImage: "exclamationmark.triangle")
                         .background()
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) { AccessBar(model: model, state: state) }
-            .navigationTitle(state.title)
             .toolbar { toolbar }
         }
         .task(id: state.days) { await model.show(state.days) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             state.today = .now
         }
-        .sheet(item: $state.editor) { target in
-            EventEditor(model: model, state: state, target: target)
-        }
+        .sheet(item: $state.editor) { target in editor(target) }
         .sheet(isPresented: $state.isSigningInAgain) {
             SignInView(client: model.client, session: model.session, isCovered: state.isAskingToQuit) {
                 state.isSigningInAgain = false
@@ -82,23 +84,73 @@ struct CalendarWindow: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Picker("View", selection: $state.mode) {
-                ForEach(CalendarMode.allCases, id: \.self) { Text($0.title) }
+    private var hasFailed: Bool {
+        switch state.area {
+        case .calendar: model.failed
+        case .tasks: model.tasksFailed
+        }
+    }
+
+    @ViewBuilder private func editor(_ target: EditorTarget) -> some View {
+        switch target {
+        case .new, .existing: EventEditor(model: model, state: state, target: target)
+        case .newTask, .task: TaskEditor(model: model, state: state, target: target)
+        case .kept(let change, _):
+            if case .forTask = change.content {
+                TaskEditor(model: model, state: state, target: target)
+            } else {
+                EventEditor(model: model, state: state, target: target)
             }
-            .pickerStyle(.segmented)
+        }
+    }
+
+    private func listToggle(_ id: String, _ name: String, _ color: String, _ canWrite: Bool) -> some View {
+        Toggle(isOn: isShown(id)) {
+            HStack {
+                Label {
+                    Text(name)
+                } icon: {
+                    Image(systemName: "circle.fill").foregroundStyle(Color(hex: color))
+                }
+                if !canWrite {
+                    Spacer()
+                    Image(systemName: "lock")
+                        .foregroundStyle(.secondary)
+                        .help("Read-only")
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
+        .accessibilityLabel(name)
+        .accessibilityHint(canWrite ? "" : String(localized: "Read-only"))
+        .selectionDisabled()
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if state.area == .calendar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $state.mode) {
+                    ForEach(CalendarMode.allCases, id: \.self) { Text($0.title) }
+                }
+                .pickerStyle(.segmented)
+            }
         }
         ToolbarItemGroup {
             SyncButton(model: model)
-            Button("New Event", systemImage: "plus") { state.editor = .new(state.dayForNewEvent) }
-                .help("New Event")
-                .disabled(!model.canCreate)
-            Button("Previous", systemImage: "chevron.backward") { state.move(by: -1) }
-                .help("Previous")
-            Button("Today") { state.date = .now }
-            Button("Next", systemImage: "chevron.forward") { state.move(by: 1) }
-                .help("Next")
+            Button { state.createNew() } label: {
+                Label { Text(state.area.newTitle) } icon: { Image(systemName: "plus") }
+            }
+            .help(Text(state.area.newTitle))
+            .disabled(!state.canCreateNew(model))
+        }
+        if state.area == .calendar {
+            ToolbarItemGroup {
+                Button("Previous", systemImage: "chevron.backward") { state.move(by: -1) }
+                    .help("Previous")
+                Button("Today") { state.date = .now }
+                Button("Next", systemImage: "chevron.forward") { state.move(by: 1) }
+                    .help("Next")
+            }
         }
     }
 

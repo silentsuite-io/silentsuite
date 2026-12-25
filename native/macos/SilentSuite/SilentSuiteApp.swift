@@ -71,11 +71,17 @@ private struct MenuCommands: Commands {
                 .keyboardShortcut("q")
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Event") { state.editor = .new(state.dayForNewEvent) }
+            Button { state.createNew() } label: { Text(state.area.newTitle) }
                 .keyboardShortcut("n")
-                .disabled(isOff || !model.canCreate)
+                .disabled(isOff || !state.canCreateNew(model))
         }
         CommandGroup(after: .toolbar) {
+            Group {
+                areaItem(.calendar, "1")
+                areaItem(.tasks, "2")
+                Divider()
+            }
+            .disabled(isOff)
             Group {
                 modeItem(.month, "1")
                 modeItem(.week, "2")
@@ -89,7 +95,7 @@ private struct MenuCommands: Commands {
                     .keyboardShortcut(.rightArrow)
                 Divider()
             }
-            .disabled(isOff)
+            .disabled(isOff || state.area != .calendar)
         }
         CommandMenu("Account") {
             if let username = model.username {
@@ -102,6 +108,13 @@ private struct MenuCommands: Commands {
             Button("Sign Out") { Task { await state.signOut(model.client) } }
                 .disabled(isOff)
         }
+    }
+
+    private func areaItem(_ area: WindowArea, _ key: KeyEquivalent) -> some View {
+        Toggle(isOn: Binding(get: { state.area == area }, set: { _ in state.area = area })) {
+            Text(area.title)
+        }
+        .keyboardShortcut(key, modifiers: [.command, .option])
     }
 
     private func modeItem(_ mode: CalendarMode, _ key: KeyEquivalent) -> some View {

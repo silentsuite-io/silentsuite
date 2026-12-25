@@ -142,13 +142,6 @@ final class CalendarTests: AppTestCase {
         XCTAssertFalse(shown.label.contains("Not synced yet"), shown.label)
     }
 
-    /// The editor closes, and the bar has the change.
-    private func saveWithoutAnswer(in app: XCUIApplication) {
-        app.buttons["Save"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
-    }
-
     /// The core keeps a change without an answer until the user says what to do with it.
     func testUnsavedChangeIsKept() {
         let app = launchDemo()
@@ -335,23 +328,6 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].exists, app.debugDescription)
     }
 
-    private func changeAccount(to username: String, remember: Bool = true, shows title: String? = "Stand-up",
-                               in app: XCUIApplication) {
-        signOut(app)
-        let field = app.textFields["username"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        type(username, into: field)
-        type("made-up", into: app.secureTextFields["password"])
-        if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
-        app.buttons["Sign In"].click()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
-        if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
-    }
-
-    private func text(_ text: String, in app: XCUIApplication) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
-    }
-
     func testQuittingAsksFirst() {
         let app = launchDemo()
         // Nothing is stored for this one.
@@ -462,11 +438,6 @@ final class CalendarTests: AppTestCase {
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(event("Short", in: app).waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func pick(_ choice: String, from picker: String, in app: XCUIApplication) {
-        app.popUpButtons[picker].click()
-        app.popUpButtons[picker].menuItems[choice].click()
     }
 
     func testReadOnlyCalendar() {

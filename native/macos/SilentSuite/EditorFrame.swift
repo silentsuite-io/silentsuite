@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// What the editors of events and tasks have in common. An editor closes when the core has the
+/// change, saved or waiting for the server, or when the user closes it; until then the fields keep
+/// what was typed.
+@MainActor @Observable
+final class EditorState {
+    let model: AppModel
+    let window: WindowState
+    var canWrite = true
+    private(set) var isBusy = false
+    var problem: SaveProblem?
+    /// The change this editor was opened for. The core keeps it until this editor has saved, so
+    /// closing the editor loses nothing.
+    var keptID: String?
+    /// The version the fields were filled from.
+    var revision: String?
+    private(set) var isClosed = false
+    /// The version the server no longer takes changes to.
+    private var outdated: String?
+
+    init(_ model: AppModel, _ window: WindowState) {
+        self.model = model
+        self.window = window
+    }
+
+    var canEdit: Bool { canWrite && !isBusy }
+
+    /// Nothing is left to do for the kept change.
+    var isSettled: Bool {
+        guard let keptID, !isBusy else { return false }
+        return !model.waiting.contains { $0.changeId == keptID }
+    }
+
+    func close() { isClosed = true }
+
+    /// Closes without saving, because the fields say what is stored already.
+    func closeUnchanged() {
+        Task {
+            if let keptID { try? await model.client.discardChange(changeId: keptID) }
+            close()
+        }
+    }
+
+    func load(_ read: @MainActor () async throws -> Void) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await read()
+        } catch {
+            problem = .other(message(for: error))
+        }
+    }
+
+    /// Shows what is on the server instead of what the user typed. After a conflict the core still
+    /// has to fetch that; if it does not come, everything stays as it is. `show` gets the outdated
+    /// version and says whether there was another one.
+    func reload(_ show: @escaping @MainActor (String?) async throws -> Bool) {
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            for _ in 0..<40 {
+                do {
+                    if try await show(outdated) {
+                        problem = nil
+                        return
+                    }
+                } catch CoreError.NotFound {
+                    problem = .other(message(for: CoreError.NotFound))
+                    return
+                } catch {}
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    func run(_ change: @escaping @MainActor () async throws -> SaveResult) {
+        guard !isBusy else { return }
+        isBusy = true
+        problem = nil
+        Task {
+            defer { isBusy = false }
+            do {
+                switch try await change() {
+                case .saved, .waiting: close()
+                case .conflict:
+                    outdated = revision
+                    problem = .conflict
+                case .refused(let reason, _): problem = .refused(reason)
+                }
+            } catch CoreError.SessionEnded {
+                // Another bar says so, with a way to sign in.
+            } catch {
+                problem = .other(message(for: error))
+            }
+        }
+    }
+}
+
+/// The fields of an editor with what is below them: a session that ended, what went wrong, buttons.
+struct EditorFrame<Fields: View>: View {
+    let editor: EditorState
+    let isFilled: Bool
+    let hasTyped: Bool
+    /// Whether it is about something that is stored, and not about something new.
+    let isStored: Bool
+    let save: () -> Void
+    let delete: () -> Void
+    let reload: () -> Void
+    @ViewBuilder let fields: Fields
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSigningIn = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isFilled {
+                fields.disabled(!editor.canEdit)
+            } else if editor.problem == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Color.clear
+            }
+            if editor.model.hasEnded && editor.canWrite {
+                HStack {
+                    Text("Your session has ended.")
+                    Spacer()
+                    Button("Sign In") { isSigningIn = true }
+                }
+                .padding(12)
+            }
+            if let problem = editor.problem {
+                problemBar(problem)
+            }
+            Divider()
+            buttons
+        }
+        .frame(width: 460, height: 540)
+        .sheet(isPresented: $isSigningIn) {
+            SignInView(client: editor.model.client, session: editor.model.session,
+                       isCovered: editor.window.isAskingToQuit) {
+                isSigningIn = false
+            }
+        }
+        .onChange(of: editor.isBusy || hasTyped, initial: true) { _, hasChanges in
+            editor.window.editorHasChanges = hasChanges
+        }
+        .onDisappear { editor.window.editorHasChanges = false }
+        .onChange(of: editor.isClosed || editor.isSettled) { _, isOver in if isOver { dismiss() } }
+    }
+
+    private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }
+
+    /// While something is on top of the editor, Escape and Return must not reach its buttons.
+    private var isCovered: Bool { isSigningIn || editor.window.isAskingToQuit }
+
+    private var buttons: some View {
+        HStack {
+            if isStored && editor.canWrite {
+                Button("Delete", role: .destructive, action: delete)
+                    .disabled(!canSend)
+            }
+            Spacer()
+            if editor.isBusy { ProgressView().controlSize(.small) }
+            if editor.canWrite {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(editor.isBusy || isCovered)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!isFilled || !canSend)
+            } else {
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isCovered)
+            }
+        }
+        .padding(12)
+    }
+
+    private func problemBar(_ problem: SaveProblem) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Group {
+                switch problem {
+                case .conflict: Text("This was changed elsewhere. Your change is not saved.")
+                case .refused(let reason): Text(message(for: reason))
+                case .other(let text): Text(text)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("problem")
+            Spacer()
+            if problem == .conflict && isStored {
+                Button("Discard and Reload", action: reload)
+                    // It could not be changed then.
+                    .disabled(editor.model.hasEnded)
+            }
+        }
+        .disabled(editor.isBusy)
+        .padding(12)
+    }
+}
+
+/// Labels, and the one that is being typed.
+struct LabelsForm: Equatable {
+    var labels: [String]
+    var typed = ""
+
+    var all: [String] {
+        let new = typed.trimmingCharacters(in: .whitespaces)
+        return new.isEmpty || labels.contains(new) ? labels : labels + [new]
+    }
+
+    mutating func add() {
+        labels = all
+        typed = ""
+    }
+}
+
+struct LabelsFields: View {
+    @Binding var form: LabelsForm
+
+    var body: some View {
+        ForEach(form.labels, id: \.self) { label in
+            LabeledContent(label) {
+                Button("Remove \(label)", systemImage: "minus.circle") {
+                    form.labels.removeAll { $0 == label }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+            }
+        }
+        TextField("Add Label", text: $form.typed)
+            .onSubmit { form.add() }
+            .accessibilityIdentifier("label")
+    }
+}

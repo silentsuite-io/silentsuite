@@ -12,6 +12,13 @@ extension SystemCalendar {
         calendar.timeZone = .gmt
         return calendar
     }()
+
+    /// For date pickers over such dates, with the user's own calendar.
+    static var pickerInGMT: SystemCalendar {
+        var calendar = SystemCalendar.current
+        calendar.timeZone = .gmt
+        return calendar
+    }
 }
 
 extension CivilDate {

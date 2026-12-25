@@ -16,6 +16,9 @@ final class AppModel {
     /// Changes the server has not confirmed, or has not taken.
     private(set) var waiting: [WaitingChange] = []
     private(set) var failed = false
+    private(set) var taskLists: [ItemList] = []
+    private(set) var tasks: [TaskEntry] = []
+    private(set) var tasksFailed = false
 
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
@@ -68,7 +71,8 @@ final class AppModel {
             case .session: await readSession()
             case .calendars, .events: await readCalendar()
             case .sync: await readSync()
-            case .tasks, .contacts: break
+            case .tasks: await readTasks()
+            case .contacts: break
             }
         }
     }
@@ -89,11 +93,29 @@ final class AppModel {
             failed = true
         }
         await readCalendar()
+        await readTasks()
     }
 
     private func readSync() async {
         sync = try? await client.syncStatus()
         waiting = (try? await client.waitingChanges()) ?? []
+    }
+
+    func readTasks() async {
+        guard username != nil else {
+            taskLists = []
+            tasks = []
+            tasksFailed = false
+            return
+        }
+        do {
+            let lists = try await client.taskLists()
+            tasks = try await client.tasks(today: CivilDate(.now), displayZone: deviceZone())
+            taskLists = lists
+            tasksFailed = false
+        } catch {
+            tasksFailed = true
+        }
     }
 
     private func readCalendar() async {

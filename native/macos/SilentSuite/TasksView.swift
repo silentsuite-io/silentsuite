@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// The tasks of all lists that are shown, under the headings the core puts them in.
+struct TasksView: View {
+    let model: AppModel
+    @Bindable var state: WindowState
+    @State private var selection: String?
+    @State private var opened: Set<TaskGroup> = []
+
+    private struct Heading: Identifiable {
+        let id: TaskGroup
+        let tasks: [TaskEntry]
+    }
+
+    var body: some View {
+        let groups = self.groups
+        List(selection: $selection) {
+            ForEach(groups) { group in
+                if group.id == .completed || group.id == .cancelled {
+                    DisclosureGroup(isExpanded: isOpen(group.id)) {
+                        rows(group)
+                    } label: {
+                        Text(group.id.name).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section { rows(group) } header: { Text(group.id.name) }
+                }
+            }
+        }
+        .contextMenu(forSelectionType: String.self) { ids in
+            Button("Open") { open(ids.first) }
+        } primaryAction: { ids in
+            open(ids.first)
+        }
+        .onKeyPress(.return) {
+            guard selection != nil else { return .ignored }
+            open(selection)
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard let task = model.tasks.first(where: { $0.id == selection }), task.canWrite else { return .ignored }
+            setDone(task, task.progress != .completed)
+            return .handled
+        }
+        .searchable(text: $state.search)
+        .overlay {
+            if groups.isEmpty {
+                if state.search.isEmpty {
+                    ContentUnavailableView("No Tasks", systemImage: "checklist")
+                } else {
+                    ContentUnavailableView.search(text: state.search)
+                }
+            }
+        }
+        // The headings depend on the day.
+        .task(id: state.today) { await model.readTasks() }
+    }
+
+    private var groups: [Heading] {
+        let shown = model.tasks.filter { task in
+            !state.hidden.contains(task.listId) && (state.search.isEmpty
+                || ([task.title] + task.labels).contains { $0.localizedStandardContains(state.search) })
+        }
+        let byGroup = Dictionary(grouping: shown, by: \.group)
+        return TaskGroup.inOrder.compactMap { id in byGroup[id].map { Heading(id: id, tasks: $0) } }
+    }
+
+    private func isOpen(_ group: TaskGroup) -> Binding<Bool> {
+        Binding(get: { opened.contains(group) },
+                set: { if $0 { opened.insert(group) } else { opened.remove(group) } })
+    }
+
+    private func open(_ id: String?) {
+        if let id { state.editor = .task(id: id) }
+    }
+
+    private func setDone(_ task: TaskEntry, _ done: Bool) {
+        Task {
+            await state.change(task.title) {
+                try await model.client.setTaskDone(taskId: task.id, revision: task.revision, done: done)
+            }
+        }
+    }
+
+    private func rows(_ group: Heading) -> some View {
+        ForEach(group.tasks, id: \.id) { task in row(task).tag(task.id) }
+    }
+
+    private func row(_ task: TaskEntry) -> some View {
+        let isClosed = task.group == .completed || task.group == .cancelled
+        let title = task.title.isEmpty ? String(localized: "Untitled") : task.title
+        return HStack(spacing: 8) {
+            Toggle(title, isOn: Binding(get: { task.progress == .completed }, set: { setDone(task, $0) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(!task.canWrite)
+            ColorDot(color: color(of: task), isWaiting: task.waiting, size: 8)
+            Text(title)
+                .strikethrough(isClosed)
+                .foregroundStyle(isClosed ? .secondary : .primary)
+            if task.repeats {
+                Image(systemName: "repeat")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Repeats")
+            }
+            Spacer()
+            ForEach(task.labels, id: \.self) { label in
+                Text(label)
+                    .font(.caption)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: .capsule)
+            }
+            if let due = task.due {
+                Text(due.text).foregroundStyle(task.group == .overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
+            if let priority = task.priority {
+                Image(systemName: "flag.fill")
+                    .foregroundStyle(priority.color)
+                    .help(Text(priority.name))
+                    .accessibilityLabel(Text(priority.name))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    private func color(of task: TaskEntry) -> Color {
+        model.taskLists.first { $0.id == task.listId }.map { Color(hex: $0.color) } ?? .secondary
+    }
+}
+
+extension TaskGroup {
+    static let inOrder: [TaskGroup] = [.overdue, .today, .nextDays, .later, .noDate, .completed, .cancelled]
+
+    var name: LocalizedStringResource {
+        switch self {
+        case .overdue: "Overdue"
+        case .today: "Today"
+        case .nextDays: "Next 7 Days"
+        case .later: "Later"
+        case .noDate: "No Date"
+        case .completed: "Completed"
+        case .cancelled: "Cancelled"
+        }
+    }
+}
+
+extension TaskPriority {
+    var name: LocalizedStringResource {
+        switch self {
+        case .low: "Low"
+        case .medium: "Medium"
+        case .high: "High"
+        case .urgent: "Urgent"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .low: .green
+        case .medium: .yellow
+        case .high: .orange
+        case .urgent: .red
+        }
+    }
+}

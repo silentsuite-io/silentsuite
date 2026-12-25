@@ -14,6 +14,32 @@ enum CalendarMode: CaseIterable {
     }
 }
 
+/// What the window is about, as the sidebar offers it.
+enum WindowArea: CaseIterable {
+    case calendar, tasks
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .calendar: "Calendar"
+        case .tasks: "Tasks"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .calendar: "calendar"
+        case .tasks: "checklist"
+        }
+    }
+
+    var newTitle: LocalizedStringResource {
+        switch self {
+        case .calendar: "New Event"
+        case .tasks: "New Task"
+        }
+    }
+}
+
 /// Why a change is not saved.
 enum SaveProblem: Hashable {
     case conflict
@@ -24,6 +50,8 @@ enum SaveProblem: Hashable {
 enum EditorTarget: Hashable, Identifiable {
     case new(Date)
     case existing(occurrenceID: String)
+    case newTask
+    case task(id: String)
     /// A change that the core keeps because it was not saved, and why.
     case kept(WaitingChange, SaveProblem)
 
@@ -33,6 +61,10 @@ enum EditorTarget: Hashable, Identifiable {
 /// What the window shows. The toolbar, the menu bar and the views share it.
 @MainActor @Observable
 final class WindowState {
+    var area = WindowArea.calendar {
+        didSet { if area != oldValue { search = "" } }
+    }
+    var search = ""
     var mode = CalendarMode.month
     var date = Date.now
     var today = Date.now
@@ -86,6 +118,35 @@ final class WindowState {
 
     func isToday(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: today) }
 
+    func createNew() {
+        editor = switch area {
+        case .calendar: .new(dayForNewEvent)
+        case .tasks: .newTask
+        }
+    }
+
+    func canCreateNew(_ model: AppModel) -> Bool {
+        switch area {
+        case .calendar: model.canCreate
+        case .tasks: model.taskLists.contains(where: \.canWrite)
+        }
+    }
+
+    /// For a change that is made without an editor. Only what went wrong is shown.
+    func change(_ title: String, _ change: @MainActor () async throws -> SaveResult) async {
+        let reason: String
+        do {
+            switch try await change() {
+            case .saved, .waiting: return
+            case .conflict: reason = String(localized: "It was changed elsewhere.")
+            case .refused(let why, _): reason = message(for: why)
+            }
+        } catch {
+            reason = message(for: error)
+        }
+        await NSAlert.say(String(localized: "“\(title)” was not saved"), reason)
+    }
+
     func checkAgain(_ model: AppModel) async {
         isChecking = true
         defer { isChecking = false }
@@ -123,14 +184,17 @@ final class WindowState {
         let alert = NSAlert()
         var canEdit = false
         switch change.content {
-        case .forEvent(_, _, let draft):
-            alert.messageText = draft == nil
-                ? String(localized: "“\(change.title)” was not deleted")
-                : String(localized: "“\(change.title)” was not saved")
-            canEdit = draft != nil && model.canCreate
+        case .forEvent(_, _, nil), .forTask(_, nil), .forContact(_, _, nil, _):
+            alert.messageText = String(localized: "“\(change.title)” was not deleted")
         case .unknown:
             alert.messageText = String(localized: "Changes on this Mac could not be read")
-        case .forTask, .forContact:
+        case .forEvent:
+            alert.messageText = String(localized: "“\(change.title)” was not saved")
+            canEdit = model.canCreate
+        case .forTask:
+            alert.messageText = String(localized: "“\(change.title)” was not saved")
+            canEdit = model.taskLists.contains(where: \.canWrite)
+        case .forContact:
             alert.messageText = String(localized: "“\(change.title)” was not saved")
         }
         switch problem {

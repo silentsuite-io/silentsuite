@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-/// Creates, changes or deletes an event. It closes when the core has the change, saved or waiting for
-/// the server, or when the user closes it; until then the fields keep what was typed.
+/// Creates, changes or deletes an event.
 struct EventEditor: View {
-    let model: AppModel
-    let state: WindowState
     let target: EditorTarget
 
-    @Environment(\.dismiss) private var dismiss
+    @State private var editor: EditorState
     /// Nothing for a new event.
     @State private var details: EventDetails?
     @State private var form: EventForm?
@@ -16,61 +13,54 @@ struct EventEditor: View {
     @State private var filled: EventDraft?
     /// Those a new event can be in. Taken once: when the session ends, none can be changed.
     @State private var calendars: [Calendar] = []
-    /// The revision the server no longer takes changes to.
-    @State private var outdated: String?
-    @State private var isBusy = false
-    @State private var problem: SaveProblem?
-    /// The change this editor was opened for. The core keeps it until this editor has saved, so
-    /// closing the editor loses nothing.
-    @State private var keptID: String?
     @State private var isAskingToSave = false
     @State private var isAskingToDelete = false
-    @State private var isSigningIn = false
     @FocusState private var isTitleFocused: Bool
 
+    init(model: AppModel, state: WindowState, target: EditorTarget) {
+        self.target = target
+        _editor = State(initialValue: EditorState(model, state))
+    }
+
+    private var client: CoreClient { editor.model.client }
+
     var body: some View {
-        VStack(spacing: 0) {
+        EditorFrame(editor: editor, isFilled: form != nil, hasTyped: form.map { $0.draft != filled } ?? false,
+                    isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload) {
             if let form = Binding($form) {
                 EventFields(form: form, calendars: calendars, fixedCalendar: fixedCalendar,
                             isTitleFocused: $isTitleFocused)
-                    .disabled(!canEdit)
+            }
+        }
+        .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
+            if details?.repeats == true {
+                Button("Only This Event", role: .destructive) { delete(.thisOccurrence) }
+                Button("All Events", role: .destructive) { delete(.allOccurrences) }
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if model.hasEnded && canWrite {
-                HStack {
-                    Text("Your session has ended.")
-                    Spacer()
-                    Button("Sign In") { isSigningIn = true }
-                }
-                .padding(12)
-            }
-            if let problem {
-                problemBar(problem)
-            }
-            Divider()
-            buttons
-        }
-        .frame(width: 460, height: 540)
-        .sheet(isPresented: $isSigningIn) {
-            SignInView(client: model.client, session: model.session, isCovered: state.isAskingToQuit) {
-                isSigningIn = false
+                Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
             }
         }
-        .onChange(of: hasChanges, initial: true) { _, hasChanges in state.editorHasChanges = hasChanges }
-        .onDisappear { state.editorHasChanges = false }
-        .onChange(of: isSettled) { _, isSettled in if isSettled { dismiss() } }
+        .confirmationDialog("Change this event?", isPresented: $isAskingToSave) {
+            if canChangeOnlyThis {
+                Button("Only This Event") { save(.thisOccurrence) }
+            }
+            Button("All Events") { save(.allOccurrences) }
+        } message: {
+            Text("Events changed on their own stay as they are.")
+        }
         .task {
-            calendars = model.calendars.filter(\.canWrite)
+            calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day):
-                guard let calendar = calendars.first else { return dismiss() }
+                guard let calendar = calendars.first else { return editor.close() }
                 fill(EventForm(newOn: day, calendarID: calendar.id))
                 isTitleFocused = true
             case .existing(let id):
-                await load(id)
+                await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
             case .kept(let change, let problem):
-                await reopen(change, problem)
+                await editor.load { try await reopen(change, problem) }
+            case .newTask, .task:
+                break
             }
         }
     }
@@ -78,106 +68,18 @@ struct EventEditor: View {
     /// The core cannot move an event to another calendar yet.
     private var fixedCalendar: String? {
         guard let details else { return nil }
-        return model.calendars.first { $0.id == details.draft.calendarId }?.name ?? ""
-    }
-
-    private var canWrite: Bool { details?.canWrite ?? true }
-
-    /// Nothing is left to do for the kept change.
-    private var isSettled: Bool {
-        guard let keptID, !isBusy else { return false }
-        return !model.waiting.contains { $0.changeId == keptID }
-    }
-
-    private var canEdit: Bool { canWrite && !isBusy }
-
-    private var canSend: Bool { canEdit && !model.hasEnded && !isCovered }
-
-    /// While something is on top of the editor, Escape and Return must not reach its buttons.
-    private var isCovered: Bool { isSigningIn || state.isAskingToQuit }
-
-    private var hasChanges: Bool {
-        guard let form else { return false }
-        return isBusy || form.draft != filled
-    }
-
-    @ViewBuilder private var buttons: some View {
-        HStack {
-            if details != nil && canWrite {
-                Button("Delete", role: .destructive) { isAskingToDelete = true }
-                    .disabled(!canSend)
-                    .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
-                        if details?.repeats == true {
-                            Button("Only This Event", role: .destructive) { delete(.thisOccurrence) }
-                            Button("All Events", role: .destructive) { delete(.allOccurrences) }
-                        } else {
-                            Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
-                        }
-                    }
-            }
-            Spacer()
-            if isBusy { ProgressView().controlSize(.small) }
-            if canWrite {
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(isBusy || isCovered)
-                Button("Save") { askOrSave() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(form == nil || !canSend)
-                    .confirmationDialog("Change this event?", isPresented: $isAskingToSave) {
-                        if canChangeOnlyThis {
-                            Button("Only This Event") { save(.thisOccurrence) }
-                        }
-                        Button("All Events") { save(.allOccurrences) }
-                    } message: {
-                        Text("Events changed on their own stay as they are.")
-                    }
-            } else {
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isCovered)
-            }
-        }
-        .padding(12)
-    }
-
-    private func problemBar(_ problem: SaveProblem) -> some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-            Group {
-                switch problem {
-                case .conflict: Text("This event was changed elsewhere. Your change is not saved.")
-                case .refused(let reason): Text(message(for: reason))
-                case .other(let text): Text(text)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("problem")
-            Spacer()
-            if problem == .conflict, let details {
-                Button("Discard and Reload") { Task { await reload(details.occurrenceId) } }
-                    // The event could not be changed then.
-                    .disabled(model.hasEnded)
-            }
-        }
-        .disabled(isBusy)
-        .padding(12)
-    }
-
-    private func load(_ occurrenceID: String) async {
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            show(try await model.client.eventDetails(occurrenceId: occurrenceID))
-        } catch {
-            problem = .other(message(for: error))
-        }
+        return editor.model.calendars.first { $0.id == details.draft.calendarId }?.name ?? ""
     }
 
     private func show(_ details: EventDetails) {
-        self.details = details
+        use(details)
         fill(EventForm(details.draft))
-        problem = nil
+    }
+
+    private func use(_ details: EventDetails) {
+        self.details = details
+        editor.canWrite = details.canWrite
+        editor.revision = details.revision
     }
 
     private func fill(_ form: EventForm) {
@@ -185,47 +87,35 @@ struct EventEditor: View {
         filled = form.draft
     }
 
-    /// Shows the event as it is on the server instead of what the user typed. After a conflict the
-    /// core still has to fetch that; if it does not come, everything stays as it is.
-    private func reload(_ occurrenceID: String) async {
-        isBusy = true
-        defer { isBusy = false }
-        for _ in 0..<40 {
-            do {
-                let details = try await model.client.eventDetails(occurrenceId: occurrenceID)
-                if details.revision != outdated { return show(details) }
-            } catch CoreError.NotFound {
-                problem = .other(message(for: CoreError.NotFound))
-                return
-            } catch {}
-            try? await Task.sleep(for: .milliseconds(250))
+    private func reload() {
+        guard let id = details?.occurrenceId else { return }
+        editor.reload { outdated in
+            let now = try await client.eventDetails(occurrenceId: id)
+            guard now.revision != outdated else { return false }
+            show(now)
+            return true
         }
     }
 
     /// Shows what the user typed over the event as it is now.
-    private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async {
-        guard case .forEvent(let occurrenceID, let scope, var draft?) = change.content else { return dismiss() }
-        keptID = change.changeId
-        isBusy = true
-        defer { isBusy = false }
+    private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async throws {
+        guard case .forEvent(let occurrenceID, let scope, var draft?) = change.content else { return editor.close() }
+        editor.keptID = change.changeId
         do {
             guard let occurrenceID else { throw CoreError.NotFound }
-            let now = try await model.client.eventDetails(occurrenceId: occurrenceID)
+            let now = try await client.eventDetails(occurrenceId: occurrenceID)
             // In a calendar that became read-only it is as good as gone.
             guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
-            details = now
+            use(now)
         } catch CoreError.NotFound {
             // It becomes a new event. The draft of one occurrence has the rule of its series.
             if scope == .thisOccurrence { draft.repeat = .never }
             if !calendars.contains(where: { $0.id == draft.calendarId }), let calendar = calendars.first {
                 draft.calendarId = calendar.id
             }
-        } catch {
-            self.problem = .other(message(for: error))
-            return
         }
         fill(EventForm(draft))
-        self.problem = problem
+        editor.problem = problem
         isTitleFocused = true
     }
 
@@ -234,12 +124,9 @@ struct EventEditor: View {
 
     private func askOrSave() {
         if let details, details.draft == form?.draft {
-            Task {
-                if let keptID { try? await model.client.discardChange(changeId: keptID) }
-                dismiss()
-            }
+            editor.closeUnchanged()
         } else if form?.endsTooEarly(old: details?.draft.repeat) == true {
-            problem = .other(String(localized: "The last day is before the start."))
+            editor.problem = .other(String(localized: "The last day is before the start."))
         } else if details?.repeats == true {
             isAskingToSave = true
         } else {
@@ -249,44 +136,23 @@ struct EventEditor: View {
 
     private func save(_ scope: EditScope) {
         guard let draft = form?.draft else { return }
-        run {
+        editor.run {
             if let details {
-                try await model.client.updateEvent(
+                try await client.updateEvent(
                     occurrenceId: details.occurrenceId, revision: details.revision, draft: draft, scope: scope,
-                    replaces: keptID)
+                    replaces: editor.keptID)
             } else {
-                try await model.client.createEvent(draft: draft, replaces: keptID)
+                try await client.createEvent(draft: draft, replaces: editor.keptID)
             }
         }
     }
 
     private func delete(_ scope: EditScope) {
         guard let details else { return }
-        run {
-            try await model.client.deleteEvent(
-                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope, replaces: keptID)
-        }
-    }
-
-    private func run(_ change: @escaping @MainActor () async throws -> SaveResult) {
-        guard !isBusy else { return }
-        isBusy = true
-        problem = nil
-        Task {
-            defer { isBusy = false }
-            do {
-                switch try await change() {
-                case .saved, .waiting: dismiss()
-                case .conflict:
-                    outdated = details?.revision
-                    problem = .conflict
-                case .refused(let reason, _): problem = .refused(reason)
-                }
-            } catch CoreError.SessionEnded {
-                // Another bar says so, with a way to sign in.
-            } catch {
-                problem = .other(message(for: error))
-            }
+        editor.run {
+            try await client.deleteEvent(
+                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope,
+                replaces: editor.keptID)
         }
     }
 }
@@ -333,17 +199,11 @@ private struct EventFields: View {
         .formStyle(.grouped)
         // The fields hold clock times as dates in GMT.
         .environment(\.timeZone, .gmt)
-        .environment(\.calendar, pickerCalendar)
+        .environment(\.calendar, .pickerInGMT)
     }
 
     private var components: DatePickerComponents {
         form.isAllDay ? .date : [.date, .hourAndMinute]
-    }
-
-    private var pickerCalendar: SystemCalendar {
-        var calendar = SystemCalendar.current
-        calendar.timeZone = .gmt
-        return calendar
     }
 
     @ViewBuilder private var repeatFields: some View {

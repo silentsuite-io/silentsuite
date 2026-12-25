@@ -60,6 +60,35 @@ class AppTestCase: XCTestCase {
         field.typeText(text)
     }
 
+    /// The editor closes, and the bar has the change.
+    func saveWithoutAnswer(in app: XCUIApplication) {
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func changeAccount(to username: String, remember: Bool = true, shows title: String? = "Stand-up",
+                               in app: XCUIApplication) {
+        signOut(app)
+        let field = app.textFields["username"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        type(username, into: field)
+        type("made-up", into: app.secureTextFields["password"])
+        if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
+        app.buttons["Sign In"].click()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
+        if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
+    }
+
+    func text(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
+    }
+
+    func pick(_ choice: String, from picker: String, in app: XCUIApplication) {
+        app.popUpButtons[picker].click()
+        app.popUpButtons[picker].menuItems[choice].click()
+    }
+
     func choose(_ button: String, in app: XCUIApplication) {
         // Dialog buttons are in the Touch Bar as well, so a click needs one of them.
         let shown = app.windows.buttons[button].firstMatch
