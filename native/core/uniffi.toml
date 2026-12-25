@@ -1,0 +1,5 @@
+[bindings.swift]
+module_name = "SilentSuiteCore"
+
+[bindings.csharp]
+namespace = "SilentSuite.Core"

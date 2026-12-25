@@ -144,6 +144,11 @@ interface ContactLedger {
    * never reached the server, so a later save or delete is proved against this.
    */
   serverBase: StoredContact
+  /**
+   * The exact text of the favorite this context last queued. Another tab may replay it, and
+   * only that tab hears the acknowledgement; a synced record with this text shows it here.
+   */
+  queuedText?: string
 }
 
 const contactLedgers = new Map<string, ContactLedger>()
@@ -274,6 +279,23 @@ function retireSettledOverlay(id: string): void {
   }).catch(() => {
     // An unreadable queue or a changed account proves nothing: the overlay stays.
   })
+}
+
+/**
+ * A refused draft whose queued favorite another tab replayed: the queue is read again, because
+ * the acknowledgement ran only in that tab. Work still queued, or an unreadable queue, keeps the mark.
+ */
+async function clearReplayedQueueMark(id: string): Promise<void> {
+  const ledger = liveLedger(id)
+  if (!ledger || !ledger.queued || !ledger.refused || ledger.unsettled.size > 0) return
+  const guard = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
+  if (!guard) return
+  try {
+    const outstanding = await readOutstanding({ collectionType: 'contacts', itemUid: id }, guard)
+    if (outstanding.length === 0 && liveLedger(id) === ledger && ledger.unsettled.size === 0) ledger.queued = false
+  } catch {
+    // The delete stays refused.
+  }
 }
 
 export function registerContactOwner(id: string): object {
@@ -522,7 +544,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
       const settleGeneration = (
         id: string,
         generation: number,
-        outcome: { kind: 'remote'; etag: string; draft: StoredContact } | { kind: 'queued' } | { kind: 'refused' } | { kind: 'failed'; base: StoredContact },
+        outcome: { kind: 'remote'; etag: string; draft: StoredContact } | { kind: 'queued'; text: string } | { kind: 'refused' } | { kind: 'failed'; base: StoredContact },
         /** A favorite intent: its star value and the base it was toggled on. */
         star?: { value: boolean; base: StoredContact },
       ) => {
@@ -531,6 +553,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
         if (outcome.kind === 'remote') {
           // Saves dispatch in order, so this is now the newest record on the server.
           ledger.serverBase = { ...outcome.draft, revision: outcome.etag }
+          delete ledger.queuedText
           // An older acceptance leaves the newer draft, its state and revision alone.
           if (generation === ledger.latest) {
             const saved: StoredContact = { ...ledger.draft, revision: outcome.etag }
@@ -542,6 +565,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
           }
         } else if (outcome.kind === 'queued') {
           ledger.queued = true
+          ledger.queuedText = outcome.text
         } else if (star) {
           // A favorite that was not accepted reverts only its own live star (#744 §11).
           const live = get().contacts.find((contact) => contact.id === id)
@@ -615,12 +639,13 @@ export const useContactStore = create<ContactState & ContactActions>()(
           let refused = false
           let offlineFavorite = false
           let outcome: 'remote' | 'queued' | false = false
+          let content = ''
           try {
             const { serializeContact } = await import('@silentsuite/core')
             // The account that captured the draft must still be the one dispatching it.
             assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
             const witness = proof[contactSource] ?? serializeContact(proof)
-            const content = serializeContact(draft)
+            content = serializeContact(draft)
             outcome = await useEtebaseStore.getState().updateItem('contacts', id, content, {
               contactBase: { revision: proof.revision, witness },
               sealIntent,
@@ -641,7 +666,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
           }
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           if (outcome === 'remote' && savedEtag) settleGeneration(id, generation, { kind: 'remote', etag: savedEtag, draft })
-          else if (outcome === 'queued') settleGeneration(id, generation, { kind: 'queued' })
+          else if (outcome === 'queued') settleGeneration(id, generation, { kind: 'queued', text: content })
           else if (refused) settleGeneration(id, generation, { kind: 'refused' }, star)
           else settleGeneration(id, generation, { kind: 'failed', base }, star)
           if (outcome === false) {
@@ -732,6 +757,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
 
       deleteContact: async (id: string) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+        if (liveLedger(id)?.queued) await clearReplayedQueueMark(id)
         const contact = get().contacts.find((c) => c.id === id)
         const accountEpoch = getAccountEpoch()
         const etebase = useEtebaseStore.getState()
@@ -860,6 +886,13 @@ export const useContactStore = create<ContactState & ContactActions>()(
       },
 
       syncFromRemote: (remoteContacts: StoredContact[]) => {
+        // The server holds exactly the favorite this context queued: a later save or delete is
+        // proved against that record. Any other text is someone else's change and proves nothing.
+        // A row without a revision is the queued text itself, not a server record.
+        for (const contact of remoteContacts) {
+          const ledger = liveLedger(contact.id)
+          if (ledger?.queuedText && contact.revision && contact[contactSource] === ledger.queuedText) ledger.serverBase = contact
+        }
         // Unsettled and retained drafts stay over the remote copy; a missing one is appended.
         const ids = new Set(remoteContacts.map((contact) => contact.id))
         const merged = remoteContacts.map((contact) => liveLedger(contact.id)?.draft ?? contact)

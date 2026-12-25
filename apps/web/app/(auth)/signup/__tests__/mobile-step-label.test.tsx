@@ -39,6 +39,6 @@ describe('sign-up mobile step label (SIGNUP-18)', () => {
   })
 
   it('shows the self-host steps from the first screen on a self-hosted server', async () => {
-    expect((await firstStepLine('true')).textContent).toBe('Step 1 of 4: Account')
+    expect((await firstStepLine('true')).textContent).toBe('Step 1 of 3: Account')
   })
 })

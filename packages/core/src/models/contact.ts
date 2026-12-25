@@ -1,4 +1,4 @@
-import { parseVCard, generateVCard } from '../utils/vcard-parser.js';
+import { parseVCard, generateVCard, hasContactValue } from '../utils/vcard-parser.js';
 import type { VCard } from '../utils/vcard-parser.js';
 
 export interface Contact {
@@ -86,15 +86,10 @@ export function toVCard(contact: Contact): string {
     unknownProperties: contact.unknownProperties && contact.unknownProperties.length > 0 ? contact.unknownProperties : undefined,
   };
 
-  if (contact.phones.length > 0) {
-    vcard.tel = contact.phones;
-  }
-  if (contact.emails.length > 0) {
-    vcard.email = contact.emails;
-  }
-  if (contact.addresses.length > 0) {
-    vcard.adr = contact.addresses;
-  }
+  // A row left empty in an editor is not a number, email or address.
+  vcard.tel = contact.phones.filter(hasContactValue);
+  vcard.email = contact.emails.filter(hasContactValue);
+  vcard.adr = contact.addresses.filter(hasContactValue);
 
   return generateVCard(vcard);
 }

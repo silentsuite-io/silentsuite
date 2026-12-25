@@ -88,7 +88,8 @@ export function CalendarListPanel() {
             color={cal.color}
             visible={cal.visible}
             isDefault={cal.id === defaultCalendarId}
-            canDelete={calendars.length > 1 && !managedIds.includes(cal.id)}
+            canDelete={calendars.length > 1}
+            managed={managedIds.includes(cal.id)}
             isAdmin={canDeleteCollection(cal)}
             itemLabel="calendar"
             defaultLabel={t('defaultLabel')}

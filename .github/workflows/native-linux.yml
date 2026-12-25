@@ -1,0 +1,67 @@
+name: Linux app
+
+on:
+  pull_request:
+    paths:
+      - native/linux/**
+      - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-linux.yml
+  push:
+    branches: [main]
+    paths:
+      - native/linux/**
+      - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-linux.yml
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          components: clippy, rustfmt
+      - name: Install GTK and the screenshot tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev adwaita-icon-theme \
+            xvfb xauth dbus xdotool imagemagick \
+            fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
+      - name: Check out and patch etebase-rs
+        run: ../core/scripts/prepare-etebase.sh
+      - name: Build
+        run: cargo build --locked
+      - name: Take a screenshot
+        run: |
+          xvfb-run -a -s '-screen 0 1100x760x24' dbus-run-session -- \
+            scripts/screenshot.sh target/debug/silentsuite "$RUNNER_TEMP/linux-month.png"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-app-screenshot
+          path: ${{ runner.temp }}/linux-month.png
+          if-no-files-found: error
+      - name: Lint
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings

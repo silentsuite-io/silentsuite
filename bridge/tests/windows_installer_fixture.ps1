@@ -238,6 +238,26 @@ try {
         Write-FixtureStep 'remove.end'
     }
 
+    if ($Mode -in @('other-user','other-user-port','unreadable')) {
+        # A second bridge whose path Windows does not reveal.
+        $HiddenSession = (Microsoft.PowerShell.Management\Get-Process -Id $PID).SessionId
+        if ($Mode -ne 'unreadable') { $HiddenSession += 1 }
+        $PortOwner = if ($Mode -eq 'other-user-port') { 999999 } else { 4 }
+        function Get-Process {
+            [CmdletBinding()]
+            param([string[]]$Name,[int[]]$Id)
+            Microsoft.PowerShell.Management\Get-Process @PSBoundParameters
+            if ($Name) {
+                [pscustomobject]@{Id=999999;HasExited=$false;Path=$null;SessionId=$HiddenSession}
+            }
+        }
+        function Get-NetTCPConnection {
+            [CmdletBinding()]
+            param($State,$LocalPort)
+            [pscustomobject]@{OwningProcess=$PortOwner}
+        }
+    }
+
     Write-FixtureStep 'installer.invoke.begin'
     try {
         Invoke-SilentSuiteBridgeInstall

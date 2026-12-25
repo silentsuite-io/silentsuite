@@ -113,7 +113,10 @@ docker restart silentsuite_server_1 >/dev/null
 python3.12 "$root/scripts/umbrel-candidate-probe.py" --after-restart
 test "$(docker inspect -f '{{.Image}}' silentsuite_server_1)" = "$server_id"
 router_id="$(docker inspect -f '{{.Image}}' silentsuite_router_1)"
+# Check the startup script and router configuration the containers actually run.
+docker inspect -f '{{index .Config.Entrypoint 2}}' silentsuite_server_1 > "$work/server-start.sh"
+docker exec silentsuite_router_1 cat /etc/nginx/conf.d/default.conf > "$work/default.conf"
 python3.12 "$root/scripts/umbrel-candidate-privacy.py" \
   --server-image "$server_id" --router-image "$router_id" \
-  --startup "$work/data/bootstrap/server-start.sh" \
-  --router-config "$work/data/router/default.conf" --work-dir "$work/privacy"
+  --startup "$work/server-start.sh" \
+  --router-config "$work/default.conf" --work-dir "$work/privacy"

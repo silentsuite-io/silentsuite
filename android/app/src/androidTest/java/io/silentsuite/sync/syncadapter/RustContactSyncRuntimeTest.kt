@@ -1,0 +1,493 @@
+package io.silentsuite.sync.syncadapter
+
+import android.Manifest
+import android.accounts.Account
+import android.accounts.AccountManager
+import android.content.ContentProviderClient
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.SyncResult
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.GroupMembership
+import android.provider.ContactsContract.Data
+import android.provider.ContactsContract.Groups
+import android.provider.ContactsContract.RawContacts
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import at.bitfire.vcard4android.AndroidContact
+import at.bitfire.vcard4android.Contact
+import com.etebase.client.Collection
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.notes.FakeEtebaseServer
+import io.silentsuite.sync.resource.LocalAddress
+import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.resource.LocalContact
+import io.silentsuite.sync.resource.LocalGroup
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * [RustSyncRuntimeTest] for address books, in the device's own contacts store. Each side has a server address book of
+ * its own with the same start. Labels are the CATEGORIES of a contact, groups are items of their own.
+ */
+@RunWith(AndroidJUnit4::class)
+class RustContactSyncRuntimeTest {
+    @get:Rule
+    val permissions: GrantPermissionRule =
+        GrantPermissionRule.grant(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private lateinit var fixture: RustSyncFixture
+    private val fake get() = fixture.fake
+    private lateinit var provider: ContentProviderClient
+    private val books = HashMap<Account, LocalAddressBook>()
+
+    @Before fun setUp() {
+        fixture = RustSyncFixture()
+        provider = checkNotNull(context.contentResolver.acquireContentProviderClient(ContactsContract.AUTHORITY))
+    }
+
+    @After fun tearDown() {
+        try {
+            fixture.close { account ->
+                books.remove(account)?.let { book ->
+                    book.deleteAll()
+                    assertTrue(AccountManager.get(context).removeAccountExplicitly(book.androidAccount))
+                }
+            }
+        } finally {
+            provider.close()
+        }
+    }
+
+    @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        fake.itemPageSize = 3
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home,Work", "TEL;TYPE=cell:+15550100"), card("Grace"),
+            card("Removed"), card("Removed elsewhere"), group("Team", "Ada", "Grace"))
+        val first = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.outcome)
+        assertEquals(5, first.rows.size)
+        assertEquals(listOf("Home", "Work"), first.labels)
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:Grace"), first.members("Team"))
+        assertTrue(first.completed)
+
+        for (side in listOf(kotlin, rust)) {
+            side.renameGroup("Work", "Office")
+            side.leave("Grace", "Team")
+            side.insert("New", "Home")
+            side.join("New", "Team")
+            side.newGroup("Second team")
+            side.join("Ada", "Second team")
+            side.remove("Removed")
+            side.removeOnServer("Removed elsewhere")
+            fixture.add(side.remote, card("From another device"))
+        }
+        val sent = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf("Ada", "From another device", "Grace", "New", "Second team", "Team"), sent.names)
+        assertEquals(listOf("Home", "Office"), sent.labels)
+        assertTrue("CATEGORIES:Home,Office" in sent.card("Ada"))
+        assertTrue("CATEGORIES:Home" in sent.card("New"))
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:New"), sent.members("Team"))
+        assertEquals(listOf("MEMBER:Ada"), sent.members("Second team"))
+        assertTrue("nothing is left to upload", sent.rows.none { it.pending })
+        assertEquals("nothing is sent or applied again", sent.copy(sent = emptyList()), both(kotlin, rust))
+    }
+
+    @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        val (kotlin, rust) = pair()
+        both(kotlin, rust)
+        for (reached in listOf(true, false)) {
+            val name = if (reached) "Reached" else "Dropped"
+            for (side in listOf(kotlin, rust)) {
+                side.insert(name)
+                side.newGroup("$name group")
+                side.join(name, "$name group")
+            }
+            val lost = both(kotlin, rust) { side ->
+                if (reached) fake.loseAnswer("POST", side.batchPath) else fake.answer("POST", side.batchPath, null)
+            }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, lost.outcome)
+            assertEquals(reached, name in lost.names)
+
+            for (side in listOf(kotlin, rust)) side.edit(name) { note = "Edited" }
+            val sent = both(kotlin, rust)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+            assertEquals(1, sent.names.count { it == name })
+            assertTrue("NOTE:Edited" in sent.card(name))
+            assertEquals(listOf("MEMBER:$name"), sent.members("$name group"))
+            assertTrue(sent.rows.none { it.pending })
+        }
+    }
+
+    @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
+        val (kotlin, rust) = pair(card("Ada"))
+        both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) side.edit("Ada") { note = "Second" }
+        val sent = during(kotlin, rust, { fake.hold("POST", it.batchPath) }) { it.edit("Ada") { note = "Third" } }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertTrue("NOTE:Second" in sent.card("Ada"))
+        assertTrue(sent.rows.single().let { it.pending && "NOTE:Third" in it.text })
+        val next = both(kotlin, rust)
+        assertTrue("NOTE:Third" in next.card("Ada"))
+        assertTrue(next.rows.none { it.pending })
+    }
+
+    @Test fun editsDuringAListingFromTheStartAreMergedWithTheServer() {
+        val (kotlin, rust) = pair(card("Edited"), card("Edited and gone"), card("Untouched"),
+            group("Team", "Untouched"), group("Other", "Edited"))
+        both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.removeOnServer("Edited and gone")
+            side.changeOnServer("Team") { text -> text.replace("FN:Team", "FN:Team\r\nNOTE:From the server") }
+            side.forgetListing()
+        }
+        val kept = during(kotlin, rust, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.edit("Edited") { note = "Meanwhile" }
+            it.edit("Edited and gone") { note = "Still wanted" }
+            it.join("Edited", "Team")
+            it.leave("Edited", "Other")
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.completed)
+        assertEquals(emptyList<Int>(), kept.sent)
+        val next = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertTrue("NOTE:Meanwhile" in next.card("Edited"))
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
+        assertEquals(listOf("MEMBER:Edited", "MEMBER:Untouched"), next.members("Team"))
+        assertTrue("NOTE:From the server" in next.card("Team"))
+        assertEquals(emptyList<String>(), next.members("Other"))
+        assertTrue(next.rows.none { it.pending })
+    }
+
+    @Test fun anEditWithUnknownLabelsWaitsForTheServersLabels() {
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"), group("Team", "Grace"))
+        both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.edit("Ada") { note = "Edited" }
+            // The listing from the start also holds back a group the server knows.
+            side.join("Ada", "Team")
+            side.renameGroup("Team", "Renamed")
+            side.forgetLabels("Ada")
+        }
+        val held = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, held.outcome)
+        assertEquals("an edit without its labels is not sent", emptyList<Int>(), held.sent)
+        assertEquals(listOf("Ada", "Renamed"), held.rows.filter { it.pending }.map { name(it.text) }.sorted())
+        val sent = both(kotlin, rust)
+        assertTrue(sent.card("Ada").containsAll(listOf("CATEGORIES:Home", "NOTE:Edited")))
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:Grace"), sent.members("Renamed"))
+        assertTrue(sent.rows.none { it.pending })
+    }
+
+    @Test fun anUnreadableContactIsRetriedUntilItsFixArrives() {
+        val (kotlin, rust) = pair(card("Ada"), "not a vCard", card("Grace"))
+        for (round in 1..2) {
+            if (round == 2) for (side in listOf(kotlin, rust)) side.edit("Grace") { note = "Edited" }
+            val failed = both(kotlin, rust)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, failed.outcome)
+            assertEquals(1, failed.failed)
+            assertEquals(2, failed.rows.size)
+        }
+        for (side in listOf(kotlin, rust)) side.changeOnServer(null) { card("Fixed") }
+        val fixed = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, fixed.outcome)
+        assertEquals(0, fixed.failed)
+        assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.names)
+        assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.rows.map { name(it.text) }.sorted())
+        assertTrue("NOTE:Edited" in fixed.card("Grace"))
+    }
+
+    @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {
+        val (kotlin, rust) = pair(card("Changed", "CATEGORIES:Home"), card("Removed"), group("Team", "Changed"))
+        val before = both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.edit("Changed") { note = "Only on the phone"; categories += "Mine" }
+            side.remove("Removed")
+            side.insert("New")
+            side.renameGroup("Team", "Renamed")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        val after = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, after.outcome)
+        assertEquals(before.server, after.server)
+        assertEquals(before.labels, after.labels)
+        // The app only marks a changed group clean, so its new name stays on the phone.
+        fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
+        assertEquals(contacts(before), contacts(after))
+        assertTrue(after.rows.none { it.pending || it.deleted })
+    }
+
+    @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val (kotlin, rust) = pair()
+        both(kotlin, rust)
+        val names = (10..42).map { "Contact $it" }
+        for (side in listOf(kotlin, rust)) {
+            side.newGroup("Everyone")
+            for (name in names) {
+                side.insert(name)
+                side.join(name, "Everyone")
+            }
+        }
+        val sent = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(30, 4), sent.sent)
+        assertEquals(names.map { "MEMBER:$it" }, sent.members("Everyone"))
+        assertTrue(sent.rows.none { it.pending })
+    }
+
+    /** Times whole first downloads. `-e listingEvents 500` sets the size. */
+    @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
+        val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
+        val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        fixture.add(remote, *Array(count) { card("Contact $it", "TEL;TYPE=cell:+1555$it", "CATEGORIES:Label ${it % 5}") })
+        val times = Bundle()
+        val results = listOf(false, true, true, false).mapIndexed { index, rust ->
+            val side = Side(rust, remote)
+            side.sync().also { times.putLong("contacts${index}${side.label}Ms", side.lastMs) }
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, results[0].outcome)
+        assertEquals(count, results[0].rows.size)
+        for (result in results) assertEquals(results[0], result)
+        times.putInt("contacts", count)
+        // 2 is a report during a test. 0 would end it.
+        instrumentation.sendStatus(2, times)
+    }
+
+    /** [text] holds what the two sides must agree on. */
+    private data class Row(val text: String, val pending: Boolean, val deleted: Boolean)
+
+    /** What a side's phone and its server address book hold after a sync, without the ids that differ by side. */
+    private data class Result(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val labels: List<String>,
+        val server: List<String>, val sent: List<Int>, val failed: Int, val completed: Boolean) {
+        val names get() = server.filter { FN in it }.map(::name).sorted()
+        fun card(name: String): List<String> = server.single { FN in it && name(it) == name }.lines()
+        fun members(group: String) = card(group).filter { it.startsWith("MEMBER:") }
+    }
+
+    private inner class Side(private val rust: Boolean, val remote: Collection) {
+        val label = if (rust) "Rust" else "Kotlin"
+        private val account = fixture.newAccount()
+        private val settings = AccountSettings(context, account)
+        private val cache = EtebaseLocalCache.getInstance(context, account.name)
+        private val book: LocalAddressBook
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
+        var lastMs = 0L
+            private set
+
+        init {
+            fixture.refreshCollections(account, settings)
+            book = LocalAddressBook.create(context, provider, account,
+                synchronized(cache) { cache.collectionGet(fixture.server.collectionManager, remote.uid) })
+            books[account] = book
+            // Only this test may sync it.
+            ContentResolver.setIsSyncable(book.androidAccount, ContactsContract.AUTHORITY, 0)
+        }
+
+        fun sync(before: () -> Unit = {}): Result {
+            fixture.refreshCollections(account, settings)
+            before()
+            val earlier = fake.uploadSizes.size
+            val started = SystemClock.elapsedRealtime()
+            val outcome = fixture.run(rust) {
+                ContactsSyncManager(context, book.androidAccount, settings, Bundle(), ContactsContract.AUTHORITY, provider,
+                    SyncResult(), book, fake.baseUrl.toHttpUrl()).use { it.performSync() }
+            }
+            lastMs = SystemClock.elapsedRealtime() - started
+            val sent = fake.uploadSizes.drop(earlier)
+            val itemMgr = fixture.items(remote)
+            val stored = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }
+            val live = book.findAll()
+            val pending = book.findDirty().map(::key).toSet()
+            if (outcome == SyncManager.ProviderOutcome.SUCCESS && pending.isEmpty()) {
+                val revisions = stored.filterNot { it.isDeleted }.associate { it.uid to it.etag }
+                assertEquals("$label stores the server's revisions", revisions, live.associate { it.fileName to eTag(it) })
+                assertEquals("$label caches the server's revisions", revisions, synchronized(cache) {
+                    cache.itemList(itemMgr, remote.uid).associate { it.item.uid to it.item.etag }
+                })
+            }
+            val phone = (live.map { it to false } + book.findDeleted().map { it to true }).map { (row, deleted) ->
+                Triple(row.content, key(row) in pending, deleted)
+            }
+            val server = stored.map { if (it.isDeleted) DELETED else String(it.content, Charsets.UTF_8) }
+            val phoneNames = names(phone.map { it.first })
+            val serverNames = names(server)
+            return Result(outcome,
+                phone.map { (text, waits, deleted) -> Row(comparable(text, phoneNames), waits, deleted) }.sortedBy { it.toString() },
+                book.categoryGroups().values.sorted(),
+                server.map { comparable(it, serverNames) }.sorted(),
+                sent,
+                synchronized(cache) { cache.failedItems(remote.uid) }.size,
+                book.syncState != null)
+        }
+
+        private fun key(row: LocalAddress) = (row is LocalGroup) to if (row is LocalGroup) row.id else (row as LocalContact).id
+
+        private fun eTag(row: LocalAddress) = if (row is LocalGroup) row.eTag else (row as LocalContact).eTag
+
+        /** Rows made here, so that adding many to a group need not read them all each time. */
+        private val inserted = HashMap<String, Long>()
+
+        private fun id(name: String): Long = inserted[name] ?: checkNotNull(find(name).id)
+
+        private fun find(name: String) = book.findAllContacts().single { it.contact?.displayName == name }
+
+        fun edit(name: String, change: Contact.() -> Unit) {
+            val row = find(name)
+            row.updateAsDirty(checkNotNull(row.contact).apply(change))
+        }
+
+        fun insert(name: String, vararg labels: String) {
+            val row = LocalContact(book, Contact().apply { displayName = name; categories += labels }, null, null)
+            row.createAsDirty()
+            inserted[name] = checkNotNull(row.id)
+        }
+
+        // The rest is written as a contacts app does it, so the store itself marks what changed.
+
+        fun remove(name: String) = assertEquals(1, provider.delete(
+            ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name)), null, null))
+
+        fun newGroup(title: String) {
+            checkNotNull(provider.insert(Groups.CONTENT_URI, ContentValues().apply {
+                put(Groups.ACCOUNT_NAME, book.androidAccount.name)
+                put(Groups.ACCOUNT_TYPE, book.androidAccount.type)
+                put(Groups.TITLE, title)
+            }))
+        }
+
+        fun renameGroup(title: String, newTitle: String) = assertEquals(1, provider.update(
+            ContentUris.withAppendedId(Groups.CONTENT_URI, groupId(title)),
+            ContentValues().apply { put(Groups.TITLE, newTitle) }, null, null))
+
+        fun join(name: String, group: String) {
+            checkNotNull(provider.insert(Data.CONTENT_URI, ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, id(name))
+                put(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE)
+                put(GroupMembership.GROUP_ROW_ID, groupId(group))
+            }))
+        }
+
+        fun leave(name: String, group: String) = assertEquals(1, provider.delete(Data.CONTENT_URI,
+            "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=? AND ${GroupMembership.GROUP_ROW_ID}=?",
+            arrayOf(id(name).toString(), GroupMembership.CONTENT_ITEM_TYPE, groupId(group).toString())))
+
+        private fun groupId(title: String): Long = checkNotNull(provider.query(Groups.CONTENT_URI, arrayOf(Groups._ID),
+            "${Groups.ACCOUNT_NAME}=? AND ${Groups.ACCOUNT_TYPE}=? AND ${Groups.TITLE}=? AND ${Groups.DELETED}=0",
+            arrayOf(book.androidAccount.name, book.androidAccount.type, title), null)).use {
+            assertEquals("groups named $title", 1, it.count)
+            it.moveToFirst()
+            it.getLong(0)
+        }
+
+        fun removeOnServer(name: String) {
+            val itemMgr = fixture.items(remote)
+            itemMgr.batch(arrayOf(itemMgr.fetch(checkNotNull(find(name).fileName)).apply { delete() }))
+        }
+
+        /** Rewrites the item of [name], or the only one that is no vCard. */
+        fun changeOnServer(name: String?, change: (String) -> String) {
+            val itemMgr = fixture.items(remote)
+            val item = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }.filterNot { it.isDeleted }.single {
+                val text = String(it.content, Charsets.UTF_8)
+                if (name == null) FN !in text else FN in text && name(text) == name
+            }
+            item.setContent(change(String(item.content, Charsets.UTF_8)))
+            itemMgr.batch(arrayOf(item))
+        }
+
+        /** As if the contacts store had lost this address book's own state, so the next sync lists from the start. */
+        fun forgetListing() {
+            book.syncState = null
+        }
+
+        /** As a contact from before labels were stored, whose revision is no longer in the cache. */
+        fun forgetLabels(name: String) = assertEquals(1, provider.update(
+            book.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name))),
+            ContentValues().apply {
+                putNull(LocalContact.COLUMN_CATEGORIES)
+                put(AndroidContact.COLUMN_ETAG, "older")
+            }, null, null))
+    }
+
+    private fun pair(vararg contents: String): Pair<Side, Side> {
+        fun side(rust: Boolean) =
+            Side(rust, fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK).also { fixture.add(it, *contents) })
+        return side(false) to side(true)
+    }
+
+    private fun both(kotlin: Side, rust: Side, before: (Side) -> Unit = {}): Result {
+        val expected = kotlin.sync { before(kotlin) }
+        assertEquals(expected, rust.sync { before(rust) })
+        assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
+        return expected
+    }
+
+    /** Syncs each side and does [change] while the request that [hold] parks is under way. */
+    private fun during(kotlin: Side, rust: Side, hold: (Side) -> FakeEtebaseServer.Hold, change: (Side) -> Unit): Result {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val results = listOf(kotlin, rust).map { side ->
+                val parked = hold(side)
+                val run = executor.submit<Result> { side.sync() }
+                parked.awaitArrival()
+                change(side)
+                parked.release()
+                run.get(60, TimeUnit.SECONDS)
+            }
+            assertEquals(results[0], results[1])
+            return results[0]
+        } finally {
+            fake.releaseAll()
+            executor.shutdownNow()
+        }
+    }
+
+    private companion object {
+        const val DELETED = "deleted"
+        const val FN = "\nFN:"
+
+        fun uid(name: String) = "uid-" + name.lowercase().replace(' ', '-')
+
+        fun card(name: String, vararg lines: String) = (listOf("BEGIN:VCARD", "VERSION:4.0", "UID:${uid(name)}", "FN:$name",
+            "N:;$name;;;") + lines + "END:VCARD").joinToString("\r\n", postfix = "\r\n")
+
+        fun group(name: String, vararg members: String) = (listOf("BEGIN:VCARD", "VERSION:4.0", "UID:${uid(name)}",
+            "KIND:group", "FN:$name") + members.map { "MEMBER:urn:uuid:${uid(it)}" } + "END:VCARD")
+            .joinToString("\r\n", postfix = "\r\n")
+
+        fun name(text: String) = text.lines().first { it.startsWith("FN:") }.removePrefix("FN:")
+
+        /** Names by UID. A contact made on a phone gets a random one. */
+        fun names(texts: List<String>) = texts.filter { FN in it }
+            .associate { text -> text.lines().first { it.startsWith("UID:") }.removePrefix("UID:") to name(text) }
+
+        /** Every line but those that name the writer or an id, in a fixed order. */
+        fun comparable(text: String, names: Map<String, String>): String = text.replace(Regex("\r?\n[ \t]"), "").lines()
+            .filterNot { line -> line.isEmpty() || listOf("UID:", "PRODID:", "REV:").any(line::startsWith) }
+            .map { line ->
+                when {
+                    line.startsWith("MEMBER:urn:uuid:") -> "MEMBER:" + names[line.removePrefix("MEMBER:urn:uuid:")]
+                    line.startsWith("CATEGORIES:") -> "CATEGORIES:" + line.substringAfter(':').split(',').sorted().joinToString(",")
+                    else -> line
+                }
+            }.sorted().joinToString("\n")
+    }
+}

@@ -41,6 +41,8 @@ check_container() {
 echo "Container Status:"
 check_container "silentsuite-postgres"
 check_container "silentsuite-server"
+if grep -qs '^  web:$' docker-compose.override.yml; then WEB_APP=yes; else WEB_APP=no; fi
+if [ "$WEB_APP" = yes ]; then check_container "silentsuite-web"; fi
 echo ""
 
 # ── Check sync server endpoint ─────────────────────────────────────────
@@ -53,6 +55,15 @@ if curl -sf --max-time 10 "http://localhost:${SERVER_PORT}/" >/dev/null 2>&1; th
 else
   echo "  [FAIL]  SilentSuite server (http://localhost:${SERVER_PORT}/)"
   EXIT_CODE=1
+fi
+if [ "$WEB_APP" = yes ]; then
+  WEB_PORT="${WEB_PORT:-3736}"
+  if curl -sf --max-time 10 "http://localhost:${WEB_PORT}/login" >/dev/null 2>&1; then
+    echo "  [OK]    SilentSuite web app (http://localhost:${WEB_PORT}/)"
+  else
+    echo "  [FAIL]  SilentSuite web app (http://localhost:${WEB_PORT}/)"
+    EXIT_CODE=1
+  fi
 fi
 echo ""
 

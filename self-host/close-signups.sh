@@ -27,9 +27,13 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-if grep -qE '^ETEBASE_DISABLE_SIGNUP=true$' .env; then
-  echo "Open signups are already disabled (ETEBASE_DISABLE_SIGNUP=true)."
-  exit 0
+if docker compose version &>/dev/null; then
+  COMPOSE="docker compose"
+elif command -v docker-compose &>/dev/null; then
+  COMPOSE="docker-compose"
+else
+  echo "ERROR: 'docker compose' is not available." >&2
+  exit 1
 fi
 
 if grep -qE '^ETEBASE_DISABLE_SIGNUP=' .env; then
@@ -40,15 +44,8 @@ else
   echo "ETEBASE_DISABLE_SIGNUP=true" >> .env
 fi
 
-if docker compose version &>/dev/null; then
-  COMPOSE="docker compose"
-elif command -v docker-compose &>/dev/null; then
-  COMPOSE="docker-compose"
-else
-  echo "ERROR: 'docker compose' is not available." >&2
-  exit 1
-fi
-
+# Always apply the setting, even if .env already had it: an earlier run may have
+# stopped before the running server picked it up.
 echo "Recreating SilentSuite server with ETEBASE_DISABLE_SIGNUP=true..."
 $COMPOSE up -d --force-recreate server
 

@@ -1,0 +1,243 @@
+//! Days as the apps show them, and the conversions between their plain values and `jiff`.
+
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
+use jiff::Span;
+
+use crate::types::*;
+use crate::zones::resolve_time_zone;
+use crate::Result;
+
+/// The most days one call can ask for: a year and the days around it in a grid.
+const MAX_DAYS: i32 = 400;
+
+/// The first and the last day of `day_count` days.
+pub(crate) fn range(first_day: CivilDate, day_count: i32) -> Result<(Date, Date)> {
+    if !(1..=MAX_DAYS).contains(&day_count) {
+        return Err(invalid("day_count is out of range"));
+    }
+    let first = date(first_day)?;
+    Ok((first, add_days(first, i64::from(day_count) - 1)?))
+}
+
+/// Puts each occurrence on every day it touches.
+pub(crate) fn arrange(
+    first: Date,
+    day_count: i32,
+    mut shown: Vec<Occurrence>,
+) -> Result<Vec<DayEvents>> {
+    shown.sort_by_key(|occurrence| (sort_key(&occurrence.span), occurrence.title.clone()));
+    (0..i64::from(day_count))
+        .map(|offset| {
+            let day = civil(add_days(first, offset)?);
+            Ok(DayEvents {
+                date: day,
+                occurrences: shown
+                    .iter()
+                    .filter(|occurrence| covers(&occurrence.span, day))
+                    .cloned()
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+fn covers(span: &EventSpan, day: CivilDate) -> bool {
+    match span {
+        EventSpan::AllDay {
+            first_day,
+            last_day,
+        } => (*first_day..=*last_day).contains(&day),
+        EventSpan::Timed { start, end, .. } => {
+            let midnight = CivilDateTime {
+                date: day,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            };
+            start.date == day || (start.date < day && *end > midnight)
+        }
+    }
+}
+
+fn sort_key(span: &EventSpan) -> (bool, CivilDateTime) {
+    match span {
+        EventSpan::AllDay { first_day, .. } => (
+            false,
+            CivilDateTime {
+                date: *first_day,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            },
+        ),
+        EventSpan::Timed { start, .. } => (true, *start),
+    }
+}
+
+pub(crate) fn days_between(from: Date, to: Date) -> i64 {
+    to.duration_since(from).as_hours() / 24
+}
+
+pub(crate) fn add_days(day: Date, days: i64) -> Result<Date> {
+    Span::new()
+        .try_days(days)
+        .and_then(|span| day.checked_add(span))
+        .map_err(|_| invalid("the date is out of range"))
+}
+
+pub(crate) fn date(value: CivilDate) -> Result<Date> {
+    let day = || {
+        Date::new(
+            value.year.try_into().ok()?,
+            value.month.try_into().ok()?,
+            value.day.try_into().ok()?,
+        )
+        .ok()
+    };
+    day().ok_or_else(|| invalid("not a date"))
+}
+
+pub(crate) fn date_time(value: CivilDateTime) -> Result<DateTime> {
+    let part = |number: i32| i8::try_from(number).map_err(|_| invalid("not a time"));
+    let day = date(value.date)?;
+    DateTime::new(
+        day.year(),
+        day.month(),
+        day.day(),
+        part(value.hour)?,
+        part(value.minute)?,
+        part(value.second)?,
+        0,
+    )
+    .map_err(|_| invalid("not a time"))
+}
+
+pub(crate) fn civil(day: Date) -> CivilDate {
+    CivilDate {
+        year: day.year().into(),
+        month: day.month().into(),
+        day: day.day().into(),
+    }
+}
+
+pub(crate) fn civil_time(time: DateTime) -> CivilDateTime {
+    CivilDateTime {
+        date: civil(time.date()),
+        hour: time.hour().into(),
+        minute: time.minute().into(),
+        second: time.second().into(),
+    }
+}
+
+pub(crate) fn time_zone(name: &str) -> Result<TimeZone> {
+    TimeZone::get(name).map_err(|_| invalid("unknown time zone"))
+}
+
+pub(crate) fn invalid(detail: &str) -> CoreError {
+    CoreError::InvalidInput {
+        detail: detail.to_owned(),
+    }
+}
+
+/// The rule for a series that moves by some days. A series on one weekday, or up to a last day,
+/// takes them along. `None` when the rule names days that would stay, unless the user has changed
+/// those days too.
+pub(crate) fn move_rule(
+    before: &RepeatRule,
+    after: &RepeatRule,
+    days: i64,
+) -> Result<Option<RepeatRule>> {
+    let mut rule = after.clone();
+    let RepeatRule::Every { weekdays, ends, .. } = &mut rule else {
+        return Ok((*after == RepeatRule::Never || days == 0).then_some(rule));
+    };
+    let RepeatRule::Every {
+        weekdays: old_weekdays,
+        ends: old_ends,
+        ..
+    } = before
+    else {
+        return Ok(Some(rule));
+    };
+    if *weekdays == *old_weekdays && days % 7 != 0 {
+        match weekdays.as_mut_slice() {
+            [] => {}
+            [only] => *only = move_weekday(*only, days),
+            _ => return Ok(None),
+        }
+    }
+    if *ends == *old_ends {
+        if let RepeatEnd::OnDate { last_day } = ends {
+            *last_day = civil(add_days(date(*last_day)?, days)?);
+        }
+    }
+    Ok(Some(rule))
+}
+
+/// For the finished rule and the first day of its series. A series that ends before it starts has no
+/// occurrence, so nobody could see or delete it.
+pub(crate) fn check_end(rule: &RepeatRule, first_day: CivilDate) -> Result<()> {
+    if let RepeatRule::Every {
+        ends: RepeatEnd::OnDate { last_day },
+        ..
+    } = rule
+    {
+        if date(*last_day)? < date(first_day)? {
+            return Err(invalid("the repeat ends before it starts"));
+        }
+    }
+    Ok(())
+}
+
+fn move_weekday(weekday: Weekday, days: i64) -> Weekday {
+    const ALL: [Weekday; 7] = [
+        Weekday::Monday,
+        Weekday::Tuesday,
+        Weekday::Wednesday,
+        Weekday::Thursday,
+        Weekday::Friday,
+        Weekday::Saturday,
+        Weekday::Sunday,
+    ];
+    let index = (weekday as i64 + days).rem_euclid(7);
+    ALL[usize::try_from(index).unwrap_or_default()]
+}
+
+/// Whether an event can be saved like this.
+pub(crate) fn check(draft: &EventDraft) -> Result<()> {
+    match &draft.span {
+        EventSpan::AllDay {
+            first_day,
+            last_day,
+        } => {
+            if date(*last_day)? < date(*first_day)? {
+                return Err(invalid("the event ends before it starts"));
+            }
+        }
+        EventSpan::Timed { start, end, zone } => {
+            let (start, end) = (date_time(*start)?, date_time(*end)?);
+            if let Some(zone) = zone {
+                resolve_time_zone(zone).ok_or_else(|| invalid("unknown time zone"))?;
+            }
+            if end < start {
+                return Err(invalid("the event ends before it starts"));
+            }
+        }
+    }
+    if let RepeatRule::Every { interval, ends, .. } = &draft.repeat {
+        if !(1..=999).contains(interval) {
+            return Err(invalid("the repeat interval must be 1 to 999"));
+        }
+        match ends {
+            RepeatEnd::AfterCount { count } if *count < 1 => {
+                return Err(invalid("the repeat count must be at least 1"));
+            }
+            RepeatEnd::OnDate { last_day } => {
+                date(*last_day)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

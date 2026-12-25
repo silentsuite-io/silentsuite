@@ -4,10 +4,11 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -52,6 +53,12 @@ def _origin(value):
     return value.removesuffix("/")
 
 
+def _server_origin(value):
+    parsed = urlsplit(_origin(value))
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"https://{host}" if parsed.port in (None, 443) else f"https://{host}:{parsed.port}"
+
+
 def _options(args):
     if args[:1] != ["pair"] or len(args) % 2 != 1:
         raise ValueError
@@ -74,7 +81,7 @@ def _options(args):
         if len(set(kinds)) != len(kinds) or not set(kinds) <= _HOMES.keys():
             raise ValueError
         request["kinds"] = kinds
-    server = _origin(options.get("--server", config.ETEBASE_STARTUP_SERVER_URL))
+    server = _server_origin(options.get("--server", config.ETEBASE_STARTUP_SERVER_URL))
     web = _origin(options["--web-origin"]) if "--web-origin" in options else None
     handoff = Path(options["--handoff-file"]).absolute() if "--handoff-file" in options else None
     return server, web, request, handoff
@@ -128,7 +135,8 @@ def _validate_login(data, server, request):
         raise ValueError
     if not _SECRET.fullmatch(data["username"]) or not _SECRET.fullmatch(data["password"]):
         raise ValueError
-    if data["davUrl"] != server + "/outbound-caldav/":
+    origin, separator, tail = data["davUrl"].partition("/outbound-caldav/")
+    if not separator or tail or origin.endswith("/") or _server_origin(origin) != server:
         raise ValueError
     if data["accessLevel"] not in ("read_only", request["accessLevel"]):
         raise ValueError
@@ -236,9 +244,13 @@ def _fail(message):
 def _pair(server, web, request, handoff):
     folder = Path(user_data_dir("silentsuite-agent", "silentsuite")) / "shares"
     target = folder / f"{secrets.token_hex(16)}.json"
-    with _private_file(target) as save_login, (
-        _private_file(handoff, transient=True) if handoff else nullcontext()
-    ) as save_challenge:
+    with ExitStack() as files:
+        try:
+            save_login = files.enter_context(_private_file(target))
+            save_challenge = files.enter_context(_private_file(handoff, transient=True)) if handoff else None
+        except (OSError, ValueError):
+            return _fail("Pairing did not start. Use private directories without symlinks for the login "
+                         "and handoff files and choose a new handoff filename.")
         deadline = time.monotonic() + 600
         status, start, _ = _post(server, _API, request, deadline)
         if status == 404:
@@ -293,6 +305,7 @@ def main(args):
     if not handoff and not stdout_is_interactive():
         print("Redirected output requires --handoff-file in a private directory.", file=sys.stderr)
         return 2
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         return _pair(server, web, request, handoff)
     except KeyboardInterrupt:
@@ -301,3 +314,5 @@ def main(args):
     except Exception:
         # Even exception text can contain a response body or a private path.
         return _fail("Could not complete pairing. " + _RECOVERY)
+    finally:
+        signal.signal(signal.SIGTERM, previous)

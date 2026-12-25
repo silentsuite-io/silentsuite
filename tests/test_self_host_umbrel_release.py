@@ -182,7 +182,7 @@ def test_renderer_rejects_bind_path_escape(candidate, source, mode):
     assert not destination.exists()
 
 
-@pytest.mark.parametrize("kind", ["directory", "bootstrap-file"])
+@pytest.mark.parametrize("kind", ["directory", "file"])
 @pytest.mark.parametrize("mode", ["smoke", "archive"])
 def test_renderer_rejects_bind_source_symlink_escape(candidate, kind, mode):
     package, _ = candidate
@@ -193,10 +193,9 @@ def test_renderer_rejects_bind_source_symlink_escape(candidate, kind, mode):
         shutil.rmtree(link)
         link.symlink_to(outside, target_is_directory=True)
     else:
-        target = outside / "init.sh"
-        target.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        link = package / "data" / "bootstrap" / "init.sh"
-        link.unlink()
+        target = outside / "secret.txt"
+        target.write_text("fixture\n", encoding="utf-8")
+        link = package / "data" / "server" / "secret.txt"
         link.symlink_to(target)
     result, destination = render(candidate, mode)
     assert result.returncode != 0, f"escaping {kind} symlink was accepted"
@@ -220,6 +219,15 @@ def test_archive_preserves_umbrel_wiring_and_has_no_smoke_publication(candidate)
 @pytest.mark.parametrize("service", ["web", "server", "init", "postgres"])
 def test_renderer_rejects_extra_environment_interpolation(candidate, mode, service):
     candidate[1]["services"][service].setdefault("environment", {})["RUNNER_SECRET"] = "${GITHUB_TOKEN}"
+    result, destination = render(candidate, mode)
+    assert result.returncode != 0, "runner environment interpolation was accepted"
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("mode", ["smoke", "archive"])
+@pytest.mark.parametrize("service", ["router", "init", "server"])
+def test_renderer_rejects_startup_script_interpolation(candidate, mode, service):
+    candidate[1]["services"][service]["entrypoint"][2] += "echo ${GITHUB_TOKEN}\n"
     result, destination = render(candidate, mode)
     assert result.returncode != 0, "runner environment interpolation was accepted"
     assert not destination.exists()
@@ -397,8 +405,10 @@ def test_native_smoke_runs_privacy_canary_against_the_actual_image_pair():
     smoke = (ROOT / "scripts/umbrel-candidate-smoke.sh").read_text(encoding="utf-8")
     assert 'python3.12 "$root/scripts/umbrel-candidate-privacy.py"' in smoke
     assert '--server-image "$server_id" --router-image "$router_id"' in smoke
-    assert '--startup "$work/data/bootstrap/server-start.sh"' in smoke
-    assert '--router-config "$work/data/router/default.conf"' in smoke
+    assert "docker inspect -f '{{index .Config.Entrypoint 2}}' silentsuite_server_1 > \"$work/server-start.sh\"" in smoke
+    assert 'docker exec silentsuite_router_1 cat /etc/nginx/conf.d/default.conf > "$work/default.conf"' in smoke
+    assert '--startup "$work/server-start.sh"' in smoke
+    assert '--router-config "$work/default.conf"' in smoke
 
 
 def test_paired_identity_binds_server_native_images_and_build_arguments():

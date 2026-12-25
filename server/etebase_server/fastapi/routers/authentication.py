@@ -734,6 +734,11 @@ def signup_identity_taken(user_queryset, user_data: UserSignup) -> bool:
     return HeldUsername.objects.filter(name__in=held_names).exists()
 
 
+def refuse_taken_identity(user_queryset, user_data: UserSignup) -> None:
+    if signup_identity_taken(user_queryset, user_data):
+        raise HttpError("user_exists", "User already exists", status_code=status.HTTP_409_CONFLICT)
+
+
 def refuse_hosted_signup(reason: str) -> t.NoReturn:
     # The reason code only, never the pass or the address. WARNING so it shows without a logging setup.
     logger.warning("hosted signup refused: reason=%s", reason)
@@ -754,7 +759,7 @@ def supplied_signup_pass(request: Request) -> str:
     return supplied[0]
 
 
-def consume_signup_pass(signup_pass: str, user_data: UserSignup) -> bool:
+def consume_signup_pass(signup_pass: str, user_data: UserSignup, user_queryset) -> bool:
     """Use up a live pass issued for exactly this username and email, inside the signup transaction.
 
     The raw values must already be the canonical address the pass was issued for, so the stored
@@ -774,7 +779,11 @@ def consume_signup_pass(signup_pass: str, user_data: UserSignup) -> bool:
         refuse_hosted_signup("invalid")
     if row.email != user_data.username or user_data.username != user_data.email:
         refuse_hosted_signup("mismatch")
-    refuse_hosted_signup("consumed" if row.consumed_at is not None else "expired")
+    if row.consumed_at is not None:
+        # A repeat of a signup that already succeeded still learns that the account exists.
+        refuse_taken_identity(user_queryset, user_data)
+        refuse_hosted_signup("consumed")
+    refuse_hosted_signup("expired")
 
 
 def signup_save(data: SignupIn, request: Request) -> UserType:
@@ -811,9 +820,10 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
         # and a rename claiming the same stored address always take the same lock.
         claim_names([User.normalize_username(user_data.username), User.objects.normalize_email(user_data.email)])
         user_queryset = get_user_queryset(User.objects.all(), CallbackContext(request.path_params))
-        if signup_identity_taken(user_queryset, user_data):
-            raise HttpError("user_exists", "User already exists", status_code=status.HTTP_409_CONFLICT)
-        legacy = True if signup_pass is None else consume_signup_pass(signup_pass, user_data)
+        # The pass comes before the account check: only the holder of a pass for this address is told
+        # that the account exists. That refusal rolls the pass back, so it stays usable.
+        legacy = True if signup_pass is None else consume_signup_pass(signup_pass, user_data, user_queryset)
+        refuse_taken_identity(user_queryset, user_data)
         if not legacy and not hosted.enabled():
             raise hosted.unavailable()
 

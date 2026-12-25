@@ -157,8 +157,8 @@ function sortTasks(tasks: Task[]): Task[] {
       const diff = a.due_date.getTime() - b.due_date.getTime()
       if (diff !== 0) return diff
     }
-    // By priority (urgent > high > medium > low)
-    return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
+    // By priority (urgent > high > medium > low); a task without one sorts with medium.
+    return PRIORITY_ORDER[a.priority ?? 'medium'] - PRIORITY_ORDER[b.priority ?? 'medium']
   })
 }
 
@@ -551,7 +551,7 @@ function TaskDialog({
   const [startDate, setStartDate] = useState<string | null>(dateInputValue(task?.start_date))
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   const datesValid = startDate !== null && dueDate !== null
-  const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium')
+  const [priority, setPriority] = useState<Priority | undefined>(task ? task.priority : 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? (task?.completed ? 'completed' : 'needs-action'))
   const [percentComplete, setPercentComplete] = useState(task?.percent_complete ?? (task?.completed ? 100 : 0))
   const [location, setLocation] = useState(task?.location ?? '')
@@ -587,7 +587,7 @@ function TaskDialog({
     description: task?.description ?? '',
     start: dateInputValue(task?.start_date),
     due: dateInputValue(task?.due_date),
-    priority: task?.priority ?? 'medium',
+    priority: task?.priority,
     status: task?.status ?? (task?.completed ? 'completed' : 'needs-action'),
     percentComplete: task?.percent_complete ?? (task?.completed ? 100 : 0),
     location: task?.location ?? '',
@@ -967,7 +967,8 @@ function PrioritySelector({
   disabled = false,
   disabledTitle,
 }: {
-  value: Priority
+  /** Undefined for a task without a priority. */
+  value: Priority | undefined
   onChange: (p: Priority) => void
   disabled?: boolean
   disabledTitle?: string
@@ -992,7 +993,7 @@ function PrioritySelector({
   useEffect(() => {
     if (open) {
       requestAnimationFrame(() => {
-        const idx = priorities.indexOf(value)
+        const idx = priorities.findIndex((p) => p === value)
         optionsRef.current[idx >= 0 ? idx : 0]?.focus()
       })
     }
@@ -1027,11 +1028,11 @@ function PrioritySelector({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${PRIORITY_COLORS[value]} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${value ? PRIORITY_COLORS[value] : 'text-[rgb(var(--muted))]'} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
         title={disabled ? (disabledTitle ?? tp('subscriptionRequired')) : undefined}
       >
         <Flag className="h-3 w-3" />
-        {tp(PRIORITY_LABELS[value])}
+        {tp(value ? PRIORITY_LABELS[value] : 'priority')}
         <ChevronDown className="h-3 w-3" />
       </button>
       {open && (
@@ -1039,7 +1040,7 @@ function PrioritySelector({
           className="absolute right-0 top-full z-30 mt-1 w-32 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           role="listbox"
           aria-label={tp('priority')}
-          aria-activedescendant={`priority-${value}`}
+          aria-activedescendant={value && `priority-${value}`}
           onKeyDown={handleListKeyDown}
         >
           {priorities.map((p, i) => (
@@ -1102,6 +1103,8 @@ function DateInput({
 
 // ── TaskItem ──
 
+type UnsavedText = { sent: string; replaced: string; refused?: boolean }
+
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -1123,27 +1126,74 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
   const titleInputRef = useRef<HTMLInputElement>(null)
   useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
 
+  // Text sent but not confirmed as saved, with the text it replaces. When a save is refused the
+  // store puts the old text back in the task; the typed text stays in its field for another try.
+  const unsaved = useRef<{ title?: UnsavedText; description?: UnsavedText }>({})
+  const [refused, setRefused] = useState({ title: false, description: false })
+  const titleRefused = refused.title && titleValue !== task.title
+  const descRefused = refused.description && descValue !== task.description
+
+  const forgetText = useCallback((field: 'title' | 'description') => {
+    delete unsaved.current[field]
+    setRefused((current) => (current[field] ? { ...current, [field]: false } : current))
+  }, [])
+
   useEffect(() => {
-    setTitleValue(task.title)
-    setDescValue(task.description)
+    const keep = (field: 'title' | 'description') => {
+      const text = unsaved.current[field]
+      if (text && (task[field] === text.replaced || (task[field] === text.sent && !text.refused))) return true
+      // The refused text was saved after all, or something newer replaced it, such as an edit
+      // from another device.
+      forgetText(field)
+      return false
+    }
+    if (!keep('title')) setTitleValue(task.title)
+    if (!keep('description')) setDescValue(task.description)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a changed text may reset a field
   }, [task.title, task.description])
 
   useEffect(() => {
-    if (editingTitle && titleInputRef.current) {
+    // A title shown again after a refused save must not take the focus from what is typed now.
+    if (editingTitle && !refused.title && titleInputRef.current) {
       titleInputRef.current.focus()
       titleInputRef.current.select()
     }
-  }, [editingTitle])
+  }, [editingTitle, refused.title])
+
+  const saveText = useCallback(async (field: 'title' | 'description', sent: string) => {
+    const text: UnsavedText = { sent, replaced: unsaved.current[field]?.replaced ?? task[field] }
+    unsaved.current[field] = text
+    setRefused((current) => ({ ...current, [field]: false }))
+    let saved = false
+    try {
+      saved = Boolean(await updateTask(task.id, { [field]: sent }))
+    } finally {
+      const latest = unsaved.current[field]
+      if (latest === text) {
+        if (saved) {
+          delete unsaved.current[field]
+        } else {
+          text.refused = true
+          setRefused((current) => ({ ...current, [field]: true }))
+        }
+      } else if (latest && saved) {
+        // A newer edit reports its own outcome; if it is refused, the task goes back to this text.
+        latest.replaced = sent
+      }
+    }
+  }, [task, updateTask])
 
   const handleTitleBlur = useCallback(() => {
     setEditingTitle(false)
     const trimmed = titleValue.trim()
     if (canWrite && trimmed && trimmed !== task.title) {
-      updateTask(task.id, { title: trimmed })
+      setTitleValue(trimmed)
+      void saveText('title', trimmed)
     } else {
       setTitleValue(task.title)
+      if (unsaved.current.title?.refused) forgetText('title')
     }
-  }, [canWrite, titleValue, task.title, task.id, updateTask])
+  }, [canWrite, titleValue, task.title, saveText, forgetText])
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -1153,16 +1203,20 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       if (e.key === 'Escape') {
         setTitleValue(task.title)
         setEditingTitle(false)
+        // An earlier edit that is still being saved keeps its record.
+        if (unsaved.current.title?.refused) forgetText('title')
       }
     },
-    [task.title],
+    [task.title, forgetText],
   )
 
   const handleDescBlur = useCallback(() => {
     if (canWrite && descValue !== task.description) {
-      updateTask(task.id, { description: descValue })
+      void saveText('description', descValue)
+    } else if (descValue === task.description && unsaved.current.description?.refused) {
+      forgetText('description')
     }
-  }, [canWrite, descValue, task.description, task.id, updateTask])
+  }, [canWrite, descValue, task.description, saveText, forgetText])
 
   return (
     <div className="group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30">
@@ -1199,15 +1253,17 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             if (!editingTitle) setExpanded(!expanded)
           }}
         >
-          {editingTitle ? (
+          {editingTitle || titleRefused ? (
             <input
               ref={titleInputRef}
               type="text"
               value={titleValue}
+              aria-invalid={titleRefused || undefined}
+              onFocus={() => setEditingTitle(true)}
               onChange={(e) => setTitleValue(e.target.value)}
               onBlur={handleTitleBlur}
               onKeyDown={handleTitleKeyDown}
-              className="w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none"
+              className={`w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none ${titleRefused ? 'rounded ring-1 ring-red-500' : ''}`}
             />
           ) : (
             <span
@@ -1219,6 +1275,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               onDoubleClick={(e) => {
                 if (!canWrite) return
                 e.stopPropagation()
+                setRefused((current) => ({ ...current, title: false }))
                 setEditingTitle(true)
               }}
             >
@@ -1226,16 +1283,18 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             </span>
           )}
           {/* Below md the due date and priority sit under the title, leaving the row width to the title. */}
-          {!expanded && (
+          {!expanded && (task.due_date || task.priority) && (
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
                   {formatDueDate(tp, task.due_date, closed, now)}
                 </span>
               )}
-              <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
-                {tp(PRIORITY_LABELS[task.priority])}
-              </span>
+              {task.priority && (
+                <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
+                  {tp(PRIORITY_LABELS[task.priority])}
+                </span>
+              )}
             </div>
           )}
           {!expanded && <LabelChips labels={task.categories} className="mt-1" />}
@@ -1248,7 +1307,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               {formatDueDate(tp, task.due_date, closed, now)}
             </span>
           )}
-          {!expanded && (
+          {!expanded && task.priority && (
             <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium max-md:hidden ${PRIORITY_COLORS[task.priority]}`}>
               {tp(PRIORITY_LABELS[task.priority])}
             </span>
@@ -1310,7 +1369,8 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             placeholder={tp('addDescription')}
             rows={3}
             readOnly={!canWrite}
-            className={`w-full resize-none rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
+            aria-invalid={descRefused || undefined}
+            className={`w-full resize-none rounded-md border ${descRefused ? 'border-red-500' : 'border-[rgb(var(--border))]'} bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
           />
           <div className="flex items-start gap-2">
             <Tag className="mt-2.5 h-3.5 w-3.5 shrink-0 text-[rgb(var(--muted))]" />

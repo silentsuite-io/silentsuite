@@ -32,6 +32,8 @@ interface ExperimentalState {
   /** Public-key fingerprints only: never email addresses, credentials or note content. */
   liveCalendarAccounts: string[]
   liveCalendarConnected: string | null
+  /** The account whose server last answered that it has no live updates. */
+  liveCalendarUnsupported: string | null
   setLiveCalendarEnabled: (accountFingerprint: string, enabled: boolean) => void
   /** Public-key fingerprints only. */
   planningAccounts: string[]
@@ -144,6 +146,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
   hydrated: false,
   liveCalendarAccounts: [],
   liveCalendarConnected: null,
+  liveCalendarUnsupported: null,
   planningAccounts: [],
   planningDispositions: {},
   planningDurations: {},

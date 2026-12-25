@@ -549,7 +549,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             start_date: nt.start_date ?? null,
             due_date: nt.due_date ?? null,
             ...temporalSources(nt),
-            priority: nt.priority ?? 'medium',
+            priority: nt.priority,
             completed: nt.completed ?? false,
             status: nt.status ?? (nt.completed ? 'completed' : 'needs-action'),
             percent_complete: nt.percent_complete ?? (nt.completed ? 100 : 0),

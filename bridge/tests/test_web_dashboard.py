@@ -1568,6 +1568,60 @@ def test_dashboard_lock_setting_reports_save_failure(tmp_path, monkeypatch, erro
     assert config.E2EE_LOCK_PREFIX is True
 
 
+def _post_settings(body):
+    status, _, response = Web.__new__(Web).post(
+        _post_environ(body=body, csrf_token=_dashboard_csrf_token), "", "/.web/api/settings", None,
+    )
+    return status, json.loads(response)
+
+
+@pytest.mark.parametrize("writes_before_failure", [0, 1])
+def test_dashboard_settings_save_applies_completely_or_not_at_all(tmp_path, monkeypatch, writes_before_failure):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    settings_file.write_text(json.dumps({"network": {"listenPort": 45123}}), encoding="utf-8")
+    before = settings_file.read_bytes()
+    monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", True)
+    monkeypatch.setattr(web_module, "log_sync_event", lambda *_args: None)
+    replace, writes = config.os.replace, []
+
+    def failing_replace(src, dst):
+        if len(writes) == writes_before_failure:
+            raise OSError("disk full")
+        writes.append(dst)
+        replace(src, dst)
+
+    monkeypatch.setattr(config.os, "replace", failing_replace)
+    changes = {"syncInterval": 60, "e2eeLockPrefix": False, config.OUTBOUND_SHARING_SETTING: True}
+
+    status, response = _post_settings(json.dumps(changes).encode())
+
+    if writes_before_failure:
+        assert (status, response) == (200, {"ok": True, **changes})
+        assert json.loads(settings_file.read_text(encoding="utf-8")) == {"network": {"listenPort": 45123}, **changes}
+        assert (config.SYNC_INTERVAL, config.E2EE_LOCK_PREFIX) == (60, False)
+    else:
+        assert status == 500 and "error" in response
+        assert settings_file.read_bytes() == before
+        assert (config.SYNC_INTERVAL, config.E2EE_LOCK_PREFIX) == (900, True)
+
+
+@pytest.mark.parametrize("body", [
+    b"null", b"[]", b'"syncInterval"', b"5",
+    b'{"syncInterval":null,"e2eeLockPrefix":false}',
+    b'{"syncInterval":"soon","e2eeLockPrefix":false}',
+    b'{"syncInterval":[60],"e2eeLockPrefix":false}',
+])
+def test_dashboard_settings_reject_an_invalid_body_before_any_write(tmp_path, monkeypatch, body):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", True)
+
+    status, response = _post_settings(body)
+
+    assert status == 400 and "error" in response
+    assert not settings_file.exists()
+    assert (config.SYNC_INTERVAL, config.E2EE_LOCK_PREFIX) == (900, True)
+
+
 @pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
 def test_dashboard_lock_toggle_handles_success_and_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))

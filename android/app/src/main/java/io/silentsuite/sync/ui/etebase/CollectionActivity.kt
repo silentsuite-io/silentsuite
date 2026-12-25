@@ -52,21 +52,30 @@ internal var collectionMutationOverride: ((Context, CollectionLifecycleIdentity,
 
 /**
  * Which entries a collection screen lists. Only address books change: their ordinary activity
- * list leaves deleted contacts out, and the recovery list shows only those. Calendars, tasks and
- * notes keep listing every entry, deleted ones included.
+ * list leaves deleted contacts out, and the recovery list shows only those that can still be
+ * restored: not the [emptied] ones. Calendars, tasks and notes keep listing every entry, deleted
+ * ones included.
  */
 internal enum class ItemPresentation {
     ORDINARY,
     DELETED_CONTACTS;
 
-    fun <T> select(collectionType: String, items: List<T>, isDeleted: (T) -> Boolean): List<T> {
+    fun <T> select(collectionType: String, items: List<T>, isDeleted: (T) -> Boolean, emptied: (T) -> Boolean): List<T> {
         val contacts = collectionType == Constants.ETEBASE_TYPE_ADDRESS_BOOK
         return when (this) {
             ORDINARY -> if (contacts) items.filterNot(isDeleted) else items
-            DELETED_CONTACTS -> if (contacts) items.filter(isDeleted) else emptyList()
+            DELETED_CONTACTS -> if (contacts) items.filter { isDeleted(it) && !emptied(it) } else emptyList()
         }
     }
 }
+
+/**
+ * Whether the 30-day cleanup already removed this deleted entry's details. It marks the deletion with
+ * mtime 0. Empty content alone is not enough: a deletion made on the web is empty from the start and
+ * can still be restored from its earlier versions.
+ */
+internal fun isEmptiedDeletion(deleted: Boolean, content: String, mtime: Long?): Boolean =
+    deleted && content.isEmpty() && mtime == 0L
 
 class CollectionActivity() : BaseActivity() {
     private lateinit var account: Account
@@ -377,7 +386,8 @@ class ItemsViewModel : ViewModel() {
                     // The binding's message can quote a decrypted value; log only the exception class.
                     io.silentsuite.sync.log.Logger.log.warning("Skipping an item that could not be decoded: ${error.javaClass.name}")
                 }
-                val selected = presentation.select(cachedCollection.collectionType, decoded) { it.item.isDeleted }
+                val selected = presentation.select(cachedCollection.collectionType, decoded, { it.item.isDeleted },
+                    { isEmptiedDeletion(it.item.isDeleted, it.content, it.meta.mtime) })
                 // The active Birthdays calendar shows generated birthdays only; anything else it stores stays cached.
                 val value = if (cachedCollection.collectionType != Constants.ETEBASE_TYPE_CALENDAR) selected
                     else BirthdayCollections.presentedItems(BirthdayCollections.marker(col), selected) { it.content }

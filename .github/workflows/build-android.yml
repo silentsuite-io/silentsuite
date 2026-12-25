@@ -330,6 +330,15 @@ jobs:
       - name: Check sync policy through JNI and cross-build Android libraries
         run: scripts/test-sync-core-jni.sh
 
+      - name: Upload test-only sync core libraries
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sync-core-test-only-${{ github.sha }}
+          path: ${{ runner.temp }}/sync-core-test-only
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
       # A phone test, not a build output: see android/sync-core/jni/policytest/README.md.
       - name: Upload test-only sync policy APK
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -755,6 +764,13 @@ jobs:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
 
+      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
+      - name: Download test-only sync core libraries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
+        with:
+          name: sync-core-test-only-${{ github.sha }}
+          path: android/app/src/androidTest/jniLibs
+
       - name: Download same-run Etebase 16 KB AAR
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
         with:
@@ -1021,6 +1037,15 @@ jobs:
             android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
+      # For our own phones. Use it with the debug APK of the same run attempt: both carry that job's debug key.
+      - name: Upload instrumentation test APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-instrumentation-test-runner-${{ github.sha }}
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
   account-recreation-runtime:
     name: Account recreation (API ${{ matrix.api-level }}, ${{ matrix.arch }}, ${{ matrix.shard }})
     needs: [conscrypt-r28, etebase-16kb]
@@ -1115,6 +1140,13 @@ jobs:
         with:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
+
+      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
+      - name: Download test-only sync core libraries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
+        with:
+          name: sync-core-test-only-${{ github.sha }}
+          path: android/app/src/androidTest/jniLibs
 
       - name: Download same-run Etebase 16 KB AAR
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1

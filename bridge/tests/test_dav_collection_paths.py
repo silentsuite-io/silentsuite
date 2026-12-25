@@ -3,6 +3,8 @@
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import MagicMock
 from urllib.parse import unquote
 
 import pytest
@@ -473,6 +475,34 @@ def test_active_birthdays_calendar_presents_generated_birthdays_only(dav_world):
     assert before["legacy-event@example.com"][0] == _event("legacy-event@example.com").encode()
     world.remote.col_mgr.transaction.assert_not_called()
     world.remote.item_mgr.transaction.assert_not_called()
+
+
+@pytest.mark.parametrize("method, body", [("PROPFIND", PROPS), ("REPORT", CALENDAR_QUERY)])
+def test_listing_leaves_out_events_a_sync_deletes_while_it_is_read(dav_world, monkeypatch, method, body):
+    from tests.dav_fixtures import SdkItem
+
+    world = dav_world
+    _calendar(world, "work", None, [(f"event-{n}.ics", f"event-{n}@example.com") for n in range(4)])
+    path = f"/{USERNAME}/work/"
+    original = local_cache.Collection.list
+
+    def list_then_sync(collection):
+        items = original(collection)
+        if world.remote.item_pages:
+            # The sync thread applies the deletions between the listing and the item reads.
+            with ThreadPoolExecutor(1) as sync:
+                sync.submit(world.service().pull_collection, "work").result(timeout=30)
+        return items
+
+    monkeypatch.setattr(local_cache.Collection, "list", list_then_sync)
+    world.remote.item_pages.append(MagicMock(done=True, stoken="deleted", data=[
+        SdkItem(f"remote-event-{n}.ics", {"name": f"event-{n}@example.com"}, b"", deleted=True) for n in range(3)
+    ]))
+
+    listing = hrefs(world.request(method, path, body, {"HTTP_DEPTH": "1"}))
+
+    assert not world.remote.item_pages
+    assert [href for href in listing if href.endswith(".ics")] == [path + "event-3.ics"]
 
 
 @pytest.mark.parametrize("content", [None, b'{"type":"other","v":1,"state":"active"}'], ids=["unmarked", "foreign-marker"])

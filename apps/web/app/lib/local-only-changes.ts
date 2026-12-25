@@ -76,11 +76,15 @@ export async function readLocalOnlyChanges(account: SignOutAccount): Promise<Loc
     const { records, keptIds, noteIds } = read
     const keys = new Set<string>()
     const queuedItems = new Set<string>()
+    // A return cut short leaves a change both queued and kept: its record counts for both.
+    const returned = new Set(records.map((record) => record.keptId))
     for (const record of records) {
       keys.add(`record:${record.id}`)
       if (record.itemUid) queuedItems.add(record.itemUid)
     }
-    for (const id of keptIds) keys.add(`kept:${id}`)
+    for (const id of keptIds) {
+      if (!returned.has(id)) keys.add(`kept:${id}`)
+    }
     for (const id of noteIds) {
       if (!queuedItems.has(id)) keys.add(`note:${id}`)
     }

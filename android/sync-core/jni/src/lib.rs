@@ -2,10 +2,13 @@
 
 //! JNI adapter for `Listing::action`. It passes integers only: the caller has
 //! already compared UIDs and revisions, so none of them cross the boundary.
-//! The constants mirror RustSyncPolicy.java.
+//! The constants mirror RustSyncPolicy.java. `host` runs a whole sync.
 
 #![deny(unsafe_code)]
 
+mod host;
+
+use silentsuite_sync_core::runner::Target;
 use silentsuite_sync_core::{Action, Collection, Item, Listing, Local};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -44,6 +47,77 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSyncPolicy_actio
 ) -> i32 {
     // Unwinding into the JVM would abort the process.
     catch_unwind(|| action_code(collection, flags)).unwrap_or(INTERNAL_ERROR)
+}
+
+/// `RustSync.start(int, boolean, long, long, boolean)`. Cursor 0 means none.
+#[allow(unsafe_code, non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_start(
+    _env: *mut c_void,
+    _this: *mut c_void,
+    kind: i32,
+    writable: u8,
+    shared: i64,
+    remote: i64,
+    rebuild: u8,
+) -> i64 {
+    let target = match kind {
+        0 => Target::Calendar,
+        1 => Target::Tasks,
+        2 => Target::AddressBook,
+        _ => return 0,
+    };
+    catch_unwind(move || host::start(target, writable != 0, shared, remote, rebuild != 0))
+        .unwrap_or(0)
+}
+
+/// `RustSync.block(long, long)`
+#[allow(unsafe_code, non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_block(
+    _env: *mut c_void,
+    _this: *mut c_void,
+    handle: i64,
+    uid: i64,
+) {
+    let _ = catch_unwind(|| host::block(handle, uid));
+}
+
+/// `RustSync.row(long, long, long, boolean)`
+#[allow(unsafe_code, non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
+    _env: *mut c_void,
+    _this: *mut c_void,
+    handle: i64,
+    uid: i64,
+    etag: i64,
+    deleted: u8,
+) {
+    let _ = catch_unwind(|| host::row(handle, uid, etag, deleted != 0));
+}
+
+/// `RustSync.next(long, long)`. Blocks until the runner needs the caller again.
+#[allow(unsafe_code, non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_next(
+    _env: *mut c_void,
+    _this: *mut c_void,
+    handle: i64,
+    answer: i64,
+) -> i64 {
+    catch_unwind(|| host::next(handle, answer)).unwrap_or(-1)
+}
+
+/// `RustSync.close(long)`
+#[allow(unsafe_code, non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_close(
+    _env: *mut c_void,
+    _this: *mut c_void,
+    handle: i64,
+) {
+    let _ = catch_unwind(|| host::close(handle));
 }
 
 fn action_code(collection: i32, flags: i32) -> i32 {

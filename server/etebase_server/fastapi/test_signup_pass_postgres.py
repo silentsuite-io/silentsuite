@@ -1,6 +1,6 @@
 """Overlapping-transaction tests for hosted signup passes (PostgreSQL row and advisory locks; skipped
 on SQLite). Same pattern as test_login_email_change_postgres.py: pause the first transaction after
-its collision check while it holds the name lock, prove the competitor waits, then finish both.
+it has taken the name lock, prove the competitor waits, then finish both.
 """
 
 from __future__ import annotations
@@ -79,7 +79,8 @@ def test_issue_after_waiting_for_the_name_lock_gets_the_full_lifetime(client, lo
     from etebase_server.fastapi.routers import authentication, billing_link
 
     value = issued(client)
-    pause = TimedPause(authentication, "signup_identity_taken")
+    # The pass is checked before the account, so this signup is refused right after taking the lock.
+    pause = TimedPause(authentication, "claim_names")
 
     # The paused signup holds the name lock, then fails (username differs from the pass address) and
     # rolls back, so the waiting issue goes ahead.

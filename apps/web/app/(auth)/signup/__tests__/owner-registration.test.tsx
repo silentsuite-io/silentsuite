@@ -37,6 +37,7 @@ type CreateWithOwner = (email: string, password: string, serverUrl?: string, own
 function fakeAccount() {
   return {
     authToken: 'synthetic-auth-token',
+    serverUrl: 'https://server.example.test',
     save: vi.fn(async () => 'synthetic-saved-session'),
     getInvitationManager: () => ({ pubkey: new Uint8Array(32) }),
   }
@@ -138,6 +139,18 @@ describe('opted-in owner registration (self-host build)', () => {
     await auth.etebaseLogIn(USERNAME, ACCOUNT_PASSWORD)
     expect(sdk.login).toHaveBeenLastCalledWith(USERNAME, ACCOUNT_PASSWORD, ORIGIN, expect.objectContaining({ onMfaRequired: expect.any(Function) }))
     expect(ownerFetchCalls()).toHaveLength(1)
+  })
+
+  it('goes from the account straight to setup, without calling anyone the admin', async () => {
+    const { SignupPage } = await load('true')
+    render(<SignupPage />)
+
+    fillAccountForm(true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+
+    await waitFor(() => expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Setup'))
+    expect(screen.queryByText(/admin/i)).not.toBeInTheDocument()
   })
 
   it('stops on a rejected installation password without SDK signup, login or session', async () => {

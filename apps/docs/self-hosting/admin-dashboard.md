@@ -14,6 +14,8 @@ Only enable it when you need it, and protect `/admin/` with your reverse proxy o
 
 Then go to `https://your-domain/admin/` and log in with the `SUPER_USER` and `SUPER_PASS` credentials from your `.env` file. These credentials open the Django admin panel only; they are not a SilentSuite account for the app. The first account to sign up through the app is an ordinary user account; signing up does not make it a server administrator. The admin login is a separate user, created by the server container at startup from `SUPER_USER` and `SUPER_PASS`.
 
+If you [host the web app too](./quick-start.md#host-the-web-app-too), your reverse proxy must also send `/admin/` and `/static/` to port 3735. Otherwise the web app answers `/admin/` itself.
+
 If you're testing locally without a reverse proxy: `http://localhost:3735/admin/`
 
 ## What You Can Do
@@ -38,7 +40,7 @@ taking the server down.
 
 ## Feature Access
 
-In self-hosted mode, all features are unlocked for every user. There are no subscription tiers or feature gates.
+A self-hosted server has no subscription tiers. Some optional features need extra server setup.
 
 ## Creating Additional Admin Users
 

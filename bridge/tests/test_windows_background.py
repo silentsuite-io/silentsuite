@@ -36,7 +36,8 @@ def _installer_fixture_diagnostics(root, result):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows executable handles")
 @pytest.mark.parametrize("mode", ["success", "swap-failed", "backup-failed", "start-failed", "stop-failed", "restore-failed",
-                                  "fresh-slow", "upgrade-slow", "cleanup-failed"])
+                                  "fresh-slow", "upgrade-slow", "cleanup-failed",
+                                  "other-user", "other-user-port", "unreadable"])
 def test_windows_installer_replaces_only_its_running_target(tmp_path, mode):
     fixture = Path(__file__).with_name("windows_installer_fixture.ps1")
     installer = Path(__file__).resolve().parents[1] / "install.ps1"
@@ -56,13 +57,14 @@ def test_windows_installer_replaces_only_its_running_target(tmp_path, mode):
         assert result.returncode == 0
         receipt = json.loads((tmp_path / "result.json").read_text(encoding="utf-8-sig"))
         assert receipt["OtherAlive"], ("a different installation must remain running", receipt)
-        assert receipt["Failed"] == (mode not in {"success", "fresh-slow", "cleanup-failed"}), receipt
+        assert receipt["Failed"] == (
+            mode not in {"success", "fresh-slow", "cleanup-failed", "other-user"}), receipt
         if not receipt["Failed"]:
             # The fixture bridge logs to stderr, which must not read as a failure.
             assert "Auto-start configured" in result.stdout
         if mode in {"success", "fresh-slow", "upgrade-slow", "cleanup-failed"}:
             assert receipt["ReadinessTargetPids"], "candidate must outlive the captured background command"
-        if mode in {"success", "cleanup-failed"}:
+        if mode in {"success", "cleanup-failed", "other-user"}:
             assert not receipt["Failed"], "upgrade failed while the installed executable was running"
             assert receipt["OldExited"] and receipt["InstalledNew"] and receipt["TargetRunning"], receipt
             if mode == "cleanup-failed":
@@ -79,6 +81,9 @@ def test_windows_installer_replaces_only_its_running_target(tmp_path, mode):
                 assert receipt["Injected"] and receipt["OldExited"], receipt
             elif mode == "stop-failed":
                 assert not receipt["OldExited"], receipt
+            elif mode in {"other-user-port", "unreadable"}:
+                assert not receipt["OldExited"], receipt
+                assert "Could not identify a running bridge" in receipt["InstallerError"]["Message"], receipt
             assert receipt["InstalledOld"], "a failed replacement must leave the previous bytes installed"
             assert receipt["TargetRunning"], "restore the previously running bridge after rollback"
     except (AssertionError, ValueError, OSError, KeyError) as exc:

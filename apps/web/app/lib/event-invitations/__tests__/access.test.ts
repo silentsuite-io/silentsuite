@@ -38,6 +38,10 @@ describe('who may do what', () => {
     expect(invitationAccess(true, 'free')).toEqual({ kind: 'premium' })
   })
 
+  it.each([null, undefined])('offers nothing to a hosted account not known to be Premium (%s)', (plan) => {
+    expect(invitationAccess(true, plan)).toEqual({ kind: 'off' })
+  })
+
   it('gives self-hosted and custom servers only their own email app', () => {
     env.hosted = false
     expect(invitationAccess(true, null)).toEqual({ kind: 'on', hosted: false, device: true })

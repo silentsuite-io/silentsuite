@@ -14,6 +14,7 @@ import hmac
 import html
 import json
 import logging
+import os
 import secrets
 import threading
 import time
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 
 from radicale.web import BaseWeb
 
-from .. import activity, config, etebase_transport, sync_reports
+from .. import activity, config, etebase_transport, session_key, sync_reports
 from ..local_cache import CacheServerIdentityError
 from ..privacy_logging import bounded_exception_class
 from ..radicale.creds import CREDENTIALS_LOCK, Credentials
@@ -687,6 +688,42 @@ def _handle_birthdays_request(environ):
     return _json_response(200, {"ok": status == "done", "status": status})
 
 
+def _handle_refused_changes_request(environ):
+    """Download or discard the refused changes of one collection, exactly as they were shown."""
+    data, error_response = _read_json_body(environ)
+    if error_response:
+        return error_response
+    if not isinstance(data, dict):
+        return _json_response(400, {"error": "A JSON object is required"})
+    action = data.get("action")
+    shown = [data.get(key) for key in ("username", "collection", "state")]
+    if action not in ("download", "discard") or not all(isinstance(value, str) and value for value in shown):
+        return _json_response(400, {"error": "Invalid request"})
+
+    try:
+        from .. import refused_changes
+
+        result = (refused_changes.download if action == "download" else refused_changes.discard)(*shown)
+    except Exception as exc:  # noqa: BLE001 - never reveal account or request details
+        logger.warning("Refused changes %s failed (%s)", action, bounded_exception_class(exc))
+        return _json_response(500, {"error": f"Could not {action} the changes. Nothing was discarded."})
+    if not result:
+        return _json_response(409, {"error": "The changes or your access are different now. Nothing was discarded."})
+    if action == "discard":
+        log_sync_event("info", "Discarded refused changes")
+        return _json_response(200, {"ok": True})
+    suffix, body = result
+    return (
+        200,
+        {
+            "Content-Type": "text/vcard; charset=utf-8" if suffix == ".vcf" else "text/calendar; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="refused-changes{suffix}"',
+            "Cache-Control": "no-store",
+        },
+        body,
+    )
+
+
 def _handle_account_mutation(environ, action):
     data, error_response = _read_json_body(environ)
     if error_response:
@@ -838,16 +875,21 @@ def update_status(state, error=None, collections=None, account=None, scope=None,
                 _bridge_status["error"] = str(error)
         if collections:
             if account:
-                _bridge_status.setdefault("collections_by_account", {})[account] = collections
-                _bridge_status["collections"] = _aggregate_collections(
-                    _bridge_status["collections_by_account"].values()
-                )
-                _bridge_status["collections_scope"] = "all configured accounts"
+                update_account_collections(account, collections)
             elif scope:
                 _bridge_status["collections"] = collections
                 _bridge_status["collections_scope"] = scope
             else:
                 _bridge_status["collections"] = collections
+
+
+def update_account_collections(account, collections):
+    """Update one account's collection counts, leaving its sync state alone."""
+    with _bridge_status_lock:
+        account_collections = _bridge_status.setdefault("collections_by_account", {})
+        account_collections[account] = collections
+        _bridge_status["collections"] = _aggregate_collections(account_collections.values())
+        _bridge_status["collections_scope"] = "all configured accounts"
 
 
 def forget_account_status(account):
@@ -900,6 +942,35 @@ def _account_fingerprint(creds, username):
         )
         return None
 
+
+# Shared by the dashboard and the browser sign-in pages.
+COPY_SCRIPT = """        function copy(event, id) {
+            var text = document.getElementById(id).textContent;
+            var btn = event.currentTarget;
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(function() {
+                    btn.textContent = 'Copied!';
+                    setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+                }).catch(function() {
+                    fallbackCopy(text, btn);
+                });
+            } else {
+                fallbackCopy(text, btn);
+            }
+        }
+        function fallbackCopy(text, btn) {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); btn.textContent = 'Copied!'; }
+            catch(e) { btn.textContent = 'Failed'; }
+            document.body.removeChild(ta);
+            setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+        }
+"""
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -1301,6 +1372,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
             <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
             <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
+            <h4 style="font-size:13px;color:#ccc;margin:16px 0 8px;">Sign-in key</h4>
+            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="sessionKeyProtection" onchange="updateSessionKeyProtection(this)"{{SESSION_KEY_CHECKED}}> Keep the sign-in key in this computer's credential store</label>
+            <span id="sessionKeySaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="fingerprint-help">A copy of the Bridge folder then can't open your account. Applies at the next start.</div>{{SESSION_KEY_STATUS}}
         </div>
 
         {{BIRTHDAYS_SETTINGS}}
@@ -1536,6 +1611,57 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     button,
                     'Remove {account}? This deletes that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
                 );
+            }
+            // Both requests carry the fingerprint of the changes shown in this row, so a
+            // change made since the page was loaded is never discarded unseen.
+            function refusedChanges(button, action) {
+                var row = button.parentNode;
+                if (action === 'discard' && !confirm(row.getAttribute('data-confirm'))) return;
+                var buttons = row.querySelectorAll('button');
+                function setBusy(busy) {
+                    Array.prototype.forEach.call(buttons, function(item) { item.disabled = busy; });
+                }
+                setBusy(true);
+                setAccountStatus('', false);
+                return fetch('/.web/api/accounts/refused-changes', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({
+                        action: action,
+                        username: row.getAttribute('data-refused-account'),
+                        collection: row.getAttribute('data-collection'),
+                        state: row.getAttribute('data-state')
+                    })
+                })
+                    .then(function(response) {
+                        if (response.status === 409) {
+                            return response.json().then(function(data) {
+                                try { sessionStorage.setItem('silentsuiteAccountNotice', data.error); } catch (e) {}
+                                location.reload();
+                            });
+                        }
+                        if (action === 'discard' || !response.ok) {
+                            return handleJsonResponse(response).then(function() {
+                                row.remove();
+                                triggerSync();
+                            });
+                        }
+                        var name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition'))[1];
+                        return response.blob().then(function(blob) {
+                            var link = document.createElement('a');
+                            link.href = URL.createObjectURL(blob);
+                            link.download = name;
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            setTimeout(function() { URL.revokeObjectURL(link.href); }, 60000);
+                            setBusy(false);
+                        });
+                    })
+                    .catch(function(error) {
+                        setAccountStatus(error.message || 'Request failed', true);
+                        setBusy(false);
+                    });
             }
             // Birthdays calendar (Settings): each box shows what the server says. The state is
             // read fresh (on / off / unknown); unknown leaves the box disabled and keeps its last
@@ -1803,6 +1929,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .catch(function() { return null; });
             }
+            function updateSessionKeyProtection(box) {
+                var st = document.getElementById('sessionKeySaveStatus');
+                var wanted = box.checked;
+                box.disabled = true;
+                st.textContent = 'Saving...';
+                st.style.color = '#888';
+                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({sessionKeyProtection: wanted})})
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        box.checked = data.sessionKeyProtection === true;
+                        st.textContent = 'Saved';
+                    })
+                    .catch(function(error) {
+                        box.checked = !wanted;
+                        st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
+                        st.style.color = '#ff8a8a';
+                    })
+                    .then(function() { box.disabled = false; });
+            }
             function updateOutboundSharing(box) {
                 var st = document.getElementById('outboundSharingSaveStatus');
                 var wanted = box.checked;
@@ -1911,33 +2056,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
     </div>
     <script>
-        function copy(event, id) {
-            var text = document.getElementById(id).textContent;
-            var btn = event.currentTarget;
-            if (navigator.clipboard && window.isSecureContext) {
-                navigator.clipboard.writeText(text).then(function() {
-                    btn.textContent = 'Copied!';
-                    setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-                }).catch(function() {
-                    fallbackCopy(text, btn);
-                });
-            } else {
-                fallbackCopy(text, btn);
-            }
-        }
-        function fallbackCopy(text, btn) {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); btn.textContent = 'Copied!'; }
-            catch(e) { btn.textContent = 'Failed'; }
-            document.body.removeChild(ta);
-            setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-        }
-    </script>
+""" + COPY_SCRIPT + """    </script>
 </body>
 </html>"""
 
@@ -2090,6 +2209,36 @@ def _recent_failure_link(user, recovery):
         f'<a href="/.web/report?failure={current.marker}">Report this problem</a>'
         '</div>'
     )
+
+
+def _render_refused_changes(user, esc):
+    """One row per collection whose waiting changes the server refuses for this member."""
+    try:
+        from .. import refused_changes
+
+        found = refused_changes.pending(user)
+    except Exception as exc:  # noqa: BLE001 - the dashboard must still render
+        logger.warning("Could not check for refused changes (%s)", bounded_exception_class(exc))
+        return ""
+    rows = ""
+    for entry in found:
+        count, deleted = entry["count"], entry["deleted"]
+        changes = f"{count} change{'' if count == 1 else 's'}"
+        deletions = f" ({deleted} deletion{'' if deleted == 1 else 's'})" if deleted else ""
+        confirm = f'Discard {changes} in "{entry["name"]}"? Download them first to keep a copy.'
+        rows += (
+            f'<div class="account-meta" data-refused-account="{esc(user)}" data-collection="{esc(entry["collection"])}" '
+            f'data-state="{entry["state"]}" data-confirm="{esc(confirm)}">'
+            f'{esc(entry["name"])} is read-only. {changes} refused{deletions}. '
+            '<button type="button" class="account-action-btn" '
+            'onclick="refusedChanges(this, \'download\')">Download</button> '
+            '<button type="button" class="account-action-btn danger" '
+            'onclick="refusedChanges(this, \'discard\')">Discard refused changes</button>'
+            '</div>'
+        )
+    # Another member can choose the collection name. Without a literal brace it can
+    # never be taken for a page placeholder that is filled in later.
+    return rows.replace("{", "&#123;")
 
 
 def _render_dashboard():
@@ -2268,6 +2417,10 @@ def _render_dashboard():
                 error = account_errors[user]
                 error_text = {
                     REAUTH_REQUIRED: REAUTH_REQUIRED_TEXT,
+                    "SessionKeyLocked": (
+                        "The sign-in key can't be read. Unlock the credential store or check the key file."
+                    ),
+                    "SessionKeyMissing": "The sign-in key is missing. Sign in again.",
                     "SyncTimeout": "The sync request timed out.",
                     "DavUnresolvedItemsError": "Some items could not be reconciled with DAV clients.",
                 }.get(error, "This account failed to sync.")
@@ -2300,6 +2453,7 @@ def _render_dashboard():
                 '<div class="account-card">'
                 f'<h4>{esc(user)}</h4>'
                 f'{error_html}'
+                f'{_render_refused_changes(user, esc)}'
                 f'<div class="account-meta">Server: <code>{esc(server_url)}</code></div>'
                 f'{fingerprint_html}'
                 f'{dav_url_html}'
@@ -2379,6 +2533,18 @@ def _render_dashboard():
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
     page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
+    # A key file turns the feature on by itself, so the box cannot turn it off.
+    key_file = bool(os.environ.get(session_key.KEY_FILE_ENV))
+    page = page.replace(
+        "{{SESSION_KEY_CHECKED}}", (" checked" if session_key.enabled() else "") + (" disabled" if key_file else ""),
+    )
+    page = page.replace(
+        "{{SESSION_KEY_STATUS}}",
+        '<div id="sessionKeyStatus" role="status" style="font-size:12px;color:#ff8a8a;margin-top:6px;">'
+        "The sign-in key can't be used. Unlock the credential store or check the key file, "
+        "then restart the Bridge.</div>"
+        if session_key.status() == "unavailable" else "",
+    )
     # Last, so nothing in it (account names) is taken for another placeholder.
     page = page.replace("{{BIRTHDAYS_SETTINGS}}", _render_birthdays_settings(users, esc))
 
@@ -3293,6 +3459,8 @@ class Web(BaseWeb):
                 "e2eeLockPrefix": config.E2EE_LOCK_PREFIX,
                 config.OUTBOUND_SHARING_SETTING: sharing_enabled,
                 "outboundSharingStatus": sharing_status(sharing_enabled),
+                session_key.SETTING: session_key.enabled(),
+                "sessionKeyStatus": session_key.status(),
             }
             return _json_response(200, data)
 
@@ -3369,6 +3537,12 @@ class Web(BaseWeb):
                 return _csrf_error()
             return _handle_birthdays_request(environ)
 
+        # Download or discard changes a read-only collection refuses
+        if path == "/.web/api/accounts/refused-changes":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_refused_changes_request(environ)
+
         if path in ("/.web/api/report/context", "/.web/api/report/clear"):
             if not _has_valid_csrf(environ):
                 return _csrf_error()
@@ -3391,37 +3565,51 @@ class Web(BaseWeb):
                 return _json_response(400, {"error": "Settings must be a JSON object"})
             # Checked before any write so a bad value never leaves a half-applied update.
             sharing = config.OUTBOUND_SHARING_SETTING
-            for key in ("e2eeLockPrefix", sharing):
+            for key in ("e2eeLockPrefix", sharing, session_key.SETTING):
                 if key in data and not isinstance(data[key], bool):
                     return _json_response(400, {"error": f"{key} must be true or false"})
 
-            if "syncInterval" in data:
-                new_interval = int(data["syncInterval"])
-                if new_interval < 30:
-                    new_interval = 30  # enforce minimum
+            labels = {
+                "syncInterval": "the sync interval",
+                "e2eeLockPrefix": "the lock setting",
+                sharing: "the external sharing setting",
+            }
+            updates = {key: data[key] for key in labels if key in data}
+            if "syncInterval" in updates:
+                try:
+                    # enforce minimum
+                    updates["syncInterval"] = max(30, int(updates["syncInterval"]))
+                except (TypeError, ValueError, OverflowError):
+                    return _json_response(400, {"error": "syncInterval must be a number of seconds"})
 
+            if updates:
+                changed = " and ".join(labels[key] for key in updates)
+                # One write for the whole request, so it applies completely or not at all.
                 # Save through the shared safe writer: settings.json also holds
                 # the durable network profile, which a failed write must not destroy.
                 try:
-                    config.save_settings({"syncInterval": new_interval})
+                    config.save_settings(updates)
                 except config.SettingsDurabilityError:
                     return _json_response(
                         500,
-                        {"error": "settings.json was replaced but not confirmed durable; retry to confirm the sync interval"},
+                        {"error": f"settings.json was replaced but not confirmed durable; retry to confirm {changed}"},
                     )
                 except config.SettingsLockError:
                     # Another writer (for example --install-autostart) held the
                     # settings lock; nothing was read or written.
                     return _json_response(
                         503,
-                        {"error": "Another bridge process is updating settings.json; the sync interval was not changed, retry shortly"},
+                        {"error": "Another bridge process is updating settings.json; "
+                                  f"{changed} was not changed, retry shortly"},
                     )
                 except (config.SettingsFileError, OSError):
                     return _json_response(
                         500,
-                        {"error": "Could not write settings.json; the sync interval was not changed"},
+                        {"error": f"Could not write settings.json; {changed} was not changed"},
                     )
 
+            if "syncInterval" in updates:
+                new_interval = updates["syncInterval"]
                 # Update running config
                 config.SYNC_INTERVAL = new_interval
 
@@ -3436,40 +3624,22 @@ class Web(BaseWeb):
 
                 log_sync_event("info", f"Sync interval changed to {_format_interval_exact(new_interval)}")
 
-            if "e2eeLockPrefix" in data:
-                enabled = data["e2eeLockPrefix"]
-                try:
-                    config.save_settings({"e2eeLockPrefix": enabled})
-                except config.SettingsDurabilityError:
-                    return _json_response(
-                        500,
-                        {"error": "settings.json was replaced but not confirmed durable; retry to confirm the lock setting"},
-                    )
-                except config.SettingsLockError:
-                    return _json_response(
-                        503,
-                        {"error": "Another bridge process is updating settings.json; the lock setting was not changed, retry shortly"},
-                    )
-                except (config.SettingsFileError, OSError):
-                    return _json_response(
-                        500,
-                        {"error": "Could not write settings.json; the lock setting was not changed"},
-                    )
-                config.E2EE_LOCK_PREFIX = enabled
-
             saved = {"ok": True, "syncInterval": config.SYNC_INTERVAL}
-            if "e2eeLockPrefix" in data:
-                saved["e2eeLockPrefix"] = config.E2EE_LOCK_PREFIX
-            if sharing in data:
+            if "e2eeLockPrefix" in updates:
+                config.E2EE_LOCK_PREFIX = saved["e2eeLockPrefix"] = updates["e2eeLockPrefix"]
+            if sharing in updates:
+                saved[sharing] = config.outbound_sharing_enabled()
+            if session_key.SETTING in data:
+                # Existing sessions move at the next start, before any account is restored.
                 try:
-                    config.save_settings({sharing: data[sharing]})
+                    config.save_settings({session_key.SETTING: data[session_key.SETTING]})
                 except config.SettingsDurabilityError:
-                    return _json_response(500, {"error": "External sharing setting was not confirmed durable"})
+                    return _json_response(500, {"error": "Sign-in key setting was not confirmed durable"})
                 except config.SettingsLockError:
                     return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
                 except (config.SettingsFileError, OSError):
-                    return _json_response(500, {"error": "Could not save the external sharing setting"})
-                saved[sharing] = config.outbound_sharing_enabled()
+                    return _json_response(500, {"error": "Could not save the sign-in key setting"})
+                saved[session_key.SETTING] = session_key.enabled()
             return _json_response(200, saved)
 
         return (404, {}, b"Not found")

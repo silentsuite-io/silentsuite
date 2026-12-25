@@ -139,6 +139,12 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     override fun prepareLocal() {
+        settleLocalGroups()
+        super.prepareLocal()
+    }
+
+    /** What must be settled before each time deleted and changed rows are read. */
+    internal fun settleLocalGroups() {
         // A replay first finishes the server member lists an earlier run left pending against those same
         // lists, before this run's snapshot, upload or listing can replace them.
         if (keepsLocalEditsOfThisRun) {
@@ -156,7 +162,6 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // Membership-only edits queue their groups for this batch, before findDirty takes its snapshot.
         if (!discardsLocalChanges())
             markGroupsWithChangedMembers()
-        super.prepareLocal()
     }
 
     /**
@@ -185,20 +190,23 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         if (discardsLocalChanges())
             markGroupsWithChangedMembers()
 
+        localDirty = localDirty.filterNot(::waitsForServer)
+    }
+
+    /** Whether the change of [local] must not be uploaded in this run. It keeps its dirty flag. */
+    internal fun waitsForServer(local: LocalAddress): Boolean = when (local) {
         // A replay withholds groups the server may already know until their server members are merged,
         // so an incomplete local member list is never uploaded; groups without a filename upload as usual.
         // A filename, not an eTag, marks them: an upload whose dirty flag could not be cleared afterwards
         // leaves the filename without an eTag. A filename assigned before a failed upload only defers
         // that group's creation to the next ordinary run.
-        if (keepsLocalEditsOfThisRun)
-            localDirty = localDirty.filterNot { it is LocalGroup && it.fileName != null }
-
-        // A held edit keeps its dirty flag but is not uploaded until its labels have a safe basis.
-        if (heldIds.isNotEmpty())
-            localDirty = localDirty.filterNot { it is LocalContact && it.id?.let { id -> id in heldIds } == true }
+        is LocalGroup -> keepsLocalEditsOfThisRun && local.fileName != null
+        // Until its labels have a safe basis.
+        is LocalContact -> local.id?.let { it in heldIds } == true
+        else -> false
     }
 
-    private fun markGroupsWithChangedMembers() {
+    internal fun markGroupsWithChangedMembers() {
         val addressBook = localAddressBook()
 
         /* groups as separate VCards: there are group contacts and individual contacts */

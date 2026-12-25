@@ -1,0 +1,891 @@
+//! Changes to stored events. A change writes anew only the lines it is about; everything else in
+//! the item stays, known or not.
+
+use jiff::tz::TimeZone;
+
+use super::{day_of, Event, When};
+use crate::days::{check_end, invalid, move_rule};
+use crate::ical::{Component, Document};
+use crate::types::*;
+use crate::zones::{
+    civil_at, fields, resolve_time_zone, wall_time_in_zone, wall_time_to_instant, DAY_MS,
+};
+use crate::Result;
+
+const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+/// The length of an event that would otherwise not end after its start, as in the web app.
+const SHORTEST_MS: i64 = 30 * 60 * 1000;
+
+/// What becomes of an item.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Edited {
+    /// Its new content and, when one occurrence leaves its series, that of a new item.
+    Content(String, Option<String>),
+    Refused(RefusalReason),
+}
+
+/// When and as what something is saved.
+pub(crate) struct Stamp<'a> {
+    /// For a new event.
+    pub(crate) uid: &'a str,
+    /// Now, as an instant.
+    pub(crate) now: i64,
+    /// The zone of this device.
+    pub(crate) host: &'a TimeZone,
+}
+
+/// How an event's times are written.
+#[derive(Clone, PartialEq, Eq)]
+enum Form {
+    Date,
+    Utc,
+    /// The same wall clock time everywhere.
+    Floating,
+    /// The TZID as written, and what it means.
+    Zone(String, TimeZone),
+}
+
+impl Form {
+    fn of(event: &Event) -> Self {
+        if event.all_day {
+            return Self::Date;
+        }
+        if event.start.is_utc() {
+            return Self::Utc;
+        }
+        match &event.start.zone {
+            None => Self::Floating,
+            // A name nobody knows counts as UTC when it is read.
+            Some(name) => Self::named(name).unwrap_or(Self::Utc),
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        resolve_time_zone(name).map(|zone| Self::Zone(name.to_owned(), zone))
+    }
+
+    /// For a changed event. `before` is what the editor got; without a new zone the old one keeps
+    /// its name.
+    fn after(&self, before: &EventSpan, span: &EventSpan) -> Result<Self> {
+        match (before, span) {
+            (_, EventSpan::AllDay { .. }) => Ok(Self::Date),
+            (EventSpan::Timed { zone: old, .. }, EventSpan::Timed { zone, .. }) if old == zone => {
+                Ok(self.clone())
+            }
+            (_, EventSpan::Timed { zone, .. }) => Self::for_zone(zone.as_deref()),
+        }
+    }
+
+    fn for_zone(zone: Option<&str>) -> Result<Self> {
+        match zone {
+            None => Ok(Self::Floating),
+            Some("UTC") => Ok(Self::Utc),
+            Some(name) => Self::named(name).ok_or_else(|| invalid("unknown time zone")),
+        }
+    }
+
+    /// The wall clock of an occurrence, from the key that names it.
+    fn civil(&self, key: i64) -> i64 {
+        match self {
+            Self::Zone(_, zone) => wall_time_in_zone(zone, key),
+            _ => key,
+        }
+    }
+
+    /// `values` are wall clock times in this form's zone.
+    fn line(&self, name: &str, values: &[i64]) -> String {
+        let values: Vec<String> = values.iter().map(|civil| self.value(*civil)).collect();
+        let values = values.join(",");
+        match self {
+            Self::Date => format!("{name};VALUE=DATE:{values}"),
+            Self::Utc | Self::Floating => format!("{name}:{values}"),
+            Self::Zone(label, _) if label.contains([':', ';', ',']) => {
+                format!("{name};TZID=\"{label}\":{values}")
+            }
+            Self::Zone(label, _) => format!("{name};TZID={label}:{values}"),
+        }
+    }
+
+    fn value(&self, civil: i64) -> String {
+        match self {
+            Self::Date => date_text(civil),
+            Self::Utc => format!("{}Z", time_text(civil)),
+            Self::Floating | Self::Zone(..) => time_text(civil),
+        }
+    }
+
+    /// Names an occurrence of an unchanged series.
+    fn slot_line(&self, name: &str, key: i64) -> String {
+        let civil = self.civil(key);
+        match self {
+            // In the hour that comes twice when the clocks go back, only UTC says which one.
+            Self::Zone(_, zone) if wall_time_to_instant(zone, civil) != key => {
+                Self::Utc.line(name, &[key])
+            }
+            _ => self.line(name, &[civil]),
+        }
+    }
+}
+
+fn date_text(civil: i64) -> String {
+    let day = fields(civil);
+    format!("{:04}{:02}{:02}", day.year, day.month + 1, day.day)
+}
+
+fn time_text(civil: i64) -> String {
+    let seconds = fields(civil).time / 1000;
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("{}T{hour:02}{minute:02}{second:02}", date_text(civil))
+}
+
+fn midnight(day: CivilDate) -> Result<i64> {
+    civil_at(day.year.into(), i64::from(day.month) - 1, day.day.into())
+        .ok_or_else(|| invalid("the date is out of range"))
+}
+
+/// The wall clock times of the start and the end. The end of all-day events is the next midnight.
+fn times(span: &EventSpan) -> Result<(i64, i64)> {
+    let clock = |time: &CivilDateTime| -> Result<i64> {
+        let seconds = (time.hour * 60 + time.minute) * 60 + time.second;
+        Ok(midnight(time.date)? + i64::from(seconds) * 1000)
+    };
+    match span {
+        EventSpan::AllDay {
+            first_day,
+            last_day,
+        } => Ok((midnight(*first_day)?, midnight(*last_day)? + DAY_MS)),
+        EventSpan::Timed { start, end, .. } => Ok((clock(start)?, clock(end)?)),
+    }
+}
+
+fn set_times(component: &mut Component, form: &Form, start: i64, end: i64) {
+    component.set("DTSTART", form.line("DTSTART", &[start]));
+    component.remove("DURATION");
+    if end > start {
+        component.set("DTEND", form.line("DTEND", &[end]));
+    } else {
+        component.remove("DTEND");
+    }
+}
+
+/// `None` for a rule that the editor cannot show.
+fn rule_line(rule: &RepeatRule, form: &Form) -> Result<Option<String>> {
+    let RepeatRule::Every {
+        frequency,
+        interval,
+        weekdays,
+        ends,
+    } = rule
+    else {
+        return Ok(None);
+    };
+    let frequency = match frequency {
+        RepeatFrequency::Daily => "DAILY",
+        RepeatFrequency::Weekly => "WEEKLY",
+        RepeatFrequency::Monthly => "MONTHLY",
+        RepeatFrequency::Yearly => "YEARLY",
+    };
+    let mut line = format!("RRULE:FREQ={frequency}");
+    if *interval > 1 {
+        line += &format!(";INTERVAL={interval}");
+    }
+    if !weekdays.is_empty() {
+        let days: Vec<&str> = weekdays.iter().map(|day| WEEKDAYS[*day as usize]).collect();
+        line += &format!(";BYDAY={}", days.join(","));
+    }
+    match ends {
+        RepeatEnd::Forever => {}
+        RepeatEnd::AfterCount { count } => line += &format!(";COUNT={count}"),
+        RepeatEnd::OnDate { last_day } => {
+            // The whole day counts. With a zone the limit must be in UTC.
+            let last = midnight(*last_day)? + DAY_MS - 1000;
+            let until = match form {
+                Form::Zone(_, zone) => Form::Utc.value(wall_time_to_instant(zone, last)),
+                form => form.value(last),
+            };
+            line += &format!(";UNTIL={until}");
+        }
+    }
+    Ok(Some(line))
+}
+
+fn set_stamp(component: &mut Component, name: &str, now: i64) {
+    component.set(name, Form::Utc.line(name, &[now]));
+}
+
+fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component> {
+    let mut event = Component::new("VEVENT");
+    event.add(format!("UID:{}", stamp.uid));
+    for name in ["DTSTAMP", "CREATED", "LAST-MODIFIED"] {
+        set_stamp(&mut event, name, stamp.now);
+    }
+    let (start, end) = times(&draft.span)?;
+    set_times(&mut event, form, start, end);
+    event.set_text("SUMMARY", &draft.title);
+    event.set_text("LOCATION", &draft.location);
+    event.set_text("DESCRIPTION", &draft.description);
+    Ok(event)
+}
+
+/// The content of a new event.
+pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
+    if draft.repeat == RepeatRule::Custom {
+        return Err(invalid("a new event cannot have a custom repeat rule"));
+    }
+    let form = match &draft.span {
+        EventSpan::AllDay { .. } => Form::Date,
+        EventSpan::Timed { zone, .. } => Form::for_zone(zone.as_deref())?,
+    };
+    check_end(&draft.repeat, day_of(times(&draft.span)?.0))?;
+    let mut event = new_event(draft, &form, stamp)?;
+    if let Some(rule) = rule_line(&draft.repeat, &form)? {
+        event.add(rule);
+    }
+    checked(Document::new(event))
+}
+
+/// `key` names the occurrence that was opened.
+pub(crate) fn update(
+    content: &str,
+    key: Option<i64>,
+    draft: &EventDraft,
+    scope: EditScope,
+    stamp: &Stamp,
+) -> Result<Edited> {
+    let (event, document) = open(content)?;
+    let shown = event
+        .occurrence(key, stamp.host)
+        .ok_or(CoreError::NotFound)?;
+    let before = shown.draft(&draft.calendar_id, stamp.host);
+    // A changed occurrence can be written in another way than its series.
+    let form = Form::of(shown.event);
+    match (key, scope) {
+        (Some(key), EditScope::ThisOccurrence) => {
+            if draft.repeat != before.repeat {
+                return Err(invalid("one occurrence cannot change its repeat rule"));
+            }
+            let form = form.after(&before.span, &draft.span)?;
+            separate(&event, document, key, &form, draft, stamp)
+        }
+        _ if draft.span != before.span && form != Form::of(&event) => Err(unsupported(
+            "an occurrence with another time zone than its series cannot move the series",
+        )),
+        _ => update_all(&event, document, &before, draft, stamp),
+    }
+}
+
+/// The content of a series without one occurrence.
+pub(crate) fn exclude(content: &str, key: i64, stamp: &Stamp) -> Result<String> {
+    let (event, mut document) = open(content)?;
+    event
+        .occurrence(Some(key), stamp.host)
+        .ok_or(CoreError::NotFound)?;
+    take_out(&event, &mut document, key, stamp);
+    checked(document)
+}
+
+fn open(content: &str) -> Result<(Event, Document)> {
+    Event::read(content)
+        .zip(Document::read(content, "VEVENT"))
+        .ok_or_else(|| unsupported("the stored event is damaged and cannot be changed safely"))
+}
+
+fn unsupported(detail: &str) -> CoreError {
+    CoreError::Unsupported {
+        detail: detail.to_owned(),
+    }
+}
+
+/// Nothing is saved that could not be read again.
+fn checked(document: Document) -> Result<String> {
+    let content = document.write();
+    if Event::read(&content).is_none() {
+        return Err(CoreError::Internal {
+            detail: "the changed event cannot be read".to_owned(),
+        });
+    }
+    Ok(content)
+}
+
+/// The key of the occurrence that a changed one takes the place of.
+fn replaced_key(event: &Event, changed: &Component, host: &TimeZone) -> Option<i64> {
+    let property = changed.property("RECURRENCE-ID")?;
+    let when = When::read(property.value, &property);
+    let at = when.instant(event.start.zone.as_deref(), host)?;
+    Some(event.key(at, host))
+}
+
+fn take_out(event: &Event, document: &mut Document, key: i64, stamp: &Stamp) {
+    document.retain_overrides(|changed| replaced_key(event, changed, stamp.host) != Some(key));
+    let main = document.main_mut();
+    main.add(Form::of(event).slot_line("EXDATE", key));
+    set_stamp(main, "LAST-MODIFIED", stamp.now);
+}
+
+/// The occurrence becomes an event of its own, as in the web app.
+fn separate(
+    event: &Event,
+    mut document: Document,
+    key: i64,
+    form: &Form,
+    draft: &EventDraft,
+    stamp: &Stamp,
+) -> Result<Edited> {
+    if document.main().property("ATTENDEE").is_some() {
+        // The guests know the occurrence as a part of the series.
+        return Err(unsupported(
+            "one occurrence of an event with guests cannot be changed yet",
+        ));
+    }
+    let mut source = document.main().clone();
+    document.retain_overrides(|changed| {
+        if replaced_key(event, changed, stamp.host) == Some(key) {
+            source = changed.clone();
+        }
+        true
+    });
+    let mut own = new_event(draft, form, stamp)?;
+    own.copy_from(
+        &source,
+        &["STATUS", "TRANSP", "CLASS", "CATEGORIES"],
+        "VALARM",
+    );
+    let mut separated = Document::new(own);
+    separated.copy_time_zones(&document);
+    take_out(event, &mut document, key, stamp);
+    Ok(Edited::Content(
+        checked(document)?,
+        Some(checked(separated)?),
+    ))
+}
+
+fn update_all(
+    event: &Event,
+    mut document: Document,
+    before: &EventDraft,
+    draft: &EventDraft,
+    stamp: &Stamp,
+) -> Result<Edited> {
+    let host = stamp.host;
+    if draft.repeat == RepeatRule::Custom && before.repeat != RepeatRule::Custom {
+        return Err(invalid("only a stored rule can be custom"));
+    }
+    for (name, old, new) in [
+        ("SUMMARY", &before.title, &draft.title),
+        ("LOCATION", &before.location, &draft.location),
+        ("DESCRIPTION", &before.description, &draft.description),
+    ] {
+        if old != new {
+            document.main_mut().set_text(name, new);
+        }
+    }
+
+    let old_form = Form::of(event);
+    let mut form = old_form.clone();
+    let mut repeat = draft.repeat.clone();
+    let mut series_start = event.first_times(host).0;
+    let is_moved = draft.span != before.span;
+    if is_moved {
+        let (opened, opened_end) = times(&before.span)?;
+        let (start, end) = times(&draft.span)?;
+        let (first, first_end) = event.first_times(host);
+        form = old_form.after(&before.span, &draft.span)?;
+        let same_kind = matches!(old_form, Form::Date) == matches!(form, Form::Date);
+        let (moved_first, mut moved_end) = if same_kind {
+            // By as much as the opened occurrence, which can have another time than the series.
+            (first + start - opened, first_end + end - opened_end)
+        } else {
+            let day = |civil: i64| civil.div_euclid(DAY_MS) * DAY_MS;
+            let moved = day(first) + start - day(opened);
+            (moved, moved + end - start)
+        };
+        if moved_end < moved_first || (moved_end == moved_first && start < end) {
+            // The opened occurrence was longer than the others and lost more than they have.
+            let shortest = if form == Form::Date {
+                DAY_MS
+            } else {
+                SHORTEST_MS
+            };
+            moved_end = moved_first + shortest;
+        }
+        let moved_by = moved_first - first;
+        let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
+        let Some(rule) = move_rule(&before.repeat, &draft.repeat, days)? else {
+            return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+        };
+        repeat = rule;
+        series_start = moved_first;
+        set_times(document.main_mut(), &form, moved_first, moved_end);
+
+        // What names an occurrence moves along.
+        let excluded: Vec<i64> = event
+            .excluded(host)
+            .into_iter()
+            .map(|at| old_form.civil(event.key(at, host)) + moved_by)
+            .collect();
+        if !excluded.is_empty() {
+            let line = form.line("EXDATE", &excluded);
+            document.main_mut().set("EXDATE", line);
+        }
+        document.retain_overrides(|changed| {
+            let Some(key) = replaced_key(event, changed, host) else {
+                return true;
+            };
+            let slot = old_form.civil(key) + moved_by;
+            changed.set("RECURRENCE-ID", form.line("RECURRENCE-ID", &[slot]));
+            // Between days and times there is no matching occurrence. The web app does the same.
+            same_kind
+        });
+    }
+
+    let ends_on_a_day = matches!(
+        repeat,
+        RepeatRule::Every {
+            ends: RepeatEnd::OnDate { .. },
+            ..
+        }
+    );
+    // As long as the rule says what it should, it stays as it was written.
+    let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
+    if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
+        check_end(&repeat, day_of(series_start))?;
+        let main = document.main_mut();
+        if before.repeat == RepeatRule::Custom {
+            main.remove("RDATE");
+        }
+        match rule_line(&repeat, &form)? {
+            Some(rule) => main.set("RRULE", rule),
+            None => {
+                for name in ["RRULE", "EXRULE", "EXDATE"] {
+                    main.remove(name);
+                }
+                document.retain_overrides(|_| false);
+            }
+        }
+    }
+    set_stamp(document.main_mut(), "LAST-MODIFIED", stamp.now);
+    Ok(Edited::Content(checked(document)?, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BERLIN: &str = "Europe/Berlin";
+    /// 1 June 2026, 12:00 in UTC. It is a Monday.
+    const NOW: i64 = 1_780_315_200_000;
+    const HOUR: i64 = 3_600_000;
+
+    const DAILY: &str = "SUMMARY:Daily\nDTSTART;TZID=Europe/Berlin:20260601T100000\n\
+                         DTEND;TZID=Europe/Berlin:20260601T110000\nRRULE:FREQ=DAILY;COUNT=5";
+    /// Without the second occurrence, and with the fourth at another time.
+    const CHANGED: &str = "EXDATE;TZID=Europe/Berlin:20260602T100000\n\
+                           X-PRIVATE:kept\nBEGIN:VALARM\nACTION:DISPLAY\nEND:VALARM\nEND:VEVENT\n\
+                           BEGIN:VEVENT\nUID:1\nRECURRENCE-ID;TZID=Europe/Berlin:20260604T100000\n\
+                           SUMMARY:Later\nDTSTART;TZID=Europe/Berlin:20260604T150000";
+
+    fn berlin() -> TimeZone {
+        TimeZone::get(BERLIN).unwrap()
+    }
+
+    fn stamped<T>(edit: impl FnOnce(&Stamp) -> T) -> T {
+        edit(&Stamp {
+            uid: "new",
+            now: NOW,
+            host: &berlin(),
+        })
+    }
+
+    fn item(lines: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:1\n{lines}\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+        .replace('\n', "\r\n")
+    }
+
+    fn weekly(rule: &str) -> String {
+        item(&DAILY.replace("FREQ=DAILY;COUNT=5", rule))
+    }
+
+    fn june(day: i32) -> CivilDate {
+        CivilDate {
+            year: 2026,
+            month: 6,
+            day,
+        }
+    }
+
+    /// An hour long.
+    fn timed(day: i32, hour: i32) -> EventSpan {
+        let at = |hour| CivilDateTime {
+            date: june(day),
+            hour,
+            minute: 0,
+            second: 0,
+        };
+        EventSpan::Timed {
+            start: at(hour),
+            end: at(hour + 1),
+            zone: Some(BERLIN.to_owned()),
+        }
+    }
+
+    /// The occurrences in June with their day and hour, and what the editor gets.
+    fn shown(content: &str) -> Vec<((i32, i32), Option<i64>, EventDraft)> {
+        let host = berlin();
+        let june = NOW - 14 * HOUR..NOW + 29 * DAY_MS;
+        let event = Event::read(content).unwrap();
+        let mut shown: Vec<_> = event
+            .shown_in(&june, &host)
+            .iter()
+            .map(|shown| {
+                let at = match shown.span(&host, BERLIN) {
+                    EventSpan::AllDay { first_day, .. } => (first_day.day, 0),
+                    EventSpan::Timed { start, .. } => (start.date.day, start.hour),
+                };
+                (at, shown.key, shown.draft("home", &host))
+            })
+            .collect();
+        shown.sort_by_key(|(at, ..)| *at);
+        shown
+    }
+
+    fn times_of(content: &str) -> Vec<(i32, i32)> {
+        shown(content).into_iter().map(|(at, ..)| at).collect()
+    }
+
+    /// Opens the occurrence on a day in June and saves it again.
+    fn change(
+        content: &str,
+        day: i32,
+        scope: EditScope,
+        change: impl FnOnce(&mut EventDraft),
+    ) -> Result<Edited> {
+        let shown = shown(content);
+        let (_, key, draft) = shown.iter().find(|(at, ..)| at.0 == day).unwrap();
+        let mut draft = draft.clone();
+        change(&mut draft);
+        stamped(|stamp| update(content, *key, &draft, scope, stamp))
+    }
+
+    fn change_all(content: &str, day: i32, edit: impl FnOnce(&mut EventDraft)) -> String {
+        match change(content, day, EditScope::AllOccurrences, edit) {
+            Ok(Edited::Content(content, None)) => content,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn separate_one(content: &str, day: i32) -> (String, String) {
+        let edited = change(content, day, EditScope::ThisOccurrence, |draft| {
+            draft.title = "Own".to_owned();
+        });
+        match edited {
+            Ok(Edited::Content(series, Some(own))) => (series, own),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_new_event_is_read_as_it_was_drafted() {
+        let host = berlin();
+        let zoned = |name: Option<&str>| match timed(2, 9) {
+            EventSpan::Timed { start, end, .. } => EventSpan::Timed {
+                start,
+                end,
+                zone: name.map(str::to_owned),
+            },
+            all_day => all_day,
+        };
+        let all_day = EventSpan::AllDay {
+            first_day: june(2),
+            last_day: june(3),
+        };
+        let spans = [
+            all_day,
+            zoned(Some(BERLIN)),
+            zoned(Some("America/New_York")),
+            zoned(Some("UTC")),
+            zoned(None),
+        ];
+        for span in spans {
+            for repeat in [
+                RepeatRule::Never,
+                RepeatRule::Every {
+                    frequency: RepeatFrequency::Weekly,
+                    interval: 2,
+                    weekdays: vec![Weekday::Tuesday, Weekday::Friday],
+                    ends: RepeatEnd::OnDate { last_day: june(16) },
+                },
+            ] {
+                let draft = EventDraft {
+                    calendar_id: "home".to_owned(),
+                    title: "Müller; 日本, \\n".to_owned(),
+                    location: String::new(),
+                    description: "One\nTwo".to_owned(),
+                    span: span.clone(),
+                    repeat,
+                };
+                let content = stamped(|stamp| create(&draft, stamp)).unwrap();
+                assert!(content.contains("\r\nUID:new\r\nDTSTAMP:20260601T120000Z\r\n"));
+                let event = Event::read(&content).unwrap();
+                let shown = shown(&content);
+                assert_eq!(shown[0].2, draft);
+                let expected = if event.repeats() { 3 } else { 1 };
+                // Tuesday and Friday, and the last day itself.
+                assert_eq!(shown.len(), expected);
+                assert!(event.occurrence(shown[0].1, &host).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_user_did_not_change_stays_as_it_is() {
+        let content = item(&format!(
+            "LAST-MODIFIED:20260101T000000Z\nX-OTHER;X-A=\"1:2\":a\\,b\nGEO:1;2\n{DAILY}\n{CHANGED}"
+        ));
+        let edited = change_all(&content, 1, |draft| draft.title = "A, B".to_owned());
+        let expected = content
+            .replace("SUMMARY:Daily", "SUMMARY:A\\, B")
+            .replace("20260101T000000Z", "20260601T120000Z");
+        assert_eq!(edited, expected);
+    }
+
+    #[test]
+    fn a_series_on_one_weekday_moves_to_another() {
+        let to_wednesday = |draft: &mut EventDraft| draft.span = timed(10, 9);
+        let edited = change_all(&weekly("FREQ=WEEKLY;BYDAY=MO;COUNT=3"), 8, to_wednesday);
+        assert_eq!(times_of(&edited), [(3, 9), (10, 9), (17, 9)]);
+        assert!(edited.contains("\r\nRRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=3\r\n"));
+        let edited = change_all(&weekly("FREQ=WEEKLY;COUNT=3"), 8, to_wednesday);
+        assert_eq!(times_of(&edited), [(3, 9), (10, 9), (17, 9)]);
+    }
+
+    #[test]
+    fn a_series_on_several_weekdays_does_not_move_to_another_day() {
+        let all = EditScope::AllOccurrences;
+        let refused = Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+        let content = weekly("FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4");
+        assert_eq!(
+            change(&content, 3, all, |draft| draft.span = timed(4, 10)),
+            refused
+        );
+        let monthly = weekly("FREQ=MONTHLY;BYDAY=1MO");
+        assert_eq!(
+            change(&monthly, 1, all, |draft| draft.span = timed(2, 10)),
+            refused
+        );
+
+        // Another time, a whole week, or other weekdays are all possible.
+        let edited = change_all(&content, 3, |draft| draft.span = timed(3, 15));
+        assert_eq!(times_of(&edited), [(1, 15), (3, 15), (5, 15), (8, 15)]);
+        assert!(edited.contains("\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4\r\n"));
+        let edited = change_all(&monthly, 1, |draft| draft.span = timed(1, 15));
+        assert_eq!(times_of(&edited), [(1, 15)]);
+        let edited = change_all(&content, 3, |draft| draft.span = timed(10, 10));
+        assert_eq!(times_of(&edited), [(8, 10), (10, 10), (12, 10), (15, 10)]);
+        let edited = change_all(&content, 3, |draft| {
+            draft.span = timed(4, 10);
+            if let RepeatRule::Every { weekdays, .. } = &mut draft.repeat {
+                *weekdays = vec![Weekday::Tuesday, Weekday::Thursday];
+            }
+        });
+        assert_eq!(times_of(&edited), [(2, 10), (4, 10), (9, 10), (11, 10)]);
+        // One occurrence can always move.
+        let one = change(&content, 3, EditScope::ThisOccurrence, |draft| {
+            draft.span = timed(4, 10);
+        });
+        let Ok(Edited::Content(series, Some(own))) = one else {
+            panic!("{one:?}");
+        };
+        assert_eq!(times_of(&series), [(1, 10), (5, 10), (8, 10)]);
+        assert_eq!(times_of(&own), [(4, 10)]);
+    }
+
+    #[test]
+    fn what_belongs_to_the_series_moves_with_it() {
+        let content = item(&format!("{DAILY}\n{CHANGED}"));
+        assert_eq!(times_of(&content), [(1, 10), (3, 10), (4, 15), (5, 10)]);
+        let edited = change_all(&content, 1, |draft| draft.span = timed(2, 11));
+        assert_eq!(times_of(&edited), [(2, 11), (4, 11), (4, 15), (6, 11)]);
+
+        let edited = change_all(&content, 1, |draft| {
+            draft.span = EventSpan::AllDay {
+                first_day: june(1),
+                last_day: june(1),
+            };
+        });
+        assert_eq!(times_of(&edited), [(1, 0), (3, 0), (4, 0), (5, 0)]);
+
+        let until = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");
+        assert_eq!(times_of(&until), [(1, 10), (2, 10), (3, 10)]);
+        let edited = change_all(&until, 2, |draft| draft.span = timed(3, 22));
+        assert_eq!(times_of(&edited), [(2, 22), (3, 22), (4, 22)]);
+        assert!(edited.contains("UNTIL=20260604T215959Z"));
+
+        let edited = change_all(&content, 1, |draft| draft.repeat = RepeatRule::Never);
+        assert_eq!(times_of(&edited), [(1, 10)]);
+        assert!(!edited.contains("RECURRENCE-ID") && !edited.contains("EXDATE"));
+    }
+
+    #[test]
+    fn a_series_cannot_end_before_it_starts() {
+        let all = EditScope::AllOccurrences;
+        let refused = invalid("the repeat ends before it starts");
+        let until = |day: i32| RepeatRule::Every {
+            frequency: RepeatFrequency::Daily,
+            interval: 1,
+            weekdays: Vec::new(),
+            ends: RepeatEnd::OnDate {
+                last_day: june(day),
+            },
+        };
+        let new = |last_day: i32| {
+            let draft = EventDraft {
+                calendar_id: "home".to_owned(),
+                title: "New".to_owned(),
+                location: String::new(),
+                description: String::new(),
+                span: timed(10, 9),
+                repeat: until(last_day),
+            };
+            stamped(|stamp| create(&draft, stamp))
+        };
+        assert_eq!(new(9), Err(refused.clone()));
+        assert_eq!(times_of(&new(10).unwrap()), [(10, 9)]);
+
+        // What counts is the first day of the series after the move, not the opened occurrence.
+        let content = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");
+        let edited = change_all(&content, 3, |draft| draft.repeat = until(1));
+        assert_eq!(times_of(&edited), [(1, 10)]);
+        let move_to_fifth = |last_day: i32| {
+            change(&content, 1, all, |draft| {
+                draft.span = timed(5, 10);
+                draft.repeat = until(last_day);
+            })
+        };
+        assert_eq!(move_to_fifth(4), Err(refused));
+        assert!(move_to_fifth(5).is_ok());
+        // A last day that the user leaves alone moves along.
+        let edited = change_all(&content, 1, |draft| draft.span = timed(5, 10));
+        assert_eq!(times_of(&edited), [(5, 10), (6, 10), (7, 10)]);
+        // One occurrence can move past the end of its series.
+        let one = change(&content, 3, EditScope::ThisOccurrence, |draft| {
+            draft.span = timed(20, 10);
+        });
+        assert!(one.is_ok());
+    }
+
+    /// The web app ends a series one second before the occurrence that is cut off.
+    #[test]
+    fn an_occurrence_that_was_cut_off_does_not_come_back() {
+        let longer = |draft: &mut EventDraft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        };
+        for until in ["20260604T075959Z", "20260604"] {
+            let rule = format!("FREQ=DAILY;UNTIL={until}");
+            let content = weekly(&rule);
+            assert_eq!(times_of(&content), [(1, 10), (2, 10), (3, 10)]);
+            let RepeatRule::Every { ends, .. } = shown(&content)[0].2.repeat.clone() else {
+                panic!("the rule is simple");
+            };
+            assert_eq!(ends, RepeatEnd::OnDate { last_day: june(3) });
+
+            // A rule that still means the same is not written anew.
+            let edited = change_all(&content, 1, longer);
+            assert_eq!(times_of(&edited), [(1, 10), (2, 10), (3, 10)]);
+            assert!(edited.contains(&format!("\r\nRRULE:{rule}\r\n")));
+            for hour in [6, 11, 22] {
+                let edited = change_all(&content, 1, |draft| draft.span = timed(1, hour));
+                assert_eq!(times_of(&edited), [(1, hour), (2, hour), (3, hour)]);
+            }
+            let edited = change_all(&content, 1, |draft| draft.span = timed(2, 10));
+            assert_eq!(times_of(&edited), [(2, 10), (3, 10), (4, 10)]);
+            let edited = change_all(&content, 1, |draft| {
+                if let RepeatRule::Every { interval, .. } = &mut draft.repeat {
+                    *interval = 3;
+                }
+            });
+            assert_eq!(times_of(&edited), [(1, 10)]);
+        }
+    }
+
+    #[test]
+    fn a_changed_occurrence_moves_its_series_by_the_same_amount() {
+        let content = item(&format!("{DAILY}\n{CHANGED}"));
+        // It takes place at 15:00 and the series at 10:00.
+        let longer = change_all(&content, 4, |draft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        });
+        assert_eq!(times_of(&longer), times_of(&content));
+        assert!(longer.contains("\r\nDTSTART;TZID=Europe/Berlin:20260601T100000\r\n"));
+        assert!(longer.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T113000\r\n"));
+        let later = change_all(&content, 4, |draft| draft.span = timed(4, 16));
+        assert_eq!(times_of(&later), [(1, 11), (3, 11), (4, 15), (5, 11)]);
+        assert!(later.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T120000\r\n"));
+        let next_day = change_all(&content, 4, |draft| draft.span = timed(5, 15));
+        assert_eq!(times_of(&next_day), [(2, 10), (4, 10), (4, 15), (6, 10)]);
+        // Shorter by more than the series lasts.
+        let content = content.replace("20260604T150000", "20260604T150000\r\nDURATION:PT3H");
+        let shorter = change_all(&content, 4, |draft| draft.span = timed(4, 15));
+        assert!(shorter.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T103000\r\n"));
+    }
+
+    #[test]
+    fn one_occurrence_becomes_an_event_of_its_own() {
+        let content = item(&format!("{DAILY}\n{CHANGED}"));
+        let (series, own) = separate_one(&content, 3);
+        assert_eq!(times_of(&series), [(1, 10), (4, 15), (5, 10)]);
+        assert!(series.contains("X-PRIVATE:kept"));
+        assert_eq!(times_of(&own), [(3, 10)]);
+        assert!(own.contains("SUMMARY:Own") && own.contains("UID:new"));
+        assert!(own.contains("BEGIN:VALARM") && !own.contains("RRULE"));
+
+        // One that was changed before keeps its own time.
+        let (series, own) = separate_one(&content, 4);
+        assert_eq!(times_of(&series), [(1, 10), (3, 10), (5, 10)]);
+        assert!(!series.contains("RECURRENCE-ID"));
+        assert_eq!(times_of(&own), [(4, 15)]);
+
+        let guests = item(&format!("{DAILY}\nATTENDEE:mailto:guest@example.test"));
+        let edited = change(&guests, 3, EditScope::ThisOccurrence, |_| {});
+        assert!(matches!(edited, Err(CoreError::Unsupported { .. })));
+    }
+
+    #[test]
+    fn one_occurrence_can_be_deleted() {
+        let content =
+            item(&format!("{DAILY}\n{CHANGED}")).replace(BERLIN, "W. Europe Standard Time");
+        for (day, left) in [
+            (3, [(1, 10), (4, 15), (5, 10)]),
+            (4, [(1, 10), (3, 10), (5, 10)]),
+        ] {
+            let shown = shown(&content);
+            let (_, key, _) = shown.iter().find(|(at, ..)| at.0 == day).unwrap();
+            let edited = stamped(|stamp| exclude(&content, key.unwrap(), stamp)).unwrap();
+            assert_eq!(times_of(&edited), left);
+            let line = format!("EXDATE;TZID=W. Europe Standard Time:2026060{day}T100000");
+            assert!(edited.contains(&line));
+        }
+        let gone = stamped(|stamp| exclude(&content, NOW, stamp));
+        assert_eq!(gone, Err(CoreError::NotFound));
+    }
+
+    #[test]
+    fn an_hour_that_comes_twice_is_named_in_utc() {
+        // The clocks in Berlin go back on 25 October 2026 at 01:00 in UTC.
+        let half_past_midnight = civil_at(2026, 9, 25).unwrap() + HOUR / 2;
+        let form = Form::for_zone(Some(BERLIN)).unwrap();
+        assert_eq!(
+            form.slot_line("EXDATE", half_past_midnight),
+            "EXDATE;TZID=Europe/Berlin:20261025T023000"
+        );
+        assert_eq!(
+            form.slot_line("EXDATE", half_past_midnight + HOUR),
+            "EXDATE:20261025T013000Z"
+        );
+    }
+}

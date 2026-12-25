@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   ios: false,
   selfHosted: false,
   isAdmin: false,
+  userId: 'account-1',
   redirect: vi.fn(),
   replace: vi.fn(),
   wide: false,
@@ -50,7 +51,7 @@ vi.mock('@/app/lib/self-hosted', () => ({
 }))
 
 vi.mock('@/app/stores/use-auth-store', () => ({
-  useAuthStore: (selector: (value: { user: { isAdmin: boolean } }) => unknown) => selector({ user: { isAdmin: state.isAdmin } }),
+  useAuthStore: (selector: (value: { user: { id: string; isAdmin: boolean } }) => unknown) => selector({ user: { id: state.userId, isAdmin: state.isAdmin } }),
 }))
 
 vi.mock('@/app/components/OnboardingChecklist', () => ({
@@ -95,6 +96,7 @@ describe('settings navigation', () => {
     state.android = false
     state.selfHosted = false
     state.isAdmin = false
+    state.userId = 'account-1'
     state.redirect.mockClear()
     state.replace.mockClear()
     state.wide = false
@@ -273,6 +275,15 @@ describe('settings navigation', () => {
     state.selfHosted = true
     renderWithIntl(<SettingsPage />)
     expect(within(settingsNav()).getByRole('link', { name: /^Admin/ })).toHaveAttribute('href', '/admin')
+  })
+
+  it('lists neither Admin nor Subscription for an own server in the hosted app', () => {
+    state.isAdmin = true
+    state.userId = 'self-hosted'
+    renderWithIntl(<SettingsPage />)
+    const hrefs = navLinks().map((link) => link.getAttribute('href'))
+    expect(hrefs).not.toContain('/admin')
+    expect(hrefs).not.toContain('/settings/subscription')
   })
 
   it('keeps Admin out of the desktop rail, where the sidebar already links it', () => {

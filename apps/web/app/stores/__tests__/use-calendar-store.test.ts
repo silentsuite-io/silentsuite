@@ -1103,7 +1103,7 @@ describe('useCalendarStore guarded offline queue integration', () => {
       etebaseMock.state.account = {}; etebaseMock.state.accountFingerprint = 'new-account'
       useCalendarStore.setState({ events: [], selectedEventId: null })
     })
-    await expect(useCalendarStore.getState().updateEvent('temp-event', { title: 'Stale' })).resolves.toBe(false)
+    await expect(useCalendarStore.getState().updateEvent('temp-event', { title: 'Stale' })).resolves.toBe('failed')
     putSpy.mockRestore()
     expect(useCalendarStore.getState().events).toEqual([])
     expect(await getAll()).toEqual([])
@@ -1307,7 +1307,7 @@ describe('WEB-05 calendar update refused by the production queue', () => {
       useCalendarStore.setState({ events: [uncachedTempEvent()] })
       expect(etebaseMock.state.itemCache.has('web05-temp-event')).toBe(false)
 
-      await expect(useCalendarStore.getState().updateEvent('web05-temp-event', { title: 'WEB05 edited' })).resolves.toBe(false)
+      await expect(useCalendarStore.getState().updateEvent('web05-temp-event', { title: 'WEB05 edited' })).resolves.toBe('failed')
 
       expect(etebaseMock.state.updateItem).not.toHaveBeenCalled()
       expect(await getAll()).toEqual([])
@@ -1888,7 +1888,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     const remove = store.deleteEvent(second!.id)
     await Promise.all([importing, edit, remove])
     expect(etebaseMock.state.updateItem.mock.calls[0]?.[1]).toBe('first')
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second', undefined)
     expect(useCalendarStore.getState().events).toMatchObject([{ id: 'first', title: 'Edited' }])
   })
 
@@ -1921,7 +1921,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     await deleting
 
     expect(useCalendarStore.getState().events).toHaveLength(0)
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', undefined)
     expect(await getAll()).toHaveLength(0)
   })
 
@@ -1951,7 +1951,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
       expect(etebaseMock.state.updateItem).toHaveBeenCalledTimes(1)
       expect(etebaseMock.state.updateItem.mock.calls[0]![1]).toBe('remote-event')
     } else {
-      expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event')
+      expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', undefined)
     }
     expect(await getAll()).toHaveLength(0)
     expect(toastMock.showErrorToast).not.toHaveBeenCalled()
@@ -2121,7 +2121,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     useCalendarStore.setState({ events: [event] })
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().deleteEvent(event.id)).resolves.toBe(false)
+    await expect(useCalendarStore.getState().deleteEvent(event.id)).resolves.toBe('failed')
     failure.restore()
 
     expect(failure.log).toHaveLength(1)
@@ -2139,7 +2139,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     etebaseMock.state.moveItem.mockRejectedValue(new TypeError('offline'))
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().updateEvent(event.id, { calendarId: 'cal-2' })).resolves.toBe(false)
+    await expect(useCalendarStore.getState().updateEvent(event.id, { calendarId: 'cal-2' })).resolves.toBe('failed')
     failure.restore()
 
     expect(etebaseMock.state.moveItem).toHaveBeenCalledOnce()
@@ -2154,7 +2154,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     useCalendarStore.setState({ events: [master] })
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))).resolves.toBe(false)
+    await expect(useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))).resolves.toBe('failed')
     failure.restore()
 
     expect(failure.log).toHaveLength(1)
@@ -2179,7 +2179,7 @@ describe('useCalendarStore shows an event again when its delete neither reached 
 
     await useCalendarStore.getState().deleteEvent(event.id)
 
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-event')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-event', undefined)
     expect(useCalendarStore.getState().events.map((e) => e.id)).toEqual(['remote-event'])
   })
 
@@ -2191,7 +2191,7 @@ describe('useCalendarStore shows an event again when its delete neither reached 
 
     await useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))
 
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-series')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-series', undefined)
     expect(useCalendarStore.getState().events.map((e) => [e.id, e.recurrenceRule])).toEqual([['remote-series', 'FREQ=DAILY']])
   })
 

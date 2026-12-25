@@ -46,6 +46,7 @@ REQUESTED_VERSION=""
 STAGE_DIR=""
 STAGE_ONLY=0
 UPGRADE_PUBLISHER=""
+WEB_REPOSITORY="ghcr.io/silentsuite-io/silentsuite-web-selfhost"
 
 # ── Parse arguments ───────────────────────────────────────────────────
 
@@ -73,7 +74,77 @@ Environment:
   SILENTSUITE_DOMAIN          Answer the domain prompt non-interactively.
   SILENTSUITE_PROXY_NETWORK   Answer the reverse-proxy-network prompt
                               non-interactively (empty means "no proxy network").
+  SILENTSUITE_WEB_APP         "yes" also hosts the web app on this server, "no"
+                              does not. Unset: the installer asks, or uses "no"
+                              when SILENTSUITE_DOMAIN is set.
 EOF
+}
+
+# A host name only. A pasted URL or port would end up in the server's list of
+# allowed hosts, and it would then refuse every request.
+valid_domain() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
+}
+
+# Prints docker-compose.override.yml for a proxy network name (or "") and the web
+# app (yes or no). update.sh carries the same function and accepts only this text.
+generated_override() {
+  local proxy="$1" web="$2"
+  if [ "$web" = yes ]; then
+    cat <<'OVERRIDE'
+# Auto-generated: runs the SilentSuite web app on this server.
+# Keep this file: without it, sign-up no longer asks for the installation password.
+services:
+  server:
+    environment:
+      ETEBASE_OWNER_PASSWORD: ${ETEBASE_OWNER_PASSWORD:?Set in .env by install.sh}
+      ETEBASE_REGISTRATION_TOKEN: ${ETEBASE_REGISTRATION_TOKEN:?Set in .env by install.sh}
+OVERRIDE
+  else
+    cat <<'OVERRIDE'
+# Auto-generated: connects the server to your reverse proxy network.
+# Delete this file if you no longer need proxy network integration.
+services:
+  server:
+OVERRIDE
+  fi
+  if [ -n "$proxy" ]; then
+    cat <<'OVERRIDE'
+    networks:
+      - silentsuite
+      - proxy
+OVERRIDE
+  fi
+  if [ "$web" = yes ]; then
+    # Not on the silentsuite network: the web app never needs the database.
+    cat <<'OVERRIDE'
+  web:
+    image: ${SILENTSUITE_WEB_IMAGE:?Set by the verified SilentSuite installer or updater}
+    container_name: silentsuite-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3736}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - web
+OVERRIDE
+    if [ -n "$proxy" ]; then echo "      - proxy"; fi
+  fi
+  printf '\nnetworks:\n'
+  if [ -n "$proxy" ]; then
+    printf '  silentsuite:\n    driver: bridge\n'
+  fi
+  if [ "$web" = yes ]; then
+    printf '  web:\n    driver: bridge\n'
+  fi
+  if [ -n "$proxy" ]; then
+    printf '  proxy:\n    external: true\n    name: %s\n' "$proxy"
+  fi
 }
 
 while [ $# -gt 0 ]; do
@@ -132,6 +203,19 @@ done
 if [ -n "$UPGRADE_PUBLISHER" ] && { [ "$STAGE_ONLY" -ne 1 ] || [ -z "$REQUESTED_VERSION" ]; }; then
   exit 2
 fi
+
+if [ -n "${SILENTSUITE_DOMAIN:-}" ] && ! valid_domain "$SILENTSUITE_DOMAIN"; then
+  echo "ERROR: SILENTSUITE_DOMAIN must be a host name such as sync.example.com, without https:// or a path." >&2
+  exit 1
+fi
+
+case "${SILENTSUITE_WEB_APP:-}" in
+  ''|yes|no) WEB_APP="${SILENTSUITE_WEB_APP:-}" ;;
+  *)
+    echo "ERROR: SILENTSUITE_WEB_APP must be 'yes' or 'no'." >&2
+    exit 1
+    ;;
+esac
 
 echo "============================================"
 echo "  SilentSuite Self-Hosted Installer"
@@ -731,6 +815,14 @@ if [ "$(grep -E '^[[:space:]]*image:[[:space:]]*postgres' "$BUNDLE_ROOT/docker-c
   exit 1
 fi
 
+# The web app's image is named by one line of the checksummed Compose file.
+# Releases from before the web app option have no such line.
+WEB_IMAGE="$(sed -nE "s|^# Web app image: ($(escape_ere "$WEB_REPOSITORY")@sha256:[0-9a-f]{64})\$|\1|p" "$BUNDLE_ROOT/docker-compose.yml")"
+if [ "$(grep -c . <<< "$WEB_IMAGE")" -gt 1 ]; then
+  echo "ERROR: the bundled compose file names more than one web app image." >&2
+  exit 1
+fi
+
 echo "Bundle contents verified."
 echo ""
 
@@ -753,6 +845,44 @@ if [ "$STAGE_ONLY" -eq 1 ] && [ -z "$UPGRADE_PUBLISHER" ]; then
   echo "      The digest above is what the manifest names, not something this"
   echo "      run pulled and confirmed. A real install performs that check."
   exit 0
+fi
+
+# ── Ask about the web app ─────────────────────────────────────────────
+#
+# Asked before the images are pulled, so its image is verified with the others.
+
+if [ -z "$WEB_IMAGE" ]; then
+  if [ "$WEB_APP" = yes ]; then
+    echo "ERROR: release $VERSION does not include the web app option." >&2
+    exit 1
+  fi
+  WEB_APP=no
+elif [ -z "$WEB_APP" ] && { [ -n "$UPGRADE_PUBLISHER" ] || [ -n "${SILENTSUITE_DOMAIN:-}" ]; }; then
+  WEB_APP=no
+elif [ -z "$WEB_APP" ]; then
+  echo "Do you want to host the SilentSuite web app on this server too?"
+  echo ""
+  echo "  Yes: open SilentSuite in your browser at your own domain."
+  echo "  No:  use https://app.silentsuite.io and enter your server address there."
+  echo "       Your server then needs fewer resources."
+  echo ""
+  while [ -z "$WEB_APP" ]; do
+    read -rp "Host the web app? [y/N]: " answer </dev/tty
+    case "$answer" in
+      [Yy]|[Yy][Ee][Ss]) WEB_APP=yes ;;
+      ''|[Nn]|[Nn][Oo]) WEB_APP=no ;;
+      *) echo "Please answer y or n." ;;
+    esac
+  done
+  echo ""
+fi
+
+# Staging for an upgrade runs beside the installed web app, so only a fresh
+# installation refuses it.
+if [ "$STAGE_ONLY" -eq 0 ] && [ "$WEB_APP" = yes ] && docker container inspect silentsuite-web >/dev/null 2>&1; then
+  echo "ERROR: container 'silentsuite-web' already exists." >&2
+  echo "       This installer will not stop or replace it. Remove it first, or answer no." >&2
+  exit 1
 fi
 
 # ── Verify the registry actually serves the promised image ────────────
@@ -800,6 +930,33 @@ if [ -n "$UPGRADE_PUBLISHER" ] &&
   manifest_error "exact registry image identity was not found"
 fi
 echo "Registry identity verified: $SERVER_IMAGE ($PULLED_PLATFORM, revision $PULLED_REVISION)"
+
+if [ "$WEB_APP" = yes ]; then
+  echo "Verifying the web app image..."
+  if ! docker pull "$WEB_IMAGE" >/dev/null; then
+    echo "ERROR: could not pull $WEB_IMAGE." >&2
+    exit 1
+  fi
+  WEB_REVISION="$(docker image inspect "$WEB_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || echo "")"
+  WEB_PLATFORM="$(docker image inspect "$WEB_IMAGE" --format '{{.Os}}/{{.Architecture}}' 2>/dev/null || echo "")"
+  WEB_DIGESTS="$(docker image inspect "$WEB_IMAGE" --format '{{json .RepoDigests}}' 2>/dev/null || echo "")"
+  if [ "$WEB_REVISION" != "$EXPECTED_REVISION" ]; then
+    echo "ERROR: the web app image reports revision '$WEB_REVISION', expected '$EXPECTED_REVISION'." >&2
+    exit 1
+  fi
+  if [ "$WEB_PLATFORM" != "$HOST_PLATFORM" ]; then
+    echo "ERROR: the web app image is $WEB_PLATFORM, expected $HOST_PLATFORM." >&2
+    exit 1
+  fi
+  case "$WEB_DIGESTS" in
+    *"\"$WEB_IMAGE\""*) ;;
+    *)
+      echo "ERROR: the pulled web app image is not $WEB_IMAGE." >&2
+      exit 1
+      ;;
+  esac
+  echo "Web app identity verified: $WEB_IMAGE ($WEB_PLATFORM)"
+fi
 
 # The database image gets the same treatment, and for the same reason: it is
 # about to hold the database password and every account row. Still before any
@@ -852,6 +1009,9 @@ for file in docker-compose.yml install.sh SELF-HOSTING.md update.sh verify.sh cl
   cp "$BUNDLE_ROOT/$file" "$INSTALL_DIR/$file"
 done
 chmod +x "$INSTALL_DIR/install.sh" "$INSTALL_DIR/update.sh" "$INSTALL_DIR/verify.sh" "$INSTALL_DIR/close-signups.sh" "$INSTALL_DIR/backup.sh"
+# The server reads this page through a bind mount under its own user, whatever
+# umask this shell has.
+chmod 644 "$INSTALL_DIR/success.html"
 
 cd "$INSTALL_DIR"
 
@@ -865,11 +1025,10 @@ else
   echo "Examples: sync.example.com, silentsuite.example.com"
   echo ""
   read -rp "Domain: " DOMAIN </dev/tty
-fi
-
-if [ -z "$DOMAIN" ]; then
-  echo "ERROR: Domain cannot be empty." >&2
-  exit 1
+  while ! valid_domain "$DOMAIN"; do
+    echo "Enter only the host name, for example sync.example.com, without https:// or a path."
+    read -rp "Domain: " DOMAIN </dev/tty
+  done
 fi
 
 if [ -n "${SILENTSUITE_PROXY_NETWORK+set}" ]; then
@@ -889,6 +1048,14 @@ echo "Generating secure passwords..."
 DATABASE_PASSWORD=$(openssl rand -base64 32 | tr -d '/+=')
 SUPER_PASS=$(openssl rand -base64 16 | tr -d '/+=')
 BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -base64 32 | tr -d '/+=')
+if [ "$WEB_APP" = yes ]; then
+  # The web app asks for the installation password on every sign-up and cannot
+  # send the bootstrap token, so that stays empty. The server needs at least 32
+  # characters for each value; hex has a fixed length.
+  BOOTSTRAP_ADMIN_TOKEN=""
+  INSTALLATION_PASSWORD=$(openssl rand -hex 16)
+  REGISTRATION_TOKEN=$(openssl rand -hex 32)
+fi
 
 # ── Write .env ─────────────────────────────────────────────────────────
 
@@ -930,9 +1097,13 @@ SUPER_PASS=$SUPER_PASS
 # your first account to register). Flip to "true" once that account exists.
 ETEBASE_DISABLE_SIGNUP=false
 
-# One-time first-signup token. Use this only for the first signup by
-# entering https://$DOMAIN/?bootstrap_token=$BOOTSTRAP_ADMIN_TOKEN as the
-# server URL in the app. After the first account exists, the token is ignored.
+$(if [ "$WEB_APP" = yes ]; then
+  echo "# Not used with your own web app: every signup needs the installation password."
+else
+  echo "# One-time first-signup token. Use this only for the first signup by"
+  echo "# entering https://$DOMAIN/?bootstrap_token=$BOOTSTRAP_ADMIN_TOKEN as the"
+  echo "# server URL in the app. After the first account exists, the token is ignored."
+fi)
 ETEBASE_BOOTSTRAP_ADMIN_TOKEN=$BOOTSTRAP_ADMIN_TOKEN
 
 # Hide the advanced Django /admin/ panel unless explicitly re-enabled.
@@ -941,27 +1112,30 @@ EOF
 
 chmod 600 .env
 
-# ── Proxy network override ─────────────────────────────────────────────
+if [ "$WEB_APP" = yes ]; then
+  cat >> .env <<EOF
+
+# Web app on this server (used by docker-compose.override.yml).
+# The verified image for release $VERSION. Do not edit by hand.
+SILENTSUITE_WEB_IMAGE=$WEB_IMAGE
+# Port the web app listens on. Your reverse proxy sends /api/ to SERVER_PORT and
+# everything else here.
+WEB_PORT=3736
+# Installation password: needed to create an account on this server.
+ETEBASE_OWNER_PASSWORD=$INSTALLATION_PASSWORD
+# Internal key for sign-up. Must differ from the installation password.
+ETEBASE_REGISTRATION_TOKEN=$REGISTRATION_TOKEN
+EOF
+fi
+
+# ── Generated override ─────────────────────────────────────────────────
 
 if [ -n "$PROXY_NETWORK" ]; then
   echo "PROXY_NETWORK=$PROXY_NETWORK" >> .env
-  cat > docker-compose.override.yml <<OVERRIDE
-# Auto-generated: connects the server to your reverse proxy network.
-# Delete this file if you no longer need proxy network integration.
-services:
-  server:
-    networks:
-      - silentsuite
-      - proxy
-
-networks:
-  silentsuite:
-    driver: bridge
-  proxy:
-    external: true
-    name: $PROXY_NETWORK
-OVERRIDE
-  echo "Generated docker-compose.override.yml for proxy network: $PROXY_NETWORK"
+fi
+if [ -n "$PROXY_NETWORK" ] || [ "$WEB_APP" = yes ]; then
+  generated_override "$PROXY_NETWORK" "$WEB_APP" > docker-compose.override.yml
+  echo "Generated docker-compose.override.yml"
 fi
 
 # ── Generate etebase-server.ini ────────────────────────────────────────
@@ -1012,29 +1186,31 @@ $COMPOSE up -d
 echo ""
 echo "Waiting for services to become healthy..."
 
+CONTAINERS=(silentsuite-postgres silentsuite-server)
+if [ "$WEB_APP" = yes ]; then CONTAINERS+=(silentsuite-web); fi
 MAX_WAIT=120
 ELAPSED=0
 HEALTHY=0
 while [ $ELAPSED -lt $MAX_WAIT ]; do
   HEALTHY=0
 
-  for container in silentsuite-postgres silentsuite-server; do
+  for container in "${CONTAINERS[@]}"; do
     status=$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || echo "unknown")
     if [ "$status" = "healthy" ]; then
       HEALTHY=$((HEALTHY + 1))
     fi
   done
 
-  if [ "$HEALTHY" -ge 2 ]; then
+  if [ "$HEALTHY" -ge "${#CONTAINERS[@]}" ]; then
     break
   fi
 
   sleep 5
   ELAPSED=$((ELAPSED + 5))
-  echo "  $HEALTHY/2 services healthy ($ELAPSED/${MAX_WAIT}s)..."
+  echo "  $HEALTHY/${#CONTAINERS[@]} services healthy ($ELAPSED/${MAX_WAIT}s)..."
 done
 
-if [ "$HEALTHY" -lt 2 ]; then
+if [ "$HEALTHY" -lt "${#CONTAINERS[@]}" ]; then
   echo ""
   echo "WARNING: Not all services are healthy after ${MAX_WAIT}s."
   echo "Run '$COMPOSE logs' to troubleshoot."
@@ -1048,6 +1224,49 @@ echo "============================================"
 echo ""
 echo "  Server image: $SERVER_IMAGE"
 echo ""
+
+if [ "$WEB_APP" = yes ]; then
+  if [ -n "$PROXY_NETWORK" ]; then
+    api_target="silentsuite-server:3735" web_target="silentsuite-web:3000"
+  else
+    api_target="127.0.0.1:3735" web_target="127.0.0.1:3736"
+  fi
+  cat <<EOF
+  Next steps:
+
+  1. Point your DNS record for $DOMAIN to this server.
+
+  2. Set up your HTTPS reverse proxy for $DOMAIN with two routes:
+       /api/            ->  $api_target
+       everything else  ->  $web_target
+     Examples: SELF-HOSTING.md, "Hosting the web app".
+EOF
+  if [ -n "$PROXY_NETWORK" ]; then
+    cat <<EOF
+     Also set TRUSTED_PROXY_IPS in .env to your proxy container's exact IP,
+     then run: $COMPOSE up -d --force-recreate server
+EOF
+  fi
+  cat <<EOF
+
+  3. Open https://$DOMAIN/signup and create your account.
+     It asks for this installation password:
+
+       $INSTALLATION_PASSWORD
+
+     It is saved as ETEBASE_OWNER_PASSWORD in $INSTALL_DIR/.env.
+     Anyone who has it can create an account on this server.
+
+  In the mobile apps, sign in with https://$DOMAIN as the server address.
+
+  ./verify.sh checks this installation.
+  ./update.sh upgrade --version TAG installs a newer release.
+  See SELF-HOSTING.md before upgrading.
+
+EOF
+  exit 0
+fi
+
 echo "  The first app signup is an ordinary account, not a server admin."
 echo "  Server administration uses the separate Django /admin/ login"
 echo "  (SUPER_USER and SUPER_PASS in .env), which is off by default."

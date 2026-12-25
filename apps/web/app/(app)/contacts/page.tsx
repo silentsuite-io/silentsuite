@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
@@ -50,7 +50,8 @@ import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avata
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { MoreContactFields } from './MoreContactFields'
-import { extendedRows } from './contact-fields'
+import { extendedRows, isInternalProperty, withoutEmptyProperties } from './contact-fields'
+import { hasContactValue } from '@silentsuite/core/utils/vcard-parser'
 import type { Contact } from '@silentsuite/core'
 
 // ── Helpers ──
@@ -210,6 +211,22 @@ function SearchBar() {
       />
     </div>
   )
+}
+
+// ── Phone, email and address rows ──
+
+const EMPTY_ROWS = {
+  phones: { type: 'cell', value: '' },
+  emails: { type: 'home', value: '' },
+  addresses: { type: 'home', street: '', city: '', state: '', postalCode: '', country: '' },
+}
+type RowKind = keyof typeof EMPTY_ROWS
+
+/** An "+ Add ..." click: `add` renders the new row above the button, which then gets the cursor. */
+function addRow(event: React.MouseEvent<HTMLButtonElement>, add: () => void) {
+  const button = event.currentTarget
+  flushSync(add)
+  button.previousElementSibling?.querySelector('input')?.focus()
 }
 
 // ── ContactListItem ──
@@ -395,14 +412,15 @@ function ContactForm({
     setSaving(true)
     let accepted = false
     try {
+      const savedProperties = withoutEmptyProperties(unknownProperties)
       const result = await (retrySave.current ? retrySave.current() : createContact({
         displayName,
         name: { prefix, given, family, suffix, ...(additional && { additional }) },
         ...(departments.length ? { departments } : {}),
-        ...(unknownProperties.length ? { unknownProperties } : {}),
-        phones: phones.filter((p) => p.value.trim()),
-        emails: emails.filter((em) => em.value.trim()),
-        addresses: addresses.filter(({ type: _type, ...parts }) => Object.values(parts).some(value => value?.trim())),
+        ...(savedProperties.length ? { unknownProperties: savedProperties } : {}),
+        phones: phones.filter(hasContactValue),
+        emails: emails.filter(hasContactValue),
+        addresses: addresses.filter(hasContactValue),
         organization,
         title,
         birthday: birthday || null,
@@ -544,7 +562,7 @@ function ContactForm({
                 )}
               </div>
             ))}
-            <button type="button" onClick={() => setPhones([...phones, { type: 'cell', value: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => setPhones([...phones, EMPTY_ROWS.phones]))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addPhone')}
             </button>
           </fieldset>
@@ -563,7 +581,7 @@ function ContactForm({
                 )}
               </div>
             ))}
-            <button type="button" onClick={() => setEmails([...emails, { type: 'home', value: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => setEmails([...emails, EMPTY_ROWS.emails]))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addEmail')}
             </button>
           </fieldset>
@@ -597,7 +615,7 @@ function ContactForm({
                 </div>
               </div>
             ))}
-            <button type="button" onClick={() => setAddresses([...addresses, { type: 'home', street: '', city: '', state: '', postalCode: '', country: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => setAddresses([...addresses, EMPTY_ROWS.addresses]))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addAddress')}
             </button>
           </fieldset>
@@ -1082,67 +1100,31 @@ function ContactDetail({
     ? <span role="status" className="px-1 text-xs text-amber-500">{ct('notSaved')}</span>
     : null
 
-  const handlePhoneUpdate = useCallback(
-    (index: number, field: 'type' | 'value', val: string) => {
-      const next = [...contact.phones]
-      next[index] = { ...next[index]!, [field]: val }
-      updateContact(contact.id, { phones: next })
-    },
-    [contact.id, contact.phones, updateContact],
-  )
+  // A row added here is kept out of the contact until it has a value, so no save can store an empty
+  // number. One of each kind at a time: adding again returns to the row still waiting for a value.
+  const [newRows, setNewRows] = useState<Partial<Pick<Contact, RowKind>>>({})
+  const phones = [...contact.phones, ...(newRows.phones ?? [])]
+  const emails = [...contact.emails, ...(newRows.emails ?? [])]
+  const addresses = [...contact.addresses, ...(newRows.addresses ?? [])]
 
-  const handleEmailUpdate = useCallback(
-    (index: number, field: 'type' | 'value', val: string) => {
-      const next = [...contact.emails]
-      next[index] = { ...next[index]!, [field]: val }
-      updateContact(contact.id, { emails: next })
-    },
-    [contact.id, contact.emails, updateContact],
-  )
+  function updateRow<K extends RowKind>(kind: K, index: number, patch: Partial<Contact[K][number]>) {
+    const rows = [...contact[kind], ...(newRows[kind] ?? [])].map((row, i) => (i === index ? { ...row, ...patch } : row))
+    if (index >= contact[kind].length && !hasContactValue(rows[index]!)) {
+      setNewRows((prev) => ({ ...prev, [kind]: [rows[index]] }))
+      return
+    }
+    if (index >= contact[kind].length) setNewRows((prev) => ({ ...prev, [kind]: [] }))
+    updateContact(contact.id, { [kind]: rows.slice(0, Math.max(index + 1, contact[kind].length)) })
+  }
 
-  const handleAddPhone = useCallback(() => {
-    updateContact(contact.id, { phones: [...contact.phones, { type: 'cell', value: '' }] })
-  }, [contact.id, contact.phones, updateContact])
+  function removeRow(kind: RowKind, index: number) {
+    if (index >= contact[kind].length) setNewRows((prev) => ({ ...prev, [kind]: [] }))
+    else updateContact(contact.id, { [kind]: (contact[kind] as unknown[]).filter((_, i) => i !== index) })
+  }
 
-  const handleAddEmail = useCallback(() => {
-    updateContact(contact.id, { emails: [...contact.emails, { type: 'home', value: '' }] })
-  }, [contact.id, contact.emails, updateContact])
-
-  const handleRemovePhone = useCallback(
-    (index: number) => {
-      updateContact(contact.id, { phones: contact.phones.filter((_, i) => i !== index) })
-    },
-    [contact.id, contact.phones, updateContact],
-  )
-
-  const handleRemoveEmail = useCallback(
-    (index: number) => {
-      updateContact(contact.id, { emails: contact.emails.filter((_, i) => i !== index) })
-    },
-    [contact.id, contact.emails, updateContact],
-  )
-
-  const handleAddAddress = useCallback(() => {
-    updateContact(contact.id, {
-      addresses: [...contact.addresses, { type: 'home', street: '', city: '', state: '', postalCode: '', country: '' }],
-    })
-  }, [contact.id, contact.addresses, updateContact])
-
-  const handleRemoveAddress = useCallback(
-    (index: number) => {
-      updateContact(contact.id, { addresses: contact.addresses.filter((_, i) => i !== index) })
-    },
-    [contact.id, contact.addresses, updateContact],
-  )
-
-  const handleAddressUpdate = useCallback(
-    (index: number, field: string, val: string) => {
-      const next = [...contact.addresses]
-      next[index] = { ...next[index]!, [field]: val }
-      updateContact(contact.id, { addresses: next })
-    },
-    [contact.id, contact.addresses, updateContact],
-  )
+  function addNewRow(kind: RowKind) {
+    setNewRows((prev) => (prev[kind]?.length ? prev : { ...prev, [kind]: [EMPTY_ROWS[kind]] }))
+  }
 
   // In the body so it paints above the bottom nav.
   const deleteConfirmDialog = confirmDelete && typeof document !== 'undefined' ? createPortal(
@@ -1161,7 +1143,11 @@ function ContactDetail({
     const subtitleOrg = contact.organization.trim() === contact.displayName.trim() ? '' : contact.organization
     const retained = contact.unknownProperties ?? []
     const displayed = new Set(extendedRows(retained).flatMap(row => [row.index, row.labelIndex]))
-    const otherFields = retained.filter((_, index) => !displayed.has(index))
+    const otherFields = retained.filter((line, index) => !displayed.has(index) && !isInternalProperty(line))
+    // Contacts saved before empty rows were dropped can still hold some.
+    const phones = contact.phones.filter(hasContactValue)
+    const emails = contact.emails.filter(hasContactValue)
+    const addresses = contact.addresses.filter(hasContactValue)
     return (
       <div className="flex h-full flex-col overflow-y-auto">
         <div className="flex items-center justify-between md:justify-end">
@@ -1188,7 +1174,7 @@ function ContactDetail({
               <>
                 <button
                   type="button"
-                  onClick={() => setEditing(true)}
+                  onClick={() => { setNewRows({}); setEditing(true) }}
                   className="rounded p-1.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-emerald-400 transition-colors"
                   aria-label={ct('editContact')}
                 >
@@ -1243,27 +1229,27 @@ function ContactDetail({
         </div>
 
         <div className="space-y-5">
-          {contact.phones.length > 0 && (
+          {phones.length > 0 && (
             <DetailSection icon={<Phone className="h-4 w-4" />} title={ct('phone')}>
-              {contact.phones.map((p, i) => (
+              {phones.map((p, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
                   <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(p.type) ?? p.type}:</span> {p.value}
                 </div>
               ))}
             </DetailSection>
           )}
-          {contact.emails.length > 0 && (
+          {emails.length > 0 && (
             <DetailSection icon={<Mail className="h-4 w-4" />} title={ct('email')}>
-              {contact.emails.map((e, i) => (
+              {emails.map((e, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
                   <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(e.type) ?? e.type}:</span> {e.value}
                 </div>
               ))}
             </DetailSection>
           )}
-          {contact.addresses.length > 0 && (
+          {addresses.length > 0 && (
             <DetailSection icon={<MapPin className="h-4 w-4" />} title={ct('address')}>
-              {contact.addresses.map((a, i) => (
+              {addresses.map((a, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
                   <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(a.type) ?? a.type}:</span>{' '}
                   {[a.street, a.city, a.state, a.postalCode, a.country].filter(Boolean).join(', ')}
@@ -1395,19 +1381,19 @@ function ContactDetail({
 
         {/* Phones */}
         <DetailSection icon={<Phone className="h-4 w-4" />} title={ct('phone')}>
-          {contact.phones.map((p, i) => (
+          {phones.map((p, i) => (
             <div key={i} className="flex gap-2">
-              <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => handlePhoneUpdate(i, 'type', t)} />
-              <EditableField value={p.value} onChange={(v) => handlePhoneUpdate(i, 'value', v)} placeholder={ct('phoneNumber')} />
+              <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => updateRow('phones', i, { type: t })} />
+              <EditableField value={p.value} onChange={(v) => updateRow('phones', i, { value: v })} placeholder={ct('phoneNumber')} />
               {canWrite && (
-                <button type="button" onClick={() => handleRemovePhone(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
+                <button type="button" onClick={() => removeRow('phones', i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddPhone} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => addNewRow('phones'))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addPhone')}
             </button>
           )}
@@ -1415,19 +1401,19 @@ function ContactDetail({
 
         {/* Emails */}
         <DetailSection icon={<Mail className="h-4 w-4" />} title={ct('email')}>
-          {contact.emails.map((em, i) => (
+          {emails.map((em, i) => (
             <div key={i} className="flex gap-2">
-              <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => handleEmailUpdate(i, 'type', t)} />
-              <EditableField value={em.value} onChange={(v) => handleEmailUpdate(i, 'value', v)} placeholder={ct('emailAddress')} />
+              <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => updateRow('emails', i, { type: t })} />
+              <EditableField value={em.value} onChange={(v) => updateRow('emails', i, { value: v })} placeholder={ct('emailAddress')} />
               {canWrite && (
-                <button type="button" onClick={() => handleRemoveEmail(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
+                <button type="button" onClick={() => removeRow('emails', i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddEmail} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => addNewRow('emails'))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addEmail')}
             </button>
           )}
@@ -1435,38 +1421,34 @@ function ContactDetail({
 
         {/* Addresses */}
         <DetailSection icon={<MapPin className="h-4 w-4" />} title={ct('address')}>
-          {contact.addresses.map((a, i) => (
+          {addresses.map((a, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-[rgb(var(--border))] p-2">
               <div className="flex items-center justify-between">
-                <TypeSelector value={a.type} options={ADDRESS_TYPES} onChange={(t) => handleAddressUpdate(i, 'type', t)} />
+                <TypeSelector value={a.type} options={ADDRESS_TYPES} onChange={(t) => updateRow('addresses', i, { type: t })} />
                 {canWrite && (
-                  <button type="button" onClick={() => handleRemoveAddress(i)} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeAddress')}>
+                  <button type="button" onClick={() => removeRow('addresses', i)} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeAddress')}>
                     <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
-              <EditableField value={a.street} onChange={(v) => handleAddressUpdate(i, 'street', v)} placeholder={ct('street')} />
+              <EditableField value={a.street} onChange={(v) => updateRow('addresses', i, { street: v })} placeholder={ct('street')} />
               <div className="grid grid-cols-2 items-start gap-1.5">
                 <EditableField
                   value={a.city}
-                  onChange={(v) => handleAddressUpdate(i, 'city', v)}
+                  onChange={(v) => updateRow('addresses', i, { city: v })}
                   placeholder={ct('city')}
-                  suggestCountry={a.country?.trim() ? undefined : (city, country) => {
-                    const addresses = [...contact.addresses]
-                    addresses[i] = { ...a, city, country }
-                    updateContact(contact.id, { addresses })
-                  }}
+                  suggestCountry={a.country?.trim() ? undefined : (city, country) => updateRow('addresses', i, { city, country })}
                 />
-                <EditableField value={a.state} onChange={(v) => handleAddressUpdate(i, 'state', v)} placeholder={ct('state')} />
+                <EditableField value={a.state} onChange={(v) => updateRow('addresses', i, { state: v })} placeholder={ct('state')} />
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                <EditableField value={a.postalCode} onChange={(v) => handleAddressUpdate(i, 'postalCode', v)} placeholder={ct('postalCode')} />
-                <EditableField value={a.country} onChange={(v) => handleAddressUpdate(i, 'country', v)} placeholder={ct('country')} />
+                <EditableField value={a.postalCode} onChange={(v) => updateRow('addresses', i, { postalCode: v })} placeholder={ct('postalCode')} />
+                <EditableField value={a.country} onChange={(v) => updateRow('addresses', i, { country: v })} placeholder={ct('country')} />
               </div>
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddAddress} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+            <button type="button" onClick={(e) => addRow(e, () => addNewRow('addresses'))} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
               {ct('addAddress')}
             </button>
           )}

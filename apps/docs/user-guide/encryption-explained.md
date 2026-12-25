@@ -28,6 +28,7 @@ The server knows:
 - How much encrypted data is stored
 - How many items each collection holds, and how often each one changes
 - When data was last synced
+- Which items are deleted, and when it received each deletion
 
 Without External sharing, the server **cannot** see:
 

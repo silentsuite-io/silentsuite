@@ -2,7 +2,7 @@
  * Self-hosted mode detection.
  *
  * Build-time: When NEXT_PUBLIC_SELF_HOSTED is set to "true", the entire app
- * runs without the billing API — all features are unlocked and billing UI is hidden.
+ * runs without the billing API and billing UI is hidden.
  *
  * Runtime: When a user enters a custom server URL on app.silentsuite.io,
  * they are a self-hoster connecting via the hosted web app. We detect this

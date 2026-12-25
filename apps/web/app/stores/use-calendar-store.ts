@@ -22,6 +22,7 @@ import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/
 import { hiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard, isOfflineQueueBoundaryCancellation } from '@/app/lib/offline-queue-account'
+import type { OfflineQueueAccountGuard } from '@/app/lib/offline-queue'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 
 type CalendarView = 'week' | 'month'
@@ -67,8 +68,13 @@ function projectCalendarItem(item: { uid: string; content: string; collectionUid
   }
 }
 
-/** `queued`: held for offline replay, not acknowledged (an invited series edit). */
-type ScopedCalendarSave = 'saved' | 'move-unconfirmed' | 'retry-online' | 'failed' | 'unconfirmed' | 'queued'
+/**
+ * What became of an edit or delete: `saved` once the server acknowledged it, `queued` while held for
+ * offline replay, `conflict` when it was refused because the event changed elsewhere, else `failed`.
+ */
+export type CalendarSaveOutcome = 'saved' | 'queued' | 'conflict' | 'failed'
+
+type ScopedCalendarSave = CalendarSaveOutcome | 'move-unconfirmed' | 'retry-online' | 'unconfirmed'
 
 interface CalendarState {
   events: StoredCalendarEvent[]
@@ -97,13 +103,14 @@ interface CalendarActions {
    */
   createEvent: (event: NewCalendarEvent) => Promise<StoredCalendarEvent>
   /**
-   * Resolves true only when the server acknowledged this write (a saved revision); false when it
-   * was queued offline, failed or the account changed. Only an acknowledged write may be followed
-   * by an invitation (see isAcknowledgedCreate for creates).
+   * Only a `saved` write may be followed by an invitation. With `opened` the write replaces exactly
+   * the revision that was opened, so a guest change another device made since is never overwritten;
+   * a write that did not happen then puts the event back, for the editor to try again.
    */
-  updateEvent: (id: string, patch: Partial<CalendarEvent>, opened?: StoredCalendarEvent) => Promise<boolean>
-  /** Resolves true only when the server acknowledged the delete; false when queued or not done. */
-  deleteEvent: (id: string, opened?: StoredCalendarEvent) => Promise<boolean>
+  updateEvent: (id: string, patch: Partial<CalendarEvent>, opened?: StoredCalendarEvent) => Promise<CalendarSaveOutcome>
+  /** With `opened` (an event with guests) only that revision is deleted. */
+  deleteEvent: (id: string, opened?: StoredCalendarEvent) => Promise<CalendarSaveOutcome>
+  /** `openedMaster` with scope 'all', and always for one date of an invited series: as `opened` in updateEvent. */
   updateRecurringEvent: (
     id: string,
     patch: Partial<CalendarEvent>,
@@ -112,8 +119,8 @@ interface CalendarActions {
     openedMaster?: StoredCalendarEvent,
   ) => Promise<ScopedCalendarSave | void>
   /**
-   * Resolves true only when the server acknowledged the change. `masterPatch` is merged into the
-   * series for scope 'this' (an invited series counts its revision up with the removed date).
+   * `masterPatch` is merged into the series for scope 'this' (an invited series counts its revision
+   * up with the removed date). `opened`: as in updateEvent and deleteEvent.
    */
   deleteRecurringEvent: (
     id: string,
@@ -121,7 +128,7 @@ interface CalendarActions {
     instanceDate: Date,
     opened?: StoredCalendarEvent,
     masterPatch?: Partial<CalendarEvent>,
-  ) => Promise<boolean>
+  ) => Promise<CalendarSaveOutcome>
   setCurrentView: (view: CalendarView) => void
   setCurrentDate: (date: Date) => void
   setSelectedEvent: (id: string | null) => void
@@ -253,14 +260,26 @@ function syncTargetId(id: string): string | Promise<string> {
   return saving.then((itemUid) => itemUid ?? id)
 }
 
-/** Sync a single event to Etebase (used by create/update helpers) */
+/** Filled in by syncEventToEtebase: what became of the write, and the revision it was saved at. */
+interface WriteReport {
+  outcome: CalendarSaveOutcome
+  revision?: string
+}
+
+/**
+ * Sync a single event to Etebase (used by create/update helpers). `expectedRevision` (null when
+ * unknown) makes an update conditional; its caller then shows the failure, so no toast is raised.
+ */
 async function syncEventToEtebase(
   event: CalendarEvent,
   mode: 'create' | 'update',
+  report: WriteReport,
   tempId?: string,
   sourceCalendarId?: string,
-  onSaved?: (revision: string) => void,
+  expectedRevision?: string | null,
 ): Promise<string | null> {
+  const onSaved = (revision: string) => Object.assign(report, { outcome: 'saved', revision })
+  const conditional = expectedRevision !== undefined
   const etebase = useEtebaseStore.getState()
   if (!etebase.account) return null
   const guard = captureOfflineQueueAccountGuard(etebase)
@@ -274,7 +293,7 @@ async function syncEventToEtebase(
     if (mode === 'create') {
       return await etebase.createItem('calendar', content, tempId, event.calendarId, undefined, (item) => {
         const revision = savedRevisionOf(item)
-        if (revision) onSaved?.(revision)
+        if (revision) onSaved(revision)
       })
     } else {
       // For updates of offline-created items, enqueue with tempId for compaction
@@ -282,11 +301,31 @@ async function syncEventToEtebase(
       if (itemInCache) {
         const currentCollectionUid = etebase.itemCollectionMap.get(event.id) ?? sourceCalendarId
         if (event.calendarId && currentCollectionUid && event.calendarId !== currentCollectionUid) {
-          const movedItemUid = await etebase.moveItem('calendar', event.id, content, event.calendarId, currentCollectionUid, undefined, { onSaved })
+          const held = conditional ? savedRevisionOf(etebase.itemCache.get(event.id)) : null
+          if (conditional && (!held || (expectedRevision ?? held) !== held)) {
+            report.outcome = 'conflict'
+            return null
+          }
+          const movedItemUid = await etebase.moveItem('calendar', event.id, content, event.calendarId, currentCollectionUid, undefined,
+            { onSaved, ...(held ? { sourceRevision: held, suppressErrorToast: true } : {}) })
+          if (!movedItemUid && conditional) {
+            // Never queued: a queued move does not hold the revision it was made at. Online, the move
+            // may have been refused because the event changed, so it has to be read again first.
+            if (navigator.onLine) report.outcome = 'conflict'
+            return null
+          }
           if (!movedItemUid) throw new Error(`Failed to move event ${event.id} to calendar ${event.calendarId}`)
+          if (report.outcome !== 'saved') report.outcome = 'queued'
           return movedItemUid
         }
-        await etebase.updateItem('calendar', event.id, content, { onSaved, persistEncryptedOfflineContent: true })
+        const written = await etebase.updateItem('calendar', event.id, content, {
+          onSaved, persistEncryptedOfflineContent: true,
+          ...(conditional
+            ? { expectedRevision, suppressErrorToast: true, onRefused: (reason) => { if (reason === 'changed') report.outcome = 'conflict' } }
+            : {}),
+        })
+        // A write whose saved revision is unknown is no more acknowledged than a queued one.
+        if (written && report.outcome !== 'saved') report.outcome = 'queued'
         void useLabelSuggestionsStore.getState().recordUsage('calendar', event.categories ?? [])
         return event.id
       } else {
@@ -294,6 +333,7 @@ async function syncEventToEtebase(
         assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
         await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: event.calendarId, content, tempId: event.id }, guard)
         assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+        report.outcome = 'queued'
         return event.id
       }
     }
@@ -301,7 +341,7 @@ async function syncEventToEtebase(
     try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
     const { enqueue, isOfflineError, isQueueStorageFailure } = await import('@/app/lib/offline-queue')
     if (!isOfflineError(err)) {
-      showErrorToast('Failed to save event. Please try again.')
+      if (!conditional) showErrorToast('Failed to save event. Please try again.')
     } else if (mode === 'update' && content) {
       const latestEtebase = useEtebaseStore.getState()
       const sourceCollectionUid = latestEtebase.itemCollectionMap.get(event.id) ?? sourceCalendarId
@@ -322,6 +362,7 @@ async function syncEventToEtebase(
             itemUid: event.id,
           }, guard)
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+          report.outcome = 'queued'
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return null
           if (!isQueueStorageFailure(queueError)) throw queueError
@@ -340,23 +381,74 @@ async function syncEventToEtebase(
 }
 
 /**
- * Attach a write's revision only to the projection that was actually sent. True only when the
- * server acknowledged the write: a saved revision was reported for it.
+ * Read the source calendar again after a refused write, so the editor's next opening shows what the
+ * server holds.
  */
-async function persistEventUpdate(event: CalendarEvent, targetId: string, sourceCalendarId?: string): Promise<boolean> {
+async function refreshSourceCalendar(guard: OfflineQueueAccountGuard, calendarId: string | undefined): Promise<void> {
+  const live = useEtebaseStore.getState()
+  if (live.syncEngine?.appliesSnapshots) {
+    await live.syncEngine.refreshSnapshots(['etebase.vevent'])
+    return
+  }
+  if (live.domainLoadState?.calendar === 'failed') await live.refreshCollection('calendar')
+  else await live.refreshCollection('calendar', calendarId)
+  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  if (useEtebaseStore.getState().domainLoadState?.calendar !== 'loaded') return
+  const items = await useEtebaseStore.getState().fetchAllItems('calendar', guard.accountEpoch)
+  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  if (useEtebaseStore.getState().domainLoadState.calendar === 'loaded') {
+    useCalendarStore.getState().syncFromRemote(parseRemoteItems('calendar', items, projectCalendarItem))
+  }
+}
+
+async function refreshAfterConflict(calendarId: string | undefined): Promise<void> {
+  const guard = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
+  if (!guard) return
+  try {
+    await refreshSourceCalendar(guard, calendarId)
+  } catch (err) {
+    if (!isOfflineQueueBoundaryCancellation(err)) console.error('[calendar-store] Failed to read the calendar again', getSafeErrorDetails(err))
+  }
+}
+
+/** The opened event a conditional write replaces, and the event to show again when it does not happen. */
+interface OpenedWrite {
+  opened: StoredCalendarEvent
+  before: StoredCalendarEvent
+}
+
+/** Attach a write's revision only to the projection that was actually sent. */
+async function persistEventUpdate(event: CalendarEvent, targetId: string, sourceCalendarId?: string, write?: OpenedWrite): Promise<CalendarSaveOutcome> {
   const epoch = getAccountEpoch()
-  let revision: string | undefined
-  const syncedId = await syncEventToEtebase({ ...event, id: targetId }, 'update', undefined, sourceCalendarId, (etag) => {
-    revision = etag
-  })
-  if (!syncedId || !isCurrentAccountEpoch(epoch)) return false
+  const report: WriteReport = { outcome: 'failed' }
+  const syncedId = await syncEventToEtebase({ ...event, id: targetId }, 'update', report, undefined, sourceCalendarId,
+    write ? write.opened.revision ?? confirmedCreates.get(write.opened)?.revision ?? null : undefined)
+  if (!isCurrentAccountEpoch(epoch)) return 'failed'
+  if (write && (report.outcome === 'conflict' || report.outcome === 'failed')) {
+    useCalendarStore.setState((state) => ({
+      events: state.events.map((e) => (e.id === targetId && e.updated === event.updated ? { ...write.before, id: targetId } : e)),
+    }))
+    if (report.outcome === 'conflict') await refreshAfterConflict(sourceCalendarId)
+    return isCurrentAccountEpoch(epoch) ? report.outcome : 'failed'
+  }
+  if (!syncedId) return report.outcome
+  const { revision } = report
   useCalendarStore.setState((state) => ({
     events: state.events.map((e) =>
       e.id === targetId ? { ...e, id: syncedId, ...(e.updated === event.updated ? { revision } : {}) } : e,
     ),
     selectedEventId: state.selectedEventId === targetId ? syncedId : state.selectedEventId,
   }))
-  return revision !== undefined
+  return report.outcome
+}
+
+/** Options for deleting exactly the opened revision; undefined (delete as it is now) when it is not known. */
+function expectedDelete(opened: StoredCalendarEvent | undefined) {
+  return opened?.revision ? { conditional: true, expectedRevision: opened.revision } : undefined
+}
+
+function deleteOutcome(deleted: 'remote' | 'queued' | false): CalendarSaveOutcome {
+  return deleted === 'remote' ? 'saved' : deleted === 'queued' ? 'queued' : 'failed'
 }
 
 const MANAGED_CALENDAR_MESSAGE = 'Birthdays calendar events come from your contacts. Edit the contact instead.'
@@ -461,10 +553,12 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const settleCreate = trackCreate(tempId)
     const epoch = getAccountEpoch()
     let itemUid: string | null = null
+    const report: WriteReport = { outcome: 'failed' }
     let revision: string | undefined
     let calendarId = event.calendarId
     try {
-      itemUid = await syncEventToEtebase(event, 'create', tempId, undefined, (etag) => { revision = etag })
+      itemUid = await syncEventToEtebase(event, 'create', report, tempId)
+      revision = report.revision
       if (itemUid && isCurrentAccountEpoch(epoch)) {
         calendarId = useEtebaseStore.getState().itemCollectionMap.get(itemUid) ?? event.calendarId
         if (revision) confirmedCreates.set(event, { revision, id: itemUid, calendarId, epoch })
@@ -501,11 +595,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     if (isConnectedId(id)) {
       if (!opened || opened.id !== id) throw new Error('Reopen the event before editing.')
       await saveConnectedEvent('update', opened, patch)
-      return false
+      return 'saved'
     }
     const { events } = get()
     const index = events.findIndex((e) => e.id === id)
-    if (index === -1) return false
+    if (index === -1) return 'failed'
     assertUserWritableCalendar(events[index].calendarId)
     assertUserWritableCalendar(patch.calendarId)
 
@@ -519,8 +613,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const accountEpoch = getAccountEpoch()
     const target = syncTargetId(id)
     const targetId = typeof target === 'string' ? target : await target
-    if (!isCurrentAccountEpoch(accountEpoch)) return false
-    return persistEventUpdate(updated, targetId, events[index].calendarId)
+    if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
+    return persistEventUpdate(updated, targetId, events[index].calendarId, opened && { opened, before: events[index]! })
   },
 
   deleteEvent: async (id: string, opened) => {
@@ -528,7 +622,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     if (isConnectedId(id)) {
       if (!opened || opened.id !== id) throw new Error('Reopen the event before deleting.')
       await saveConnectedEvent('delete', opened)
-      return false
+      return 'saved'
     }
     const eventToDelete = get().events.find((e) => e.id === id)
     assertUserWritableCalendar(eventToDelete?.calendarId)
@@ -550,33 +644,36 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const accountEpoch = getAccountEpoch()
     const target = syncTargetId(id)
     const targetId = typeof target === 'string' ? target : await target
-    if (!isCurrentAccountEpoch(accountEpoch)) return false
+    if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
+    const expected = expectedDelete(opened)
     // Sync to Etebase
     const etebase = useEtebaseStore.getState()
     if (etebase.account) {
       const guard = captureOfflineQueueAccountGuard(etebase)
-      if (!guard) return false
+      if (!guard) return 'failed'
       const itemInCache = etebase.itemCache.has(targetId)
       if (itemInCache) {
         try {
-          const deleted = await etebase.deleteItem('calendar', targetId)
-          // Neither sent nor queued; deleteItem has said why.
+          const deleted = await etebase.deleteItem('calendar', targetId, expected)
+          // Neither sent nor queued; deleteItem, or the caller of a conditional delete, says why.
           if (deleted === false) {
-            try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+            try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return 'failed' }
             showEventAgain(targetId)
+            if (expected) await refreshAfterConflict(eventToDelete?.calendarId)
           }
-          return deleted === 'remote' && isCurrentAccountEpoch(accountEpoch)
+          return isCurrentAccountEpoch(accountEpoch) ? deleteOutcome(deleted) : 'failed'
         } catch (err) {
           // If the error is a network/offline error, enqueue for later replay.
           // Non-offline errors are logged and the optimistic removal stands.
           const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
-          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return 'failed' }
           if (isOfflineError(err)) {
             try {
               await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: etebase.itemCollectionMap.get(targetId), itemUid: targetId }, guard)
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+              return 'queued'
             } catch (queueError) {
-              if (isOfflineQueueBoundaryCancellation(queueError)) return false
+              if (isOfflineQueueBoundaryCancellation(queueError)) return 'failed'
               throw queueError
             }
           } else {
@@ -591,14 +688,15 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
           await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: eventToDelete?.calendarId, tempId: id }, guard)
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+          return 'queued'
         } catch (queueError) {
-          if (isOfflineQueueBoundaryCancellation(queueError)) return false
-          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+          if (isOfflineQueueBoundaryCancellation(queueError)) return 'failed'
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return 'failed' }
           keepEvent(queueError, id)
         }
       }
     }
-    return false
+    return 'failed'
   },
 
   updateRecurringEvent: async (
@@ -636,22 +734,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       const guard = captureOfflineQueueAccountGuard(etebase)
       if (!guard) return 'failed'
       const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-      const refreshSource = async (calendarId: string | undefined) => {
-        const live = useEtebaseStore.getState()
-        if (live.syncEngine?.appliesSnapshots) {
-          await live.syncEngine.refreshSnapshots(['etebase.vevent'])
-          return
-        }
-        if (live.domainLoadState?.calendar === 'failed') await live.refreshCollection('calendar')
-        else await live.refreshCollection('calendar', calendarId)
-        assertGuard()
-        if (useEtebaseStore.getState().domainLoadState?.calendar !== 'loaded') return
-        const items = await useEtebaseStore.getState().fetchAllItems('calendar', guard.accountEpoch)
-        assertGuard()
-        if (useEtebaseStore.getState().domainLoadState.calendar === 'loaded') {
-          get().syncFromRemote(parseRemoteItems('calendar', items, projectCalendarItem))
-        }
-      }
+      const refreshSource = (calendarId: string | undefined) => refreshSourceCalendar(guard, calendarId)
       try {
         let masterUid = id
         let revision = master.revision
@@ -747,7 +830,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       const target = syncTargetId(id)
       const targetId = typeof target === 'string' ? target : await target
       if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
-      return await persistEventUpdate(updatedMaster, targetId, master.calendarId) ? 'saved' : 'queued'
+      return persistEventUpdate(updatedMaster, targetId, master.calendarId, { opened: master, before: events[masterIndex]! })
     }
 
     switch (scope) {
@@ -852,8 +935,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return
-        // Only an acknowledged series update may be followed by invitations.
-        return await persistEventUpdate(updated, targetId, master.calendarId) ? 'saved' : 'queued'
+        return persistEventUpdate(updated, targetId, master.calendarId, openedMaster && { opened: openedMaster, before: events[masterIndex]! })
       }
     }
   },
@@ -870,11 +952,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       if (scope === 'this_and_future') throw new Error('A connected series cannot be split across provider resources.')
       if (!openedMaster || openedMaster.id !== id) throw new Error('Reopen the series before editing.')
       await saveConnectedEvent('delete', openedMaster, {}, scope === 'this' ? instanceDate : undefined)
-      return false
+      return 'saved'
     }
     const { events } = get()
     const master = events.find((e) => e.id === id)
-    if (!master) return false
+    if (!master) return 'failed'
     assertUserWritableCalendar(master.calendarId)
 
     const now = new Date()
@@ -900,9 +982,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
         // Sync to Etebase
-        return persistEventUpdate(updatedMaster, targetId)
+        return persistEventUpdate(updatedMaster, targetId, master.calendarId, openedMaster && { opened: openedMaster, before: master })
       }
       case 'this_and_future': {
         // End the master's RRULE just before instanceDate
@@ -929,7 +1011,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
         // Sync to Etebase
         return persistEventUpdate(updatedMaster, targetId)
       }
@@ -951,7 +1033,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return false
+        if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
         // Sync to Etebase
         const etebase = useEtebaseStore.getState()
         if (etebase.account) {
@@ -960,13 +1042,15 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           const itemInCache = etebase.itemCache.has(targetId)
           if (itemInCache) {
             try {
-              const deleted = await etebase.deleteItem('calendar', targetId)
-              // Neither sent nor queued; deleteItem has said why.
+              const expected = expectedDelete(openedMaster)
+              const deleted = await etebase.deleteItem('calendar', targetId, expected)
+              // Neither sent nor queued; deleteItem, or the caller of a conditional delete, says why.
               if (deleted === false) {
                 try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
                 showSeriesAgain(targetId)
+                if (expected) await refreshAfterConflict(master.calendarId)
               }
-              return deleted === 'remote' && isCurrentAccountEpoch(accountEpoch)
+              return isCurrentAccountEpoch(accountEpoch) ? deleteOutcome(deleted) : 'failed'
             } catch (err) {
               const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
               try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
@@ -974,6 +1058,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
                 try {
                   await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: etebase.itemCollectionMap.get(targetId), itemUid: targetId }, guard)
                   assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+                  return 'queued'
                 } catch (queueError) {
                   if (isOfflineQueueBoundaryCancellation(queueError)) break
                   throw queueError
@@ -989,6 +1074,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
               await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: master.calendarId, tempId: id }, guard)
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+              return 'queued'
             } catch (queueError) {
               if (isOfflineQueueBoundaryCancellation(queueError)) break
               try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
@@ -999,7 +1085,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         break
       }
     }
-    return false
+    return 'failed'
   },
 
   setCurrentView: (view: CalendarView) => set({ currentView: view }),

@@ -21,7 +21,7 @@ Note titles, note text and notebook names are encrypted on your device, and the 
 | The order of changes | Yes | Each change gets a number from a rising counter. |
 | The exact length of each title | Yes | The title is stored with only one byte of padding. See [Sizes](#sizes). |
 | The size of note text | Roughly | Short text is padded to steps of 1 KiB, and larger pieces to coarser steps. Text over 16 KiB can be split into pieces at points that do not depend on a key. See [Sizes](#sizes). |
-| Which notes and notebooks are deleted | Yes | The deleted mark is not encrypted. Deleting a note adds a deleted version and keeps the earlier ones. See [Deleting](#deleting). |
+| Which notes and notebooks are deleted | Yes | The deleted mark is not encrypted, and the server stores when it received each deletion. Deleting a note adds a deleted version and keeps the earlier ones. See [Deleting](#deleting). |
 | Members and invitations | Yes | Usernames, access levels, pending invitations (who invited whom), and who was removed or left. |
 | When you use Notes | Partly | See [Timing and logs](#timing-and-logs). |
 | Which notes are linked to which contacts | Partly | Each link is encrypted content in a separate collection that only your account can read, but moving a note and checking for deleted items can tie links to a note or contact. See [Links to contacts](#links-to-contacts). |
@@ -55,7 +55,7 @@ These sizes come from the Etebase library the web app uses. The Android app uses
 ## Deleting
 
 - A deleted note keeps its ID. Its newest version is marked deleted and has no text (the web app keeps the encrypted title in it; Android blanks it when it can read the metadata). Earlier versions stay with their encrypted text, so deleting a note does not remove it from the server.
-- The mark is not encrypted, so the server can tell which notes and notebooks are deleted.
+- The mark is not encrypted, so the server can tell which notes and notebooks are deleted. It also stores when it received each deletion.
 - When the server refuses an upload of a note's delete from Android with a 403, a 404 or another 4xx status other than 401, 408, 409, 425 and 429, for example because the notebook became read-only, Android fetches that note once by its ID, just after the refusal, so the server sees that request. The fetch tells a delete that did not land from one that did.
   - It skips the fetch for the delete that ends a move, and when an earlier upload of the same delete got any other answer or none, or the check after an earlier refusal did not find the note still there.
   - A delete that Android rebuilds over an earlier upload of its own after a conflict counts as a new delete.

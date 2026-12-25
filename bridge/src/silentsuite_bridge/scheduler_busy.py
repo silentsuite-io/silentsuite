@@ -403,10 +403,15 @@ def _written_versions(item_mgr, items):
 
 
 def report_upload(account, item_mgr, collection_uid, items):
-    """Add the busy time of just-uploaded calendar items to the owner's scheduling shares."""
+    """Add the busy time of just-uploaded calendar items to the owner's scheduling shares.
+
+    False means nothing was reported, so later batches of the same push need not ask
+    again: no share covers the calendar, or the server would refuse them because this
+    batch's changes were not claimed. A found share is never reused for the next batch.
+    """
     try:
         if not items or len(items) > MAX_CHANGED:
-            return
+            return False
         from . import session_renewal
 
         def call(method, path, body=None):
@@ -415,30 +420,30 @@ def report_upload(account, item_mgr, collection_uid, items):
 
         grants = _scheduler_grants(call, collection_uid)
         if not grants:
-            return
+            return False
         # Report busy time only to shares whose calendars the owner approved.
         approvals = sharing_approvals.load(account)
         grants = [grant for grant in grants if sharing_approvals.allows(approvals, grant)]
         if not grants:
             logger.info("Scheduling share busy time not updated: share not confirmed")
-            return
+            return False
         # The share tokens read above must not include another client's later
         # revision of an item claimed here: every claimed item must still be ours.
         if list(item_mgr.fetch_updates(items, None).data):
             logger.info("Scheduling share busy time not updated: calendar changed again")
-            return
+            return False
         changed = [{"sourceUid": collection_uid, "nativeUid": item.uid} for item in items]
         versions = _written_versions(item_mgr, items)
     except _Skip:
         logger.info("Scheduling share busy time not updated: events not reportable")
-        return
+        return False
     except _Refused as refused:
         # A server without scheduling shares answers 404; that is not worth a line per push.
         logger.debug("Scheduling shares not available (HTTP %d)", refused.status)
-        return
+        return False
     except Exception as error:  # noqa: BLE001 - never fail or delay a sync
         log_bounded_failure(logger, logging.INFO, "Scheduling share busy time not updated", error)
-        return
+        return False
     for grant in grants:
         try:
             body = {
@@ -454,3 +459,4 @@ def report_upload(account, item_mgr, collection_uid, items):
             logger.info("Scheduling share busy time not updated (HTTP %d)", refused.status)
         except Exception as error:  # noqa: BLE001 - never fail or delay a sync
             log_bounded_failure(logger, logging.INFO, "Scheduling share busy time not updated", error)
+    return True

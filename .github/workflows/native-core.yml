@@ -1,0 +1,190 @@
+name: Desktop core
+
+on:
+  pull_request:
+    paths:
+      - native/core/**
+      - desktop/test/fixtures/**
+      - desktop/test/platform/windows-fixture-trust.ps1
+      - packages/core/fixtures/item-format/**
+      - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/recurrence.ts
+      - packages/core/src/utils/windows-zones.ts
+      - packages/core/src/utils/zoned-time.ts
+      - server/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-core.yml
+  push:
+    branches: [main]
+    paths:
+      - native/core/**
+      - desktop/test/fixtures/**
+      - desktop/test/platform/windows-fixture-trust.ps1
+      - packages/core/fixtures/item-format/**
+      - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/src/utils/recurrence.ts
+      - packages/core/src/utils/windows-zones.ts
+      - packages/core/src/utils/zoned-time.ts
+      - server/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-core.yml
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    name: Core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux x64, macOS arm64 and Windows x64.
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          components: clippy, rustfmt
+      - name: Check out and patch etebase-rs
+        run: scripts/prepare-etebase.sh
+      - name: Test
+        run: cargo test --locked
+      - name: Build and generate the Swift bindings
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked
+          cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
+            target/debug/libsilentsuite_core.a "$RUNNER_TEMP/bindings" --swift-sources --headers \
+            --modulemap --module-name SilentSuiteCoreFFI --modulemap-filename module.modulemap
+          cd "$RUNNER_TEMP/bindings"
+          # The generated code must compile, not only be written.
+          xcrun swiftc -typecheck -parse-as-library -I . SilentSuiteCore.swift
+      - name: Lint
+        if: runner.os == 'Linux' && !cancelled()
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo fmt --check
+
+  round-trip:
+    name: Round trip (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Check out and patch etebase-rs
+        run: native/core/scripts/prepare-etebase.sh
+      - name: Build the test
+        working-directory: native/core
+        run: cargo test --locked --test round_trip --no-run
+      - name: Install the other client
+        run: pnpm --filter @silentsuite/core install --frozen-lockfile
+      # The same local server and certificates as in desktop.yml.
+      - name: Prepare the server
+        run: |
+          python -m venv "$RUNNER_TEMP/server-venv"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py="$RUNNER_TEMP/server-venv/Scripts/python.exe"
+          else
+            py="$RUNNER_TEMP/server-venv/bin/python"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            "$py" -m pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+          else
+            # The server lock has wheel hashes for Linux only.
+            sed -nE 's/^([A-Za-z0-9._-]+)(\[standard\])?(==[^ ]+).*/\1\3/p' server/requirements.txt > "$RUNNER_TEMP/constraints.txt"
+            "$py" -m pip install --only-binary=:all: -r server/requirements.in/base.txt -c "$RUNNER_TEMP/constraints.txt"
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then export PATH="$(brew --prefix openssl@3)/bin:$PATH"; fi
+          MSYS2_ARG_CONV_EXCL='/CN=' bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+      - name: Name the server
+        if: runner.os != 'Windows'
+        run: node desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+      - name: Name the server on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Content -LiteralPath "$env:SystemRoot/System32/drivers/etc/hosts" -Value ""
+          node desktop/test/fixtures/hosts.mjs | Add-Content -LiteralPath "$env:SystemRoot/System32/drivers/etc/hosts"
+      - name: Run on Linux
+        if: runner.os == 'Linux'
+        run: node native/core/tests/round-trip.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python"
+      - name: Run on macOS
+        if: runner.os == 'macOS'
+        # The certificate stays trusted until GitHub discards this machine. Taking the trust back can
+        # hang, see macos-fixture-trust.sh.
+        run: |
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
+          node native/core/tests/round-trip.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python"
+      - name: Run on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          pwsh -NoProfile -File ./desktop/test/platform/windows-fixture-trust.ps1 "$env:RUNNER_TEMP/test-ca/ca.pem"
+          node.exe ./native/core/tests/round-trip.mjs "$env:RUNNER_TEMP/test-ca" "$env:RUNNER_TEMP/server-venv/Scripts/python.exe"
+
+  etebase:
+    name: Patched etebase-rs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Check out and patch etebase-rs
+        run: native/core/scripts/prepare-etebase.sh
+      - name: Run the tests the patches add
+        working-directory: native/core/vendor/etebase-rs
+        run: |
+          # Without its own network client, as the apps build it. A filter that
+          # matches nothing still passes, so the number of tests is checked too.
+          for tests in chunk_index_tests:4 collection_mac_tests:2; do
+            cargo test --locked --no-default-features --lib "${tests%%:*}" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+            grep -q "^test result: ok\. ${tests##*:} passed; 0 failed" "$RUNNER_TEMP/tests.log"
+          done

@@ -1244,6 +1244,28 @@ describe('TasksPage mobile metadata line and dialog reachability', () => {
     expect(within(titleColumn).queryByText('Urgent')).not.toBeInTheDocument()
   })
 
+  it('shows no priority for a task without one, and saves one only when it is chosen', () => {
+    visibleLists()
+    storeMock.taskState.updateTask.mockReset()
+    storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task', priority: undefined })]
+    renderWithIntl(<TasksPage />)
+    expect(screen.queryByText('Medium')).not.toBeInTheDocument()
+
+    // The dialog starts with no priority selected, and saving another field leaves it unset.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit Task' }))
+    const [low, medium] = ['Low', 'Medium'].map((name) => dialog.getByRole('button', { name }))
+    expect(medium!.className).toBe(low!.className)
+    fireEvent.change(dialog.getByPlaceholderText('Task title'), { target: { value: 'Beta task' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(storeMock.taskState.updateTask.mock.calls).toEqual([['alpha', { title: 'Beta task' }]])
+
+    fireEvent.click(screen.getByText('Alpha task'))
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Medium' }))
+    expect(storeMock.taskState.updateTask).toHaveBeenLastCalledWith('alpha', { priority: 'medium' })
+  })
+
   it('scrolls the TaskDialog body with an ordinary constrained div around the pending-safe fieldset', () => {
     visibleLists()
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]
@@ -1424,6 +1446,164 @@ describe('TasksPage tasks in a list shared read-only', () => {
     expect(save).toHaveAttribute('title', 'This task list is read-only')
     fireEvent.keyDown(within(screen.getByRole('dialog', { name: 'Edit Task' })).getByPlaceholderText('Task title'), { key: 'Enter' })
     expect(storeMock.taskState.updateTask).not.toHaveBeenCalled()
+  })
+})
+
+describe('TasksPage inline text after a refused save', () => {
+  beforeEach(() => {
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    storeMock.authState.canWrite.mockReturnValue(true)
+    storeMock.taskState.updateTask.mockReset()
+    visibleLists()
+  })
+
+  const original = { id: 'a', title: 'Buy milk', description: 'One litre' }
+
+  /** Like the store: shows the edit at once; `settle` ends the save, taking it back when refused. */
+  function openRow() {
+    storeMock.taskState.tasks = [taskFixture(original)]
+    const view = renderWithIntl(<TasksPage />)
+    const show = (patch: Partial<Task>) => {
+      storeMock.taskState.tasks = [{ ...storeMock.taskState.tasks[0]!, ...patch }]
+      view.rerender(<TasksPage />)
+    }
+    let resolve!: (saved: boolean) => void
+    storeMock.taskState.updateTask.mockImplementation((_id: string, patch: Partial<Task>) => {
+      storeMock.taskState.tasks = [{ ...storeMock.taskState.tasks[0]!, ...patch }]
+      return new Promise<boolean>((done) => { resolve = done })
+    })
+    const settle = async (saved: boolean) => {
+      if (!saved) show({ title: original.title, description: original.description })
+      await act(async () => { resolve(saved) })
+    }
+    return { show, settle }
+  }
+
+  function typeTitle(value: string) {
+    fireEvent.doubleClick(screen.getByText(original.title))
+    const input = screen.getByDisplayValue(original.title)
+    fireEvent.change(input, { target: { value } })
+    fireEvent.blur(input)
+  }
+
+  it('keeps a refused title in view, marked, without taking the focus, and saves it on the next try', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    expect(screen.getByText('Buy oat milk')).toBeInTheDocument()
+    await settle(false)
+
+    const input = screen.getByDisplayValue('Buy oat milk')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).not.toHaveFocus()
+
+    act(() => input.focus())
+    fireEvent.blur(input)
+    expect(storeMock.taskState.updateTask).toHaveBeenLastCalledWith('a', { title: 'Buy oat milk' })
+    show({})
+    await settle(true)
+    expect(screen.queryByDisplayValue('Buy oat milk')).toBeNull()
+    expect(screen.getByText('Buy oat milk')).toBeInTheDocument()
+  })
+
+  it('keeps a refused description, even when the field was left again during the save', async () => {
+    const { show, settle } = openRow()
+    fireEvent.click(screen.getByText(original.title))
+    const field = screen.getByPlaceholderText('Add a description...')
+    fireEvent.change(field, { target: { value: 'Two litres' } })
+    fireEvent.blur(field)
+    show({})
+    fireEvent.blur(field)
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledTimes(1)
+    await settle(false)
+    expect(field).toHaveValue('Two litres')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('shows a newer title from another device instead of the refused one', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    await settle(false)
+    show({ title: 'Buy bread' })
+    expect(screen.getByText('Buy bread')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Buy oat milk')).toBeNull()
+  })
+
+  it('forgets a refused title once it is dropped with Escape', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    await settle(false)
+    const input = screen.getByDisplayValue('Buy oat milk')
+    act(() => input.focus())
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByText('Buy milk')).toBeInTheDocument()
+
+    // The same title is then saved in the full editor.
+    show({ title: 'Buy oat milk' })
+    expect(screen.getByText('Buy oat milk')).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
+  })
+
+  it('forgets a refused description once the original text is put back', async () => {
+    const { show, settle } = openRow()
+    fireEvent.click(screen.getByText(original.title))
+    const field = screen.getByPlaceholderText('Add a description...')
+    fireEvent.change(field, { target: { value: 'Two litres' } })
+    fireEvent.blur(field)
+    show({})
+    await settle(false)
+    fireEvent.change(field, { target: { value: original.description } })
+    fireEvent.blur(field)
+    show({ description: 'Two litres' })
+    expect(field).toHaveValue('Two litres')
+    expect(field).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('follows the task again once the refused text was saved after all', async () => {
+    const { show, settle } = openRow()
+    typeTitle('Buy oat milk')
+    show({})
+    await settle(false)
+    show({ title: 'Buy oat milk' })
+    show({ title: original.title })
+    expect(screen.getByText(original.title)).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
+  })
+
+  it('keeps a refused second edit when the first one was saved meanwhile', async () => {
+    const { show } = openRow()
+    const ends: Array<(saved: boolean) => void> = []
+    storeMock.taskState.updateTask.mockImplementation((_id: string, patch: Partial<Task>) => {
+      storeMock.taskState.tasks = [{ ...storeMock.taskState.tasks[0]!, ...patch }]
+      return new Promise<boolean>((done) => { ends.push(done) })
+    })
+    fireEvent.click(screen.getByText(original.title))
+    const field = screen.getByPlaceholderText('Add a description...')
+    for (const value of ['Two litres', 'Three litres']) {
+      fireEvent.change(field, { target: { value } })
+      fireEvent.blur(field)
+      show({})
+    }
+    await act(async () => { ends[0]!(true) })
+    show({ description: 'Two litres' })
+    await act(async () => { ends[1]!(false) })
+    expect(field).toHaveValue('Three litres')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('leaves the row as it is when the save fails but the task keeps the new text', async () => {
+    const { show } = openRow()
+    storeMock.taskState.updateTask.mockImplementation(async (_id: string, patch: Partial<Task>) => {
+      storeMock.taskState.tasks = [{ ...storeMock.taskState.tasks[0]!, ...patch }]
+      return false
+    })
+    typeTitle(' Buy oat milk ')
+    await act(async () => {})
+    show({})
+    expect(screen.getByText('Buy oat milk')).toBeInTheDocument()
+    expect(document.querySelector('[aria-invalid]')).toBeNull()
   })
 })
 

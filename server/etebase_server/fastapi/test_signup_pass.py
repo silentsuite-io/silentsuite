@@ -389,6 +389,33 @@ def test_a_pass_creates_one_account_only(client, required, login_pubkey, user_sa
     assert decode_response(again)["code"] == "user_exists"
 
 
+@pytest.mark.parametrize("kind", ["unknown", "expired", "other address", "used for another address"])
+@pytest.mark.parametrize("taken_by", ["username", "email", "held name"])
+def test_signup_checks_the_pass_before_the_account(
+    client, required, user_factory, login_pubkey, user_salt, kind, taken_by
+):
+    if kind == "unknown":
+        value = "x" * 43
+    else:
+        value = issued(client, EMAIL if kind == "expired" else "other@example.com")
+    row = SignupPass.objects.filter(pass_hash=sha256_hex(value))
+    if kind == "expired":
+        row.update(expires_at=timezone.now() - timedelta(seconds=1))
+    elif kind == "used for another address":
+        row.update(consumed_at=timezone.now())
+    free = signup(client, login_pubkey, user_salt, passes=[value])
+    assert_refused(free)
+
+    if taken_by == "held name":
+        HeldUsername.objects.create(name=EMAIL, user=None)
+    else:
+        user_factory(**{"username": "someone", "email": "someone@example.com", taken_by: EMAIL})
+    taken = signup(client, login_pubkey, user_salt, passes=[value])
+
+    assert_refused(taken)
+    assert taken.content == free.content
+
+
 @pytest.mark.parametrize(
     "username,email",
     [

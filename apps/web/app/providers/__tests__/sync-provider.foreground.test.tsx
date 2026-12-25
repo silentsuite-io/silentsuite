@@ -490,12 +490,14 @@ describe('foreground calendar sync', () => {
     })
 
     it.each([501, 403, 401, 404, 200])('leaves normal polling in control after unsupported or malformed response %s', async status => {
+      useExperimentalStore.setState({ liveCalendarUnsupported: null })
       request.mockResolvedValueOnce(status === 200 ? response('invalid') : new Response(null, { status }))
       enable()
       await vi.dynamicImportSettled()
       expect(request).toHaveBeenCalledOnce()
       expect(sockets).toHaveLength(0)
       expect(reconcile).not.toHaveBeenCalled()
+      expect(!!useExperimentalStore.getState().liveCalendarUnsupported).toBe(status === 501)
     })
 
     it('does not repeat a poll started during discovery after a hint', async () => {

@@ -339,7 +339,19 @@ The dashboard shows:
 - Add / Re-authenticate, Log out, and Remove account actions
 - Recent sync log
 
+If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version.
+
 Use **Log out** to remove local bridge credentials while keeping that account's local cache for re-login. Use **Remove account** to delete local bridge credentials and that account's decrypted local bridge cache on this computer. Other configured accounts are not affected.
+
+## Sign-in Key
+
+The Bridge saves your sign-in in its data folder. By default, anyone who copies that folder, for example from a backup, can open your account.
+
+On the dashboard, turn on **Keep the sign-in key in this computer's credential store** in the **Experimental** card and restart the Bridge. It then encrypts the saved sign-in with a key kept in the macOS Keychain, Windows Credential Manager or, on Linux, GNOME Keyring or KWallet. A copy of the folder can't open your account without that key. Programs running under your own computer account may still be able to read it.
+
+- It is off by default. Copies made before you turned it on stay readable.
+- If the credential store is locked, the account doesn't sync until you unlock it.
+- Before you install an older Bridge, turn the setting off and restart the Bridge once. Otherwise you have to sign in again.
 
 ## External Sharing
 

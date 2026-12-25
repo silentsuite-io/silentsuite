@@ -1,0 +1,485 @@
+package io.silentsuite.sync.syncadapter
+
+import android.Manifest
+import android.accounts.Account
+import android.content.ContentProviderClient
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.SyncResult
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.provider.CalendarContract.Events
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import com.etebase.client.Collection
+import com.etebase.client.Item
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.notes.FakeEtebaseServer
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalEvent
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * The Rust sync against the app's own: two device accounts sync encrypted calendars from the in-process
+ * [FakeEtebaseServer], one through [SyncManager.performSync] as it ships and one with [RustSync] driving the
+ * uploads, the discarded changes and the listing. Outcome, provider rows, cached revisions, cursor and failed
+ * items must match after every step. Where the phones change something, each side has a server calendar of its
+ * own with the same start, so what the two send can be compared as well.
+ */
+@RunWith(AndroidJUnit4::class)
+class RustSyncRuntimeTest {
+    @get:Rule
+    val permissions: GrantPermissionRule = GrantPermissionRule.grant(
+        Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
+    )
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private lateinit var fixture: RustSyncFixture
+    private val fake get() = fixture.fake
+    private lateinit var provider: ContentProviderClient
+    private lateinit var remote: Collection
+    private val items get() = fixture.items(remote)
+    private val listingPath get() = Regex(Regex.escape("collection/${remote.uid}/item/"))
+
+    @Before fun setUp() {
+        fixture = RustSyncFixture()
+        provider = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY))
+        remote = newCalendar()
+    }
+
+    private fun newCalendar() = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
+
+    @After fun tearDown() {
+        try {
+            fixture.close { account ->
+                provider.delete(asSyncAdapter(Calendars.CONTENT_URI, account),
+                    "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
+            }
+        } finally {
+            provider.close()
+        }
+    }
+
+    @Test fun pagesEditsAndDeletionsGiveTheSameCalendar() {
+        fake.itemPageSize = 3
+        val added = add(timed("Timed"), allDay("All day"), weekly("Weekly"), *Array(5) { timed("Event $it") })
+        val (kotlin, rust) = pair()
+
+        val first = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.outcome)
+        assertEquals(added.size, first.rows.size)
+
+        change(added[0], timed("Timed, moved"))
+        delete(added[1])
+        change(added[2], weekly("Weekly, renamed"))
+        add(timed("Later"))
+        val second = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, second.outcome)
+        assertEquals(added.size, second.rows.size)
+        assertTrue(second.rows.none { it.title == "All day" })
+        assertEquals(1, second.rows.count { it.title == "Timed, moved" })
+
+        assertEquals("nothing new changes nothing", second, both(kotlin, rust))
+    }
+
+    @Test fun anUnreadableItemIsRetriedTheSameWayUntilItsFixArrives() {
+        val (good, bad) = add(timed("Good"), "not a calendar")
+        val (kotlin, rust) = pair()
+
+        val failed = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, failed.outcome)
+        assertEquals(setOf(bad.uid), failed.retry)
+        assertEquals(listOf(good.uid), failed.rows.map { it.syncId })
+
+        change(bad, timed("Repaired"))
+        val fixed = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, fixed.outcome)
+        assertEquals(emptySet<String>(), fixed.retry)
+        assertEquals(setOf("Good", "Repaired"), fixed.rows.map { it.title }.toSet())
+    }
+
+    @Test fun aDeviceEditOfAFailedItemSurvivesTheRetry() {
+        val (edited, other) = add(timed("Server"), timed("Other"))
+        val (kotlin, rust) = pair()
+        both(kotlin, rust)
+        change(edited, "not a calendar")
+        assertEquals(setOf(edited.uid), both(kotlin, rust).retry)
+
+        for (side in listOf(kotlin, rust)) editAsCalendarApp(side, edited.uid, "Edited on the phone")
+        change(edited, timed("Server, repaired"))
+        change(other, timed("Other, changed"))
+        val kept = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
+        assertEquals(setOf(edited.uid), kept.retry)
+        val row = kept.rows.single { it.syncId == edited.uid }
+        assertEquals("Edited on the phone", row.title)
+        assertEquals(1L, row.dirty)
+        assertEquals("Other, changed", kept.rows.single { it.syncId == other.uid }.title)
+        assertTrue("the edit was not uploaded over the repaired item",
+            String(items.fetch(edited.uid).content, Charsets.UTF_8).contains("SUMMARY:Server, repaired"))
+    }
+
+    @Test fun aListingTheServerCannotFinishFailsAndTheNextSyncCompletesIt() {
+        fake.itemPageSize = 2
+        add(*Array(5) { timed("Event $it") })
+        val (kotlin, rust) = pair()
+
+        val offline = both(kotlin, rust, before = { fake.answer("GET", listingPath, null) })
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, offline.outcome)
+        assertEquals(0, offline.rows.size)
+
+        for (how in FakeEtebaseServer.Stall.entries) {
+            fake.stallItemList(remote.uid, how)
+            val stalled = both(kotlin, rust)
+            assertEquals("$how", SyncManager.ProviderOutcome.FAILURE, stalled.outcome)
+            assertTrue("$how keeps the pages that arrived", stalled.rows.isNotEmpty())
+        }
+        fake.stallItemList(remote.uid, null)
+        val complete = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, complete.outcome)
+        assertEquals(5, complete.rows.size)
+    }
+
+    @Test fun newChangedAndDeletedEventsReachTheServerTheSameWay() {
+        val (kotlin, rust) = ownCalendars(timed("Moved"), timed("Removed"), weekly("Weekly"))
+        assertEquals(emptyList<Int>(), upload(kotlin, rust).sent)
+
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Moved", "Moved on the phone")
+            side.remove("Removed")
+            side.insert("New")
+        }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(3), sent.sent)
+        assertEquals(setOf("Moved on the phone", "New", "Weekly"), sent.rows.map { it.title }.toSet())
+        assertTrue("nothing is left to upload", sent.rows.all { it.dirty == 0L && it.deleted == 0 })
+        assertEquals(listOf("Moved on the phone", "New", "Weekly", null), sent.titles)
+
+        val after = upload(kotlin, rust)
+        assertEquals("the uploads are not sent again", emptyList<Int>(), after.sent)
+        assertEquals(sent.server, after.server)
+        assertEquals(sent.rows.map { it.title }.toSet(), after.rows.map { it.title }.toSet())
+    }
+
+    @Test fun changedAndCancelledOccurrencesTravelWithTheirSeries() {
+        val (kotlin, rust) = ownCalendars(weekly("Weekly"))
+        upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Only this week") }
+            side.changeOccurrence("Weekly", 2) { put(Events.STATUS, Events.STATUS_CANCELED) }
+        }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals("one item for the whole series", listOf(1), sent.sent)
+        assertTrue(sent.server.single(), sent.server.single().contains("SUMMARY:Only this week"))
+        val after = upload(kotlin, rust)
+        assertEquals("the series is not sent again", emptyList<Int>(), after.sent)
+        assertEquals(sent.server, after.server)
+    }
+
+    @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val (kotlin, rust) = ownCalendars()
+        for (side in listOf(kotlin, rust)) repeat(33) { side.insert("Event $it") }
+        val sent = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf(30, 3), sent.sent)
+        assertEquals(33, sent.titles.toSet().size)
+        assertTrue(sent.rows.all { it.dirty == 0L })
+    }
+
+    @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        for (reached in listOf(true, false)) {
+            val (kotlin, rust) = ownCalendars()
+            for (side in listOf(kotlin, rust)) side.insert("New")
+            val lost = upload(kotlin, rust) { side ->
+                if (reached) fake.loseAnswer("POST", side.batchPath) else fake.answer("POST", side.batchPath, null)
+            }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, lost.outcome)
+            assertEquals(if (reached) listOf("New") else emptyList(), lost.titles)
+            assertEquals("the event still waits for its upload", 1, lost.rows.count { it.title == "New" })
+
+            for (side in listOf(kotlin, rust)) side.rename("New", "New with an edit")
+            val sent = upload(kotlin, rust)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+            assertEquals("the same item carries the latest edit", listOf("New with an edit"), sent.titles)
+            assertEquals(listOf(0L), sent.rows.map { it.dirty })
+        }
+    }
+
+    @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
+        val (kotlin, rust) = ownCalendars(timed("First"))
+        upload(kotlin, rust)
+        val other = timed("From another device")
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val states = listOf(kotlin, rust).map { side ->
+                // The other device's event makes this sync list its own upload too.
+                fixture.add(side.remote, other)
+                side.rename("First", "Second")
+                val hold = fake.hold("POST", side.batchPath)
+                val run = executor.submit<Uploaded> { side.upload() }
+                hold.awaitArrival()
+                side.rename("Second", "Third")
+                hold.release()
+                run.get(60, TimeUnit.SECONDS)
+            }
+            assertEquals(states[0], states[1])
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, states[0].outcome)
+            assertEquals(listOf("From another device", "Second"), states[0].titles)
+            assertEquals(1L, states[0].rows.single { it.title == "Third" }.dirty)
+        } finally {
+            fake.releaseAll()
+            executor.shutdownNow()
+        }
+        val next = upload(kotlin, rust)
+        assertEquals(listOf("From another device", "Third"), next.titles)
+        assertTrue(next.rows.all { it.dirty == 0L })
+    }
+
+    @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {
+        val (kotlin, rust) = ownCalendars(timed("Kept"), timed("Also kept"))
+        val before = upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Kept", "Changed on the phone")
+            side.remove("Also kept")
+            side.insert("Only on the phone")
+            fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        val restored = upload(kotlin, rust)
+        assertEquals(before, restored)
+        assertEquals(setOf("Kept", "Also kept"), restored.rows.map { it.title }.toSet())
+        assertTrue(restored.rows.all { it.dirty == 0L && it.deleted == 0 })
+    }
+
+    /**
+     * Times whole syncs, provider writes and decryption included. `-e listingEvents 500` sets the size.
+     * The four first downloads run Kotlin, Rust, Rust, Kotlin, so a warm-up does not favour one side.
+     */
+    @Test fun aLargeCalendarMatchesAndReportsItsTimes() {
+        val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
+        add(*Array(count) { if (it % 10 == 0) weekly("Weekly $it") else timed("Event $it") })
+        val sides = listOf(Side(false), Side(true), Side(true), Side(false))
+        val times = Bundle()
+        val states = sides.mapIndexed { index, side ->
+            side.sync().also { times.putLong("first${index}${side.label}Ms", side.lastMs) }
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, states[0].outcome)
+        assertEquals(count, states[0].rows.size)
+        for (state in states) assertEquals(states[0], state)
+        add(timed("One more"))
+        val updated = sides.mapIndexed { index, side ->
+            side.sync().also { times.putLong("update${index}${side.label}Ms", side.lastMs) }
+        }
+        for (state in updated) assertEquals(updated[0], state)
+        assertEquals(count + 1, updated[0].rows.size)
+        times.putInt("events", count)
+        // 2 is a report during a test. 0 would end it.
+        instrumentation.sendStatus(2, times)
+    }
+
+    private data class Row(val syncId: String?, val title: String?, val start: Long, val end: String?,
+        val duration: String?, val allDay: Int, val rule: String?, val zone: String?, val dirty: Long,
+        val deleted: Int, val etag: String?)
+
+    private data class State(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val retry: Set<String>,
+        val cached: Map<String, String>, val token: String?, val completed: Boolean)
+
+    /** What a side's phone and its own server calendar hold after a sync, without the ids that differ by side. */
+    private data class Uploaded(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val server: List<String>,
+        val sent: List<Int>) {
+        /** Sorted, with null for each deleted item at the end. */
+        val titles get() = server.map { text -> text.lines().firstOrNull { it.startsWith("SUMMARY:") }?.removePrefix("SUMMARY:") }
+            .sortedWith(nullsLast())
+    }
+
+    /** One device account with its own copy of [remote], synced through Kotlin or Rust. */
+    private inner class Side(private val rust: Boolean, val remote: Collection = this@RustSyncRuntimeTest.remote) {
+        val label = if (rust) "Rust" else "Kotlin"
+        val account = fixture.newAccount()
+        private val settings = AccountSettings(context, account)
+        private val cache = EtebaseLocalCache.getInstance(context, account.name)
+        val calendar: LocalCalendar
+        var lastMs = 0L
+            private set
+
+        init {
+            fixture.refreshCollections(account, settings)
+            val cached = synchronized(cache) { cache.collectionGet(fixture.server.collectionManager, remote.uid) }
+            LocalCalendar.create(account, provider, cached)
+            calendar = checkNotNull(LocalCalendar.findByName(account, provider, LocalCalendar.Factory, remote.uid))
+        }
+
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+
+        /** Syncs a side that has its server calendar to itself. */
+        fun upload(before: () -> Unit = {}): Uploaded {
+            val earlier = fake.uploadSizes.size
+            val state = sync(before)
+            val sent = fake.uploadSizes.drop(earlier)
+            val itemMgr = fixture.items(remote)
+            val stored = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }
+            if (state.outcome == SyncManager.ProviderOutcome.SUCCESS) {
+                assertEquals("$label caches the server's revisions", stored.associate { it.uid to it.etag }, state.cached)
+                assertEquals("$label stores the server's revisions", stored.filterNot { it.isDeleted }.associate { it.uid to it.etag },
+                    state.rows.filter { it.syncId != null }.associate { it.syncId to it.etag })
+            }
+            return Uploaded(state.outcome, state.rows.map { it.copy(syncId = null, etag = null) }.sortedBy { it.toString() },
+                stored.map(::comparable).sorted(), sent)
+        }
+
+        private fun uriOf(title: String): Uri = ContentUris.withAppendedId(Events.CONTENT_URI,
+            checkNotNull(context.contentResolver.query(Events.CONTENT_URI, arrayOf(Events._ID),
+                "${Events.CALENDAR_ID}=? AND ${Events.TITLE}=? AND ${Events.ORIGINAL_ID} IS NULL",
+                arrayOf(calendar.id.toString(), title), null)).use {
+                assertTrue("$label has the event $title", it.moveToFirst())
+                it.getLong(0)
+            })
+
+        // As a calendar app does it, so the provider marks the rows itself.
+        fun rename(title: String, to: String) = assertEquals(1, context.contentResolver.update(uriOf(title),
+            ContentValues().apply { put(Events.TITLE, to) }, null, null))
+
+        fun remove(title: String) = assertEquals(1, context.contentResolver.delete(uriOf(title), null, null))
+
+        fun insert(title: String) {
+            checkNotNull(context.contentResolver.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, calendar.id)
+                put(Events.TITLE, title)
+                put(Events.DTSTART, START)
+                put(Events.DTEND, START + 3_600_000)
+                put(Events.EVENT_TIMEZONE, "UTC")
+            }))
+        }
+
+        /** Changes the occurrence [weeks] after the first one of the series. */
+        fun changeOccurrence(title: String, weeks: Int, change: ContentValues.() -> Unit) {
+            val master = uriOf(title)
+            val first = checkNotNull(context.contentResolver.query(master, arrayOf(Events.DTSTART), null, null, null)).use {
+                assertTrue(it.moveToFirst())
+                it.getLong(0)
+            }
+            checkNotNull(context.contentResolver.insert(
+                ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, ContentUris.parseId(master)),
+                ContentValues().apply {
+                    put(Events.ORIGINAL_INSTANCE_TIME, first + weeks * 7 * 86_400_000L)
+                    change()
+                }))
+        }
+
+        fun sync(before: () -> Unit = {}): State {
+            // As a real sync does first, so the run knows the calendar's newest token.
+            fixture.refreshCollections(account, settings)
+            before()
+            val started = SystemClock.elapsedRealtime()
+            val outcome = fixture.run(rust) {
+                CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, SyncResult(),
+                    calendar, fake.baseUrl.toHttpUrl()).use { it.performSync() }
+            }
+            lastMs = SystemClock.elapsedRealtime() - started
+            return synchronized(cache) {
+                State(outcome, rows(calendar), cache.failedItems(remote.uid),
+                    cache.itemList(fixture.items(remote), remote.uid, withDeleted = true).associate { it.item.uid to it.item.etag },
+                    cache.collectionLoadStoken(remote.uid), calendar.timeZoneRereadDone())
+            }
+        }
+    }
+
+    private fun pair() = Side(false) to Side(true)
+
+    /** Both sides start with [contents], each on a server calendar of its own. */
+    private fun ownCalendars(vararg contents: String): Pair<Side, Side> {
+        fun side(rust: Boolean) = Side(rust, newCalendar().also { fixture.add(it, *contents) })
+        return side(false) to side(true)
+    }
+
+    private fun upload(kotlin: Side, rust: Side, before: (Side) -> Unit = {}): Uploaded {
+        val expected = kotlin.upload { before(kotlin) }
+        assertEquals(expected, rust.upload { before(rust) })
+        assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
+        return expected
+    }
+
+    /** The parts of an event the two sides must agree on. */
+    private fun comparable(item: Item): String = if (item.isDeleted) "deleted" else
+        String(item.content, Charsets.UTF_8).lines().filter { line -> COMPARED.any(line::startsWith) }.joinToString("\n")
+
+    private fun both(kotlin: Side, rust: Side, before: () -> Unit = {}): State {
+        val expected = kotlin.sync(before)
+        assertEquals(expected, rust.sync(before))
+        assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
+        return expected
+    }
+
+    private fun add(vararg contents: String): List<Item> = fixture.add(remote, *contents)
+
+    private fun change(item: Item, content: String) {
+        val itemMgr = items
+        itemMgr.batch(arrayOf(itemMgr.fetch(item.uid).apply { setContent(content) }))
+    }
+
+    private fun delete(item: Item) {
+        val itemMgr = items
+        itemMgr.batch(arrayOf(itemMgr.fetch(item.uid).apply { delete() }))
+    }
+
+    private var uid = 0
+
+    private fun event(vararg lines: String) = (listOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:synthetic", "BEGIN:VEVENT",
+        "UID:listing-${uid++}@example.invalid", "DTSTAMP:20300301T100000Z") + lines +
+        listOf("END:VEVENT", "END:VCALENDAR")).joinToString("\r\n", postfix = "\r\n")
+
+    private fun timed(title: String) =
+        event("DTSTART:20300301T120000Z", "DTEND:20300301T130000Z", "SUMMARY:$title")
+
+    private fun allDay(title: String) =
+        event("DTSTART;VALUE=DATE:20300302", "DTEND;VALUE=DATE:20300303", "SUMMARY:$title")
+
+    private fun weekly(title: String) =
+        event("DTSTART:20300304T080000Z", "DTEND:20300304T083000Z", "RRULE:FREQ=WEEKLY;COUNT=8", "SUMMARY:$title")
+
+    private fun editAsCalendarApp(side: Side, syncId: String, title: String) {
+        val id = checkNotNull(side.calendar.findByFilename(syncId)?.id)
+        assertEquals(1, context.contentResolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, id),
+            ContentValues().apply { put(Events.TITLE, title) }, null, null))
+    }
+
+    private fun rows(calendar: LocalCalendar): List<Row> =
+        checkNotNull(provider.query(asSyncAdapter(Events.CONTENT_URI, calendar.account),
+            arrayOf(Events._SYNC_ID, Events.TITLE, Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY, Events.RRULE,
+                Events.EVENT_TIMEZONE, Events.DIRTY, Events.DELETED, LocalEvent.COLUMN_ETAG),
+            "${Events.CALENDAR_ID}=?", arrayOf(calendar.id.toString()), Events._SYNC_ID)).use {
+            val rows = mutableListOf<Row>()
+            while (it.moveToNext()) rows += Row(it.getString(0), it.getString(1), it.getLong(2), it.getString(3),
+                it.getString(4), it.getInt(5), it.getString(6), it.getString(7), it.getLong(8), it.getInt(9), it.getString(10))
+            rows
+        }
+
+    private fun asSyncAdapter(uri: Uri, account: Account): Uri = uri.buildUpon()
+        .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+        .appendQueryParameter(Calendars.ACCOUNT_NAME, account.name)
+        .appendQueryParameter(Calendars.ACCOUNT_TYPE, account.type)
+        .build()
+
+    companion object {
+        private val COMPARED = listOf("BEGIN:VEVENT", "SUMMARY", "DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RECURRENCE-ID",
+            "SEQUENCE", "STATUS")
+        private const val START = 1_900_000_000_000L
+    }
+}

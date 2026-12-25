@@ -101,18 +101,29 @@ describe('CalendarListPanel Birthdays control (#738)', () => {
     confirm.mockRestore()
   })
 
-  it('a managed calendar cannot be renamed or recolored from the sidebar', () => {
+  it('a managed calendar does not offer changes it would ignore', () => {
     setup({ active: ['bday-1'], own: ['bday-1'] })
     render(<CalendarListPanel />)
     fireEvent.click(screen.getByRole('button', { name: 'Open Birthdays actions' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /rename/i }))
-    const field = screen.getByDisplayValue('Birthdays')
-    fireEvent.change(field, { target: { value: 'Renamed' } })
-    fireEvent.keyDown(field, { key: 'Enter' })
-    expect(useEtebaseStore.getState().updateCollectionMeta).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Open Birthdays actions' }))
+    for (const name of ['Rename', 'Set as default', 'Change color', /delete calendar/i]) {
+      expect(screen.getByRole('menuitem', { name })).toBeDisabled()
+    }
+    // Another calendar would not make this one deletable.
+    expect(screen.queryByText(/before deleting/i)).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    expect(screen.queryByDisplayValue('Birthdays')).toBeNull()
     fireEvent.change(screen.getByLabelText(/birthdays/i, { selector: 'input[type="color"]' }), { target: { value: '#000000' } })
     expect(useEtebaseStore.getState().updateCollectionMeta).not.toHaveBeenCalled()
+  })
+
+  it('an ordinary calendar beside a managed one keeps its menu', () => {
+    setup({ active: ['bday-1'], own: ['bday-1'] })
+    useCalendarListStore.setState({ defaultCalendarId: 'bday-1' })
+    render(<CalendarListPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    for (const name of ['Rename', 'Set as default', 'Change color']) {
+      expect(screen.getByRole('menuitem', { name })).toBeEnabled()
+    }
   })
 
   it('the mobile collection sheet embeds the real panel without a Birthdays control', async () => {

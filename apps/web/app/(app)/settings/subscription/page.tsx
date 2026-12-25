@@ -10,6 +10,7 @@ import { useTranslations } from 'next-intl'
 import { ChevronDown, X } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
 import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -349,6 +350,12 @@ function PaymentChoiceDialog({
 }
 
 export default function SubscriptionPage() {
+  const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
+  if (ownServer) return <p className="text-sm text-[rgb(var(--muted))]">Your own server needs no subscription.</p>
+  return <HostedSubscriptionPage />
+}
+
+function HostedSubscriptionPage() {
   const t = useTranslations('Premium')
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'

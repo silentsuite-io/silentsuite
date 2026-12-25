@@ -45,6 +45,8 @@ COMMIT = "a" * 40
 INDEX_DIGEST = "sha256:" + "1" * 64
 AMD64_DIGEST = "sha256:" + "2" * 64
 ARM64_DIGEST = "sha256:" + "3" * 64
+WEB_DIGEST = "sha256:" + "4" * 64
+WEB_PIN = f"# Web app image: ghcr.io/silentsuite-io/silentsuite-web-selfhost@{WEB_DIGEST}"
 IDENTITY = ReleaseIdentity(TAG, COMMIT, INDEX_DIGEST, AMD64_DIGEST, ARM64_DIGEST)
 
 
@@ -62,6 +64,8 @@ def builder_command(directory: Path, tag: str, self_host_dir: Path) -> list[str]
         AMD64_DIGEST,
         "--arm64-digest",
         ARM64_DIGEST,
+        "--web-index-digest",
+        WEB_DIGEST,
         "--self-host-dir",
         str(self_host_dir),
         "--output-dir",
@@ -81,7 +85,7 @@ def build(directory: Path, tag: str = TAG, self_host_dir: Path | None = None) ->
     return directory / bundle_basename(tag)
 
 
-def verify(directory: Path, tag: str = TAG) -> subprocess.CompletedProcess:
+def verify(directory: Path, tag: str = TAG, web_digest: str = WEB_DIGEST) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
             sys.executable,
@@ -98,6 +102,8 @@ def verify(directory: Path, tag: str = TAG) -> subprocess.CompletedProcess:
             AMD64_DIGEST,
             "--arm64-digest",
             ARM64_DIGEST,
+            "--web-index-digest",
+            web_digest,
         ],
         capture_output=True,
         text=True,
@@ -264,6 +270,23 @@ def test_a_freshly_built_bundle_verifies(tmp_path):
     build(tmp_path)
     result = verify(tmp_path)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_bundled_compose_file_differs_only_by_the_web_app_pin(tmp_path):
+    archive = build(tmp_path)
+    with tarfile.open(archive) as handle:
+        bundled = handle.extractfile(f"{bundle_prefix(TAG)}/docker-compose.yml").read().decode()
+    tracked = (ROOT / "self-host" / "docker-compose.yml").read_text(encoding="utf-8")
+    placeholder = "# Web app image: set by the release build"
+    assert tracked.splitlines().count(placeholder) == 1
+    assert bundled == tracked.replace(placeholder, WEB_PIN)
+
+
+def test_verification_fails_when_the_bundle_pins_another_web_app(tmp_path):
+    build(tmp_path)
+    result = verify(tmp_path, web_digest="sha256:" + "5" * 64)
+    assert result.returncode != 0
+    assert "does not pin the verified web app image" in result.stderr
 
 
 def test_built_bundle_contains_exactly_the_expected_members(tmp_path):

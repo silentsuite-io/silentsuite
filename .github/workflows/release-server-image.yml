@@ -621,6 +621,7 @@ jobs:
           AMD64_DIGEST: ${{ steps.digests.outputs.amd64 }}
           ARM64_DIGEST: ${{ steps.digests.outputs.arm64 }}
           INDEX_DIGEST: ${{ steps.verify.outputs.index-digest }}
+          WEB_INDEX: ${{ steps.verify-web.outputs.index-digest }}
         run: |
           set -euo pipefail
           python3 trusted/scripts/build-self-host-bundle.py \
@@ -629,6 +630,7 @@ jobs:
             --index-digest "$INDEX_DIGEST" \
             --amd64-digest "$AMD64_DIGEST" \
             --arm64-digest "$ARM64_DIGEST" \
+            --web-index-digest "$WEB_INDEX" \
             --self-host-dir candidate/self-host \
             --output-dir release-assets
 
@@ -638,6 +640,7 @@ jobs:
           AMD64_DIGEST: ${{ steps.digests.outputs.amd64 }}
           ARM64_DIGEST: ${{ steps.digests.outputs.arm64 }}
           INDEX_DIGEST: ${{ steps.verify.outputs.index-digest }}
+          WEB_INDEX: ${{ steps.verify-web.outputs.index-digest }}
         run: |
           set -euo pipefail
           python3 trusted/scripts/verify-self-host-bundle.py \
@@ -646,7 +649,8 @@ jobs:
             --source-commit "$RELEASE_COMMIT" \
             --index-digest "$INDEX_DIGEST" \
             --amd64-digest "$AMD64_DIGEST" \
-            --arm64-digest "$ARM64_DIGEST"
+            --arm64-digest "$ARM64_DIGEST" \
+            --web-index-digest "$WEB_INDEX"
 
       - name: Build and verify the paired image identity
         env:
@@ -717,6 +721,7 @@ jobs:
           AMD64_DIGEST: ${{ needs.publish-index.outputs.amd64-digest }}
           ARM64_DIGEST: ${{ needs.publish-index.outputs.arm64-digest }}
           INDEX_DIGEST: ${{ needs.publish-index.outputs.index-digest }}
+          WEB_INDEX: ${{ needs.publish-index.outputs.web-index-digest }}
         run: |
           set -euo pipefail
           python3 scripts/verify-self-host-bundle.py \
@@ -725,7 +730,8 @@ jobs:
             --source-commit "$RELEASE_COMMIT" \
             --index-digest "$INDEX_DIGEST" \
             --amd64-digest "$AMD64_DIGEST" \
-            --arm64-digest "$ARM64_DIGEST"
+            --arm64-digest "$ARM64_DIGEST" \
+            --web-index-digest "$WEB_INDEX"
 
       - name: Re-verify the paired image identity
         env:

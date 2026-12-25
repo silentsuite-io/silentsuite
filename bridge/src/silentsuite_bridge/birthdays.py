@@ -870,6 +870,18 @@ def _refresh_cache(service, written):
             _logger.info("Birthdays calendar refresh deferred (%s)", bounded_exception_class(exc))
 
 
+def _publish_collection_counts(service, username):
+    """Show the turn-on or turn-off in the dashboard's collection count before the next sync."""
+    try:
+        from .radicale.storage import collection_counts
+        from .web import update_account_collections
+
+        service._assert_session_current()
+        update_account_collections(username, collection_counts(service))
+    except Exception as exc:  # noqa: BLE001 - the next regular sync publishes it
+        _logger.info("Birthdays collection count deferred (%s)", bounded_exception_class(exc))
+
+
 _running_accounts = set()
 _running_lock = threading.Lock()
 
@@ -968,6 +980,7 @@ def set_dashboard_birthdays(username, action):
                 else:
                     result = disable_birthdays(service.etebase, username)
                 _refresh_cache(service, result.get("written") or [])
+                _publish_collection_counts(service, username)
                 return result
             finally:
                 _release(username)
