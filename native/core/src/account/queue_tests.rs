@@ -509,6 +509,31 @@ fn an_answer_that_cannot_be_used_is_not_waited_for_forever() {
 }
 
 #[test]
+fn a_proxy_that_finds_no_event_does_not_settle_a_change() {
+    for deletes in [false, true] {
+        let (device, _) = with_lunch();
+        let mut account = started(&device);
+        device.line.loses.set(Loses::Requests);
+        let id = waits(if deletes {
+            let lunch = shown(&account, "Lunch");
+            account.delete_event(&lunch.id, &lunch.revision, ALL, None)
+        } else {
+            rename(&mut account, "Lunch", "Mine")
+        });
+        device.line.loses.set(Loses::Nothing);
+        device.server.has_no_route.set(true);
+        assert_eq!(waits(account.retry_change(&id)), id);
+        assert_eq!(sync(&mut account), SyncPhase::Offline);
+        assert_eq!(states(&account), [WaitingState::Waiting]);
+        drop(account);
+        // The event is still in the file.
+        let mut account = device.start_offline();
+        account.discard_change(&id).unwrap();
+        assert_eq!(titles(&account), ["Lunch"]);
+    }
+}
+
+#[test]
 fn an_event_that_may_be_saved_is_not_made_twice() {
     let device = Device::new(false);
     let mut account = started(&device);
