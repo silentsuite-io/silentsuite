@@ -140,12 +140,13 @@ private struct LayersView: View {
     }
 }
 
-/// It has the keys itself: the arrows go round, also where macOS gives the focus only to fields.
+/// All keys are for the menu while it is open, as in a menu of macOS. The arrows go round.
 private struct MenuView: View {
     let menu: WebMenu
     let close: () -> Void
     @State private var current: Int?
-    @FocusState private var hasFocus: Bool
+    @State private var keys: Any?
+    @AccessibilityFocusState private var spoken: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -163,6 +164,7 @@ private struct MenuView: View {
                     .buttonStyle(MenuFace(isSmall: menu.isSmall, isDanger: menu.items[index].kind == .danger,
                                           isCurrent: current == index))
                     .focusable(false)
+                    .accessibilityFocused($spoken, equals: index)
                     .disabled(!menu.items[index].isOn)
                     .accessibilityAddTraits(menu.items[index].isChecked ? .isSelected : [])
             }
@@ -176,14 +178,12 @@ private struct MenuView: View {
         .panel(Look.background, radius: Look.Radius.lg, shadows: Look.Shadows.lg)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(menu.name))
-        .focusable(interactions: .edit)
-        .focused($hasFocus)
-        .onKeyPress(phases: .down, action: press)
-        .onExitCommand(perform: close)
         .onAppear {
-            hasFocus = true
             current = usable.first
+            keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { press($0) ? nil : $0 }
         }
+        .onChange(of: current) { spoken = current }
+        .onDisappear { keys.map(NSEvent.removeMonitor) }
     }
 
     private var usable: [Int] { menu.items.indices.filter { menu.items[$0].isOn } }
@@ -193,18 +193,29 @@ private struct MenuView: View {
         menu.items[index].action()
     }
 
-    private func press(_ key: KeyPress) -> KeyPress.Result {
+    /// Whether the key was for the menu.
+    private func press(_ event: NSEvent) -> Bool {
+        // A command of the menu bar goes on to there.
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else {
+            close()
+            return false
+        }
         let now = usable.firstIndex { $0 == current }
-        switch key.key {
+        switch event.specialKey {
         case .downArrow: current = now.map { usable[($0 + 1) % usable.count] } ?? usable.first
         case .upArrow: current = now.map { usable[($0 + usable.count - 1) % usable.count] } ?? usable.last
         case .home: current = usable.first
         case .end: current = usable.last
-        case .return, .space: if let current { choose(current) }
-        case .escape, .tab: close()
-        default: return .ignored
+        case .carriageReturn, .enter: if let current { choose(current) }
+        case .tab, .backTab: close()
+        default:
+            switch event.characters {
+            case " ": if let current { choose(current) }
+            case "\u{1B}": close()
+            default: break
+            }
         }
-        return .handled
+        return true
     }
 
     private func row(_ item: WebMenu.Item) -> some View {

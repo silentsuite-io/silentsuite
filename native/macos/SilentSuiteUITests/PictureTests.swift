@@ -5,11 +5,11 @@ import XCTest
 /// account on Thursday, 24 December 2026, at 10:05 in Berlin. native-macos.yml has a job for them; the
 /// week starts on Monday there, and the screen is large enough.
 final class PictureTests: AppTestCase {
-    func testLight() { takeAll("light") }
-
-    func testDark() {
+    func testPictures() {
+        // In this order: GitHub's Mac does not come back from dark.
+        XCUIDevice.shared.appearance = .light
+        takeAll("light")
         XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
         takeAll("dark")
     }
 

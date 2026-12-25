@@ -161,7 +161,7 @@ jobs:
         run: |
           # Keyboard navigation, weeks that start on Monday, and an accent that must not be seen.
           defaults write -g AppleKeyboardUIMode -int 3
-          defaults write -g AppleFirstWeekday -dict gregorian 2
+          defaults write -g AppleFirstWeekday -dict gregorian -int 2
           defaults write -g AppleAccentColor -int 5
           swift native/macos/test/screen.swift & trap 'kill %1' EXIT
           xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \

@@ -136,8 +136,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Has the window ask as well, while it is still there.
     func watch(_ window: NSWindow) {
         self.window = window
-        // The bar of the window is a strip in the colour of the page.
-        window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.backgroundColor = NSColor(Look.background)
         // SwiftUI sets its own delegate when it has put the window together.

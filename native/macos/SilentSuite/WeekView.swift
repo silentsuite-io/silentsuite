@@ -63,6 +63,7 @@ struct WeekView: View {
             ForEach(0..<24) { hour in
                 Text(CivilDateTime(gmt: Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)).timeText)
                     .inter(.xs)
+                    .fixedSize()
                     .foregroundStyle(.secondary)
                     .frame(width: Self.gutter - 6, height: Self.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)

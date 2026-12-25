@@ -31,7 +31,9 @@ struct SilentSuiteApp: App {
             .looksLikeTheWeb()
             .frame(minWidth: 768, minHeight: 480)
         }
-        .defaultSize(width: 1280, height: 800)
+        // The buttons of the window have a strip of 28 points in the colour of the page to themselves.
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 828)
         .commands {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)

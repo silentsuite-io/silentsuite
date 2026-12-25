@@ -40,7 +40,7 @@ class AppTestCase: XCTestCase {
     /// The month, or the days of the week, that the page shows.
     func pageTitle(_ app: XCUIApplication) -> String {
         let title = app.staticTexts["page-title"]
-        return title.value as? String ?? title.label
+        return [title.value as? String, title.label].compactMap(\.self).first { !$0.isEmpty } ?? ""
     }
 
     func titleField(_ app: XCUIApplication) -> XCUIElement { app.textFields["title"] }
