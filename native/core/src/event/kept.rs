@@ -534,7 +534,9 @@ mod tests {
                 &base[..start],
                 &base[end..]
             ));
-            others.push(base.replacen("END:VEVENT", "RDATE:20260603T080000Z\r\nEND:VEVENT", 1));
+            for line in ["RDATE:20260603T080000Z", "EXRULE:FREQ=MONTHLY"] {
+                others.push(base.replacen("END:VEVENT", &format!("{line}\r\nEND:VEVENT"), 1));
+            }
         } else {
             others.push(base.replacen("END:VEVENT", custom, 1));
         }

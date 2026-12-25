@@ -509,6 +509,132 @@ fn an_answer_that_cannot_be_used_is_not_waited_for_forever() {
 }
 
 #[test]
+fn a_proxy_that_finds_no_event_does_not_settle_a_change() {
+    for deletes in [false, true] {
+        let (device, _) = with_lunch();
+        let mut account = started(&device);
+        device.line.loses.set(Loses::Requests);
+        let id = waits(if deletes {
+            let lunch = shown(&account, "Lunch");
+            account.delete_event(&lunch.id, &lunch.revision, ALL, None)
+        } else {
+            rename(&mut account, "Lunch", "Mine")
+        });
+        device.line.loses.set(Loses::Nothing);
+        device.server.has_no_route.set(true);
+        assert_eq!(waits(account.retry_change(&id)), id);
+        assert_eq!(sync(&mut account), SyncPhase::Offline);
+        assert_eq!(states(&account), [WaitingState::Waiting]);
+        drop(account);
+        // The event is still in the file.
+        let mut account = device.start_offline();
+        account.discard_change(&id).unwrap();
+        assert_eq!(titles(&account), ["Lunch"]);
+    }
+}
+
+#[test]
+fn an_event_that_may_be_saved_is_not_made_twice() {
+    let device = Device::new(false);
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Answers);
+    let id = waits(create(&mut account, &device.calendar, "Swim"));
+    device.line.loses.set(Loses::Nothing);
+    device.server.is_broken.set(true);
+    for _ in 0..3 {
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+    }
+    let kept = entry(&account);
+    let reason = RefusalReason::Server;
+    assert_eq!(kept.state, WaitingState::Refused { reason });
+    // As long as nobody knows, nothing is made.
+    let again = |account: &mut RealAccount| account.create_event(&kept.draft, Some(&id));
+    let unknown = again(&mut account);
+    assert!(matches!(unknown, Err(CoreError::ServerUnreachable { .. })));
+    assert_eq!(entry(&account).change, id);
+    device.server.is_broken.set(false);
+    // It was saved. The app shows it now and can keep what is in the editor.
+    assert_eq!(again(&mut account), Ok(SaveResult::Conflict));
+    assert!(entries(&account).is_empty());
+    assert_eq!(titles(&account), ["Swim"]);
+    assert_eq!(on_server(&device), ["Swim"]);
+}
+
+#[test]
+fn an_event_that_was_not_saved_is_made_from_its_entry() {
+    let device = Device::new(false);
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Requests);
+    let id = waits(create(&mut account, &device.calendar, "Swim"));
+    device.line.loses.set(Loses::Nothing);
+    device.server.is_broken.set(true);
+    for _ in 0..3 {
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+    }
+    device.server.is_broken.set(false);
+    let draft = entry(&account).draft;
+    assert_eq!(account.create_event(&draft, Some(&id)), SAVED);
+    assert!(entries(&account).is_empty());
+    assert_eq!(on_server(&device), ["Swim"]);
+}
+
+#[test]
+fn only_answers_in_a_row_that_cannot_be_used_count() {
+    let device = Device::new(false);
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Requests);
+    waits(create(&mut account, &device.calendar, "Swim"));
+    for _ in 0..3 {
+        device.line.loses.set(Loses::Nothing);
+        device.server.is_broken.set(true);
+        for _ in 0..2 {
+            assert_eq!(sync(&mut account), SyncPhase::Idle);
+            assert_eq!(states(&account), [WaitingState::Waiting]);
+        }
+        // The server says that it does not have it, and the next request is lost as well.
+        device.server.is_broken.set(false);
+        device.line.loses.set(Loses::Requests);
+        assert_eq!(sync(&mut account), SyncPhase::Offline);
+    }
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(on_server(&device), ["Swim"]);
+}
+
+#[test]
+fn an_event_the_server_does_not_know_any_more_is_not_shown() {
+    for is_deletion in [true, false] {
+        let (device, lunch) = with_lunch();
+        let mut account = started(&device);
+        if is_deletion {
+            device.line.loses.set(Loses::Answers);
+            let opened = shown(&account, "Lunch");
+            waits(account.delete_event(&opened.id, &opened.revision, ALL, None));
+        } else {
+            device.line.loses.set(Loses::Requests);
+            waits(rename(&mut account, "Lunch", "Mine"));
+        }
+        device.server.erase(&device.calendar, &lunch);
+        device.line.loses.set(Loses::Nothing);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        for _ in 0..2 {
+            assert_eq!(titles(&account), nothing());
+            assert_eq!(entries(&account).len(), usize::from(!is_deletion));
+            drop(account);
+            account = device.start_offline();
+        }
+        drop(account);
+        if !is_deletion {
+            let mut account = started(&device);
+            let kept = entry(&account);
+            assert_eq!((kept.state, kept.revision), (WaitingState::Conflict, None));
+            assert_eq!(account.create_event(&kept.draft, Some(&kept.change)), SAVED);
+            assert_eq!(on_server(&device), ["Mine"]);
+        }
+    }
+}
+
+#[test]
 fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
     let (device, lunch) = with_lunch();
     device.sync_once();

@@ -259,7 +259,9 @@ impl CoreClient {
     /// nothing is saved. All calls that change something take it like this.
     ///
     /// If the entry is about a whole event that still exists and can be changed, the answer is
-    /// `Conflict`. Read `waiting_changes` again.
+    /// `Conflict`. Read `waiting_changes` again. The same if the server turns out to have saved the
+    /// entry; then it is gone, and the event is shown. While it is not known whether the server has
+    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays.
     pub async fn create_event(
         &self,
         draft: EventDraft,
