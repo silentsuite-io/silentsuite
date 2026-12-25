@@ -345,13 +345,13 @@ class RustContactSyncRuntimeTest {
         assertTrue(sent.rows.none { it.pending })
     }
 
-    /** Times whole first downloads. `-e listingEvents 500` sets the size. */
+    /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
         fixture.add(remote, *Array(count) { card("Contact $it", "TEL;TYPE=cell:+1555$it", "CATEGORIES:Label ${it % 5}") })
         val times = Bundle()
-        val results = listOf(false, true, true, false).mapIndexed { index, rust ->
+        val results = fixture.timedOrder.mapIndexed { index, rust ->
             val side = Side(rust, remote)
             side.sync().also { times.putLong("contacts${index}${side.label}Ms", side.lastMs) }
         }

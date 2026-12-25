@@ -447,12 +447,12 @@ class RustSyncRuntimeTest {
 
     /**
      * Times whole syncs, provider writes and decryption included. `-e listingEvents 500` sets the size.
-     * The four first downloads run Kotlin, Rust, Rust, Kotlin, so a warm-up does not favour one side.
+     * See [RustSyncFixture.timedOrder].
      */
     @Test fun aLargeCalendarMatchesAndReportsItsTimes() {
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         add(*Array(count) { if (it % 10 == 0) weekly("Weekly $it") else timed("Event $it") })
-        val sides = listOf(Side(false), Side(true), Side(true), Side(false))
+        val sides = fixture.timedOrder.map { Side(it) }
         val times = Bundle()
         val states = sides.mapIndexed { index, side ->
             side.sync().also { times.putLong("first${index}${side.label}Ms", side.lastMs) }

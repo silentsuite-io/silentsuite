@@ -85,6 +85,13 @@ internal class RustSyncFixture(val session: String = newSession) {
             CollectionListRefresh.run(context, account, settings, it.okHttpClient, forceRefresh = true, creationId = GENERATION)
         }
 
+    /**
+     * Which of four timed first downloads use Rust. Every download makes the next ones slower or faster, so compare
+     * the times only over both orders: `-e rustFirst true` gives the other one.
+     */
+    val timedOrder: List<Boolean> =
+        (InstrumentationRegistry.getArguments().getString("rustFirst") == "true").let { listOf(it, !it, !it, it) }
+
     /** Runs [sync] through Rust or the app's own loops and proves which of the two it was. */
     fun run(rust: Boolean, sync: () -> SyncManager.ProviderOutcome): SyncManager.ProviderOutcome {
         val runs = RustSync.runs
