@@ -990,18 +990,15 @@ impl MainWindow {
         scope: EditScope,
     ) -> Result<SaveResult, CoreError> {
         let client = &self.model.client;
-        let mut id = event.id.clone();
-        if event.repeats && scope == EditScope::AllOccurrences {
-            // The dates of a series that was moved have other IDs.
-            let days = client.days(start.date, 1, device_zone()).await?;
-            let mut events = days.into_iter().flat_map(|day| day.occurrences);
-            let moved = events.find(|now| {
-                let is_there =
-                    matches!(&now.span, EventSpan::Timed { start: at, .. } if *at == start);
-                is_there && now.calendar_id == event.calendar_id && now.title == event.title
-            });
-            id = moved.ok_or(CoreError::NotFound)?.id;
-        }
+        // An ID can have the day in it, so it can be another one now.
+        let days = client.days(start.date, 1, device_zone()).await?;
+        let events = days.into_iter().flat_map(|day| day.occurrences);
+        let there = events.filter(|now| {
+            let is_there = matches!(&now.span, EventSpan::Timed { start: at, .. } if *at == start);
+            is_there && now.calendar_id == event.calendar_id && now.title == event.title
+        });
+        let moved = there.max_by_key(|now| now.id == event.id);
+        let id = moved.ok_or(CoreError::NotFound)?.id;
         let details = client.event_details(id.clone()).await?;
         let mut draft = details.draft;
         draft.span = old;

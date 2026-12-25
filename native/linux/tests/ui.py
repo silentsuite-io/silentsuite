@@ -653,6 +653,8 @@ class DemoTests(AppTestCase):
         self.wait(lambda: 'Wednesday 23' in self.see('Picnic,').get_name(), 'the event does not go back')
 
         # For a series there is a question. Without an answer nothing is changed.
+        # The focus can have moved the hours.
+        top = self.place(self.controls('Planning,')[0]).y
         self.drag((x, top + hour), (x + 2 * day, top + hour))
         self.wait(lambda: self.controls('This event'), 'no question')
         self.assertFalse(self.is_on(self.controls('This and all future events')[0]))
