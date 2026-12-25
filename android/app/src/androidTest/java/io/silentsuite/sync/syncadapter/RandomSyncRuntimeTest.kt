@@ -191,6 +191,12 @@ class RandomSyncRuntimeTest {
             "a group is renamed during the listing that returns its earlier upload" to
                 (listOf(round(), round(group.copy(what = Do.P_NEW)),
                     round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(group.copy(what = Do.P_EDIT, v = 2)))))) + calm),
+            "a label is deleted during the listing that returns an earlier upload of its contact" to
+                (listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.P_EDIT, 1, 2)),
+                    round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_LABEL_DELETE, 1, 3)))))) + calm),
+            "a group with a member arrives while another contact is unreadable" to
+                (listOf(round(Op(Do.S_NEW, 2, 1), Op(Do.S_NEW, 3, 2)), round(Op(Do.S_BREAK, 2, 3)), round(Op(Do.S_NEW, 4, 4, 1, group = true))) + calm +
+                    round(Op(Do.S_EDIT, 2, 5)) + calm),
             "a deleted member comes back" to listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3)), round(Op(Do.P_DELETE, 2, 4)),
                 round(Op(Do.S_UNDELETE, 2, 5))) + calm,
         )
@@ -816,7 +822,7 @@ class RandomSyncRuntimeTest {
                 onServer(op).also {
                     val after = served()
                     // A deleted contact is not shown in its groups either, though nobody changed those.
-                    gone += before.keys - after.keys
+                    gone += before.keys - after.filterValues { "broken" !in it }.keys
                     for (name in before.keys + after.keys) if (before[name] != after[name]) track(name).apply {
                         server = after[name]
                         serverChanged = true
@@ -834,7 +840,10 @@ class RandomSyncRuntimeTest {
                     noteGone(after)
                     for (name in before.keys + after.keys) if (before[name] != after[name] || name in touched) track(name).apply {
                         val replaced = allowed() + before[name] + (if (moment == Moment.DURING) listOf(base) else emptyList())
-                        if (moment == Moment.WRITING) raced += replaced
+                        // Known, in both: a label renamed or deleted marks no contact as changed until the next sync,
+                        // so a listing under way gives its contacts the old label back.
+                        if (moment == Moment.WRITING || moment == Moment.DURING && op.what in setOf(Do.P_LABEL_RENAME, Do.P_LABEL_DELETE))
+                            raced += replaced
                         // Known, in both: outside a listing from the start, a listed item replaces a change made since
                         // the uploads. Only a contact at the listed revision is safe, and what this sync uploads.
                         else if (moment == Moment.DURING && (type != Type.CONTACTS || name.startsWith("G") ||
