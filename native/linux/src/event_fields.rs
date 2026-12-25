@@ -26,6 +26,8 @@ pub struct EventFields {
 
     pub title: gtk::Entry,
     pub location: gtk::Entry,
+    labels: gtk::Box,
+    new_label: gtk::Entry,
     choices: gtk::Box,
     pub all_day: gtk::CheckButton,
     /// Over the dates, for what the user has to know about them.
@@ -95,6 +97,8 @@ impl EventFields {
             danger: danger_box(delete),
             title: entry("Event title", "Event title", &["sheet-field", "large"]),
             location: entry("Event location", "Add location", &["sheet-plain"]),
+            labels: row_box(8, &["low"]),
+            new_label: entry("Event labels", "Add label…", &["sheet-plain"]),
             choices: column(8),
             all_day: gtk::CheckButton::builder()
                 .label("All day")
@@ -181,22 +185,22 @@ impl EventFields {
         self.location.set_hexpand(true);
         place.append(&mark("map-pin", 2));
         place.append(&self.location);
-        let labels = row_box(8, &["low"]);
+        let labels = &self.labels;
         labels.set_width_request(278);
         labels.set_hexpand(false);
         labels.set_tooltip_text(Some(NOT_YET));
         labels.set_sensitive(false);
-        let new_label = entry("Event labels", "Add label…", &["sheet-plain"]);
-        new_label.set_hexpand(true);
-        new_label.set_width_chars(1);
+        self.new_label.set_hexpand(true);
+        self.new_label.set_width_chars(1);
         let inner = gtk::Box::builder().css_classes(["sheet-inner"]).build();
-        inner.append(&new_label);
+        inner.append(&self.new_label);
         inner.set_hexpand(true);
+        inner.set_valign(gtk::Align::Start);
         labels.append(&mark("tag", 4));
         labels.append(&inner);
         let line = gtk::Box::builder().spacing(12).build();
         line.append(&place);
-        line.append(&labels);
+        line.append(labels);
         details.append(&line);
 
         let calendar = row_box(8, &[]);
@@ -311,6 +315,12 @@ impl EventFields {
         let notes = section("align-left", "Notes", None, 12);
         notes.append(&field);
         notes
+    }
+
+    /// Without the field for another label, as on the web.
+    pub fn show_read_only(&self) {
+        self.new_label.set_visible(false);
+        self.labels.set_width_request(224);
     }
 
     /// Shows `calendars`. Without `is_free` the event stays in the selected one.

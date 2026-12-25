@@ -464,6 +464,9 @@ impl Editor {
 
     fn set_details(&self, details: EventDetails) {
         self.frame.set_stored(&details.revision, details.can_write);
+        if !details.can_write {
+            self.fields.show_read_only();
+        }
         self.details.replace(Some(details));
     }
 
