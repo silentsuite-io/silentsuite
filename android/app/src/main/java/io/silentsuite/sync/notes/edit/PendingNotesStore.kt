@@ -2885,7 +2885,10 @@ internal class PendingNotesStore private constructor(
         countNotebook(checkedUid(notebookUid)).answer
     }
 
-    /** Pause the confirmed edits before cancelling a run. Keep their versions for the final discard. */
+    /**
+     * Pause the confirmed edits before cancelling a run. Keep their versions for the final discard. An edit that reads
+     * but cannot be paused throws. One that cannot be read is passed over: no run sends it, and [discardNotebook] reports it.
+     */
     fun holdForDiscard(notebookUid: String, shown: UnsyncedNotes): UnsyncedNotes = locked {
         val count = countNotebook(checkedUid(notebookUid))
         if (shown.listed && shown.covers(count.answer)) {
@@ -2893,8 +2896,9 @@ internal class PendingNotesStore private constructor(
                 val uid = name.removeSuffix(NOTE)
                 val entry = (readEntry(uid) as? Read.Present)?.entry ?: continue
                 // hold() drops deletes, including the original of a move.
-                if (entry.state == PendingEntry.State.UPSERT)
-                    hold(uid, HeldReason.DISCARD_REQUESTED, System.currentTimeMillis(), entry.version)
+                if (entry.state == PendingEntry.State.UPSERT &&
+                    hold(uid, HeldReason.DISCARD_REQUESTED, System.currentTimeMillis(), entry.version) == HoldOutcome.NOT_APPLIED)
+                    throw IOException("could not pause $name")
             }
         }
         count.answer

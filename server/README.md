@@ -255,7 +255,9 @@ fixed worker count. Each worker can hold eight DAV writes open, and the
 database admits up to 32 live full-detail intents across all workers. The DAV
 rate limit is 10 requests per second per login with a burst of 100. A configured
 Redis instance shares the bucket across workers. Without Redis each worker
-keeps its own bucket. Set proxy timeouts to allow the ten-second write deadline
+keeps its own bucket. If a configured Redis fails or takes longer than 0.35
+seconds, authenticated DAV requests get `503` with `Retry-After`; workers don't fall
+back to their own buckets. Set proxy timeouts to allow the ten-second write deadline
 and its response. Limit request body and header sizes at ingress.
 
 Disable access logging for these routes at every proxy. The bundled server image

@@ -24,7 +24,6 @@ import android.util.AndroidRuntimeException
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.ServiceWorkerClient
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -299,10 +298,7 @@ class WebAppActivity : BaseActivity() {
         // Must happen before the view does anything else.
         try {
             WebViewCompat.setProfile(view, profile)
-            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
-                // The bundle registers no service worker; one that appears anyway gets nothing.
-                override fun shouldInterceptRequest(request: WebResourceRequest) = blocked()
-            })
+            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(BlockedServiceWorkers)
         } catch (_: RuntimeException) {
             view.destroy()
             return unsupportedWebView(row)

@@ -95,8 +95,3 @@ export async function readLocalOnlyChanges(account: SignOutAccount): Promise<Loc
     clearTimeout(timer)
   }
 }
-
-/** The number of changes only on this device for the account, or null when they cannot be counted. */
-export async function countLocalOnlyChanges(account: SignOutAccount): Promise<number | null> {
-  return (await readLocalOnlyChanges(account))?.count ?? null
-}

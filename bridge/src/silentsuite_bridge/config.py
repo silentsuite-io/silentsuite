@@ -328,7 +328,6 @@ DATABASE_FILE = os.environ.get(
 
 # --- Credentials ---
 CREDS_FILE = os.path.join(DATA_DIR, "credentials.json")
-HTPASSWD_FILE = os.path.join(DATA_DIR, "htpasswd")
 
 # --- Sync ---
 _DEFAULT_SYNC_INTERVAL = int(os.environ.get("SILENTSUITE_SYNC_INTERVAL", str(15 * 60)))  # 15 minutes

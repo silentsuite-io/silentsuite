@@ -3380,6 +3380,8 @@ export type IncomingInvitationView = Readonly<{
   senderName: string | null
   accessLevel: number
   senderFingerprint: string | null
+  /** Only selects the message shown when there is no fingerprint; never a reason to allow accepting. */
+  hasSenderKey: boolean
   /** False when the invitation is for a collection type the app does not use; it can only be declined. */
   supported: boolean
 }>
@@ -5313,6 +5315,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           senderName: fromUsername || null,
           accessLevel: typeof source?.accessLevel === 'number' ? source.accessLevel : -1,
           senderFingerprint,
+          hasSenderKey: copySharingPublicKey(invitation?.fromPubkey) !== null,
           supported,
         })
         incomingInvitationBindings.set(view, {

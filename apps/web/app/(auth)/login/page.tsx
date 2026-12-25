@@ -50,8 +50,9 @@ function DesktopLoginNotice() {
           <Button type="button" disabled={isLoading} onClick={() => { void checkDesktopAccount() }}>
             {t('checkAgain')}
           </Button>
-          {/* The only way out if the server is gone for good. Log out drops unsent changes. */}
-          <Button type="button" variant="outline" disabled={isLoading} onClick={() => { if (window.confirm(t('logOutOffline'))) void logout() }}>
+          {/* The only way out if the server is gone for good. Log out drops unsent changes. It stays
+              enabled during a check, which can wait 15 s for an answer: logging out cancels it. */}
+          <Button type="button" variant="outline" onClick={() => { if (window.confirm(t('logOutOffline'))) void logout() }}>
             {t('logOut')}
           </Button>
         </div>

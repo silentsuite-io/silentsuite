@@ -5,7 +5,7 @@ import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { act, screen, fireEvent } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
-import { serializeCalendarEvent, deserializeCalendarEvent, parseVCalendar, toVTodo, toVCard } from '@silentsuite/core'
+import { serializeCalendarEvent, deserializeCalendarEvent, parseVCalendar, toVTodo, toVCard, type CalendarEvent } from '@silentsuite/core'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import JSZip from 'jszip'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -533,6 +533,54 @@ describe('ExportPage', () => {
     expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
     expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2)
     expect(showWarningToast).not.toHaveBeenCalled()
+  })
+
+  describe('definitions of one recognised zone that differ', () => {
+    const observance = (kind: string, start: string, from: string, to: string, rule: string[] = []) =>
+      [`BEGIN:${kind}`, `DTSTART:${start}`, `TZOFFSETFROM:${from}`, `TZOFFSETTO:${to}`, ...rule, `END:${kind}`]
+    const make = (uid: string, zone: string, observances: string[]) => deserializeCalendarEvent(['BEGIN:VCALENDAR',
+      'BEGIN:VTIMEZONE', `TZID:${zone}`, ...observances, 'END:VTIMEZONE',
+      'BEGIN:VEVENT', `UID:${uid}`, `DTSTART;TZID=${zone}:20260717T100000`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+    const exported = async (events: CalendarEvent[]) => {
+      mockData.events = events
+      render(<ExportPage />)
+      fireEvent.click(screen.getByText(/Export Calendar/))
+      return new Promise<string>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.readAsText(vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob)
+      })
+    }
+    const winterOnly = observance('STANDARD', '19701025T030000', '+0200', '+0100')
+    const berlin = [
+      ...observance('DAYLIGHT', '19700329T020000', '+0100', '+0200', ['RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU']),
+      ...observance('STANDARD', '19701025T030000', '+0200', '+0100', ['RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU']),
+    ]
+
+    it.each([
+      ['after', ['Europe/Berlin', winterOnly, berlin]],
+      ['before', ['Europe/Berlin', berlin, winterOnly]],
+      ['after, under its Windows name,', ['W. Europe Standard Time', winterOnly, berlin]],
+    ] as const)('writes the one with summer time when it comes %s one without', async (_, [zone, first, second]) => {
+      const text = await exported([make('one', zone, [...first]), make('two', zone, [...second])])
+      expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+      expect(text).toContain(['BEGIN:VTIMEZONE', `TZID:${zone}`, ...berlin, 'END:VTIMEZONE'].join('\r\n'))
+      expect(text.indexOf('END:VTIMEZONE')).toBeLessThan(text.indexOf('BEGIN:VEVENT'))
+      expect(text.match(new RegExp(`DTSTART;TZID=${zone}:20260717T100000`, 'g'))).toHaveLength(2)
+      expect(showWarningToast).not.toHaveBeenCalled()
+    })
+
+    it('keeps the first for a zone that has no summer time any more', async () => {
+      const current = observance('STANDARD', '20141026T020000', '+0400', '+0300')
+      const outdated = [
+        ...observance('DAYLIGHT', '19930328T020000', '+0300', '+0400', ['RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU']),
+        ...observance('STANDARD', '19961027T030000', '+0400', '+0300', ['RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU']),
+      ]
+      const text = await exported([make('one', 'Europe/Moscow', current), make('two', 'Europe/Moscow', outdated)])
+      expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+      expect(text).toContain(current.join('\r\n'))
+      expect(text).not.toContain('BEGIN:DAYLIGHT')
+    })
   })
 
   it('verifies calendar export has text/calendar MIME type', () => {

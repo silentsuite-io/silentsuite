@@ -81,6 +81,12 @@ def test_escaped_surrogate_pairs_become_one_character():
     assert read_note(content) == ("😀 😀 lone \ufffd", "Body\n")
 
 
+def test_note_title_trims_the_same_whitespace_as_the_web_app():
+    # JavaScript's trim() removes U+FEFF but keeps U+0085 and U+001F, unlike Python's strip().
+    assert read_note('---\ntitle: \ufeff"Meeting"\u3000\n---\nBody') == ("Meeting", "Body")
+    assert read_note("---\ntitle: Meeting\x85\x1f\n---\nBody") == ("Meeting\x85\x1f", "Body")
+
+
 @pytest.mark.parametrize("content", [
     "---\n# Heading\n---\nBody",
     "---\nproject: Orion\n---\nBody",

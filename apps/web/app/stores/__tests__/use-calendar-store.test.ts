@@ -1568,6 +1568,123 @@ describe('useCalendarStore occurrence-scoped time edits (WEB-01)', () => {
   })
 })
 
+describe('useCalendarStore moves a repeating event to another day', () => {
+  beforeEach(resetStore)
+
+  const HOUR = 3_600_000
+  const summer = { start: new Date('2026-05-01T00:00:00Z'), end: new Date('2026-09-01T00:00:00Z') }
+  const series = (recurrenceRule: string, overrides?: Partial<CalendarEvent>) => {
+    const startDate = overrides?.startDate ?? new Date('2026-06-03T09:00:00Z') // a Wednesday
+    return makeRecurringEvent({ timezone: 'UTC', recurrenceRule, startDate, endDate: new Date(+startDate + HOUR / 2), ...overrides })
+  }
+  /** Moves the series start by `hours`, as the editor does for "All events". */
+  async function moveAll(master: CalendarEvent, hours: number) {
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date(+master.startDate + hours * HOUR),
+      endDate: new Date(+master.endDate + hours * HOUR),
+    }, 'all', master.startDate)
+    return useCalendarStore.getState().events[0]!
+  }
+  const starts = (events: CalendarEvent[]) => expandEventsForRange(events, summer).map((e) => e.startDate.toISOString().slice(0, 16)).sort()
+  const at9 = (...days: string[]) => days.map((day) => `2026-${day}T09:00`)
+
+  it.each([
+    ['one weekday', 'FREQ=WEEKLY;BYDAY=WE;COUNT=3', 'FREQ=WEEKLY;BYDAY=TH;COUNT=3', ['06-04', '06-11', '06-18']],
+    ['one weekday every two weeks', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=WE;COUNT=3', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TH;COUNT=3', ['06-04', '06-18', '07-02']],
+    ['no named weekday', 'FREQ=WEEKLY;COUNT=3', 'FREQ=WEEKLY;COUNT=3', ['06-04', '06-11', '06-18']],
+    ['a monthly date', 'FREQ=MONTHLY;COUNT=3', 'FREQ=MONTHLY;COUNT=3', ['06-04', '07-04', '08-04']],
+    ['an end time', 'FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617T235959Z', 'FREQ=WEEKLY;BYDAY=TH;UNTIL=20260618T235959Z', ['06-04', '06-11', '06-18']],
+    ['an empty end from an import', 'FREQ=WEEKLY;BYDAY=WE;COUNT=3;UNTIL=', 'FREQ=WEEKLY;BYDAY=TH;COUNT=3;UNTIL=', ['06-04', '06-11', '06-18']],
+    ['an end time and no named weekday', 'FREQ=WEEKLY;UNTIL=20260617T090000Z', 'FREQ=WEEKLY;UNTIL=20260618T090000Z', ['06-04', '06-11', '06-18']],
+  ])('all events, one day later: %s', async (_name, rule, expectedRule, days) => {
+    const moved = await moveAll(series(rule), 24)
+    expect(moved.recurrenceRule).toBe(expectedRule)
+    expect(starts([moved])).toEqual(at9(...days))
+  })
+
+  it.each([
+    ['later than the end time', 'UNTIL=20260617T090000Z', 24 + 5, ['2026-06-04T14:00', '2026-06-11T14:00', '2026-06-18T14:00']],
+    ['earlier than a cut-off date', 'UNTIL=20260624T085959Z', 24 - 3, ['2026-06-04T06:00', '2026-06-11T06:00', '2026-06-18T06:00']],
+  ])('keeps the number of events when the new time is %s', async (_name, until, hours, expected) => {
+    const master = series(`FREQ=WEEKLY;BYDAY=WE;${until}`)
+    expect(starts([master])).toHaveLength(3)
+    expect(starts([await moveAll(master, hours)])).toEqual(expected)
+  })
+
+  it('moves an all-day series with its last day', async () => {
+    const master = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617', {
+      allDay: true, timezone: undefined, startDate: new Date(2026, 5, 3), endDate: new Date(2026, 5, 4),
+    })
+    const moved = await moveAll(master, 24)
+    expect(moved.recurrenceRule).toBe('FREQ=WEEKLY;BYDAY=TH;UNTIL=20260618')
+    expect(expandEventsForRange([moved], summer).map((e) => e.startDate.getDate())).toEqual([4, 11, 18])
+  })
+
+  it.each([
+    // Wednesday 08:00 in Auckland is Tuesday in UTC.
+    ['the zone of the series', 'Pacific/Auckland', '2026-06-02T20:00:00Z', 24, 'WE', 'TH'],
+    // The day changes in Auckland, not in UTC.
+    ['a day change UTC does not have', 'Pacific/Auckland', '2026-06-03T10:00:00Z', 4, 'WE', 'TH'],
+    // The day changes in UTC, not in Auckland.
+    ['a day change only UTC has', 'Pacific/Auckland', '2026-06-02T20:00:00Z', 6, 'WE', 'WE'],
+    ['a week back over Sunday', 'Europe/Berlin', '2026-06-03T09:00:00Z', -72, 'WE', 'SU'],
+  ])('reads the weekday in %s', async (_name, timezone, start, hours, from, to) => {
+    const startDate = new Date(start)
+    const moved = await moveAll(series(`FREQ=WEEKLY;BYDAY=${from};COUNT=3`, { timezone, startDate }), hours)
+    expect(moved.recurrenceRule).toBe(`FREQ=WEEKLY;BYDAY=${to};COUNT=3`)
+    const first = +startDate + hours * HOUR
+    expect(starts([moved])).toEqual([0, 7, 14].map((days) => new Date(first + days * 24 * HOUR).toISOString().slice(0, 16)))
+  })
+
+  it('keeps removed and changed dates on their events', async () => {
+    const event = seedRemote([
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+      'BEGIN:VEVENT', 'UID:moved-series', 'DTSTART;TZID=Europe/Berlin:20260603T100000', 'DTEND;TZID=Europe/Berlin:20260603T110000',
+      'RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=4', 'EXDATE;TZID=Europe/Berlin:20260610T100000', 'SUMMARY:Weekly', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:moved-series', 'RECURRENCE-ID;TZID=Europe/Berlin:20260617T100000',
+      'DTSTART;TZID=Europe/Berlin:20260619T150000', 'DTEND;TZID=Europe/Berlin:20260619T160000', 'SUMMARY:Changed', 'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n'))
+    expect(starts([event])).toEqual(['2026-06-03T08:00', '2026-06-19T13:00', '2026-06-24T08:00'])
+
+    await moveAll(event, 24)
+
+    const saved = deserializeCalendarEvent(lastUpdated())
+    expect(starts([saved])).toEqual(['2026-06-04T08:00', '2026-06-19T13:00', '2026-06-25T08:00'])
+  })
+
+  it('this and all future events: the new part moves to the new weekday and keeps its last event', async () => {
+    const master = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260624T090000Z')
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-18T09:00:00Z'), endDate: new Date('2026-06-18T09:30:00Z'),
+    }, 'this_and_future', new Date('2026-06-17T09:00:00Z'))
+    expect(starts(useCalendarStore.getState().events)).toEqual(at9('06-03', '06-10', '06-18', '06-25'))
+  })
+
+  it('a whole-week move keeps several weekdays and moves the end along', async () => {
+    const moved = await moveAll(series('FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20260608T090000Z'), 7 * 24)
+    expect(moved.recurrenceRule).toBe('FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20260615T090000Z')
+    expect(starts([moved])).toEqual(at9('06-10', '06-12', '06-15'))
+  })
+
+  it('an end the user chose in the same edit is kept', async () => {
+    const master = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617T235959Z')
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-04T09:00:00Z'), endDate: new Date('2026-06-04T09:30:00Z'),
+      recurrenceRule: 'FREQ=WEEKLY;BYDAY=WE;UNTIL=20260630T235959Z',
+    }, 'all', master.startDate)
+    expect(useCalendarStore.getState().events[0]!.recurrenceRule).toBe('FREQ=WEEKLY;BYDAY=TH;UNTIL=20260630T235959Z')
+  })
+
+  it('control: a time change on the same day leaves the rule as written', async () => {
+    const rule = 'FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617T235959Z'
+    expect((await moveAll(series(rule), 2)).recurrenceRule).toBe(rule)
+  })
+})
+
 describe('useCalendarStore.createEvent outcome (WEB-04)', () => {
   beforeEach(() => {
     resetStore()

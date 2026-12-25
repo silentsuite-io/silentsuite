@@ -107,7 +107,8 @@ internal object NoteMarkdown {
         class Blocks(val blocks: List<Block>) : Rendered()
         /**
          * The body as plain text: parsing or building failed, or was not tried. [tooLarge] when that was for the memory
-         * it takes, which a line above the text then says. U+0000 is shown as U+FFFD, as CommonMark does.
+         * it takes, which a line above the text then says. [text] is the body itself, not a copy: [NoteMarkdownRows]
+         * shows U+0000 as U+FFFD, as CommonMark does, one row's text at a time.
          */
         class Plain(val text: String, val tooLarge: Boolean = false) : Rendered()
     }
@@ -147,7 +148,7 @@ internal object NoteMarkdown {
     }
 
     fun plain(markdown: String, tooLarge: Boolean = false): Rendered =
-        Rendered.Plain(markdown.replace('\u0000', '\uFFFD'), tooLarge)
+        Rendered.Plain(markdown, tooLarge)
 
     /**
      * Whether formatting [markdown] could take more of [memory], the most the app may use, than is safe, judged without
@@ -188,21 +189,19 @@ internal object NoteMarkdown {
     /**
      * An upper bound on the table cells [markdown] can make, without parsing it: a line that can be a table's
      * delimiter row (after any blanks and quote markers, only `-`, `:`, `|`, spaces and tabs, with at least one `|`
-     * and one `-`) gives its columns to itself, to the line above it and to every line after it up to the next blank
-     * line or heading, which a table can take as rows. A line belongs to one table, so it counts the widest delimiter
-     * row seen so far in its run of lines, not every one: many short tables with no blank line between them stay
-     * linear. One pass over the body; it stops counting once past [MAX_TABLE_CELLS]. A line ends at `\n`, `\r\n` or a
-     * lone `\r`, as CommonMark's do: a body with CR line ends is as many lines to this count as to the parser.
+     * and one `-`) gives its columns to the line above it, the header, and to every line after it up to the next blank
+     * line, heading or list item, which a table can take as rows. The delimiter row makes no cells itself, and a table
+     * is only as wide as its header, however many columns the delimiter row has. A line belongs to one table, so it
+     * counts the widest table seen so far in its run of lines, not every one: many short tables with no blank line
+     * between them stay linear. One pass over the body; it stops counting once past [MAX_TABLE_CELLS]. A line ends at
+     * `\n`, `\r\n` or a lone `\r`, as CommonMark's do: a body with CR line ends is as many lines to this count as to
+     * the parser.
      */
     internal fun tableCellsAtMost(markdown: String): Long {
         var total = 0L
-        // The current run of non-blank lines: how many so far, and the widest delimiter row among them.
-        var runLines = 0
+        // The widest table so far in the current run of lines, and the pipes in the line above.
         var widest = 0
-        fun closeRun() {
-            runLines = 0
-            widest = 0
-        }
+        var pipesAbove = 0
         var start = 0
         while (start <= markdown.length && total <= MAX_TABLE_CELLS) {
             var end = start
@@ -210,21 +209,23 @@ internal object NoteMarkdown {
             val last = end >= markdown.length
             var from = start
             while (from < end && (markdown[from] == ' ' || markdown[from] == '\t' || markdown[from] == '>')) from += 1
-            if (from == end) {
-                closeRun()
+            var pipes = 0
+            for (index in from until end) if (markdown[index] == '|') pipes += 1
+            // A blank line, or a heading or list item with no pipe, ends the table above it instead of joining it as a
+            // row. A line with a pipe stays a row of an open table, as the parser keeps it.
+            if (from == end || pipes == 0 && startsBlock(markdown, from, end)) widest = 0
+            // The header has at most one cell more than pipes; with none, the line above is no header.
+            val count = if (pipesAbove == 0) 0 else minOf(delimiterColumns(markdown, from, end), pipesAbove + 1)
+            if (count > widest) {
+                // The line above is this table's header: it counts the new width instead of the old one. With no table
+                // open above, this line can only be the delimiter row; otherwise it may be a row of that table.
+                total += count - widest
+                if (widest > 0) total += count
+                widest = count
             } else {
-                // A heading with no pipe starts a new block, which ends the table above it instead of joining it as a
-                // row. The heading line still counts as the first of the next run, so the count stays an upper bound.
-                if (headingWithoutPipe(markdown, from, end)) closeRun()
-                val count = delimiterColumns(markdown, from, end)
-                if (count > widest && count > 0) {
-                    // The line above is this table's header: it counts the new width instead of the old one.
-                    if (runLines > 0) total += count - widest
-                    widest = count
-                }
                 total += widest
-                runLines += 1
             }
+            pipesAbove = pipes
             if (last) break
             start = if (markdown[end] == '\r' && end + 1 < markdown.length && markdown[end + 1] == '\n') end + 2 else end + 1
         }
@@ -232,17 +233,21 @@ internal object NoteMarkdown {
     }
 
     /**
-     * Whether `markdown[from, end)` opens an ATX heading (one to six `#`, then a space, a tab or the line's end) and
-     * holds no `|`. A line with a pipe stays a row of an open table, as the parser keeps it; an indented one is a code
-     * block, which ends the table as well.
+     * Whether `markdown[from, end)` opens an ATX heading (one to six `#`) or a list item (`-`, `+` or `*`, or one to
+     * nine digits and a `.` or `)`), its marker followed by a space, a tab or the line's end. An indented one is a code
+     * block, which ends a table as well.
      */
-    private fun headingWithoutPipe(markdown: String, from: Int, end: Int): Boolean {
+    private fun startsBlock(markdown: String, from: Int, end: Int): Boolean {
         var after = from
         while (after < end && markdown[after] == '#') after += 1
-        if (after - from !in 1..6) return false
-        if (after < end && markdown[after] != ' ' && markdown[after] != '\t') return false
-        for (index in after until end) if (markdown[index] == '|') return false
-        return true
+        if (after == from) {
+            while (after < end && markdown[after] in '0'..'9') after += 1
+            if (after - from > 9 || after == end || markdown[after] !in (if (after == from) "-+*" else ".)")) return false
+            after += 1
+        } else if (after - from > 6) {
+            return false
+        }
+        return after == end || markdown[after] == ' ' || markdown[after] == '\t'
     }
 
     /** The columns of the delimiter row `markdown[from, end)`, or 0 when it cannot be one. */

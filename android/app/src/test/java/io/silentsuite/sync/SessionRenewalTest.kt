@@ -387,6 +387,16 @@ class SessionRenewalTest {
     }
 
     @Test
+    fun aPasswordChangeChecksTheRowInTheSameLockAsItsWrite() {
+        val source = File("src/main/java/io/silentsuite/sync/ui/ChangeEncryptionPasswordActivity.kt").readText()
+        val locked = source.substringAfter("SessionRenewal.pairLock(account.name)) {")
+            .substringBefore("settings.etebaseSession = saved")
+        val check = locked.indexOf("ExactAccountRouting.validate(account, accountCreationId")
+        val firstWrite = locked.indexOf("AccountSettings.writeVerified(")
+        assertTrue("row checked under the lock, before the first write", check in 0 until firstWrite)
+    }
+
+    @Test
     fun signOutLogsOutWithTheGrantOrElseWithTheAccessToken() {
         assertEquals("Refresh $g1", SessionRenewal.logoutAuthorization(SessionGrant.encode(t1, g1), t1))
         // Signed in before renewal existed, or after a password change: no grant is stored.
