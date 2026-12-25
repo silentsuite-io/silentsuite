@@ -26,9 +26,9 @@ from django.utils import timezone
 from etebase_server.hosted_caldav.keys import read_keyring
 from etebase_server.myauth.models import get_typed_user_model
 
-from . import control
-from .models import BackupConfig, BackupFile, BackupUser
-from .sealing import open_sealed
+from . import control, gdrive
+from .models import BackupConfig, BackupFile, BackupUser, PendingRevoke
+from .sealing import open_moved, open_sealed, public_key, seal
 from .snapshot import TooLarge, write_backup
 from .webdav import BASE_SECONDS, BYTES_PER_SECOND, CloudError, WebDav
 
@@ -44,7 +44,7 @@ CHECK_SECONDS = 120
 # which all users share, blocked by their clouds.
 FINAL = frozenset((
     "unauthorized", "not_found", "forbidden", "redirect", "invalid", "tls", "private_address", "full", "too_large",
-    "plan",
+    "plan", "expired",
 ))
 RETRY_AFTER = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
 MAX_RETRY_AFTER_SECONDS = 3600
@@ -52,6 +52,8 @@ MAX_RETRY_AFTER_SECONDS = 3600
 FAILED_DELETES = 3
 # Unfinished uploads we remember in order to delete them. Beyond that the oldest are forgotten.
 LEFTOVERS = 10
+# How long to try to give back a permission for a Google account. Then we only forget it.
+REVOKE_FOR = timedelta(hours=24)
 
 
 class Fenced(Exception):
@@ -65,6 +67,7 @@ class Ticket:
     lease_id: UUID
     planned: datetime  # The time this job was due.
     check: bool
+    google: bool = False
 
 
 def claim(checks_only=False):
@@ -81,7 +84,7 @@ def claim(checks_only=False):
         row = due.select_for_update(skip_locked=True, of=("self",)).order_by("checked", "next_run_at").first()
         if row is None:
             return None
-        ticket = Ticket(row.pk, row.generation, uuid4(), row.next_run_at, not row.checked)
+        ticket = Ticket(row.pk, row.generation, uuid4(), row.next_run_at, not row.checked, row.kind == "gdrive")
         BackupConfig.objects.filter(pk=row.pk).update(lease_id=ticket.lease_id, lease_until=Now() + LEASE)
     return ticket
 
@@ -152,27 +155,41 @@ class _Job:
             raise Fenced
         if not control.allowed(self.config.user):
             raise CloudError("plan")
-        login = open_sealed(
-            read_keyring(settings.ETEBASE_CLOUD_BACKUP_KEYRING), self.config.key_version,
-            self.config.user_id, self.config.generation, self.config.sealed,
+        ring = read_keyring(settings.ETEBASE_CLOUD_BACKUP_KEYRING)
+        self.public_key = public_key(ring)
+        self.login = login = open_sealed(
+            ring, self.config.key_version, self.config.user_id, self.config.generation, self.config.sealed,
         )
-        self.dav = WebDav(
+        if ticket.google:
+            client = control.google()
+            if client is None:
+                raise CloudError("internal")  # The operator turned Google Drive off.
+            self.cloud = gdrive.GoogleDrive(
+                client, gdrive.client_secret(), login.get("refreshToken"), self.config.folder_id, self.guard
+            )
+            return
+        self.cloud = WebDav(
             login["url"], login["username"], login["password"], nextcloud=login["nextcloud"],
             allow_private=settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE,
         )
 
-    def ask(self, method, *args):
-        """Send one request. All of them go through here, so a replaced or removed job sends nothing more."""
+    def guard(self):
         if not held(self.ticket):
             raise Fenced
+
+    def ask(self, method, *args):
+        """Send one request. All of them go through here, so a replaced or removed job sends nothing more.
+
+        For Google Drive one call can be several requests, and the client also calls guard() before each."""
+        self.guard()
         return method(*args)
 
-    def delete(self, name):
+    def delete(self, file):
         """Delete one of our own files. Returns False if this cloud lets us add files but not delete them."""
         if not self.config.can_delete:
             return False
         try:
-            self.ask(self.dav.delete, name)
+            self.ask(self.cloud.delete, file.remote_id if self.ticket.google else file.name)
             return True
         except CloudError as error:
             if error.code != "forbidden":
@@ -185,7 +202,7 @@ class _Job:
 
     def remove(self, file):
         """Delete a file of our ledger and forget it."""
-        if self.delete(file.name):
+        if self.delete(file):
             with _locked(self.ticket):
                 file.delete()
 
@@ -235,16 +252,78 @@ def _random():
 
 def _check(job):
     """Show that we can write, read back and delete in the folder, before any backup goes there."""
-    if job.dav.address.make_folder:
-        job.ask(job.dav.make_folder)
-    _delete_leftovers(job, failures=1)  # A check has little time.
-    data = secrets.token_bytes(32)
-    name = f"silentsuite-check-{_random()}"
-    job.remove(_upload(job, name, BytesIO(data), len(data), hashlib.sha256(data).hexdigest()))
+    if job.ticket.google:
+        _sign_in(job)
+        _find_folder(job)
+    else:
+        if job.cloud.address.make_folder:
+            job.ask(job.cloud.make_folder)
+        _delete_leftovers(job, failures=1)  # A check has little time.
+        data = secrets.token_bytes(32)
+        name = f"silentsuite-check-{_random()}"
+        job.remove(_upload(job, name, BytesIO(data), len(data), hashlib.sha256(data).hexdigest()))
     with _ending(job.ticket) as row:
         row.state, row.error, row.damaged, row.attempts = "active", "", 0, 0
         row.checked = True
         row.next_run_at = timezone.now()
+
+
+def _sign_in(job):
+    """Exchange the code for the permission, store it sealed, and find out which Google account it is for."""
+    drive = job.cloud
+    if "code" in job.login:
+        job.ask(drive.exchange, job.login["code"], job.login["codeVerifier"])
+        try:
+            if not drive.refresh_token or drive.scopes != {gdrive.SCOPE}:
+                raise CloudError("unauthorized")
+            # At once, because the code does not work again.
+            with _locked(job.ticket) as row:
+                row.key_version, row.sealed = job.public_key.version, seal(
+                    job.public_key, row.pk, row.generation, {"kind": "gdrive", "refreshToken": drive.refresh_token}
+                )
+                row.save(update_fields=["key_version", "sealed"])
+        except (Fenced, CloudError):
+            _give_back(job)
+            raise
+    if not job.config.target_digest:
+        digest = job.ask(drive.account_digest)
+        with _locked(job.ticket) as row:
+            row.target_digest = digest
+            if digest != row.previous_digest:
+                # Another account than before. What we uploaded there stays there.
+                row.files.all().delete()
+                row.last_success_at = row.last_size = row.folder_id = drive.folder_id = None
+            row.save(update_fields=["target_digest", "last_success_at", "last_size", "folder_id"])
+
+
+def _give_back(job):
+    """The connection was replaced or removed during the exchange, or this is not the permission we asked for.
+
+    Not revoked right here, because that would also end a newer permission for the same Google account.
+    """
+    drive = job.cloud
+    drive.guard = lambda: None  # This one question belongs to the permission, not to the connection.
+    try:
+        digest = drive.account_digest()
+    except CloudError:
+        digest = ""
+    PendingRevoke.objects.create(
+        user_id=job.ticket.user_id, account_digest=digest, key_version=job.public_key.version,
+        sealed=seal(job.public_key, job.ticket.user_id, job.ticket.generation, {"refreshToken": drive.revocable}),
+    )
+
+
+def _find_folder(job):
+    """Make our folder in Google Drive unless it is there. The user may have deleted it, or renamed or moved it."""
+    drive = job.cloud
+    if job.ask(drive.has_folder):
+        return
+    drive.folder_id = job.ask(drive.new_id)
+    # Stored first, so a folder whose creation is interrupted is found again.
+    with _locked(job.ticket) as row:
+        row.folder_id = drive.folder_id
+        row.save(update_fields=["folder_id"])
+    job.ask(drive.make_folder)
 
 
 def _run(job):
@@ -292,7 +371,7 @@ def _next_slot(planned, days, now):
 
 def _still_there(job, file):
     try:
-        return job.ask(job.dav.size, file.name) == file.size
+        return job.ask(job.cloud.size, file.remote_id if job.ticket.google else file.name) == file.size
     except CloudError as error:
         if error.code in ("not_found", "forbidden"):
             return False  # The user deleted it, or the server refuses the question. An upload settles both.
@@ -300,11 +379,20 @@ def _still_there(job, file):
 
 
 def _upload(job, name, stream, size, sha256, damaged=0):
+    remote_id = None
+    if job.ticket.google:
+        _find_folder(job)
+        remote_id = job.ask(job.cloud.new_id)
     # Stored first, so the next job finds and deletes what an interrupted upload left behind.
     with _locked(job.ticket) as row:
-        file = row.files.create(name=name, size=size, sha256=sha256, damaged=damaged)
-    job.ask(job.dav.put, name, stream)
-    if not job.ask(job.dav.matches, name, size, sha256):
+        file = row.files.create(name=name, size=size, sha256=sha256, damaged=damaged, remote_id=remote_id)
+    if job.ticket.google:
+        job.ask(job.cloud.put, remote_id, name, stream)
+        good = job.ask(job.cloud.matches, remote_id, size, sha256, stream)
+    else:
+        job.ask(job.cloud.put, name, stream)
+        good = job.ask(job.cloud.matches, name, size, sha256)
+    if not good:
         job.remove(file)
         raise CloudError("internal")
     return file
@@ -343,6 +431,44 @@ def _prune(job, damaged):
     _clean_up(job, candidates[:max(0, len(candidates) - keep)])
 
 
+def revoke_next():
+    """Give back one permission for a Google account that we no longer use. Returns False if none is due."""
+    now = timezone.now()
+    google = BackupConfig.objects.filter(kind="gdrive")
+    # A new connection that has not shown yet which account it is for. Its check tells within seconds.
+    undecided = Q(target_digest="", next_run_at__isnull=False)
+    with transaction.atomic():
+        row = (
+            PendingRevoke.objects.filter(next_try_at__lte=now)
+            .exclude(user_id__in=google.filter(undecided).values("pk"), created_at__gt=now - REVOKE_FOR)
+            .select_for_update(skip_locked=True).order_by("next_try_at").first()
+        )
+        if row is None:
+            return False
+        row.attempts += 1
+        end = row.created_at + REVOKE_FOR
+        row.next_try_at = now + RETRY_AFTER[min(row.attempts, len(RETRY_AFTER)) - 1]
+        if now < end:
+            row.next_try_at = min(row.next_try_at, end)
+        row.save(update_fields=["attempts", "next_try_at"])
+    # Google ends every permission this account gave us, not only this one. So one that is still in use, also by
+    # another user, stays, and so does one that we cannot tell apart from the user's present connection.
+    present = Q(target_digest=row.account_digest) if row.account_digest else Q(pk=row.user_id)
+    try:
+        if not google.filter(present | Q(pk=row.user_id) & undecided).exists():
+            ring = read_keyring(settings.ETEBASE_CLOUD_BACKUP_KEYRING)
+            # A code that was never exchanged gave us nothing to end, and soon stops working.
+            token = open_moved(ring, row.key_version, row.user_id, row.sealed).get("refreshToken")
+            if token:
+                gdrive.revoke(token)
+    except Exception:
+        logger.warning("cloud_backup=cannot_revoke")  # The exception can hold a path.
+        if now < end:
+            return True
+    row.delete()
+    return True
+
+
 def sweep():
     """Delete what is left of accounts that an older server image deleted without knowing these tables."""
     orphan = ~Exists(User.objects.filter(pk=OuterRef("user_id")))
@@ -352,9 +478,13 @@ def sweep():
 
 
 def purge():
-    """Delete every stored login and the lists of uploaded files. The files in the users' clouds stay."""
+    """Delete every stored login and the lists of uploaded files. The files in the users' clouds stay.
+
+    This also works without the keyring, so permissions for Google accounts are forgotten and not given back.
+    """
     with transaction.atomic():
         count = BackupConfig.objects.count()
         BackupConfig.objects.all().delete()
         BackupFile.objects.all().delete()
+        PendingRevoke.objects.all().delete()
     return count

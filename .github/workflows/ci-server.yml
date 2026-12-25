@@ -374,6 +374,7 @@ jobs:
         working-directory: server
         run: >-
           python -m pytest etebase_server/cloud_backup/test_owner.py etebase_server/cloud_backup/test_worker.py
+          etebase_server/cloud_backup/test_gdrive.py
           -m "not postgres_only" -v --tb=short
 
   self-host-contracts:

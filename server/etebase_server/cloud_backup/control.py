@@ -13,7 +13,7 @@ from etebase_server.fastapi.exceptions import HttpError
 from etebase_server.fastapi.utils import PERMISSIONS_READ, PERMISSIONS_READWRITE, normalize_login_name
 from etebase_server.hosted_caldav.keys import KeyUnavailable
 
-from .models import BackupConfig, BackupUser
+from .models import BackupConfig, BackupUser, PendingRevoke
 from .sealing import parse_public_key, seal
 from .webdav import target_digest
 
@@ -55,6 +55,15 @@ def _public_key():
 
 def available():
     return enabled() and _public_key() is not None
+
+
+def google():
+    """What a browser needs to ask Google for the permission, or None where Google Drive is not offered.
+
+    The third setting, the client secret, is only for the worker, which does not start without it.
+    """
+    client, address = settings.ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID, settings.ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI
+    return {"clientId": client, "redirectUri": address} if client and address else None
 
 
 def only():
@@ -100,8 +109,8 @@ def view(user):
     return {
         "allowed": allowed(user),
         "allowPrivate": settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE,
-        "kinds": ["webdav"],
-        "google": None,
+        "kinds": ["webdav", "gdrive"] if google() else ["webdav"],
+        "google": google(),
         "config": row and {
             "kind": row.kind,
             "host": row.host,
@@ -121,7 +130,10 @@ def view(user):
 
 
 def connect(user, login, address, interval_days, keep):
-    """Store a new connection, in place of an older one. Call with the account's credentials locked."""
+    """Store a new connection, in place of an older one. Call with the account's credentials locked.
+
+    `address` is None for Google Drive.
+    """
     now = timezone.now()
     limits = _limits(user)
     if limits.connect_window_start is None or now - limits.connect_window_start >= CONNECT_WINDOW:
@@ -131,19 +143,27 @@ def connect(user, login, address, interval_days, keep):
     limits.connect_count += 1
     limits.save()
 
-    # A folder link has no user name, whatever was typed next to it.
-    digest = target_digest(address, "" if address.share else login["username"])
+    if address is None:
+        # Only the worker can find out which Google account this is.
+        host, digest = "Google Drive", ""
+    else:
+        # A folder link has no user name, whatever was typed next to it.
+        host, digest = address.host, target_digest(address, "" if address.share else login["username"])
     old = _config(user)
     row = BackupConfig(user=user)
     if old is not None:
-        if old.kind == login["kind"] and old.target_digest == digest:
+        PendingRevoke.take_from(old)
+        if old.kind == login["kind"] == "gdrive":
+            # Until the worker knows better, it is the same Google account as before.
+            row.previous_digest, row.folder_id = old.target_digest or old.previous_digest, old.folder_id
+        if old.kind == login["kind"] and (address is None or old.target_digest == digest):
             # The same folder, usually with a new password. Its files are still ours to clean up.
             row.last_success_at, row.last_size = old.last_success_at, old.last_size
         else:
             old.files.all().delete()
     key = _public_key()
     row.generation = uuid4()
-    row.kind, row.host, row.target_digest = login["kind"], address.host, digest
+    row.kind, row.host, row.target_digest = login["kind"], host, digest
     row.key_version, row.sealed = key.version, seal(key, user.pk, row.generation, login)
     row.interval_days, row.keep = interval_days, keep
     row.next_run_at = now
