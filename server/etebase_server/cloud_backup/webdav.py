@@ -113,9 +113,12 @@ def _without_index(segments):
     return segments[:-1] if segments[-1:] == ["index.php"] else segments
 
 
-def target_digest(address):
-    """Tells whether two connections use the same folder address, without opening the stored login."""
-    return hashlib.sha256(f"webdav\n{address.host}:{address.port}{address.path}".encode()).hexdigest()
+def target_digest(address, username):
+    """Tells whether two connections use the same folder, without opening the stored login.
+
+    The user name counts, because one address can lead to a different folder for each user.
+    """
+    return hashlib.sha256(f"webdav\n{address.host}:{address.port}{address.path}\n{username}".encode()).hexdigest()
 
 
 def _lookup(host, port, allow_private):

@@ -122,13 +122,14 @@ def test_nextcloud_page_that_is_not_a_folder(typed):
 
 
 def test_target_digest():
-    digest = w.target_digest(w.parse_address(FOLDER))
-    assert digest == hashlib.sha256(b"webdav\ndav.example.org:443/private-folder/").hexdigest()
-    assert digest == w.target_digest(w.parse_address("https://DAV.example.org:443/private-folder"))
+    digest = w.target_digest(w.parse_address(FOLDER), "ana")
+    assert digest == hashlib.sha256(b"webdav\ndav.example.org:443/private-folder/\nana").hexdigest()
+    assert digest == w.target_digest(w.parse_address("https://DAV.example.org:443/private-folder"), "ana")
+    assert digest != w.target_digest(w.parse_address(FOLDER), "ben")
     for other in (f"https://{HOST}/", f"https://x.{HOST}/private-folder/"):
-        assert digest != w.target_digest(w.parse_address(other))
+        assert digest != w.target_digest(w.parse_address(other), "ana")
     local_address = w.parse_address(f"https://{HOST}:8443/private-folder/", allow_private=True)
-    assert digest != w.target_digest(local_address)
+    assert digest != w.target_digest(local_address, "ana")
 
 
 REFUSED_ALWAYS = [
