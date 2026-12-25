@@ -1113,6 +1113,9 @@
   "SharedSync": {
     "pendingChanges": "{count, plural, one {# Änderung wartet auf Synchronisierung} other {# Änderungen warten auf Synchronisierung}}",
     "failedChanges": "{count} fehlgeschlagen",
+    "changedElsewhere": "auf einem anderen Gerät geändert oder gelöscht",
+    "fallbackEvent": "Termin",
+    "fallbackTask": "Aufgabe",
     "keptInTabOnly": "lass diesen Tab offen",
     "heldKeptInTabOnly": "Diese Änderungen können verloren gehen, wenn du diesen Tab schließt.",
     "retry": "Erneut versuchen",

@@ -12,6 +12,7 @@ import {
   getStaleEntries,
   isLegacyEntry,
   MAX_QUEUE_SIZE,
+  MAX_RETRIES,
   onCountChange,
   queueCounts,
   retryFailed,
@@ -21,6 +22,8 @@ import {
 import { isNotebookKnownDeleted, useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { discardHeldNoteRecord, knownHeldRecordDelete, useNoteStore } from '@/app/stores/use-note-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
+import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import { useTaskStore } from '@/app/stores/use-task-store'
 import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { captureAndroidNotesAccess, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -92,6 +95,10 @@ export function PendingSyncBanner() {
   const [hasStaleEntries, setHasStaleEntries] = useState(false)
   const [allNotices, setNotices] = useState<QueueNotice[]>([])
   const notices = isAndroidBundle && !notesVisible ? allNotices.filter(notice => notice.collectionType !== 'notes') : allNotices
+  /** Edits that failed because their event or task changed or is gone, not because sending kept failing. */
+  const [overtaken, setOvertaken] = useState<Pick<QueueEntry, 'id' | 'itemUid' | 'collectionType'>[]>([])
+  const events = useCalendarStore((s) => s.events)
+  const tasks = useTaskStore((s) => s.tasks)
   const [noticeReads, setNoticeReads] = useState(0)
   const rereadNotices = useCallback(() => setNoticeReads((count) => count + 1), [])
   // The account whose held records could not be read, or whose last row action did not finish
@@ -107,6 +114,7 @@ export function PendingSyncBanner() {
   useEffect(() => {
     if (!account || !accountFingerprint) {
       setNotices([])
+      setOvertaken([])
       return
     }
     let cancelled = false
@@ -120,6 +128,8 @@ export function PendingSyncBanner() {
           useSyncStore.setState(queueCounts(entries))
         }
         setUnlistedFor(null)
+        setOvertaken(entries.filter((entry) => entry.status === 'failed' && entry.retryCount < MAX_RETRIES
+          && (entry.collectionType === 'calendar' || entry.collectionType === 'tasks')))
         setNotices(entries
           .filter((entry) => (entry.sealed && entry.held) || isLegacyEntry(entry))
           .map((entry) => ({
@@ -134,6 +144,7 @@ export function PendingSyncBanner() {
       }).catch((err) => {
         if (cancelled) return
         setNotices([])
+        setOvertaken([])
         if (err instanceof AccountBoundaryChangedError) return
         logger.warn('[pending-sync] Held changes could not be read', getSafeErrorDetails(err))
         setUnlistedFor(guard.accountFingerprint)
@@ -323,6 +334,19 @@ export function PendingSyncBanner() {
                 {t('failedChanges', { count: failedCount })}
               </span>
             )}
+            {failedCount > 0 && overtaken.map((entry) => {
+              const title = entry.collectionType === 'calendar'
+                ? events.find((event) => event.id === entry.itemUid)?.title
+                : tasks.find((task) => task.id === entry.itemUid)?.title
+              return (
+                <span key={entry.id} className="block">
+                  {/* translate="no": as for a held row below. */}
+                  <span className="font-medium" translate="no">{title || t(entry.collectionType === 'calendar' ? 'fallbackEvent' : 'fallbackTask')}</span>
+                  {' '}&middot;{' '}
+                  <span>{t('changedElsewhere')}</span>
+                </span>
+              )
+            })}
             {tabOnly && (pendingCount > 0 || failedCount > 0 ? (
               <>
                 {/* Spaces, not margins: the line has to be able to wrap here at 200% text. */}

@@ -3,6 +3,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import messages from '@/messages/en.json'
 import { PendingSyncBanner } from '../PendingSyncBanner'
+import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { setSessionScope } from '@/app/lib/session-scope'
 
 const syncState = {
@@ -34,6 +35,7 @@ vi.mock('@/app/stores/use-etebase-store', () => ({
 
 vi.mock('@/app/lib/offline-queue', () => ({
   MAX_QUEUE_SIZE: 2,
+  MAX_RETRIES: 3,
   clearFailed: vi.fn(),
   retryFailed: vi.fn(),
   getStaleEntries: vi.fn().mockResolvedValue([{}]),
@@ -87,6 +89,24 @@ describe('PendingSyncBanner', () => {
       expect(full.compareDocumentPosition(held) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     } finally {
       getAll.mockResolvedValue([])
+    }
+  })
+
+  it('names a failed event edit and why it failed, but not one that only kept failing to send', async () => {
+    useCalendarStore.setState({ events: [{ id: 'event-1', title: 'Dentist' }, { id: 'event-2', title: 'Lunch' }] as any })
+    const failed = { type: 'update', collectionType: 'calendar', status: 'failed' }
+    getAll.mockResolvedValue([
+      { ...failed, id: 'failed-1', itemUid: 'event-1', retryCount: 0 },
+      { ...failed, id: 'failed-2', itemUid: 'event-2', retryCount: 3 },
+    ])
+    try {
+      renderWithIntl(<PendingSyncBanner />)
+      const title = await screen.findByText('Dentist')
+      expect(title.parentElement).toHaveTextContent(`Dentist · ${messages.SharedSync.changedElsewhere}`)
+      expect(screen.queryByText('Lunch')).toBeNull()
+    } finally {
+      getAll.mockResolvedValue([])
+      useCalendarStore.setState({ events: [] })
     }
   })
 
