@@ -1,0 +1,172 @@
+name: CI Self-Host Cloud Backup
+
+# Automatic backups from end to end, as a self-hoster runs them: the Compose stack with its optional worker,
+# set up with the documented steps, and a real Nextcloud in the same private network. The app's own library
+# connects them and the restore tool opens what was uploaded.
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/ci-cloud-backup-selfhost.yml
+      - self-host/.env.example
+      - self-host/docker-compose.yml
+      - Dockerfile.server
+      - server/docker/**
+      - server/etebase_server/cloud_backup/**
+      - server/etebase_server/django/**
+      - server/etebase_server/fastapi/**
+      - server/etebase_server/hosted_caldav/keys.py
+      - server/etebase_server/hosted_caldav/transport.py
+      - server/etebase_server/hosted_caldav/management/commands/hosted_caldav_keygen.py
+      - server/etebase_server/settings.py
+      - server/requirements.txt
+      - apps/web/restore-tool/**
+      - packages/core/**
+      - patches/etebase@0.43.1.patch
+      - pnpm-lock.yaml
+  # Main pushes run the same check, so a combination of merged pull requests
+  # that breaks it shows on main.
+  push:
+    branches: [main, feat/backup-selfhost]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  selfhost:
+    name: Compose Stack to Nextcloud and Back
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_PROJECT_NAME: backup-ci
+      SELFHOST_DIR: ${{ github.workspace }}/selfhost-stack
+      CLOUD_BACKUP_NEXTCLOUD_URL: http://127.0.0.1:8080
+      DJANGO_SETTINGS_MODULE: etebase_server.settings
+      STATUS_URL: http://127.0.0.1:3735/api/v1/cloud-backup/
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      # pytest only because the Nextcloud helper lives in a test module.
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+          pip install -r server/requirements-dev.txt
+          pnpm install --frozen-lockfile
+
+      - name: Build the server image
+        run: docker build --file Dockerfile.server --build-arg "VCS_REF=$GITHUB_SHA" --tag silentsuite-server:ci .
+
+      # The files and settings an installation has. The passwords exist for this run only.
+      - name: Start the stack as installed, without backups
+        run: |
+          mkdir "$SELFHOST_DIR"
+          cp self-host/docker-compose.yml self-host/success.html "$SELFHOST_DIR"
+          cd "$SELFHOST_DIR"
+          password=$(openssl rand -hex 24)
+          mfa_key=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+          echo "::add-mask::$password"
+          echo "::add-mask::$mfa_key"
+          cat > .env <<EOF
+          SILENTSUITE_SERVER_IMAGE=silentsuite-server:ci
+          DATABASE_PASSWORD=$password
+          SUPER_PASS=
+          ETEBASE_MFA_ENROLLMENT_ENABLED=true
+          ETEBASE_MFA_ENCRYPTION_KEY=$mfa_key
+          EOF
+          cat > etebase-server.ini <<EOF
+          [global]
+          secret_file = /data/secret.txt
+          debug = false
+          media_root = /data/media
+          static_root = /data/static
+          [allowed_hosts]
+          allowed_host1 = 127.0.0.1
+          allowed_host2 = localhost
+          [database]
+          engine = django.db.backends.postgresql
+          name = silentsuite
+          user = silentsuite
+          password = $password
+          host = postgres
+          port = 5432
+          EOF
+          docker compose up --detach --wait
+          test "$(docker compose ps --all --services | sort | xargs)" = 'postgres server'
+          curl --silent --show-error "$STATUS_URL" | grep --text unavailable
+
+      - name: Turn backups on with the documented steps
+        working-directory: selfhost-stack
+        run: |
+          setup=$(sed -n 's/^# *\(docker compose run .*\)/\1/p' ../self-host/.env.example)
+          public_key=$(bash -c "$setup")
+          [[ "$public_key" =~ ^1:[A-Za-z0-9+/]{43}=$ ]]
+          cat >> .env <<EOF
+          ETEBASE_CLOUD_BACKUP_ENABLED=true
+          ETEBASE_CLOUD_BACKUP_PUBLIC_KEY=$public_key
+          ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE=true
+          EOF
+          docker compose --profile cloud-backup up --detach --wait
+          docker compose exec -T cloud-backup test -s /backup-key/keyring.json
+          test -z "$(docker compose exec -T server find / -xdev -name keyring.json)"
+
+      # In the private network of the stack, and reachable from this runner. The password exists for this run only.
+      - name: Start a throwaway Nextcloud next to it
+        env:
+          # The current version in ci-cloud-backup-nextcloud.yml, 35.0.4.
+          IMAGE: nextcloud@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "CLOUD_BACKUP_NEXTCLOUD_PASSWORD=$password" >> "$GITHUB_ENV"
+          NEXTCLOUD_ADMIN_PASSWORD=$password docker run --detach --name nextcloud --network backup-ci_silentsuite --publish 127.0.0.1:8080:80 \
+            --env SQLITE_DATABASE=nextcloud --env NEXTCLOUD_ADMIN_USER=admin --env NEXTCLOUD_ADMIN_PASSWORD \
+            --env NEXTCLOUD_TRUSTED_DOMAINS='127.0.0.1 nextcloud' "$IMAGE" > /dev/null
+          timeout 180 sh -c 'until curl -fsS "$CLOUD_BACKUP_NEXTCLOUD_URL/status.php" 2>/dev/null | grep -q "\"installed\":true"; do sleep 2; done'
+          docker exec --user www-data nextcloud php occ config:system:set skeletondirectory --value ''
+
+      - name: Back up, change, restore and disconnect
+        run: pnpm --filter @silentsuite/web exec vitest run --bail 1 restore-tool/roundtrip/selfhost
+
+      - name: Turn the feature off again
+        working-directory: selfhost-stack
+        run: |
+          sed -i 's/^ETEBASE_CLOUD_BACKUP_ENABLED=.*/ETEBASE_CLOUD_BACKUP_ENABLED=false/' .env
+          docker compose stop cloud-backup
+          docker compose up --detach --wait
+          curl --silent --show-error "$STATUS_URL" | grep --text unavailable
+          if docker compose run --rm cloud-backup 2> refusal; then exit 1; fi
+          grep 'Automatic backups are not enabled on this server.' refusal
+
+      - name: Show the logs
+        if: failure()
+        run: |
+          (cd "$SELFHOST_DIR" && docker compose --profile cloud-backup logs --tail 200)
+          docker logs --tail 100 nextcloud

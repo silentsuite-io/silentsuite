@@ -7,92 +7,27 @@
  * ROUNDTRIP_SERVER. The files in ROUNDTRIP_OUT then go to chrome.mjs, which opens them in the built page.
  */
 import { execFileSync } from 'node:child_process'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_CONTACTS, COLLECTION_TYPE_NOTES, COLLECTION_TYPE_PREFERENCES, COLLECTION_TYPE_TASKS,
-  acceptInvitation, createCollection, createItem, deleteCollection, deleteItem, fetchUserProfile, inviteToCollection,
-  listCollections, listIncomingInvitations, listItems, prepareItem, setCollectionKeyPinStore, signUp, updateItem,
+  acceptInvitation, deleteCollection, deleteItem, fetchUserProfile, inviteToCollection,
+  listCollections, listIncomingInvitations, prepareItem, signUp, updateItem,
 } from '@silentsuite/core'
+import {
+  MIB, addCollection, addItem, brief, contact, event, inBackup, keepKeyPinsInMemory, longText, onServer, sha256, task,
+  type Account, type Item, type State,
+} from './accounts'
 import { openBackup, restoreFiles } from '../core'
 
 const SERVER = process.env.ROUNDTRIP_SERVER ?? ''
 const OUT = process.env.ROUNDTRIP_OUT ?? ''
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const MIB = 1024 * 1024
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 })
-
-type Account = Awaited<ReturnType<typeof signUp>>
-type Collection = Awaited<ReturnType<typeof createCollection>>
-type Item = Awaited<ReturnType<typeof createItem>>
-/** What an account holds, by uid, so that a comparison names the collection and item that differ. */
-type State = Record<string, { type: string; meta: unknown; items: Record<string, { meta: unknown; content: string }> }>
-
-const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
-/** Long texts are compared by hash, which keeps a failure readable. */
-const brief = (text: string) => (text.length < 2000 ? text : `${text.length} characters, SHA-256 ${sha256(text)}`)
-
-const calendar = (...lines: string[]) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', ...lines, 'END:VCALENDAR'].join('\r\n')
-// With their own times, as the app writes them: the export fills in the current time where one is missing.
-const TIMES = ['DTSTAMP:20261201T080000Z', 'CREATED:20261201T080000Z', 'LAST-MODIFIED:20261201T080000Z']
-const event = (uid: string, title: string, ...lines: string[]) => calendar(
-  'BEGIN:VEVENT', `UID:${uid}`, ...TIMES, 'DTSTART:20261224T170000Z', 'DTEND:20261224T180000Z', `SUMMARY:${title}`,
-  ...lines, 'END:VEVENT')
-const task = (uid: string, title: string) => calendar('BEGIN:VTODO', `UID:${uid}`, ...TIMES, `SUMMARY:${title}`, 'END:VTODO')
-const contact = (uid: string, name: string) => [
-  'BEGIN:VCARD', 'VERSION:4.0', `UID:${uid}`, `FN:${name}`, `N:${name};;;;`, 'REV:20261201T080000Z', 'END:VCARD',
-].join('\r\n')
-/** Text of this many bytes without repeats, so the library splits it into chunks of 16 to 64 KiB. */
-const longText = (bytes: number) => randomBytes((bytes / 4) * 3).toString('base64')
-
-async function addCollection(account: Account, state: State, type: string, name: string): Promise<Collection> {
-  const collection = await createCollection(account, type, { name })
-  state[collection.uid] = { type, meta: collection.getMeta(), items: {} }
-  return collection
-}
-
-async function addItem(account: Account, state: State, collection: Collection, content: string, meta?: Record<string, unknown>): Promise<Item> {
-  const item = await createItem(account, collection, content, meta)
-  state[collection.uid]!.items[item.uid] = { meta: item.getMeta(), content: brief(content) }
-  return item
-}
-
-type Readable = { uid: string; getMeta: () => unknown; getContent: () => Promise<Uint8Array | string> }
-
-async function stateOf(collections: { type: string; collection: Pick<Readable, 'uid' | 'getMeta'>; items: Iterable<Readable> }[]): Promise<State> {
-  const state: State = {}
-  for (const { type, collection, items } of collections) {
-    const found: State[string] = { type, meta: collection.getMeta(), items: {} }
-    for (const item of items) {
-      found.items[item.uid] = { meta: item.getMeta(), content: brief(Buffer.from(await item.getContent() as Uint8Array).toString('utf8')) }
-    }
-    state[collection.uid] = found
-  }
-  return state
-}
-
-/** The state another device of the account would sync. */
-async function onServer(account: Account): Promise<State> {
-  const types = [COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_TASKS, COLLECTION_TYPE_CONTACTS, COLLECTION_TYPE_NOTES, COLLECTION_TYPE_PREFERENCES]
-  const found: Parameters<typeof stateOf>[0] = []
-  for (const [type, collections] of await listCollections(account, types)) {
-    for (const collection of collections.filter(({ isDeleted }) => !isDeleted)) {
-      const { items, done } = await listItems(account, collection)
-      expect(done).toBe(true)
-      found.push({ type, collection, items: items.filter(({ isDeleted }) => !isDeleted) })
-    }
-  }
-  return stateOf(found)
-}
-
-async function inBackup(...args: Parameters<typeof openBackup>): Promise<State> {
-  const { collections } = await openBackup(...args)
-  return stateOf(collections.map(({ type, collection, items }) => ({ type, collection, items: items() })))
-}
 
 /** Has the server's own code write the backup file and checks its report against `state`. */
 function writeBackup(name: string, username: string, state: State): Buffer {
@@ -140,14 +75,7 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
   const bobPrivate: State = {}
 
   beforeAll(async () => {
-    // The app keeps these in the browser; the library refuses to work without a store.
-    const pins = new Map<string, Map<string, string>>()
-    setCollectionKeyPinStore({
-      update: async (account, admit) => {
-        const known = pins.get(account) ?? new Map<string, string>()
-        pins.set(account, new Map([...known, ...admit(known)]))
-      },
-    })
+    keepKeyPinsInMemory()
     mkdirSync(path.join(OUT, 'large'), { recursive: true })
     const state: State = {}
     owner = await signUp(SERVER, alice, alicePassword)
