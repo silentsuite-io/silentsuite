@@ -645,6 +645,8 @@
     "androidHome": "Android home",
     "useWebHome": "Use web app as Android home",
     "reviewWebAppData": "Review web app data",
+    "newSync": "New calendar sync",
+    "newSyncPaused": "Paused after an error. The current sync is used instead.",
     "calendarExtras": "Calendar extras",
     "birthdaysCalendar": "Birthdays calendar",
     "birthdaysUnavailable": "Birthdays state is unavailable.",

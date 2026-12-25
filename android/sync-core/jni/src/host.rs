@@ -674,6 +674,17 @@ mod tests {
 
     const CODE: i64 = CHECK_FIRST - 1;
 
+    #[test]
+    fn a_runner_that_panicked_is_not_run_again() {
+        let handle = start(Target::Calendar, true, 0, 0, false);
+        with_run(handle, |run| {
+            run.state = State::Running(Box::pin(async { panic!("test") }))
+        });
+        assert!(std::panic::catch_unwind(|| next(handle, 0)).is_err());
+        assert_eq!(next(handle, 0), BROKEN);
+        close(handle);
+    }
+
     fn row(handle: i64, uid: i64, etag: i64, deleted: bool) {
         super::row(handle, uid, etag, i32::from(deleted));
     }

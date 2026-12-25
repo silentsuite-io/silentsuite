@@ -405,6 +405,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               {birthdays?.enabled == null && !birthdays?.blockedBy && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('birthdaysUnavailable')}</p>}
               <Toggle label={t('widgets')} checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
               {account && !account.calendarWidgetsAvailable && <p className="text-sm text-[rgb(var(--muted))]">{t('widgetsUnavailable')}</p>}
+              <Toggle label={t('newSync')} checked={!!account && account.newSync !== 'off'} onChange={enabled => void run({ operation: 'setNewSync', args: { enabled } })} />
+              {account?.newSync === 'paused' && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('newSyncPaused')}</p>}
             </SettingsGroup>
           </>
         ) : (

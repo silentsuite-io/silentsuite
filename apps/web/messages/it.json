@@ -645,6 +645,8 @@
     "androidHome": "Schermata iniziale Android",
     "useWebHome": "Usa l’app web come schermata iniziale su Android",
     "reviewWebAppData": "Controlla i dati dell’app web",
+    "newSync": "Nuova sincronizzazione del calendario",
+    "newSyncPaused": "In pausa dopo un errore. Viene usata la sincronizzazione attuale.",
     "calendarExtras": "Funzioni aggiuntive del calendario",
     "birthdaysCalendar": "Calendario dei compleanni",
     "birthdaysUnavailable": "Lo stato del calendario dei compleanni non è disponibile.",
