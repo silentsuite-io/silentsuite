@@ -19,7 +19,7 @@ wait_for() {  # seconds, command...
   local end=$((SECONDS + $1)); shift
   until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done
 }
-dashboard() { curl -fsS -m 5 "http://127.0.0.1:$port/" 2>/dev/null; }
+dashboard() { curl -fsS -m 5 "http://127.0.0.1:$port/.web" 2>/dev/null; }
 serves() { dashboard >/dev/null; }
 pids() {  # of the app and its browser helpers
   local link
@@ -65,7 +65,8 @@ fi
 wait_for 90 serves || fail "the installed app serves its dashboard"
 wait_for 30 sandboxed || fail "the browser sandbox has its own user namespace"
 ok "the installed app runs with the full browser sandbox"
-! dashboard | grep -q 'id="startAtLoginUnavailable"' || fail "start at sign-in can be changed in the app"
+page=$(dashboard) || fail "the dashboard still answers"
+grep -q 'id="startAtLoginToggle"[^>]*data-editable="true"' <<< "$page" || fail "start at sign-in can be changed in the app"
 ok "start at sign-in can be changed in the app"
 
 # Update over the running app.

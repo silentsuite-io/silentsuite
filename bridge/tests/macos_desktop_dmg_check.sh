@@ -76,7 +76,7 @@ ok "the app has version $version and the SilentSuite icon"
 start "the installed app"
 start_at_login true || fail "start at login can be changed in the app"
 [ "$(plutil -extract ProgramArguments.0 raw "$login_item")" = "$exe" ] || fail "start at login starts the installed app"
-start_at_login false
+start_at_login false || fail "start at login can be changed back in the app"
 [ ! -e "$login_item" ] || fail "start at login can be turned off again"
 ok "start at login can be turned on and off"
 quit

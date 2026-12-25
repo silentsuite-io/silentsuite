@@ -223,7 +223,7 @@
       "NOTICES/LGPL-3.0.txt",
       "NOTICES/GPL-3.0.txt",
       "NOTICES/GPL-2.0.txt",
-      "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt"
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt"
     ],
     "LGPL-3.0-only (Qt Gui) with retained notices: qgrayraster.c (FTL elected over GPL-2.0-only; FreeType credit in README-dev-build.txt), qimagescale.cpp (BSD-2-Clause AND Imlib2), qopengles2ext.h (MIT-Khronos-old, Khronos Group copyright), qfontsubset_agl.cpp (BSD-3-Clause, Adobe copyright), harfbuzz-ng and md4c (MIT), emoji-segmenter (Apache-2.0); bundled FreeType with its Zlib, BDF (MIT) and PCF (MIT AND MIT-open-group) sub-licences": [
       "NOTICES/LGPL-3.0.txt",
@@ -243,8 +243,8 @@
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/freetype/BDF-LICENSE.txt",
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/freetype/PCF-LICENSE.txt",
       "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/gui/painting/NOTICE-qimagescale.txt",
-      "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
-      "NOTICES/macos-arm64/qt-6.12.0/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt"
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt"
     ],
     "LGPL-3.0-only for the Qt-authored code; Chromium third-party notices are carried as a superset under NOTICES/shared/qtwebengine-6.140.0* (required_notices); no completeness or binary-inclusion claim": [
       "NOTICES/LGPL-3.0.txt",
@@ -290,16 +290,16 @@
       "NOTICES/macos-arm64/distributions/defusedxml/LICENSE",
       "NOTICES/macos-arm64/distributions/typing_extensions/licenses/LICENSE",
       "NOTICES/shared/cpython-3.12.10/LICENSE",
-      "NOTICES/macos-arm64/runtime/cpython-3.12.10/license.rst"
+      "NOTICES/shared/cpython-3.12.10/license.rst"
     ],
     "PSF-2.0 (CPython _lzma) with liblzma 5.2.3 linked in (public domain)": [
       "NOTICES/shared/cpython-3.12.10/LICENSE",
-      "NOTICES/macos-arm64/runtime/cpython-3.12.10/license.rst",
+      "NOTICES/shared/cpython-3.12.10/license.rst",
       "NOTICES/macos-arm64/runtime/xz-5.2.3/COPYING"
     ],
     "PSF-2.0 (CPython _sqlite3) with SQLite 3.49.1 linked in (public domain)": [
       "NOTICES/shared/cpython-3.12.10/LICENSE",
-      "NOTICES/macos-arm64/runtime/cpython-3.12.10/license.rst",
+      "NOTICES/shared/cpython-3.12.10/license.rst",
       "NOTICES/macos-arm64/runtime/sqlite-3.49.1/NOTICE.txt"
     ]
   },
@@ -746,17 +746,17 @@
     "NOTICES/macos-arm64/distributions/trove-classifiers/licenses/LICENSE",
     "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/plugins/platforms/cocoa/LICENSE.COCOA.txt",
     "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/corelib/kernel/LICENSE.QEVENTDISPATCHER_CF.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtdeclarative/src/quickcontrols/material/LICENSE.ANGULARJS.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtmultimedia/src/3rdparty/eigen/COPYRIGHTS",
-    "NOTICES/macos-arm64/qt-6.12.0/qtmultimedia/src/3rdparty/pffft/COPYRIGHTS",
-    "NOTICES/macos-arm64/qt-6.12.0/qtmultimedia/src/3rdparty/resonance-audio/COPYRIGHTS",
-    "NOTICES/macos-arm64/qt-6.12.0/qtmultimedia/src/3rdparty/tlsf/tlsf.h",
-    "NOTICES/macos-arm64/qt-6.12.0/qtshadertools/src/3rdparty/SPIRV-Cross/COPYRIGHT.txt",
-    "NOTICES/macos-arm64/qt-6.12.0/qtshadertools/src/3rdparty/glslang/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtdeclarative/src/quickcontrols/material/LICENSE.ANGULARJS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/eigen/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/pffft/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/resonance-audio/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/tlsf/tlsf.h",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/SPIRV-Cross/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/glslang/COPYRIGHT.txt",
     "NOTICES/macos-arm64/crates/system-configuration-0.5.1/LICENSE-APACHE",
     "NOTICES/macos-arm64/crates/system-configuration-0.5.1/LICENSE-MIT",
     "NOTICES/macos-arm64/crates/system-configuration-sys-0.5.0/LICENSE-APACHE",
@@ -764,8 +764,11 @@
     "NOTICES/macos-arm64/runtime/openssl-3.0.16/LICENSE.txt",
     "NOTICES/macos-arm64/runtime/xz-5.2.3/COPYING",
     "NOTICES/macos-arm64/runtime/sqlite-3.49.1/NOTICE.txt",
-    "NOTICES/macos-arm64/runtime/cpython-3.12.10/license.rst",
-    "NOTICES/GPL-2.0.txt"
+    "NOTICES/shared/cpython-3.12.10/license.rst",
+    "NOTICES/GPL-2.0.txt",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/webrtc/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/libyuv/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/dav1d/libdav1d/doc/PATENTS"
   ],
   "required_statements": [
     {

@@ -505,7 +505,8 @@
     "LGPL-3.0-only (Qt D-Bus) AND dbus_minimal_p.h under AFL-2.1 OR GPL-2.0-or-later, GPL-2.0-or-later elected (policy elections; same as the libdbus-1-3 OS row)": [
       "NOTICES/LGPL-3.0.txt",
       "NOTICES/GPL-3.0.txt",
-      "NOTICES/GPL-2.0.txt"
+      "NOTICES/GPL-2.0.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt"
     ],
     "LGPL-3.0-only (Qt Gui) with retained notices: qgrayraster.c (FTL elected over GPL-2.0-only; FreeType credit in README-dev-build.txt), qimagescale.cpp (BSD-2-Clause AND Imlib2), qopengles2ext.h (MIT-Khronos-old, Khronos Group copyright), qfontsubset_agl.cpp (BSD-3-Clause, Adobe copyright), harfbuzz-ng and md4c (MIT), emoji-segmenter (Apache-2.0); FreeType itself is the system library on Linux (OS row libfreetype6)": [
       "NOTICES/LGPL-3.0.txt",
@@ -521,7 +522,9 @@
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/emoji-segmenter/qt_attribution.json",
       "NOTICES/shared/qt-6.12.0/0070/qt-everywhere-src-6.12.0/qtbase/LICENSES/MIT.txt",
       "NOTICES/Apache-2.0.txt",
-      "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/gui/painting/NOTICE-qimagescale.txt"
+      "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/gui/painting/NOTICE-qimagescale.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt"
     ],
     "LGPL-3.0-only (Qt Multimedia) with the MIT notice of pipewire/qpipewire_spa_compat_p.h retained": [
       "NOTICES/LGPL-3.0.txt",
@@ -623,7 +626,8 @@
     "PSF-2.0": [
       "NOTICES/linux-x86_64/distributions/defusedxml/LICENSE",
       "NOTICES/linux-x86_64/distributions/typing_extensions/licenses/LICENSE",
-      "NOTICES/shared/cpython-3.12.16/LICENSE"
+      "NOTICES/shared/cpython-3.12.16/LICENSE",
+      "NOTICES/shared/cpython-3.12.16/license.rst"
     ],
     "X11-style permissive notice (MIT grant with name non-endorsement clause; SPDX mapping not certified; reproduce verbatim)": [
       "NOTICES/linux-x86_64/os/libxcb-glx0_amd64/copyright",
@@ -1153,7 +1157,23 @@
     "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-MIT",
     "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-UNICODE",
     "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-APACHE",
-    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-MIT"
+    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-MIT",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtdeclarative/src/quickcontrols/material/LICENSE.ANGULARJS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/eigen/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/pffft/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/resonance-audio/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/tlsf/tlsf.h",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/SPIRV-Cross/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/glslang/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/dbus/LICENSE.LIBDBUS-1.txt",
+    "NOTICES/shared/cpython-3.12.16/license.rst",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/webrtc/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/libyuv/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/dav1d/libdav1d/doc/PATENTS",
+    "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/3rdparty/wayland/protocols/NOTICE-protocols.txt"
   ],
   "required_statements": [
     {
