@@ -188,6 +188,8 @@ fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
     let mut both = older.clone();
     both.title.clone_from(&newer.title);
     both.edits += 1;
+    // The file has only the older one so far.
+    both.is_stored = false;
     let is_separate = at == 1;
     let Some(text) = &edit.text else {
         // The event is deleted.
@@ -367,14 +369,14 @@ impl Queue {
         let id = change.after?;
         let older = self.get(id).filter(|older| !older.was_sent())?;
         match fold(older, change, host)? {
-            Folded::Nothing => self.remove(id),
+            Folded::Nothing => self.remove_all(id),
             Folded::Into(both) => {
                 self.changes.insert(id, *both);
                 self.unwritten.insert(id);
             }
         }
         if let Some(old) = change.replaces {
-            self.remove(old);
+            self.remove_all(old);
         }
         Some(id)
     }
@@ -387,11 +389,18 @@ impl Queue {
             .and_then(|new| new.replaces.take());
         if let Some(old) = old {
             self.unwritten.insert(id);
-            self.remove(old);
+            self.remove_all(old);
         }
     }
 
-    /// Without the entry it replaces, if there is one.
+    /// With the entry it was to replace. On a full disk that one is still there, and nobody needs it
+    /// any more.
+    pub(crate) fn remove_all(&mut self, id: u32) {
+        self.drop_replaced(id);
+        self.remove(id);
+    }
+
+    /// The entry it was to replace stays.
     pub(crate) fn remove(&mut self, id: u32) {
         for follower in self.followers(id) {
             self.lose_base(follower);
@@ -731,6 +740,19 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_with_a_new_edit_is_not_stored_yet() {
+        let mut app = App::new();
+        app.rename("series", Some(FIRST), ALL, "A");
+        assert!(!app.change_of(1).is_stored);
+        app.queue.set_written();
+        assert!(app.change_of(1).is_stored);
+        app.rename("series", Some(FIRST), ALL, "B");
+        assert!(!app.change_of(1).is_stored);
+        app.queue.set_written();
+        assert!(app.change_of(1).is_stored);
+    }
+
+    #[test]
     fn two_occurrences_are_two_entries() {
         let mut app = App::new();
         assert_eq!(app.rename("series", Some(FIRST), ONE, "A"), 1);
@@ -899,9 +921,21 @@ mod tests {
         assert_eq!(app.entries(), [waiting(2, "B")]);
         assert!(app.queue.find(1).is_none());
         let mut other = app.queue.clone();
-        // Without the new one it is there again.
+        // Without the new one it is there again, but not if the user discards both.
         other.remove(2);
         assert_eq!(other.count(), 1);
+        let mut other = app.queue.clone();
+        other.remove_all(2);
+        assert!(other.is_empty());
+        // Nor if a third one takes the place of the second.
+        let mut other = app.queue.clone();
+        let id = other.add(Change {
+            replaces: Some(2),
+            ..Change::unreadable(0)
+        });
+        assert_eq!(other.count(), 1);
+        other.drop_replaced(id);
+        assert_eq!(other.changes.keys().copied().collect::<Vec<_>>(), [id]);
         app.queue.drop_replaced(2);
         app.queue.remove(2);
         assert!(app.queue.is_empty());

@@ -31,6 +31,14 @@ enum Found {
     Overtaken,
 }
 
+/// The items of a change as the server has them now.
+#[derive(Default)]
+struct Now {
+    items: Vec<Item>,
+    /// The UIDs of those it has had and does not know any more.
+    gone: Vec<String>,
+}
+
 /// An event as the user has opened it.
 struct Opened {
     text: String,
@@ -48,6 +56,11 @@ impl RealAccount {
         check(draft)?;
         lock(&self.view).require_writable(&draft.calendar_id)?;
         let replaces = self.replaced(change_id)?;
+        if let Some(id) = replaces {
+            if !self.is_unsaved(id)? {
+                return Ok(self.conflict());
+            }
+        }
         if let Some(id) = change_id {
             // If the whole event is still there, another one would be a second series.
             if lock(&self.view).is_still_there(id)? {
@@ -191,10 +204,38 @@ impl RealAccount {
                 count: i32::try_from(followers).unwrap_or(i32::MAX),
             });
         }
-        open.queue.remove(id);
+        open.queue.remove_all(id);
         open.store_queue("", &[]);
         self.show_waiting();
         Ok(())
+    }
+
+    /// The server may have an entry whose answers could not be used. Before its draft becomes a new
+    /// event this finds out, because nothing else would keep that from being a second one. False if
+    /// it was saved; then the entry is gone.
+    fn is_unsaved(&mut self, id: u32) -> Result<bool> {
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        let was_sent = |open: &Open| {
+            let change = open.queue.get(id).filter(|change| change.was_sent());
+            // Without its calendar nobody sees the old one.
+            change.is_some_and(|change| open.calendars.contains_key(&change.calendar))
+        };
+        if !was_sent(open) {
+            return Ok(true);
+        }
+        let looked = if open.is_listed {
+            open.look_for(id, &self.view)
+        } else {
+            Err(Failure::Offline)
+        };
+        let is_left = open.queue.get(id).is_some();
+        let is_known = matches!(looked, Ok(true)) || !was_sent(open);
+        self.show_waiting();
+        match looked {
+            Err(failure) => Err(self.report(&failure)),
+            Ok(_) if is_known => Ok(is_left),
+            Ok(_) => Err(self.report(&Failure::Offline)),
+        }
     }
 
     /// The entry whose kept draft is being saved.
@@ -300,7 +341,7 @@ impl Open {
         }
         match sent? {
             Sent::Saved => {
-                self.accept(id, &items, &items, view);
+                self.accept_as_sent(id, items, view);
                 return Ok(SaveResult::Saved);
             }
             Sent::Conflict => return Ok(SaveResult::Conflict),
@@ -424,8 +465,15 @@ impl Open {
             return Ok(());
         }
         let conflict = WaitingState::Conflict;
-        match self.send(&calendar, &items)? {
-            Sent::Saved => self.accept(id, &items, &items, view),
+        let sent = self.send(&calendar, &items)?;
+        // Only answers in a row count.
+        if self.queue.get(id).is_some_and(|change| change.tries > 0) {
+            if let Some(change) = self.queue.edit(id) {
+                change.tries = 0;
+            }
+        }
+        match sent {
+            Sent::Saved => self.accept_as_sent(id, items, view),
             Sent::Conflict if was_sent => {
                 // The first request may have arrived after all.
                 if self.look_for(id, view)? {
@@ -450,8 +498,8 @@ impl Open {
     /// Finds out what became of a change that was sent. True if it was not saved and can be sent
     /// again. Otherwise it is settled, or there was no answer that says so.
     fn look_for(&mut self, id: u32, view: &SharedView) -> Attempt<bool> {
-        let mut current = Vec::new();
-        let found = match self.find(id, &mut current) {
+        let mut now = Now::default();
+        let found = match self.find(id, &mut now) {
             Err(Failure::Other) => {
                 self.count_try(id);
                 return Ok(false);
@@ -459,12 +507,12 @@ impl Open {
             found => found?,
         };
         match found {
-            Found::Saved(saved) => self.accept(id, &saved, &current, view),
+            Found::Saved(saved) => self.accept(id, &saved, &now, view),
             Found::NotSaved => return Ok(true),
             Found::Overtaken => {
                 self.fail(id, WaitingState::Conflict, true);
                 let calendar = self.queue.get(id).map(|change| change.calendar.clone());
-                self.show_items(&calendar.unwrap_or_default(), &current, view);
+                self.show_items(&calendar.unwrap_or_default(), &now, view);
             }
         }
         Ok(false)
@@ -489,9 +537,17 @@ impl Open {
         self.store_queue("", &[]);
     }
 
-    /// The server has the change. `saved` are its items as they were saved, `current` as they are
-    /// now.
-    fn accept(&mut self, id: u32, saved: &[Item], current: &[Item], view: &SharedView) {
+    /// Nobody can have changed the items since.
+    fn accept_as_sent(&mut self, id: u32, items: Vec<Item>, view: &SharedView) {
+        let now = Now {
+            items,
+            gone: Vec::new(),
+        };
+        self.accept(id, &now.items, &now, view);
+    }
+
+    /// The server has the change. `saved` are its items as they were saved.
+    fn accept(&mut self, id: u32, saved: &[Item], now: &Now, view: &SharedView) {
         let Some(change) = self.queue.get(id) else {
             return;
         };
@@ -516,20 +572,26 @@ impl Open {
             }
         }
         self.queue.accept(id, &versions);
-        self.show_items(&calendar, current, view);
+        self.show_items(&calendar, now, view);
     }
 
     /// Takes over what the server has now. What the queue says of it is stored in the same step.
-    fn show_items(&mut self, calendar: &str, items: &[Item], view: &SharedView) {
+    fn show_items(&mut self, calendar: &str, now: &Now, view: &SharedView) {
         let mut view = lock(view);
         let synced = self.calendars.get_mut(calendar);
         if let Some((synced, shown)) = synced.zip(view.calendars.get_mut(calendar)) {
-            for item in items {
+            for item in &now.items {
                 take_in(item, synced, shown);
+            }
+            for uid in &now.gone {
+                synced.items.remove(uid);
+                shown.events.remove(uid);
             }
         }
         drop(view);
-        self.store_queue(calendar, items);
+        let items = now.items.iter().map(Item::uid);
+        let uids: Vec<&str> = items.chain(now.gone.iter().map(String::as_str)).collect();
+        self.store_queue(calendar, &uids);
     }
 
     /// Makes the items to send, or takes those that were sent before.
@@ -591,8 +653,8 @@ impl Open {
         })
     }
 
-    /// Looks for what was sent. `current` gets the items as they are on the server now.
-    fn find(&self, id: u32, current: &mut Vec<Item>) -> Attempt<Found> {
+    /// Looks for what was sent.
+    fn find(&self, id: u32, server: &mut Now) -> Attempt<Found> {
         let change = self.queue.get(id).ok_or(Failure::Other)?;
         let manager = self.items_of(&change.calendar);
         let manager = manager.map_err(|_| Failure::Other)?;
@@ -606,6 +668,7 @@ impl Open {
                 Err(SdkError::NotFound(_)) => {
                     // Someone has deleted it for good.
                     is_overtaken |= item.text.is_some();
+                    server.gone.push(item.uid.clone());
                     continue;
                 }
                 now => now.map_err(|error| self.failure(&error))?,
@@ -620,9 +683,9 @@ impl Open {
                     None => is_overtaken = true,
                 }
             }
-            current.push(now);
+            server.items.push(now);
         }
-        let is_gone = current.is_empty() && change.items[0].text.is_none();
+        let is_gone = server.items.is_empty() && change.items[0].text.is_none();
         Ok(if !saved.is_empty() || is_gone {
             Found::Saved(saved)
         } else if is_overtaken {
@@ -733,9 +796,9 @@ impl Open {
         })
     }
 
-    /// Writes what is new in the queue, and in the same step what is here now of these items of a
-    /// calendar. False if the queue could not be stored.
-    pub(super) fn store_queue(&mut self, calendar: &str, items: &[Item]) -> bool {
+    /// Writes what is new in the queue, and in the same step what is here now of the items with these
+    /// UIDs. False if the queue could not be stored.
+    pub(super) fn store_queue(&mut self, calendar: &str, uids: &[&str]) -> bool {
         let sealed = self.queue.unwritten().map(|(id, change)| match change {
             Some(change) => Some((id, Some(seal(&self.account, change)?))),
             None => Some((id, None)),
@@ -757,7 +820,7 @@ impl Open {
         let copied = |copy: &Writer| -> rusqlite::Result<()> {
             match &synced {
                 Some((synced, manager)) => {
-                    write_items(copy, manager, synced, items.iter().map(Item::uid))
+                    write_items(copy, manager, synced, uids.iter().copied())
                 }
                 None => Ok(()),
             }

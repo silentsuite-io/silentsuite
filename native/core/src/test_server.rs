@@ -132,6 +132,13 @@ impl TestServer {
         state.removed.push((clock, calendar.to_owned()));
     }
 
+    /// Without a trace, which only an administrator can do.
+    pub(crate) fn erase(&self, calendar: &str, uid: &str) {
+        let mut state = self.state.borrow_mut();
+        let stored = state.collections.get_mut(calendar).unwrap();
+        stored.items.remove(uid).unwrap();
+    }
+
     /// `None` for an stoken it does not know.
     fn since(&self, query: &Query) -> Option<u32> {
         let since = query.get("stoken").map_or(0, |at| at.parse().unwrap());
