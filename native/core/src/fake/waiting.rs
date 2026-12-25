@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 
 use super::contacts::trace;
 use super::{Content, FakeAccount, Item, Later};
-use super::{CHANGED_AFTER, FOUND_AFTER, ONLINE_AFTER};
+use super::{CHANGED_AFTER, CLOSED_AFTER, FOUND_AFTER, ONLINE_AFTER};
 use crate::contact::rows::forget;
 use crate::days::invalid;
 use crate::types::*;
@@ -185,6 +185,13 @@ impl FakeAccount {
         }
         Ok(match Answer::of(title, None) {
             Answer::Saved => {
+                let later = match title {
+                    "ended later" => Some(Later::Ends),
+                    "locked later" => Some(Later::Locks),
+                    _ => None,
+                };
+                let later = later.map(|later| (Instant::now() + CLOSED_AFTER, later));
+                self.later.extend(later);
                 let after = self.numbered(edit.after);
                 self.store(edit.item, after);
                 self.replace(replaces);

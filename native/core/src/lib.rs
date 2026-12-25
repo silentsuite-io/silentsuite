@@ -147,6 +147,7 @@ impl CoreClient {
     /// - `unconfirmed found`: a sync finds five seconds later that it was saved.
     /// - `ended`: the session ends, and nothing is saved.
     /// - `locked`: the account becomes `OfflineCopy::Locked`, and nothing is saved.
+    /// - `ended later`, `locked later`: it is saved, and three seconds later the same happens.
     /// - `online`, in the account `offline`: a second later there is a connection, and everything
     ///   that waits gets the result of its title.
     #[uniffi::constructor]
@@ -596,8 +597,8 @@ impl CoreClient {
     /// Call it at the start and after that change, but only while the user wants reminders. When they
     /// turn them on, call it once and drop what it gives. It gives what fell due while the app was
     /// closed or the device slept, if that is less than an hour ago or still ahead. `Locked`: nothing
-    /// until the account is confirmed. If the time cannot be stored, some can come again after the
-    /// next start.
+    /// until the account is confirmed. After a sign-in nothing until the first sync is through. If the
+    /// time cannot be stored, some can come again after the next start.
     pub async fn take_due_reminders(&self, display_zone: String) -> Result<Vec<Reminder>> {
         self.run(move |worker| match &mut worker.account {
             Account::Fake(account) => account.take_due_reminders(&display_zone),
