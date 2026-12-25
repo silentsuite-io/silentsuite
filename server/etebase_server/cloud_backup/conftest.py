@@ -66,15 +66,13 @@ class _Server(ThreadingHTTPServer):
 
 
 @contextmanager
-def _serving(certificate=None, **tls):
+def _serving(certificate=None):
     with _Server(("127.0.0.1", 0), _Handler) as server:
         server.stub = stub = DavStub()
         stub.port = server.server_address[1]
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(certificate)
-            for name, value in tls.items():
-                setattr(context, name, value)
             # The handshake then happens in the thread of the connection, not in the accept loop.
             server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)

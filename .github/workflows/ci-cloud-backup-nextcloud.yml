@@ -10,8 +10,10 @@ on:
       - server/etebase_server/cloud_backup/webdav.py
       - server/etebase_server/cloud_backup/test_nextcloud_interop.py
       - server/etebase_server/hosted_caldav/transport.py
+  # Main pushes run the same check, so a combination of merged pull requests
+  # that breaks it shows on main.
   push:
-    branches: [main, feat/backup-webdav-client]
+    branches: [main]
     paths:
       - .github/workflows/ci-cloud-backup-nextcloud.yml
       - server/etebase_server/cloud_backup/webdav.py

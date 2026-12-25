@@ -10,8 +10,7 @@ import re
 from dataclasses import dataclass
 
 from nacl.exceptions import CryptoError
-from nacl.public import PrivateKey, SealedBox
-from nacl.public import PublicKey as BoxKey
+from nacl.public import PrivateKey, PublicKey as BoxKey, SealedBox
 
 from etebase_server.hosted_caldav.keys import KeyUnavailable
 

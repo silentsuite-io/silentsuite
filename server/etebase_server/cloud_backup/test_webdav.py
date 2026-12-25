@@ -185,13 +185,15 @@ def test_no_login_before_the_certificate_is_checked(monkeypatch, serve_tls, make
             assert not stub.requests
 
 
-def test_old_tls_is_refused(monkeypatch, serve_tls, certificate, dialed):
-    dns(monkeypatch, "8.8.8.8")
-    monkeypatch.setenv("SSL_CERT_FILE", certificate)
-    with serve_tls(certificate, minimum_version=ssl.TLSVersion.TLSv1, maximum_version=ssl.TLSVersion.TLSv1_1) as stub:
-        dialed.lead_to(stub.port)
-        assert code_of(client().size, NAME) in ("tls", "unreachable")
-        assert not stub.requests
+def test_tls_rules(monkeypatch, cloud):
+    used, wrap = [], ssl.SSLContext.wrap_socket
+
+    def record(context, connection, **options):
+        used.append((context.minimum_version, context.verify_mode, context.check_hostname, options))
+        return wrap(context, connection, **options)
+    monkeypatch.setattr(w.ssl.SSLContext, "wrap_socket", record)
+    client().size(NAME)
+    assert used == [(ssl.TLSVersion.TLSv1_2, ssl.CERT_REQUIRED, True, {"server_hostname": HOST})]
 
 
 def test_no_login_to_a_server_without_tls(monkeypatch, dav, dialed):
