@@ -80,6 +80,8 @@ let storedOnlyStore: Record<string, string> = {}
 // Mock secure storage (IndexedDB wrapper)
 vi.mock('@/app/lib/secure-storage', () => ({
   secureGet: vi.fn(async (key: string, options?: { storedOnly?: boolean }) => (options?.storedOnly ? storedOnlyStore : secureStore)[key] ?? null),
+  // The copies here name no owner, so none is anyone's (see spent-refresh-recovery.test.ts for the real one).
+  secureGetSessionOf: vi.fn(async () => null),
   secureSet: vi.fn(async (key: string, value: string, options?: { persist?: boolean; owner?: string }) => {
     secureStore[key] = value
     if (!desktopBuild.enabled || key !== 'etebase_session') return
