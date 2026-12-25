@@ -641,6 +641,8 @@
     "unavailable": "Non disponibile",
     "useWebHome": "Usa l’app web come schermata iniziale su Android",
     "reviewWebAppData": "Controlla i dati dell’app web",
+    "newSync": "Nuova sincronizzazione del calendario",
+    "newSyncPaused": "In pausa dopo un errore. Viene usata la sincronizzazione attuale.",
     "birthdaysCalendar": "Calendario dei compleanni",
     "birthdaysUnavailable": "Lo stato del calendario dei compleanni non è disponibile.",
     "widgets": "Widget della schermata iniziale",

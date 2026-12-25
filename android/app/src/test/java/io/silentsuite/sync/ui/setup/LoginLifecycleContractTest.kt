@@ -204,7 +204,7 @@ class LoginLifecycleContractTest {
         assertTrue(navigationWrapper.contains("settings get secure navigation_mode"))
         assertTrue(job.contains("""name: account-recreation-androidTest-api${'$'}{{ matrix.api-level }}-${'$'}{{ matrix.arch }}-${'$'}{{ matrix.shard }}-${'$'}{{ github.sha }}"""))
         listOf(
-            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 502",
+            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 505",
             "-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true",
             "-PrequireEtebase16Kb=true", "--no-daemon"
         ).forEach { command -> assertTrue(runtimeScript.contains(command)) }
@@ -282,12 +282,12 @@ class LoginLifecycleContractTest {
     fun freshEmulatorShardsAreBoundedDisjointAndExactlyCoverRuntimeMethods() {
         val runtimeScript = File("../scripts/run-focused-runtime-tests.sh").readText()
         assertTrue(runtimeScript.contains("focused-runtime-ledger-v1.json"))
-        assertTrue(runtimeScript.contains("if len(set(tests)) != 502 or len(tests) != len(set(tests))"))
+        assertTrue(runtimeScript.contains("if len(set(tests)) != 505 or len(tests) != len(set(tests))"))
         listOf(
             "\"29:mixed\": 1", "\"29:requested\": 1", "\"29:account-dashboard\": 41",
-            "\"35:all\": 502", "\"36:account-dashboard\": 36", "\"36:launcher-recovery\": 7",
-            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 147", "\"36:status-routes\": 271",
-            "[1, 1, 41, 41, 147, 271]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
+            "\"35:all\": 505", "\"36:account-dashboard\": 36", "\"36:launcher-recovery\": 7",
+            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 147", "\"36:status-routes\": 274",
+            "[1, 1, 41, 41, 147, 274]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
         ).forEach { assertTrue(runtimeScript.contains(it)) }
         assertTrue(runtimeScript.contains("api29_account_dashboard_selectors=\"\$(ledger_selectors '29:account-dashboard')\""))
         assertFalse(runtimeScript.contains("remaining_selectors"))
