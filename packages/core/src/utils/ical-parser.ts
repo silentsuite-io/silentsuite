@@ -116,12 +116,15 @@ function splitCommaValues(value: string): string[] {
 
 // ── Line folding ──
 
+// Not Node's Buffer: a plain browser page, such as the offline restore tool, has none.
+const utf8 = new TextEncoder();
+
 function foldLine(line: string): string {
   const parts: string[] = [];
   let current = '';
   let octets = 0;
   for (const character of line) {
-    const size = Buffer.byteLength(character, 'utf8');
+    const size = utf8.encode(character).length;
     if (octets + size > 75) {
       parts.push(current);
       current = ' '; // The continuation marker counts towards the next line's limit.

@@ -6,6 +6,7 @@
       "outputs": [
         ".next/**",
         "!.next/cache/**",
+        "public/silentsuite-restore.html",
         "public/sw.js",
         "public/sw.js.map",
         "public/workbox-*.js",
