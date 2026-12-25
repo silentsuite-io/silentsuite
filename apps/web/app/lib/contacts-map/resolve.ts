@@ -69,7 +69,8 @@ function uniqueKeys<T>(pairs: Iterable<[string, T]>): Map<string, T> {
   return result
 }
 
-function regionNames(locale: string, style: 'long' | 'short'): Intl.DisplayNames | null {
+/** Null in a browser without Intl.DisplayNames. */
+export function regionNames(locale: string, style: 'long' | 'short'): Intl.DisplayNames | null {
   try {
     return new Intl.DisplayNames([locale], { type: 'region', style, fallback: 'none' })
   } catch {
