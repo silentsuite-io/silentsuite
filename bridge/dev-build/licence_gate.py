@@ -23,7 +23,8 @@ Rules (each fails closed):
   file recorded with text and SHA256 and preserved under NOTICES/ with identical
   bytes (by hash, not by filename); no declared licence file missing; no duplicates;
 - unmapped files: each matches a runtime_files pattern with an allowed licence; a rule
-  that pins "sha256"/"size" matches only a file with exactly those facts; a rule with
+  that pins "sha256"/"size" matches only a file with exactly those facts; "source_sha256"
+  pins the file it was built from instead, because the macOS build re-signs each binary; a rule with
   "os_package" {package, version, source} needs the facts' dpkg origin of that exact
   package and version, and "source" among the offered source archives;
 - unmapped modules: each has a runtime_modules rule by exact name with an allowed
@@ -176,7 +177,8 @@ class _Check:
         rows = [row for row in self.policy.get("source_archives") or [] if row.get("name") == "cpython"]
         paths = {rule.get("pattern") for rule in self.policy.get("runtime_files") or []
                  if rule.get("owner") == "CPython" and isinstance(rule.get("pattern"), str)}
-        if not rows and not any(re.fullmatch(r"_internal/(?:libpython3\.\d+\.so\.1\.0|python3\d+\.dll)", path)
+        if not rows and not any(re.fullmatch(r"_internal/(?:libpython3\.\d+\.so\.1\.0|python3\d+\.dll)"
+                                             r"|Contents/Frameworks/Python\.framework/Versions/3\.\d+/Python", path)
                                 for path in paths):
             return  # Generic policies without a CPython runtime have no CPython source to bind.
         if len(rows) != 1:
@@ -196,6 +198,9 @@ class _Check:
         elif platform == "windows-x86_64":
             runtime = f"_internal/python{major}{minor}.dll"
             sys_platform = "win32"
+        elif platform == "macos-arm64":
+            runtime = f"Contents/Frameworks/Python.framework/Versions/{major}.{minor}/Python"
+            sys_platform = "darwin"
         else:
             self.fail("CPython source archive has no supported bundle platform")
             return
@@ -263,7 +268,13 @@ class _Check:
                     self.os_package(path, rule["os_package"])
 
     def pinned(self, path, rule, entry) -> None:
-        """A rule that pins "sha256" and/or "size" covers only that exact file."""
+        """A rule that pins "sha256", "source_sha256" and/or "size" covers only that exact file."""
+        if "source_sha256" in rule:
+            origin = (self.facts.get("file_origins") or {}).get(path) or {}
+            origin = origin.get("target_origin") or origin  # a link has its target's origin
+            actual, wanted = origin.get("source_sha256"), rule["source_sha256"]
+            if not isinstance(wanted, str) or not SHA256.match(wanted) or actual != wanted:
+                self.fail(f"unmapped file {path}: built from SHA256 {actual}, not the reviewed {wanted}")
         if "sha256" not in rule and "size" not in rule:
             return
         digest, size = rule.get("sha256"), rule.get("size")
