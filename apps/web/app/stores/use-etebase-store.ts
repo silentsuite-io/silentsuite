@@ -888,8 +888,8 @@ async function isHeldRefusedTextRecord(
 
 /**
  * The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else.
- * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (the held-record
- * writer's in-place fallback only).
+ * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (for the held-record
+ * writer's in-place fallback and the delete of a record that moved on).
  */
 async function openHeldRefusedTextRecord(
   outstanding: QueueEntry[],
@@ -927,7 +927,10 @@ function heldTextDigest(payload: SealedNotePayload): Promise<string> {
 
 /**
  * A held note record this page wrote or reopened: the queue record's id at its revision,
- * and the digest of the exact plaintext this page last sealed into it or opened from it.
+ * and a digest of what this page last sealed into it or opened from it. That digest covers the
+ * title, the text, the base (revision and digest) and the prepared copy, and nothing else
+ * (heldRecordPayloadDigest): a record written again with the same of these, at another time or
+ * with other digests of replaced text, or held for another reason, still counts as the same.
  */
 export interface HeldNoteRecordRef {
   id: string
@@ -1286,7 +1289,8 @@ export async function heldRecordHoldsTextWithoutCopy(
  * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
  * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
  * storing the same text again move its revision on without changing its text. When it still opens to exactly
- * what `known` names, it is deleted at its current revision. One extra try; anything else stays.
+ * what `known` names, also held as 'target-missing' by now, it is deleted at its current revision. One extra
+ * try; anything else stays.
  */
 export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: string): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
@@ -1299,7 +1303,7 @@ export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: s
   const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
   assertGuard()
   if (!current || typeof current.rev !== 'number') return false
-  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch)
+  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch, { targetMissing: true })
   assertGuard()
   if (opened === null) return false
   let holds: string
