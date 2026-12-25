@@ -35,6 +35,66 @@ function Reset-Reminders {
     Remove-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' $id -ErrorAction Ignore
 }
 
+# As the switch for all apps in the settings of Windows, which this service reads.
+function Set-Notifications([bool] $On) {
+    $settings = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/PushNotifications'
+    if (-not (Test-Path $settings)) { New-Item $settings -Force | Out-Null }
+    Set-ItemProperty $settings ToastEnabled ([int]$On) -Type DWord
+    Get-Service 'WpnUserService_*' | Restart-Service -Force
+    Start-Sleep -Seconds 2
+}
+
+# What Windows answers to another program that asks for this app.
+function Get-Setting {
+    powershell.exe -NoProfile -Command {
+        param($id)
+        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        try { "$([Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Setting)" } catch { "no answer: $($_.Exception.Message)" }
+    } -args $id
+}
+
+# This has to be the first one: Windows has not seen a notification of the app yet.
+"  Windows about the app before its first notification: $(Get-Setting)"
+$noNotifications = 'Notifications are off for this app in Windows.'
+Set-Notifications $false
+try {
+    Check 'with notifications off the switch says so, and no reminder is lost' {
+        Turn-On
+        Wait-Name $noNotifications | Out-Null
+        "  Windows about the app now: $(Get-Setting)"
+        Save-Screenshot 'settings-off'
+        Close-Settings
+        # Longer than the core needs after it was asked for the first time.
+        Start-Sleep -Seconds 6
+        Assert ("$(Get-Notifications $id)" -notmatch '<text>') 'no notification'
+
+        Set-Notifications $true
+        Send '{F5}' # The app looks again with every sync.
+        $shown = Wait-Reminders
+        Assert ($shown.Contains('<text>Stand-up</text>')) 'the reminder that was not taken before'
+        Open-Settings
+        Assert (-not (Find-Name $noNotifications)) 'no warning any more'
+        Close-Settings
+        Set-Notifications $false
+        Send-Quit
+        Wait-Exit
+
+        # The next start says it in the window, also one that was to have none.
+        Start-App '--demo --background'
+        $script:handle = Wait-For 'the window' {
+            $found = [Native]::FindWindow($script:process.Id, 'SilentSuite Test')
+            if ($found -ne [IntPtr]::Zero) { $found }
+        }
+        Wait-Shown
+        $script:window = $auto::FromHandle($handle)
+        Wait-Name $noNotifications | Out-Null
+        Send-Quit
+        Wait-Exit
+    }
+}
+finally { Set-Notifications $true }
+
+Reset-Reminders
 Check 'closing the window quits while reminders are off' {
     Open-Settings
     Assert (-not (Test-On 'RemindersSwitch')) 'reminders are off at first'
@@ -61,6 +121,16 @@ Check 'reminders come while the window is closed, and a click opens one' {
     Wait-Id 'TitleBox' | Out-Null
     Assert ((Get-Text 'TitleBox') -in 'Stand-up', 'Send the offer') 'what the reminder was about'
     Save-Screenshot 'reminder-opened'
+
+    # The other one is still there, with its title.
+    Send '{ESC}'
+    Wait-Closed
+    Assert ([bool](Get-Notifications $id)) 'the other reminder'
+    Open-Settings
+    Switch-To 'TitlesSwitch' $false
+    Assert (-not (Get-Notifications $id)) 'no title any more'
+    Switch-To 'TitlesSwitch' $true
+    Close-Settings
 
     Close-Window
     Wait-Hidden
@@ -130,7 +200,8 @@ Check 'an icon stands for the hidden window' {
     # A new taskbar has no icons of the one before.
     Assert ([Native]::RemoveIcon($handle)) 'the icon to go'
     Assert (-not [Native]::HasIcon($handle)) 'no icon'
-    [Native]::TellNewTaskbar($handle)
+    # Not from here: the taskbar of a user is a normal program, and this app is not.
+    [void][Native]::StartNormal("$PSHOME/pwsh.exe", "-NoProfile -Command Add-Type -Path '$PSScriptRoot/Native.cs'; [Native]::TellNewTaskbar($handle)")
     Wait-Icon
     Send-IconClick
     Wait-Shown

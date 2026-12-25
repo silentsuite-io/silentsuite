@@ -616,9 +616,7 @@ Check 'changing a contact' {
     Invoke-Element (Wait-Id 'AddEmailButton')
     Wait-For 'the new email to have the focus' { $auto::FocusedElement.Current.Name -eq 'Email address' } | Out-Null
     Send 'ada@example.test'
-    Start-Sleep -Seconds 1
-    $typed = (Get-FocusedField).Current.Value
-    Assert ($typed -eq 'ada@example.test') "the typed address, not '$typed'"
+    Wait-For 'the typed address' { (Get-FocusedField).Current.Value -eq 'ada@example.test' } | Out-Null
     (Get-FocusedField).SetValue('')
     Send '{ESC}'
     Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null

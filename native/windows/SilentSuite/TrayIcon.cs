@@ -5,24 +5,39 @@ namespace SilentSuite;
 
 // The icon in the notification area. Nothing else shows that the app runs while its window is closed.
 // The Windows App SDK has none.
-internal sealed class TrayIcon(nint window, Action open, Action quit)
+internal sealed class TrayIcon
 {
     private const int Message = 0x8001; // WM_APP + 1, which Windows and WinUI leave to the app.
-    private const int Add = 0, Delete = 2, SetVersion = 4;
+    private const int Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
     private const int OpenItem = 1, QuitItem = 2;
 
     // Windows sends this when the taskbar is new, for example after Explorer has crashed.
     private static readonly uint taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
 
+    private readonly nint window;
+    private readonly Action open;
+    private readonly Action quit;
     private nint icon;
     private bool isShown;
+    private bool isPlaced;
 
+    public TrayIcon(nint window, Action open, Action quit)
+    {
+        (this.window, this.open, this.quit) = (window, open, quit);
+        // If the app runs as administrator, Windows would keep these messages of the taskbar from it.
+        const int allow = 1;
+        ChangeWindowMessageFilterEx(window, taskbarCreated, allow, 0);
+        ChangeWindowMessageFilterEx(window, Message, allow, 0);
+    }
+
+    // Also tries once more if the taskbar has not taken the icon yet.
     public void Show(bool show)
     {
-        if (show == isShown) return;
         isShown = show;
-        if (show) Place();
-        else Notify(Delete);
+        if (show && !isPlaced) Place();
+        if (show || !isPlaced) return;
+        Notify(Delete);
+        isPlaced = false;
     }
 
     // True if the message was for this icon.
@@ -30,7 +45,8 @@ internal sealed class TrayIcon(nint window, Action open, Action quit)
     {
         if (message == taskbarCreated)
         {
-            if (isShown) Place();
+            isPlaced = false;
+            Show(isShown);
             return true;
         }
         if (message != Message) return false;
@@ -46,7 +62,8 @@ internal sealed class TrayIcon(nint window, Action open, Action quit)
         return true;
     }
 
-    // At the start of Windows there may be no taskbar yet. Then `TaskbarCreated` comes later.
+    // At the start of Windows there may be no taskbar yet, or a busy one. That one can have taken the icon
+    // and still not have answered in time, and then it takes only a change.
     private void Place()
     {
         if (icon == 0)
@@ -55,7 +72,8 @@ internal sealed class TrayIcon(nint window, Action open, Action quit)
             icon = LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"), image,
                 GetSystemMetrics(smallWidth), GetSystemMetrics(smallHeight), fromFile);
         }
-        if (Notify(Add)) Notify(SetVersion);
+        isPlaced = Notify(Add) || Notify(Modify);
+        if (isPlaced) Notify(SetVersion);
     }
 
     private bool Notify(int what)
@@ -115,6 +133,9 @@ internal sealed class TrayIcon(nint window, Action open, Action quit)
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string name);
+
+    [DllImport("user32.dll")]
+    private static extern bool ChangeWindowMessageFilterEx(nint window, uint message, int action, nint status);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint LoadImageW(nint module, string name, int type, int width, int height, int flags);

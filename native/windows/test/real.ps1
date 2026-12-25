@@ -757,13 +757,22 @@ Check 'a reminder of a real event, and the window comes back when the session en
     Open-Settings
     Switch-To 'RemindersSwitch' $true
     Close-Settings
-    $at = [DateTime]::UtcNow.AddSeconds(60).ToString("yyyyMMdd'T'HHmmss'Z'")
+    $at = [DateTime]::UtcNow.AddSeconds(75).ToString("yyyyMMdd'T'HHmmss'Z'")
     New-Text 'Rings soon' ([DateTime]::Today.AddDays(1)) 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Rings', "TRIGGER;VALUE=DATE-TIME:$at", 'END:VALARM' |
         node $otherClient add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Event 'Rings soon' | Out-Null
+    # The window waits for the answer of the server before it hides.
+    Open-Event 'Typed'
+    Set-Text 'LocationBox' 'Room 7'
+    Set-Content $lose 'hold'
+    Invoke-Element (Wait-Id 'SaveButton')
     (Get-Frame).Close()
+    Start-Sleep -Seconds 1
+    Assert (Test-Shown) 'the window while the change is being saved'
+    Remove-Item $lose
     Wait-Hidden
+    Assert (@(Get-Stored 'LOCATION:Room 7').Count -eq 1) 'the change on the server'
     Assert (-not (Get-Notifications $id)) 'nothing before its time'
     # The core looks at every full minute.
     Wait-For 'the notification' { "$(Get-Notifications $id)".Contains('<text>Rings soon</text>') } 150 | Out-Null

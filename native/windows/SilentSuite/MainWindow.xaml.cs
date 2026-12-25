@@ -85,7 +85,9 @@ public sealed partial class MainWindow : Window
         if (change == CoreChange.Session) ShowSession();
         else if (change == CoreChange.Reminders) await reminders.ShowDue();
         else main?.OnCoreChanged(change);
-        if (change == CoreChange.Sync && main is not null) await reminders.Look();
+        if (change != CoreChange.Sync || main is null) return;
+        icon.Show(reminders.IsOn);
+        await reminders.Look();
     }
 
     private async void ShowSession()
@@ -110,21 +112,23 @@ public sealed partial class MainWindow : Window
             _ => default,
         };
         // After a session ended, someone else may sign in.
-        if (main is null || now != account)
+        var isNew = main is null || now != account;
+        if (main is null || isNew)
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
             main = new MainPage(core, reminders, SignInAgain);
             main.Locked += ShowIfHidden;
-            if (reminders.IsOn && reminders.IsBlocked)
-            {
-                main.Tell(Messages.NoNotifications);
-                ShowIfHidden();
-            }
+            if (main.IsLocked) ShowIfHidden();
         }
         account = now;
         main.SetSession(session, isNowStored: stored?.IsNotStored != true);
         Body.Content = main;
         if (session is SessionState.Ended && before is not SessionState.Ended) ShowIfHidden();
+        if (isNew && reminders.IsOn && await reminders.FindOutIfBlocked())
+        {
+            main?.Tell(Messages.NoNotifications);
+            ShowIfHidden();
+        }
         await reminders.Look();
     }
 
@@ -152,16 +156,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool CanRemind => session is SessionState.SignedIn && main?.IsLocked != true;
+
     // Everything but the text in an open editor is as safe as with the window open.
     private async void HideWindow()
     {
         if (isClosing) return;
         isClosing = true;
+        var (wasSaving, couldRemind) = (main?.IsSaving == true, CanRemind);
         while (main?.IsSaving == true) await Task.Delay(100);
-        var isFree = main?.TextIsLost() is not { } lost
-            || await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Discard");
+        // An editor that is still open says what went wrong, and that must be seen.
+        var isFree = !(wasSaving && main?.IsEditing == true) && (main?.TextIsLost() is not { } lost
+            || await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Discard"));
         isClosing = false;
-        if (!isFree || isClosed) return;
+        // The same for a session that has ended meanwhile.
+        if (!isFree || isClosed || (couldRemind && !CanRemind)) return;
         main?.CloseEditor();
         AppWindow.Hide();
     }

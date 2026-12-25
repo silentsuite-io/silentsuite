@@ -51,6 +51,8 @@ public sealed partial class MainPage : UserControl
     // The data cannot be read any more until the app has a connection.
     internal event Action? Locked;
 
+    internal bool IsLocked => copyState == OfflineCopy.Locked;
+
     private ItemEditor? Editor => EditorArea.Content as ItemEditor;
     internal bool IsEditing => Editor is not null;
 
@@ -152,7 +154,7 @@ public sealed partial class MainPage : UserControl
         {
             copyState = status.CopyState;
             ShowAccount();
-            if (copyState == OfflineCopy.Locked) Locked?.Invoke();
+            if (IsLocked) Locked?.Invoke();
         }
         waiting = await core.WaitingChanges();
         // Each try to sync without a connection begins as if there was one.

@@ -60,18 +60,21 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         }
     }
 
-    // The user has turned them off in the settings of Windows.
-    public bool IsBlocked
+    // Off in the settings of Windows, or nobody knows. Then none is taken from the core, which gives each
+    // only once.
+    public bool IsBlocked => Setting != NotificationSetting.Enabled;
+
+    private NotificationSetting? Setting
     {
         get
         {
             try
             {
-                return ToastNotificationManager.CreateToastNotifier(id).Setting != NotificationSetting.Enabled;
+                return ToastNotificationManager.CreateToastNotifier(id).Setting;
             }
             catch (Exception)
             {
-                return false; // Windows does not know the app before its first notification.
+                return null; // Always so before the first notification of the app.
             }
         }
     }
@@ -100,6 +103,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         using var entry = Registry.CurrentUser.CreateSubKey(key);
         if (on) entry.DeleteValue(HidesTitles, throwOnMissingValue: false);
         else entry.SetValue(HidesTitles, 1);
+        if (!on) Clear(); // They have titles.
     });
 
     // At the start of the app. Its folder may have moved, and a click on a notification of an earlier run
@@ -135,9 +139,28 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         }
     }
 
+    // Windows says whether it shows notifications of an app only once it has had one. This one goes to
+    // the notification center without a sign on the screen, and is removed at once.
+    public async Task<bool> FindOutIfBlocked()
+    {
+        if (Setting is not null) return IsBlocked;
+        try
+        {
+            var first = new ToastNotification(Content(Product.Name, "")) { SuppressPopup = true };
+            ToastNotificationManager.CreateToastNotifier(id).Show(first);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+        for (var wait = 0; Setting is null && wait < 20; wait++) await Task.Delay(100);
+        Clear();
+        return IsBlocked;
+    }
+
     private async Task Take(bool show)
     {
-        if (!IsOn || IsBlocked) return;
+        if (!IsOn || await FindOutIfBlocked() || !IsOn) return;
         isLooking = true;
         try
         {
@@ -168,18 +191,9 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         {
             title = isTask ? "Untitled task" : "(No title)";
         }
-        // With a button of its own it stays until the user dismisses it, and not for a few seconds only.
-        var content = new XmlDocument();
-        content.LoadXml(
-            $"""
-            <toast scenario="reminder" launch="open">
-              <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(when)}</text></binding></visual>
-              <actions><action activationType="system" arguments="dismiss" content=""/></actions>
-            </toast>
-            """);
         // The ID can be longer than a tag, and says more than Windows has to know.
         var tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reminder.Id)));
-        var toast = new ToastNotification(content) { Tag = tag };
+        var toast = new ToastNotification(Content(title, when)) { Tag = tag };
         toast.Activated += (_, e) =>
         {
             // The Dismiss button of Windows comes as a click, too.
@@ -199,6 +213,20 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         {
             shown.Remove(tag); // Without this one the app still goes on.
         }
+    }
+
+    // With a button of its own it stays until the user dismisses it, and not for a few seconds only.
+    private static XmlDocument Content(string title, string text)
+    {
+        var content = new XmlDocument();
+        content.LoadXml(
+            $"""
+            <toast scenario="reminder" launch="open">
+              <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual>
+              <actions><action activationType="system" arguments="dismiss" content=""/></actions>
+            </toast>
+            """);
+        return content;
     }
 
     // XML has no place for control characters.
