@@ -974,7 +974,7 @@ impl BlockText {
         }
     }
 
-    /// Cut off where the block ends, as on the web.
+    /// As many words as there is room for, as on the web.
     fn draw_detail(
         &self,
         block: &Painted,
@@ -986,7 +986,13 @@ impl BlockText {
         let space = f64::from(block.width()) - 16.0;
         paint::draw_icon(snapshot, icon, 8.0, top, 15.0, &color(paint::PRIMARY_TEXT));
         snapshot.push_clip(&rect(8.0, top, space, TIME.line));
-        line(block, text, TIME, false, None).draw(snapshot, 31.0, top, &self.color);
+        let mut words = text;
+        let mut shown = line(block, words, TIME, false, None);
+        while let (true, Some((fewer, _))) = (shown.width() > space - 23.0, words.rsplit_once(' ')) {
+            words = fewer;
+            shown = line(block, words, TIME, false, None);
+        }
+        shown.draw(snapshot, 31.0, top, &self.color);
         snapshot.pop();
     }
 }

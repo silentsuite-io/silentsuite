@@ -175,7 +175,7 @@ class Pictures(ui.AppTestCase):
         self.is_opened(title)
 
     def open_rule(self, name, steps):
-        self.press('Repeat frequency')
+        self.press('Repeat frequency,')
         time.sleep(0.5)
         key(*['Down'] * steps, 'Return')
         time.sleep(0.5)

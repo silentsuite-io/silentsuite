@@ -59,7 +59,7 @@ jobs:
             xvfb xauth openbox dbus xdotool imagemagick \
             at-spi2-core gir1.2-atspi-2.0 python3-gi gnome-keyring \
             gsettings-desktop-schemas \
-            fonts-cantarell fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji
+            fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
       - name: Check out and patch etebase-rs
         run: ../core/scripts/prepare-etebase.sh
       - name: Build
@@ -125,7 +125,7 @@ jobs:
             xvfb xauth openbox xcompmgr dbus xdotool imagemagick locales \
             at-spi2-core gir1.2-atspi-2.0 python3-gi \
             gsettings-desktop-schemas \
-            fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji
+            fonts-noto-cjk fonts-noto-color-emoji
           sudo locale-gen en_GB.UTF-8
       - name: Check out and patch etebase-rs
         run: ../core/scripts/prepare-etebase.sh

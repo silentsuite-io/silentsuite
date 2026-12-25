@@ -212,12 +212,8 @@ pub fn line(
         .unwrap_or_else(pango::FontDescription::new);
     description.set_absolute_size(font.size * f64::from(pango::SCALE));
     description.set_weight(font.weight);
-    // It has the sign of a series, which Inter has not.
-    let family = description.family().unwrap_or_default();
-    description.set_family(&format!("{family},DejaVu Sans"));
-    let metrics = layout.context().metrics(Some(&description), None);
-    let pixels = |units: i32| (f64::from(units) / f64::from(pango::SCALE)).round();
-    let (ascent, descent) = (pixels(metrics.ascent()), pixels(metrics.descent()));
+    // The browser rounds the measures of Inter like this. Pango may round them up.
+    let (ascent, descent) = ((font.size * 0.96875).round(), (font.size * 0.2412).round());
     layout.set_font_description(Some(&description));
     layout.set_single_paragraph_mode(true);
     if tabular {

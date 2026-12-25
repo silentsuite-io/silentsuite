@@ -20,14 +20,20 @@
 }
 
 entry.cal-search {
-  padding: 6px 11px;
+  padding: 5px 11px 6px;
+}
+
+entry.cal-search > image {
+  filter: none;
+  opacity: 1;
 }
 
 entry.cal-search > image:first-child {
   margin-right: 9px;
 }
 
-entry.cal-search > text > placeholder {
+entry.cal-search > text > placeholder,
+.sheet-body entry > text > placeholder {
   opacity: 1;
 }
 
@@ -318,15 +324,11 @@ entry.sheet-field:focus-within,
 .sheet-notes:focus-within {
   border-color: $primary;
   outline: 2px solid $primary/80;
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 entry.sheet-field:focus-within {
-  border-radius: $radius-lg;
-}
-
-entry.sheet-field.large:focus-within {
-  border-radius: $radius-xl;
+  border-radius: $radius-DEFAULT;
 }
 
 entry.sheet-plain,
@@ -360,7 +362,7 @@ entry.sheet-small {
 
 dropdown.sheet-field > button {
   font-weight: 400;
-  padding: 9px 12px 9px 16px;
+  padding: 9px 0 9px 16px;
 }
 
 dropdown.sheet-small > button {
@@ -368,7 +370,12 @@ dropdown.sheet-small > button {
   border-radius: $radius-md;
   font-weight: 400;
   min-height: 17px;
-  padding: 6px 8px 6px 12px;
+  padding: 6px 0 6px 12px;
+}
+
+dropdown.sheet-field arrow,
+dropdown.sheet-small arrow {
+  color: $foreground;
 }
 
 .sheet-panel {
@@ -424,7 +431,13 @@ button.sheet-link:hover {
 }
 
 .sheet-all-day check {
-  margin-right: 8px;
+  margin-right: 4px;
+}
+
+/* Only the opacity says that it is off. */
+.sheet-head button:disabled,
+.sheet-body button:disabled {
+  filter: none;
 }
 
 /* One of the calendars */

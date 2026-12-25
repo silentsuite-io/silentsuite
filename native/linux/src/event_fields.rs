@@ -64,6 +64,8 @@ impl EventFields {
         heading.set_accessible_role(gtk::AccessibleRole::Heading);
         let summary = label("", "sheet-text");
         let middle = column(2);
+        heading.set_halign(gtk::Align::Center);
+        summary.set_halign(gtk::Align::Center);
         middle.append(&heading);
         middle.append(&summary);
         for button in [cancel, save] {
@@ -179,10 +181,12 @@ impl EventFields {
         place.append(&self.location);
         let labels = row_box(8, &["low"]);
         labels.set_width_request(278);
+        labels.set_hexpand(false);
         labels.set_tooltip_text(Some(NOT_YET));
         labels.set_sensitive(false);
         let new_label = entry("Event labels", "Add label…", &["sheet-plain"]);
         new_label.set_hexpand(true);
+        new_label.set_width_chars(1);
         let inner = gtk::Box::builder().css_classes(["sheet-inner"]).build();
         inner.append(&new_label);
         inner.set_hexpand(true);
@@ -521,6 +525,13 @@ fn choice(name: &str, classes: &[&str]) -> gtk::DropDown {
     let choice = gtk::DropDown::builder()
         .css_classes(classes.to_vec())
         .build();
-    choice.update_property(&[accessible::Property::Label(name)]);
+    // Otherwise it would be read as its value alone.
+    choice.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    let name = name.to_owned();
+    choice.connect_selected_item_notify(move |choice| {
+        let item = choice.selected_item().and_downcast::<gtk::StringObject>();
+        let value = item.map(|item| item.string()).unwrap_or_default();
+        choice.update_property(&[accessible::Property::Label(&format!("{name}, {value}"))]);
+    });
     choice
 }
