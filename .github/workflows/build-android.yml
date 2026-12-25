@@ -117,6 +117,11 @@ jobs:
         run: |
           sed -i 's/if accepted == etag \&\& adapter/if false \&\& accepted == etag \&\& adapter/' sync-core/src/upload.rs
           grep -q 'if false && accepted' sync-core/src/upload.rs
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0" "platforms;android-36" > /dev/null
+          rm app/libs/client-2.3.2-16kb.aar
+          scripts/build-etebase-client-16kb.sh
+          ls -l app/libs/client-2.3.2-16kb.aar
       - name: Build
         run: |
           chmod +x gradlew
