@@ -217,9 +217,8 @@ impl Frame {
             move |click, _, x, y| {
                 let at = gtk::graphene::Point::new(x as f32, y as f32);
                 let at = this.dialog.compute_point(&content, &at);
-                let is_outside = at.is_some_and(|at| {
-                    !content.contains(f64::from(at.x()), f64::from(at.y()))
-                });
+                let is_outside =
+                    at.is_some_and(|at| !content.contains(f64::from(at.x()), f64::from(at.y())));
                 // A click in an open menu comes here as well.
                 let surface = click.current_event().and_then(|event| event.surface());
                 let window = this.dialog.native().and_then(|native| native.surface());

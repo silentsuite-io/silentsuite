@@ -1,8 +1,7 @@
 //! The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 
 use silentsuite_core::{
-    device_zone, CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule,
-    Weekday,
+    device_zone, CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule, Weekday,
 };
 
 use crate::dates::{clock, seconds, utc, DAY};

@@ -71,10 +71,6 @@ impl DayEvent {
         }
     }
 
-    pub fn is_all_day(&self) -> bool {
-        matches!(self.occurrence.span, EventSpan::AllDay { .. })
-    }
-
     /// Nothing for an all-day event, and nothing on the later days of one that runs past midnight.
     pub fn start_text(&self) -> Option<String> {
         match &self.occurrence.span {

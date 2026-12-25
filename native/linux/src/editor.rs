@@ -365,7 +365,9 @@ impl Editor {
             Repeat::Never | Repeat::Custom => None,
         };
         if let Some(units) = units {
-            fields.unit.set_label(units[usize::from(form.interval != 1)]);
+            fields
+                .unit
+                .set_label(units[usize::from(form.interval != 1)]);
         } else {
             self.shows_rule.set(false);
         }

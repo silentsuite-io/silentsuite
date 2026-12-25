@@ -168,13 +168,6 @@ impl Stage {
         self.root.add_overlay(widget);
     }
 
-    pub fn remove(&self, widget: &impl IsA<gtk::Widget>) {
-        let widget = widget.upcast_ref::<gtk::Widget>();
-        if self.places.borrow_mut().remove(widget).is_some() {
-            self.root.remove_overlay(widget);
-        }
-    }
-
     pub fn clear(&self) {
         let old: Vec<_> = self.places.borrow_mut().drain().collect();
         for (widget, _) in old {

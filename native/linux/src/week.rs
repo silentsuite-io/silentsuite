@@ -564,12 +564,8 @@ impl WeekView {
         let width = day_width(f64::from(self.grid.root.width()));
         // As high as half an hour, so an event without a length can be seen as well.
         let height = hours.top(end.max(start + 30)) - hours.top(start);
-        self.ghost_place.set([
-            GUTTER + width * day as f64,
-            hours.top(start),
-            width,
-            height,
-        ]);
+        self.ghost_place
+            .set([GUTTER + width * day as f64, hours.top(start), width, height]);
         self.grid.root.set_cursor_from_name(Some(cursor));
         self.ghost.set_visible(true);
         self.ghost.queue_draw();
@@ -587,9 +583,11 @@ impl WeekView {
                     Some((start, end)) if seconds(end) > seconds(start) => (start, end),
                     // A click, or a drag that ended where it began.
                     result => {
-                        let date = self.shown.borrow().get(self.day_at(drag.from.0)).map(
-                            |day| day.date,
-                        );
+                        let date = self
+                            .shown
+                            .borrow()
+                            .get(self.day_at(drag.from.0))
+                            .map(|day| day.date);
                         let Some(date) = date else { return };
                         let minute = self.hours.get().half_hour_at(drag.from.1);
                         let start = result.map_or_else(
@@ -673,7 +671,10 @@ fn blocks(day: usize, events: &[DayEvent]) -> Vec<Block> {
         })
         .collect();
     blocks.sort_by_key(|block| (block.start, -block.end));
-    let spans: Vec<_> = blocks.iter().map(|block| (block.start, block.end)).collect();
+    let spans: Vec<_> = blocks
+        .iter()
+        .map(|block| (block.start, block.end))
+        .collect();
     for (block, (column, columns)) in blocks.iter_mut().zip(columns(&spans)) {
         (block.column, block.columns) = (column, columns);
     }
@@ -730,10 +731,7 @@ fn bars_height(rows: usize) -> f64 {
 }
 
 /// The scroll bar is as long as the days and the hours together.
-fn scroll_position(
-    scroller: &gtk::ScrolledWindow,
-    head_height: &Rc<Cell<f64>>,
-) -> gtk::Adjustment {
+fn scroll_position(scroller: &gtk::ScrolledWindow, head_height: &Rc<Cell<f64>>) -> gtk::Adjustment {
     let inner = scroller.vadjustment();
     let outer = gtk::Adjustment::new(0.0, 0.0, 0.0, 48.0, 0.0, 0.0);
     let follow = {
@@ -816,13 +814,7 @@ fn heading(date: CivilDate, is_today: bool) -> Painted {
         let name = text(date, "%a").to_uppercase();
         let (name_font, name_color, number_color) = if is_today {
             let circle = rect(middle - 20.0, 42.0, 40.0, 40.0);
-            paint::draw_box(
-                snapshot,
-                circle,
-                20.0,
-                &color(paint::PRIMARY_STRONG),
-                None,
-            );
+            paint::draw_box(snapshot, circle, 20.0, &color(paint::PRIMARY_STRONG), None);
             (NAME_TODAY, paint::PRIMARY_TEXT, paint::WHITE)
         } else {
             (NAME, paint::DAY_TEXT, paint::DAY_TEXT)
@@ -905,11 +897,7 @@ fn tip(is_left: bool) -> Painted {
         path.line_to(point, height / 2.0);
         path.line_to(base, height);
         path.close();
-        snapshot.append_fill(
-            &path.to_path(),
-            gsk::FillRule::Winding,
-            &color(paint::TIP),
-        );
+        snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &color(paint::TIP));
     });
     tip.set_can_target(false);
     tip
@@ -979,22 +967,10 @@ impl BlockText {
         };
         line(block, &self.title, TITLE, false, Some(space)).draw(snapshot, 8.0, top, &self.color);
         top += TITLE.line + gap;
-        self.draw_detail(
-            block,
-            snapshot,
-            top,
-            paint::CLOCK,
-            &self.range,
-        );
+        self.draw_detail(block, snapshot, top, paint::CLOCK, &self.range);
         if height >= 92.0 && !self.place.is_empty() {
             top += TIME.line + gap;
-            self.draw_detail(
-                block,
-                snapshot,
-                top,
-                paint::PLACE,
-                &self.place,
-            );
+            self.draw_detail(block, snapshot, top, paint::PLACE, &self.place);
         }
     }
 

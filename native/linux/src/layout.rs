@@ -160,7 +160,7 @@ mod tests {
         let heights = share_height(&[91.0, 91.0, 127.0, 91.0, 91.0], 622.0);
         assert_eq!(heights, [123.75, 123.75, 127.0, 123.75, 123.75]);
         assert_eq!(share_height(&[91.0, 200.0], 100.0), [91.0, 200.0]);
-        assert_eq!(share_height(&[], 100.0), []);
+        assert!(share_height(&[], 100.0).is_empty());
     }
 
     #[test]

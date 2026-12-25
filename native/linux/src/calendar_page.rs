@@ -417,7 +417,13 @@ fn find_once<'a>(
             .or_insert(event);
     }
     let mut found: Vec<_> = found.into_values().collect();
-    found.sort_by_key(|event| (seconds(start(event)), event.title.as_str(), event.id.as_str()));
+    found.sort_by_key(|event| {
+        (
+            seconds(start(event)),
+            event.title.as_str(),
+            event.id.as_str(),
+        )
+    });
     found
 }
 
@@ -438,7 +444,9 @@ fn describe(event: &Occurrence, calendars: &[Calendar]) -> Found {
         } else {
             event.title.clone()
         },
-        color: calendar.map_or("#808080", |calendar| &calendar.color).to_owned(),
+        color: calendar
+            .map_or("#808080", |calendar| &calendar.color)
+            .to_owned(),
         date: start.date,
         detail,
     }

@@ -43,7 +43,10 @@ pub async fn ask(
     let answers = [
         (
             "This event",
-            ["Only modify this single occurrence", "Only remove this single occurrence"],
+            [
+                "Only modify this single occurrence",
+                "Only remove this single occurrence",
+            ],
             can_be_one.then_some(EditScope::ThisOccurrence),
         ),
         // The core cannot do this one yet.
@@ -110,7 +113,10 @@ fn card(name: &str, detail: &str) -> gtk::Button {
     let text = lines(2, "scope-text");
     text.append(&label(name, "title"));
     text.append(&label(detail, "cal-note"));
-    let card = gtk::Button::builder().css_name("cal-scope").child(&text).build();
+    let card = gtk::Button::builder()
+        .css_name("cal-scope")
+        .child(&text)
+        .build();
     card.update_property(&[
         accessible::Property::Label(name),
         accessible::Property::Description(detail),

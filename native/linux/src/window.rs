@@ -8,8 +8,8 @@ use adw::prelude::*;
 use gtk::{accessible, gdk, gio, glib};
 use silentsuite_core::{
     device_zone, AccountAccess, CivilDate, CivilDateTime, CoreClient, CoreError, EditScope,
-    EventSpan, ItemList, Occurrence, SaveResult, SessionState, SyncPhase, SyncStatus, WaitingChange,
-    WaitingContent, WaitingState,
+    EventSpan, ItemList, Occurrence, SaveResult, SessionState, SyncPhase, SyncStatus,
+    WaitingChange, WaitingContent, WaitingState,
 };
 
 use crate::app::{self, NAME};
@@ -977,7 +977,8 @@ impl MainWindow {
             let days = client.days(start.date, 1, device_zone()).await?;
             let mut events = days.into_iter().flat_map(|day| day.occurrences);
             let moved = events.find(|now| {
-                let is_there = matches!(&now.span, EventSpan::Timed { start: at, .. } if *at == start);
+                let is_there =
+                    matches!(&now.span, EventSpan::Timed { start: at, .. } if *at == start);
                 is_there && now.calendar_id == event.calendar_id && now.title == event.title
             });
             id = moved.ok_or(CoreError::NotFound)?.id;
