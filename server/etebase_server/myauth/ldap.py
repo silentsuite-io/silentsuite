@@ -14,6 +14,10 @@ from etebase_server.myauth.models import UserType, get_typed_user_model
 
 User = get_typed_user_model()
 
+# Seconds to wait for the directory to accept a connection, and again for each of its answers.
+# python-ldap waits forever by default, which would hold a request thread per lookup.
+LDAP_TIMEOUT = 10
+
 
 def ldap_setting(name, default):
     """Wrapper around django.conf.settings"""
@@ -55,6 +59,9 @@ class LDAPConnection:
                     password = f.read().replace("\n", "")
 
         connection = ldap.initialize(ldap_setting("SERVER", ""))
+        # libldap applies the first to connecting, python-ldap the second to waiting for a result.
+        connection.network_timeout = LDAP_TIMEOUT
+        connection.timeout = LDAP_TIMEOUT
         try:
             connection.simple_bind_s(ldap_setting("BIND_DN", ""), password)
         except ldap.LDAPError as err:
