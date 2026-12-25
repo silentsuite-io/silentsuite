@@ -717,8 +717,8 @@ impl MainWindow {
                 access: AccountAccess::ReadOnly,
                 ..
             }) => ("This account is read-only.", None),
-            // Every start begins like this. The core asks the hosted service before it syncs, so
-            // the answer is there when it is done.
+            // The core asks the hosted service before it syncs, so the answer is there when it is
+            // done.
             Some(SessionState::SignedIn {
                 access: AccountAccess::Unconfirmed,
                 ..

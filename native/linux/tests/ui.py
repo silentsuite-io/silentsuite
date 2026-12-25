@@ -551,6 +551,25 @@ class DemoTests(AppTestCase):
         self.see_no(unreadable)
         self.see_text('Not confirmed by the server')
 
+    def test_date_that_was_reset(self):
+        """The user and somebody else both moved the event. The editor has the other one's date."""
+        self.launch_demo()
+        self.change_account('kept')
+        self.press('Check Again')
+        self.see('“Stand-up with Zoë” was not saved')
+        key('Escape')
+        self.see('“Planning and review” was not saved')
+        self.press('Edit')
+        self.wait(lambda: self.field('Title') and self.value('Title') == 'Planning and review',
+                  'the editor does not have what was typed')
+        self.see('Date and repeat were reset.')
+        self.screenshot('date-reset')
+        self.press('Save')
+        self.press('All Events')
+        self.editor_closes()
+        self.see('Planning and review,')
+        self.see_no('Planning, ')
+
     def test_quitting_asks_first(self):
         question = 'Quit and delete changes?'
         self.launch_demo()
@@ -1068,6 +1087,40 @@ class RealTests(AppTestCase):
         self.assertFalse(self.nodes('Third,'))
         self.start_again()
         self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_start_without_a_connection(self):
+        password = self.new_account('linux-offline@example.test')
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+
+        # Nothing listens there, so no request gets through.
+        self.environment['HTTPS_PROXY'] = 'http://127.0.0.1:9'
+        self.start_again()
+        self.see('First,', timeout=30)
+        self.create('Picnic')
+        self.save_without_answer()
+        self.open('First')
+        self.type('Changed', 'Title')
+        self.save_without_answer()
+        self.start_again()
+        for title in ['Picnic,', 'Changed,']:
+            self.assertIn('Not synced yet', self.see(title, timeout=30).get_name())
+        self.see_text('Not confirmed by the server')
+        self.screenshot('server-offline')
+
+        # Both are sent without being asked for, and once.
+        del self.environment['HTTPS_PROXY']
+        self.start_again()
+        self.see('Picnic,', timeout=30)
+        self.wait(lambda: not self.nodes('Not confirmed by the server'), 'the changes are not sent', 60)
+        self.assertNotIn('Not synced yet', self.see('Picnic,').get_name())
+        contents = ''.join(event['content'] for event in json.loads(self.other_client('show')))
+        for title, count in [('Picnic', 1), ('Changed', 1), ('First', 0)]:
+            self.assertEqual(contents.count(f'SUMMARY:{title}\r\n'), count, title)
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_store_that_fails(self):

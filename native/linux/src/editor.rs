@@ -404,6 +404,8 @@ impl Editor {
         let form = EventForm::from_draft(&details.draft, device_zone());
         self.set_details(details);
         self.fill(form);
+        // It is about the draft that was here before.
+        self.groups[1].set_description(None);
     }
 
     fn set_details(&self, details: EventDetails) {
@@ -435,8 +437,10 @@ impl Editor {
     async fn reopen(&self, change: WaitingChange) -> Result<(), CoreError> {
         let WaitingContent::ForEvent {
             occurrence_id,
+            revision,
             scope,
             draft: Some(mut draft),
+            schedule_replaced,
         } = change.content
         else {
             return Err(CoreError::NotFound);
@@ -449,7 +453,12 @@ impl Editor {
         match details {
             // In a calendar that became read-only it is as good as gone.
             Ok(details) if details.can_write || self.writable("").is_empty() => {
+                let can_write = details.can_write;
                 self.set_details(details);
+                // The date and the rule of the draft belong to this version, which can be older.
+                if let Some(revision) = revision {
+                    self.frame.set_stored(&revision, can_write);
+                }
             }
             Ok(_) | Err(CoreError::NotFound) => {
                 // It becomes a new event. The draft of one occurrence has the rule of its series.
@@ -461,6 +470,10 @@ impl Editor {
             Err(error) => return Err(error),
         }
         self.fill(EventForm::from_draft(&draft, device_zone()));
+        if schedule_replaced {
+            let text = "Date and repeat were reset. Check them before you save.";
+            self.groups[1].set_description(Some(text));
+        }
         Ok(())
     }
 
@@ -513,10 +526,11 @@ impl Editor {
             scope = chosen;
         }
         let id = details.occurrence_id;
+        let revision = self.frame.revision().unwrap_or_default();
         self.frame
             .run(async move {
                 client
-                    .update_event(id, details.revision, draft, scope, replaces)
+                    .update_event(id, revision, draft, scope, replaces)
                     .await
             })
             .await;
@@ -536,10 +550,11 @@ impl Editor {
         };
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
+        let revision = self.frame.revision().unwrap_or_default();
         self.frame
             .run(async move {
                 client
-                    .delete_event(details.occurrence_id, details.revision, scope, replaces)
+                    .delete_event(details.occurrence_id, revision, scope, replaces)
                     .await
             })
             .await;
