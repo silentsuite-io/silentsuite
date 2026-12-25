@@ -174,8 +174,8 @@ refresh the app and request a sync for all enabled Android integrations.
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**. **Only sync to Android** is the default, also after an update
-if you never chose something else. Tasks still open in SilentSuite until a task app
-is installed and allowed.
+if you never chose something else. Tasks stay in SilentSuite if the phone has no task app
+during setup. If you install one later, choose **Only sync to Android** for Tasks here.
 
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.

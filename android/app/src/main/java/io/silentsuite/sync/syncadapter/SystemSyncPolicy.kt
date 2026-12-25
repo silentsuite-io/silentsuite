@@ -647,11 +647,11 @@ internal class SystemSyncPolicy(
                 ?: (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED)
 
         /**
-         * The recommended setup on a phone without a task app keeps Tasks in SilentSuite. Reminders and background
-         * refresh run here only for a web-only type, and no other app could remind the person.
+         * Setup on a phone without a task app keeps Tasks in SilentSuite. Reminders and background refresh run
+         * here only for a web-only type, and no other app could remind the person.
          */
         internal fun setupModes(chosen: Map<Type, Mode>, taskApp: Boolean): Map<Type, Mode> =
-            if (!taskApp && chosen.values.all { it == Mode.ANDROID_ONLY }) chosen + (Type.TASKS to Mode.WEB_ONLY) else chosen
+            if (!taskApp) chosen + (Type.TASKS to Mode.WEB_ONLY) else chosen
 
         internal const val KEY = "android_system_sync_v1"
         private const val BOTH_CHOSEN = "bothChosen"

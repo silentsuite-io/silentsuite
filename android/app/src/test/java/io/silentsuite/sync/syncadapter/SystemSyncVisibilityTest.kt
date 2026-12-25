@@ -26,11 +26,12 @@ class SystemSyncVisibilityTest {
             assertEquals(Type.values().toSet(), shown(mode, taskApp = true, permitted = true))
     }
 
-    @Test fun recommendedSetupKeepsTasksInSilentSuiteOnAPhoneWithoutATaskApp() {
+    @Test fun setupKeepsTasksInSilentSuiteOnAPhoneWithoutATaskApp() {
         val recommended = Type.values().associateWith { Mode.ANDROID_ONLY }
         assertEquals(recommended + (Type.TASKS to Mode.WEB_ONLY), SystemSyncPolicy.setupModes(recommended, taskApp = false))
         assertEquals(recommended, SystemSyncPolicy.setupModes(recommended, taskApp = true))
         val own = recommended + (Type.CALENDAR to Mode.WEB_ONLY)
-        assertEquals(own, SystemSyncPolicy.setupModes(own, taskApp = false))
+        assertEquals(own + (Type.TASKS to Mode.WEB_ONLY), SystemSyncPolicy.setupModes(own, taskApp = false))
+        assertEquals(own, SystemSyncPolicy.setupModes(own, taskApp = true))
     }
 }

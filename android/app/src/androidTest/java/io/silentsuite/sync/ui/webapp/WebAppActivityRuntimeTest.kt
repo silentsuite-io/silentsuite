@@ -1363,24 +1363,30 @@ class WebAppActivityRuntimeTest {
 
     @Test
     fun firstOpenChoiceSavesFromTheBundledPageBeforeConfiguringAndroid() = firstOpenSetup("setup-save") { f ->
-        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
-            val page = setupPage(f)
-            assertNothingConfigured(f)
-            // The setup document runs nothing else, the reminder teardown included, and only its exact shape.
-            for ((operation, args) in listOf("revokeReminders" to "{}", "readPresentation" to "{}",
-                    "setNotesEnabled" to """{"enabled":true}""", "saveSetupModes" to """{"calendar":"both","contacts":"webOnly","tasks":"webOnly"}""")) {
-                assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
+        val previousProvider = TaskProviderHandling.wantedProviderResolver
+        TaskProviderHandling.wantedProviderResolver = { null }
+        try {
+            ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+                val page = setupPage(f)
+                assertNothingConfigured(f)
+                // The setup document runs nothing else, the reminder teardown included, and only its exact shape.
+                for ((operation, args) in listOf("revokeReminders" to "{}", "readPresentation" to "{}",
+                        "setNotesEnabled" to """{"enabled":true}""", "saveSetupModes" to """{"calendar":"both","contacts":"webOnly","tasks":"webOnly"}""")) {
+                    assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
+                }
+                assertNothingConfigured(f)
+                saveOnSetupPage(f, page)
+                val snapshot = await("configuration after the saved choice") { f.configured.get() }
+                assertEquals(mapOf(
+                    SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
+                    SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
+                    SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.WEB_ONLY, // No task app on this device.
+                ), snapshot.types.mapValues { (_, type) -> type.mode })
+                assertEquals(true, WebHome.choice(context, f.row))
+                assertEquals(1, f.monitor.hits)
             }
-            assertNothingConfigured(f)
-            saveOnSetupPage(f, page)
-            val snapshot = await("configuration after the saved choice") { f.configured.get() }
-            assertEquals(mapOf(
-                SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
-                SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
-                SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.ANDROID_ONLY,
-            ), snapshot.types.mapValues { (_, type) -> type.mode })
-            assertEquals(true, WebHome.choice(context, f.row))
-            assertEquals(1, f.monitor.hits)
+        } finally {
+            TaskProviderHandling.wantedProviderResolver = previousProvider
         }
     }
 
