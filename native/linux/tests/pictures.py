@@ -181,6 +181,7 @@ class Pictures(ui.AppTestCase):
             self.press('Save')
             self.editor_closes()
         self.see('2 more events,')
+        self.away()
         self.take('calendar-month-more')
         key('ctrl+2')
         self.see('Week ')
@@ -193,9 +194,10 @@ class Pictures(ui.AppTestCase):
     def open_rule(self, name, steps):
         self.press('Repeat frequency,')
         time.sleep(1)
-        for _ in range(steps):
-            key('Down')
-            time.sleep(0.1)
+        # The first key can get lost while the list opens.
+        for name_of_key in ['Home', *['Down'] * steps]:
+            key(name_of_key)
+            time.sleep(0.2)
         key('Return')
         self.see(f'Repeat frequency, {name}')
         self.press('Custom')

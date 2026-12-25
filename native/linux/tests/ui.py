@@ -649,6 +649,7 @@ class DemoTests(AppTestCase):
         self.drag((x + day, noon + hour), (x + 2 * day, noon + 2 * hour), lambda: self.screenshot('week-move'))
         self.wait(lambda: 'Thursday 24' in self.see('Picnic,').get_name(), 'the event does not move')
         self.screenshot('week-moved')
+        self.assertTrue(self.controls('Dismiss'))
         self.press('Undo')
         self.wait(lambda: 'Wednesday 23' in self.see('Picnic,').get_name(), 'the event does not go back')
 

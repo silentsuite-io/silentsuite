@@ -298,6 +298,8 @@ impl CalendarPage {
             .label("×")
             .css_classes(["dismiss"])
             .build();
+        // Otherwise it is read as the sign.
+        close.reset_relation(gtk::AccessibleRelation::LabelledBy);
         close.update_property(&[accessible::Property::Label("Dismiss")]);
         back.connect_clicked(glib::clone!(
             #[weak(rename_to = page)]

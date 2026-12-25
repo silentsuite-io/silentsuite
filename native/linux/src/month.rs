@@ -163,6 +163,8 @@ impl MonthView {
             .action_target(&day_target(date))
             .build();
         let spoken = format!("{count} more {events}, {}", text(date, "%A %-d %B"));
+        // Otherwise its own label counts, which is without the day.
+        more.reset_relation(gtk::AccessibleRelation::LabelledBy);
         more.update_property(&[accessible::Property::Label(&spoken)]);
         let place = self.place(week);
         self.stage.add(&more, move |width, all| {
