@@ -4,7 +4,7 @@ using System.Reflection;
 namespace SilentSuite;
 
 // Every build so far is a test build. It has its own names, so that the first release never opens its
-// data and both can be on one computer. The release changes them here.
+// data and both can be on one computer. A release changes them here and in SilentSuite.csproj.
 internal static class Product
 {
     public const string Name = "SilentSuite Test";

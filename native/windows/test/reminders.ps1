@@ -124,6 +124,7 @@ Check 'an icon stands for the hidden window' {
     if ($arrow) { Invoke-Element $arrow } else { '  (no arrow in the taskbar)' }
     Save-Screenshot 'icon' -WholeScreen
     Send '{ESC}'
+    Start-Sleep -Seconds 8
     "  notifications of an app that runs as administrator: $(@(Get-Notifications $id).Count)"
 
     # A new taskbar has no icons of the one before.

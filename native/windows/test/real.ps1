@@ -778,9 +778,18 @@ Check 'a reminder of a real event, and the window comes back when the session en
     Assert (Test-Key $id) 'reminders are still on'
 }
 
+# Check waits for the window, so each of these also says that there is one.
 $arguments = '--background'
+$ready = { Wait-Id 'SignInButton' | Out-Null }
+Check 'a start without a window shows it if the session has ended' {
+    Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
+    Exit-Account
+    Wait-For 'reminders to be off' { -not (Test-Key $id) } | Out-Null
+}
+
+New-Item "HKCU:/Software/Classes/AppUserModelId/$id" | Out-Null # As if the session had gone in another way.
+$ready = { Wait-Id 'NameField' | Out-Null }
 Check 'a start without a window shows it if nobody is signed in' {
-    # Check itself has waited for the window.
     Wait-For 'reminders to be off' { -not (Test-Key $id) } | Out-Null
     Assert-Disk
 }

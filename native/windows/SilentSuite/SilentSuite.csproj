@@ -22,9 +22,11 @@
 
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\SilentSuite.ico</ApplicationIcon>
-    <Product>SilentSuite</Product>
+    <!-- What the Task Manager shows. A release changes these two and Product.cs. -->
+    <Product>SilentSuite Test</Product>
+    <AssemblyTitle>SilentSuite Test</AssemblyTitle>
     <Company>SilentSuite</Company>
-    <Version>0.0.1</Version>
+    <Version>0.1.0</Version>
     <!-- Set in the environment when a build is packed. -->
     <InformationalVersion Condition="'$(SILENTSUITE_COMMIT)' != ''">$(Version) ($(SILENTSUITE_COMMIT), $(SILENTSUITE_DATE))</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
