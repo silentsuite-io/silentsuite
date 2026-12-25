@@ -2,8 +2,8 @@
     x:Class="SilentSuite.WaitingNotes"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- Three notes; the rest can be scrolled to. -->
-  <ScrollViewer MaxHeight="156">
+  <!-- Room for two and a half, so that one can see that there are more. -->
+  <ScrollViewer MaxHeight="134">
     <StackPanel x:Name="List" Spacing="4" />
   </ScrollViewer>
 </UserControl>

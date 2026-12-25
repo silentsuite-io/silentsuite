@@ -106,19 +106,19 @@
         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
         BorderThickness="1,1,0,0"
         CornerRadius="8,0,0,0">
-      <Grid x:Name="ListArea" RowSpacing="12">
+      <Grid x:Name="ListArea">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <StackPanel x:Name="Notes" Spacing="4">
-          <InfoBar x:Name="AccountNote" IsClosable="False">
+        <StackPanel>
+          <InfoBar x:Name="AccountNote" IsClosable="False" Margin="0,0,0,8" Visibility="{x:Bind AccountNote.IsOpen, Mode=OneWay}">
             <InfoBar.ActionButton>
               <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
             </InfoBar.ActionButton>
           </InfoBar>
-          <local:WaitingNotes x:Name="Waiting" />
-          <InfoBar x:Name="Problem" Severity="Error" />
+          <local:WaitingNotes x:Name="Waiting" Margin="0,0,0,8" Visibility="Collapsed" />
+          <InfoBar x:Name="Problem" Severity="Error" Margin="0,0,0,8" Visibility="{x:Bind Problem.IsOpen, Mode=OneWay}" />
         </StackPanel>
         <ContentControl
             x:Name="SectionArea"

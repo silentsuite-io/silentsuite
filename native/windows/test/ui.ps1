@@ -64,6 +64,17 @@ function Open-Line([string] $Name, [string] $Field) {
     Wait-Id $Field | Out-Null
 }
 
+# Lines outside the screen do not exist for UI Automation.
+function Show-End {
+    Start-Sleep -Milliseconds 300
+    (Get-Pattern (Wait-Id 'List') ([Windows.Automation.ScrollPattern]::Pattern)).SetScrollPercent(-1, 100)
+}
+
+# What the closed box shows.
+function Get-Choice([string] $Name) {
+    (Get-Pattern (Wait-Name $Name $types::ComboBox) ([Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()[0].Current.Name
+}
+
 function Save-Editor {
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
@@ -448,32 +459,35 @@ Check 'a change that could not be stored asks before the window closes' {
 
 Check 'the task list' {
     Open-Section 'Tasks'
-    foreach ($heading in 'Overdue', 'Today', 'Completed (1)', 'Cancelled (1)') { Wait-Name $heading | Out-Null }
+    foreach ($heading in 'Overdue', 'Today', 'Next 7 days', 'Later') { Wait-Name $heading | Out-Null }
     Assert ((Wait-Line 'Send the offer').Current.Name -match 'Today .*, Urgent, Work$') 'day, priority and list of a task'
     Assert (-not (Get-Lines 'Bake bread')) 'completed tasks are folded'
     Assert (-not (Wait-Name 'Order coffee' $types::CheckBox).Current.IsEnabled) 'no changes in a read-only list'
     Assert ((Wait-Name 'Shared' $types::CheckBox).Current.HelpText -eq 'Read-only') 'the sign for a read-only list'
     Save-Screenshot 'tasks'
-    Invoke-Element (Wait-Name 'Completed (1)' $types::Button)
-    Wait-Line 'Bake bread' | Out-Null
     Toggle-Element (Wait-Name 'Work' $types::CheckBox)
     Wait-NoLine 'Send the offer'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    Show-End
+    Wait-Line 'Bake bread' | Out-Null
+    Wait-Line 'Sell the old bike' | Out-Null
 }
 
 Check 'ticking a task and taking it back' {
     Open-Section 'Tasks'
-    Invoke-Element (Wait-Name 'Completed (1)' $types::Button)
-    Wait-Line 'Bake bread' | Out-Null
+    # Fewer lines, so that all of them are on screen.
+    Toggle-Element (Wait-Name 'Work' $types::CheckBox)
+    Toggle-Element (Wait-Name 'Shared' $types::CheckBox)
     Toggle-Element (Wait-Name 'Tax return' $types::CheckBox)
-    Wait-Name 'Completed (2)' $types::Button | Out-Null
-    Wait-For 'the end of its old heading' { -not (Find-Name 'Overdue') } | Out-Null
-    $done = [Windows.Automation.ToggleState]::On
-    Wait-For 'the tick' {
-        (Get-Pattern (Find-Name 'Tax return' $types::CheckBox) ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq $done
-    } | Out-Null
-    Toggle-Element (Wait-Name 'Tax return' $types::CheckBox)
+    Wait-NoLine 'Tax return'
+    Assert (-not (Find-Name 'Overdue')) 'no empty heading'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    Show-End
+    # With the keyboard, on the line itself.
+    (Wait-Line 'Tax return').SetFocus()
+    Send ' '
     Wait-Name 'Overdue' | Out-Null
-    Wait-Name 'Completed (1)' $types::Button | Out-Null
+    Assert ((Wait-Line 'Tax return').Current.Name -match 'High') 'the task as it was'
 }
 
 Check 'a new task with the keyboard only' {
@@ -577,12 +591,12 @@ Check 'changing a contact' {
 
     # A kind of number and a birthday that this app does not know as such stay.
     Open-Line 'Zoë Müller' 'GivenBox'
-    Wait-Name 'Boat' | Out-Null
+    Assert ((Get-Choice 'Kind of phone') -eq 'Boat') 'the kind on the card'
     Assert ((Get-Pattern (Wait-Id 'NoYearBox') ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') 'no year'
     Set-Text 'JobBox' 'Captain'
     Save-Editor
     Open-Line 'Zoë Müller' 'GivenBox'
-    Wait-Name 'Boat' | Out-Null
+    Assert ((Get-Choice 'Kind of phone') -eq 'Boat') 'the kind on the card after saving'
     Assert ((Get-Text 'JobBox') -eq 'Captain') 'the new job'
     Send '{ESC}'
     Open-Line 'Dr. Grace Hopper' 'GivenBox'
@@ -600,7 +614,7 @@ Check 'a new contact with a photo' {
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'Enter a given name, family name, or organization.' | Out-Null
     Set-Text 'CompanyBox' 'Lighthouse Ltd'
-    $file = Join-Path $env:TEMP 'large-picture.png'
+    $file = Join-Path (Split-Path $ProcessList) 'large-picture.png' # The path has no `~`, which would be Enter.
     $image = [Drawing.Bitmap]::new(2000, 1000)
     $graphics = [Drawing.Graphics]::FromImage($image)
     $graphics.Clear([Drawing.Color]::SeaGreen)
@@ -654,6 +668,8 @@ Check 'every kind of change that was kept' {
     Assert ((Get-Number 'PercentBox') -eq 80) 'the percentage that was typed'
     Save-Editor
     Wait-Line 'Tax return' | Out-Null
+    Show-End
+    Wait-Line 'Buy flowers' | Out-Null
     Assert (@(Get-Lines 'Buy flowers')[0].Current.Name.EndsWith(', not confirmed')) 'the sign on a task that waits'
 
     Open-Kept "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved."
@@ -788,13 +804,13 @@ Check 'the keyboard reaches everything' {
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Tasks'
-    Assert-Reachable 'NewButton', 'Tax return', 'Completed (1)', 'Personal', 'AccountButton'
+    Assert-Reachable 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
     Assert-Reachable 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Contacts'
-    Assert-Reachable 'NewButton', 'Remove Ada Lovelace from favorites', 'Personal', 'AccountButton'
+    Assert-Reachable 'Search contacts', 'NewButton', 'Beispiel Sanitär GmbH', 'Personal', 'AccountButton'
     Open-Line 'Ada Lovelace' 'GivenBox'
     Assert-Reachable 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
         'NotesBox', 'FavoriteBox'

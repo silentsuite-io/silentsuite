@@ -17,16 +17,19 @@
         AutomationProperties.HeadingLevel="Level1"
         Style="{ThemeResource SubtitleTextBlockStyle}"
         Text="Tasks" />
-    <Button
-        x:Name="NewButton"
-        HorizontalAlignment="Right"
-        Click="OnNew"
-        Content="New task"
-        Style="{ThemeResource AccentButtonStyle}">
-      <Button.KeyboardAccelerators>
-        <KeyboardAccelerator Key="N" Modifiers="Control" />
-      </Button.KeyboardAccelerators>
-    </Button>
+    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+      <!-- What is completed or cancelled stays out of the way until it is asked for. -->
+      <ToggleButton x:Name="CompletedButton" Click="OnCompleted" Content="Completed" />
+      <Button
+          x:Name="NewButton"
+          Click="OnNew"
+          Content="New task"
+          Style="{ThemeResource AccentButtonStyle}">
+        <Button.KeyboardAccelerators>
+          <KeyboardAccelerator Key="N" Modifiers="Control" />
+        </Button.KeyboardAccelerators>
+      </Button>
+    </StackPanel>
 
     <ListView
         x:Name="List"
@@ -34,6 +37,7 @@
         AutomationProperties.Name="Tasks"
         IsItemClickEnabled="True"
         ItemClick="OnOpen"
+        PreviewKeyDown="OnListKey"
         SelectionMode="None">
       <ListView.ItemContainerStyle>
         <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
@@ -44,28 +48,10 @@
         <GroupStyle>
           <GroupStyle.HeaderTemplate>
             <DataTemplate x:DataType="local:TaskHeading">
-              <Grid>
-                <TextBlock
-                    AutomationProperties.HeadingLevel="Level2"
-                    Style="{ThemeResource BodyStrongTextBlockStyle}"
-                    Text="{x:Bind Name}"
-                    Visibility="{x:Bind IsOpenGroup}" />
-                <!-- What is closed stays out of the way until it is asked for. -->
-                <Button
-                    Margin="-12,0,0,0"
-                    AutomationProperties.HeadingLevel="Level2"
-                    AutomationProperties.HelpText="{x:Bind Hint, Mode=OneWay}"
-                    AutomationProperties.Name="{x:Bind Text, Mode=OneWay}"
-                    Click="OnToggleGroup"
-                    Style="{ThemeResource SubtleButtonStyle}"
-                    Tag="{x:Bind}"
-                    Visibility="{x:Bind IsClosedGroup}">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontSize="12" Glyph="{x:Bind Glyph, Mode=OneWay}" />
-                    <TextBlock Style="{ThemeResource BodyStrongTextBlockStyle}" Text="{x:Bind Text, Mode=OneWay}" />
-                  </StackPanel>
-                </Button>
-              </Grid>
+              <TextBlock
+                  AutomationProperties.HeadingLevel="Level2"
+                  Style="{ThemeResource BodyStrongTextBlockStyle}"
+                  Text="{x:Bind Name}" />
             </DataTemplate>
           </GroupStyle.HeaderTemplate>
         </GroupStyle>

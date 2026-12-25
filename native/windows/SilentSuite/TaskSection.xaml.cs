@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
+using Windows.System;
 
 namespace SilentSuite;
 
@@ -42,7 +43,10 @@ public sealed partial class TaskSection : Section
         if (tasks is null) return;
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
-        var now = tasks.Where(task => shown.ContainsKey(task.ListId)).ToLookup(task => task.Group);
+        var now = tasks
+            .Where(task => shown.ContainsKey(task.ListId))
+            .Where(task => CompletedButton.IsChecked == true || task.Group is not (TaskGroup.Completed or TaskGroup.Cancelled))
+            .ToLookup(task => task.Group);
         Lines.KeepFocus(List, () =>
         {
             for (var i = headings.Count - 1; i >= 0; i--)
@@ -53,7 +57,7 @@ public sealed partial class TaskSection : Section
             foreach (var group in now)
             {
                 if (at == headings.Count || headings[at].Group != group.Key) headings.Insert(at, new TaskHeading(group.Key));
-                headings[at++].Show([.. group.Select(task => TaskLine.For(task, shown[task.ListId]))]);
+                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId]))]);
             }
         });
         EmptyText.Visibility = VisibleIf(headings.Count == 0);
@@ -101,27 +105,28 @@ public sealed partial class TaskSection : Section
     private async void OnDone(object sender, RoutedEventArgs e)
     {
         var box = (CheckBox)sender;
-        if (box.DataContext is not TaskLine line) return;
-        var isDone = box.IsChecked == true;
-        if (await Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone))) return;
+        if (box.DataContext is not TaskLine line || await SetDone(line, box.IsChecked == true)) return;
         // The box may show another task by the time the answer is here.
         if (ReferenceEquals(box.DataContext, line)) box.IsChecked = line.IsDone;
     }
 
-    private void OnToggleGroup(object sender, RoutedEventArgs e) => (((Button)sender).Tag as TaskHeading)?.Toggle();
+    // Tab goes past the boxes, because the list is one stop.
+    private async void OnListKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Space || FocusManager.GetFocusedElement(XamlRoot) is not ListViewItem container) return;
+        e.Handled = true;
+        if (List.ItemFromContainer(container) is TaskLine { CanWrite: true } line) await SetDone(line, !line.IsDone);
+    }
+
+    private Task<bool> SetDone(TaskLine line, bool isDone) =>
+        Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
+
+    private void OnCompleted(object sender, RoutedEventArgs e) => ShowItems();
 }
 
 internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollection<TaskLine>
 {
-    private TaskLine[] lines = [];
-    private bool isExpanded = group is not (TaskGroup.Completed or TaskGroup.Cancelled);
-
     public TaskGroup Group => group;
-    public bool IsClosedGroup => group is TaskGroup.Completed or TaskGroup.Cancelled;
-    public bool IsOpenGroup => !IsClosedGroup;
-    public string Glyph => isExpanded ? "" : "";
-    public string Hint => isExpanded ? "Expanded" : "Collapsed";
-    public string Text => $"{Name} ({lines.Length})";
     public string Name => group switch
     {
         TaskGroup.NextDays => "Next 7 days",
@@ -129,20 +134,7 @@ internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollectio
         _ => group.ToString(),
     };
 
-    public void Show(TaskLine[] now)
-    {
-        lines = now;
-        Lines.Update(this, isExpanded ? lines : []);
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Text)));
-    }
-
-    public void Toggle()
-    {
-        isExpanded = !isExpanded;
-        Show(lines);
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Glyph)));
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Hint)));
-    }
+    public override string ToString() => Name;
 }
 
 internal sealed partial record TaskLine(

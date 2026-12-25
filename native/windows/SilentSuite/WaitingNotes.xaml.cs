@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SilentSuite.Core;
@@ -25,6 +26,7 @@ public sealed partial class WaitingNotes : UserControl
         var now = string.Join('\n', changes.Select(change => $"{change.ChangeId} {change.State} {change.Title}"));
         if (now == shown) return;
         shown = now;
+        Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         List.Children.Clear();
         // First what does not settle by itself.
         foreach (var change in changes.OrderBy(change => change.State is WaitingState.Waiting))
