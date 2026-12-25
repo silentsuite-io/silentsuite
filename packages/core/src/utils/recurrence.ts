@@ -193,12 +193,12 @@ const DAY_MAP: Record<string, number> = {
   SA: 6,
 };
 
-/** UNTIL moved by whole `days`, in its own form. */
-function moveUntil(value: string, days: number, from: number, to: number, zone: Zone): string {
+/** UNTIL moved by whole `days`, in its own form. `before` is the zone of the series before the move. */
+function moveUntil(value: string, days: number, from: number, to: number, zone: Zone, before = zone): string {
   const utc = /Z$/i.test(value);
-  const end = parseUntil(value, zone);
+  const end = parseUntil(value, before);
   if (!Number.isFinite(end)) return value; // Unreadable or empty in an imported rule: keep it.
-  let civil = zone.toCivil(end) + days * DAY_MS;
+  let civil = before.toCivil(end) + days * DAY_MS;
   // Its time of day still includes (or excludes) an occurrence on its date at the series' new time.
   const dayStart = Math.floor(civil / DAY_MS) * DAY_MS;
   const timeOfDay = (at: number) => at - Math.floor(at / DAY_MS) * DAY_MS;
@@ -256,6 +256,17 @@ function moveWeekday(parts: string[], rule: RRuleParts, slot: number, days: numb
     several: others.length > 0,
     others: otherDays,
   };
+}
+
+/**
+ * `rrule` for a series whose first wall clock `from` in `before` became `to` in `after`, on the
+ * same days: its UNTIL lets in the dates it did before. An end one second before a removed date
+ * would otherwise let that date in again at an earlier time.
+ */
+export function retimeUntil(rrule: string, from: number, to: number, before: string | undefined, after: string | undefined): string {
+  const { until } = parseRRule(rrule);
+  if (until === undefined) return rrule;
+  return withPart(rrule.split(';'), 'UNTIL', moveUntil(until, 0, from, to, resolveZone(after), resolveZone(before))).join(';');
 }
 
 /** A day of the month (negative from its end), or with `weekday` its nth such weekday. */

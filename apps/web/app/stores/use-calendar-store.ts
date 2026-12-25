@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -919,6 +919,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           ?? shiftRecurrenceExclusions(master, newRecurringBase, newRecurring, laterExclusions, move)
         Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
+        else newRecurring.recurrenceRule = retimedRecurrenceRule(newRecurringBase, newRecurring)
         return saveScopedEdit(updatedMaster, newRecurring)
       }
       case 'all': {
@@ -933,6 +934,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         // slot they would replace nothing: the series' own date would show beside or despite them.
         Object.assign(updated, overridesMovedWith(master, updated, move))
         if (move) Object.assign(updated, movedSeriesTimes(updated, move))
+        else updated.recurrenceRule = retimedRecurrenceRule(master, updated)
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })

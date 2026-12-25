@@ -255,6 +255,7 @@ export {
   recurrenceRuleFrom,
   movedSeriesTimes,
   recurrenceMovedWith,
+  retimedRecurrenceRule,
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesAfter,

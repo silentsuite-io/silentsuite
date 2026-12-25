@@ -1689,6 +1689,47 @@ describe('useCalendarStore moves a repeating event to another day', () => {
     expect(starts(useCalendarStore.getState().events)).toEqual(at9(...expected))
   })
 
+  describe('a series cut on 17 June keeps its dates when its time changes', () => {
+    const cutSeries = async (over: Partial<CalendarEvent> = {}) => {
+      const master = series('FREQ=WEEKLY;BYDAY=WE', over)
+      useCalendarStore.setState({ events: [master] })
+      await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this_and_future', new Date('2026-06-17T09:00:00Z'))
+      return useCalendarStore.getState().events[0]!
+    }
+    const retime = async (event: CalendarEvent, hours: number, scope: 'all' | 'this_and_future' = 'all', slot = event.startDate, patch: Partial<CalendarEvent> = {}) => {
+      const startDate = new Date(+slot + hours * HOUR)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { startDate, endDate: new Date(+startDate + HOUR / 2), ...patch }, scope, slot)
+      return starts(useCalendarStore.getState().events)
+    }
+
+    it.each([['earlier', -1, 'T08:00'], ['later', 3, 'T12:00']])('all events, %s', async (_name, hours, time) => {
+      expect(await retime(await cutSeries(), hours)).toEqual([`2026-06-03${time}`, `2026-06-10${time}`])
+    })
+
+    it('this and all future events, earlier', async () => {
+      expect(await retime(await cutSeries(), -1, 'this_and_future', new Date('2026-06-10T09:00:00Z'))).toEqual(['2026-06-03T09:00', '2026-06-10T08:00'])
+    })
+
+    it('in a zone further east', async () => {
+      const event = await cutSeries({ timezone: 'Europe/Berlin' })
+      // 11:00 in Berlin becomes 11:00 in Tokyo.
+      expect(await retime(event, -7, 'all', event.startDate, { timezone: 'Asia/Tokyo' })).toEqual(['2026-06-03T02:00', '2026-06-10T02:00'])
+    })
+
+    it('an end on the last event itself still lets it in at a later time', async () => {
+      const event = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T090000Z')
+      useCalendarStore.setState({ events: [event] })
+      expect(await retime(event, 2)).toEqual(['2026-06-03T11:00', '2026-06-10T11:00'])
+    })
+
+    it('an end at the close of a day stays as chosen', async () => {
+      const event = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T235959Z')
+      useCalendarStore.setState({ events: [event] })
+      await retime(event, 2)
+      expect(useCalendarStore.getState().events[0]!.recurrenceRule).toBe('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T235959Z')
+    })
+  })
+
   it('this and all future events: each part has its share of a number of events', async () => {
     const master = series('FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=7', { startDate: new Date('2026-06-01T09:00:00Z') })
     useCalendarStore.setState({ events: [master] })

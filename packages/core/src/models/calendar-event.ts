@@ -1,7 +1,7 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
+import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil } from '../utils/recurrence.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -526,6 +526,19 @@ function civilInstant(event: CalendarEvent, civil: number): Date {
       local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds(), local.getUTCMilliseconds());
 }
 
+const ruleUntil = (rule: string): string | undefined => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
+
+/** The rule of `after`, an edit of `before` to another time or zone, ending with the same date. An end changed in the same edit is kept as chosen. */
+export function retimedRecurrenceRule(before: CalendarEvent, after: CalendarEvent): string | null {
+  const rule = after.recurrenceRule;
+  if (!rule || !before.recurrenceRule || before.allDay || after.allDay || ruleUntil(before.recurrenceRule) !== ruleUntil(rule)) return rule;
+  const from = startCivil(before);
+  const to = startCivil(after);
+  const zones = [recurrenceTimeZone(before), recurrenceTimeZone(after)] as const;
+  if ((to - from) % 86_400_000 === 0 && zones[0] === zones[1]) return rule;
+  return retimeUntil(rule, from, to, ...zones);
+}
+
 /**
  * How the series `before` changes when its date at `instance` moved to another day in the edit
  * `after`, whose start moved by the same days (see {@link moveRecurrence}). An end changed in the
@@ -539,7 +552,6 @@ export function recurrenceMovedWith(
   earlier?: CalendarEvent,
 ): RecurrenceMove | undefined {
   if (!before.recurrenceRule || !after.recurrenceRule) return undefined;
-  const until = (rule: string) => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
   const civil = (event: CalendarEvent) => (date: Date) => occurrenceCivil(event, date, recurrenceTimeZone(event), event.allDay);
   const isCancelled = (block: readonly string[]) => topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED';
   /** The slots of the changed dates of `event` that pass `keep`. */
@@ -556,7 +568,7 @@ export function recurrenceMovedWith(
     return expandEventRecurrence(event, { start: after.startDate, end: before.startDate }).filter((date) => !free.has(date.getTime()));
   };
   return moveRecurrence(after.recurrenceRule, startCivil(before), startCivil(after), civil(before)(instance), recurrenceTimeZone(after), {
-    keepUntil: until(before.recurrenceRule) !== until(after.recurrenceRule),
+    keepUntil: ruleUntil(before.recurrenceRule) !== ruleUntil(after.recurrenceRule),
     removed: [...before.exceptions, ...cancelled.map((at) => new Date(at))].map(civil(before)),
     taken: earlier && after.startDate < before.startDate ? shownDates(earlier).map(civil(after)) : [],
   });
