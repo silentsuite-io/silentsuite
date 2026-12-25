@@ -16,6 +16,9 @@ use serde::Deserialize;
 use url::Url;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Shorter than servers wait, which is 5 seconds for uvicorn. A request on a connection that the
+/// server is just closing would get no answer.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// For the short requests of the core itself.
 const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -74,6 +77,7 @@ impl HttpClient {
             .redirect(reqwest::redirect::Policy::none())
             .https_only(!loopback_http)
             .connect_timeout(CONNECT_TIMEOUT)
+            .pool_idle_timeout(IDLE_TIMEOUT)
             .build()
             .map(Self)
             .map_err(|error| error.without_url().to_string())
