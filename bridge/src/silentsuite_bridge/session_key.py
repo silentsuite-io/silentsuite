@@ -317,7 +317,8 @@ def migrate(creds) -> None:
     """Bring every stored session in line with the switch (see the design note).
 
     Keys are saved and read back before ``creds.save()`` writes any sealed entry;
-    keys of entries turned back to the older format are deleted only after it.
+    keys of entries turned back to the older format are deleted only after it,
+    and kept when its folder sync failed.
     Raises an ``OSError`` when another process holds the renewal lock or changed
     an account; nothing is written then.
     """
@@ -364,7 +365,11 @@ def migrate(creds) -> None:
             changed = True
         if not changed:
             return
-        creds.save()
+        if not creds.save():
+            # A power loss could bring back the sealed entries, which need their keys.
+            if retired:
+                logger.warning("The session key is kept because the saved change is not confirmed; %s", _LEFTOVER)
+            return
         # Still under the renewal lock, so no sign-in elsewhere can adopt a key about to go.
         for kid in retired:
             _delete(kid)
