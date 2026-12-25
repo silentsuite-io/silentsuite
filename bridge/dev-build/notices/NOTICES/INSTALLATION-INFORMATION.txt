@@ -12,7 +12,7 @@ Installation Information means the methods, procedures, keys or other
 information needed to install and run modified versions in that product.
 (See GPL-3.0.txt in NOTICES, section 6.) This file sets out the facts of this
 build's delivery against that condition: the archive and the Windows
-installer or Linux package made from the same folder.
+installer or Linux package made from the same folder, and the macOS disk image.
 
 
 Facts about this build
@@ -20,7 +20,8 @@ Facts about this build
 - Form: a portable archive holding the unchanged PyInstaller onedir folder,
   with NOTICES, SOURCE.txt, README-dev-build.txt and BUILD-INFO.json beside
   it. It's a tar.gz on Linux and a zip on Windows, built by
-  .github/workflows/build-bridge-desktop-dev.yml at the commit above.
+  .github/workflows/build-bridge-desktop-dev.yml at the commit above. On macOS
+  it's a disk image with SilentSuite Bridge.app and the same files beside it.
 - You extract the archive anywhere and run the program from there. The spec
   header says it "does not sign, notarize or install anything", and the build
   sets codesign_identity=None.
@@ -41,6 +42,16 @@ Facts about this build
   them in /opt/silentsuite-bridge/_internal. Neither the package nor the
   installed program checks them against a key. Installing the package again
   puts the original files back.
+- On macOS, bridge/packaging/macos/build-dmg.sh makes the disk image. The
+  user copies the app to Applications or any other folder. The libraries are
+  separate files in SilentSuite Bridge.app/Contents/Frameworks, and that user
+  can replace them. The app has an ad hoc signature: a seal made without any
+  key or certificate. After changing a file, the user makes a new one on their
+  own Mac with "codesign --force --sign -", which needs no account, key or
+  permission from anyone (RELINKING.txt). The app isn't notarized. macOS blocks
+  its first start until the user allows it under System Settings > Privacy &
+  Security, and may ask again after a re-sign. An app the user built on the
+  same Mac isn't marked as downloaded, so macOS doesn't block it.
 - Unsigned. The workflow that builds the archive has no signing step and
   uses no secrets, and nothing in the build depends on a signing key.
   Those are facts about this build, not something that makes signing
@@ -66,7 +77,7 @@ Facts about this build
 Determination
 -------------
 For this delivery, the transaction condition in section 6 isn't met: the
-archive, the Windows installer and the Linux package are standalone downloads,
+archive, the Windows installer, the Linux package and the macOS disk image are standalone downloads,
 and no right of possession or use of a User Product passes to the recipient
 with them. On
 that basis we think section 6 doesn't call for separate Installation
@@ -78,9 +89,9 @@ modified Qt, PySide6 or other LGPL libraries without any key or permission
 from us, either by replacing files in the extracted or installed folder or
 by rebuilding it. What they need is the source and the steps in RELINKING.txt.
 
-This applies only to this unsigned development archive and the unsigned
-Windows installer and Linux package made from it, delivered as standalone
-downloads. A signed build, any other installer, a store package or any device distribution needs
+This applies only to this unsigned development archive, the unsigned
+Windows installer and Linux package made from it, and the unsigned macOS disk
+image, delivered as standalone downloads. A signed build, any other installer, a store package or any device distribution needs
 a new determination.
 
 What this does not claim:
@@ -104,10 +115,12 @@ README-dev-build.txt     what this build is and how to test it in isolation
 bridge/silentsuite-bridge-desktop.spec    the build definition, in the source
 bridge/packaging/windows/installer.iss    the Windows installer, in the source
 bridge/packaging/linux/build-deb.sh       the Linux package, in the source
+bridge/packaging/macos/build-dmg.sh       the macOS disk image, in the source
 
 
 Not covered
 -----------
-- Signed builds, store packages, macOS and other Linux packages: none of them
-  is part of this build, and each would need its own determination.
+- Signed or notarized builds, store packages, Intel Macs and other Linux
+  packages: none of them is part of this build, and each would need its own
+  determination.
 - Hands-on and clean-machine testing of this build.

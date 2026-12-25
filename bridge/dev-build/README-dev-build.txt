@@ -24,8 +24,11 @@ Linux:
 Windows:
   SilentSuite Bridge\SilentSuite Bridge.exe               the program
   SilentSuite Bridge\_internal\                           bundled libraries and resources
+macOS (the download is a disk image, .dmg):
+  SilentSuite Bridge.app                                  the program with its libraries and resources
+  Applications                                            a link to your Applications folder
 
-Next to that folder:
+Next to the program:
   NOTICES                  licence texts and third-party notices
   SOURCE.txt               how to get the matching source
   README-dev-build.txt     this file
@@ -36,7 +39,9 @@ sit beside it, not inside it.
 
 The Windows installer puts the contents of the program folder and all of these
 files into %LOCALAPPDATA%\Programs\SilentSuite Bridge. The Linux package puts
-them into /opt/silentsuite-bridge. This file is called README.txt there.
+them into /opt/silentsuite-bridge. This file is called README.txt there. On a Mac you
+copy the app out of the disk image yourself, so keep the image, or a copy of
+these files, if you want the texts later.
 
 
 Checking that you have the right build
@@ -85,6 +90,12 @@ Windows (PowerShell), from the folder you extracted into:
   $env:SILENTSUITE_LISTEN_PORT = "47358"
   & ".\SilentSuite Bridge\SilentSuite Bridge.exe"
 
+macOS (Terminal), with the app in Applications (see "Opening it on a Mac"):
+
+  mkdir -p "$HOME/ssb-test/data"
+  SILENTSUITE_DATA_DIR="$HOME/ssb-test/data" SILENTSUITE_LISTEN_PORT=47358 \
+    "/Applications/SilentSuite Bridge.app/Contents/MacOS/SilentSuite Bridge"
+
 These examples do not change system-wide configuration.
 
 If a "Move to the desktop app?" prompt appears, choose Cancel. It means the
@@ -95,6 +106,31 @@ Bridge's start-at-login entry.
 With start at login off, closing the window stops the Bridge. The menu
 action "Quit SilentSuite Bridge" always stops it. When you're done, delete
 the extracted folder and the test data folder.
+
+
+Opening it on a Mac
+-------------------
+You need a Mac with Apple silicon and macOS 14 or later. The app isn't signed with
+an Apple developer certificate, and Apple hasn't checked (notarized) it. macOS
+therefore blocks it the first time. If you want to run it anyway:
+
+1. Open the disk image and drag SilentSuite Bridge onto Applications.
+2. Open the app from Applications. macOS says it can't check it. Choose Done,
+   not Move to Trash.
+3. Open System Settings > Privacy & Security, scroll down to Security and
+   choose Open Anyway next to SilentSuite Bridge. The button is there for about
+   an hour after step 2.
+4. Choose Open Anyway again and confirm with your password or Touch ID.
+
+Do this only if you trust where the file came from. macOS remembers the choice for
+this copy of the app and asks again for a new one. Leave Gatekeeper on. If macOS
+says the app is damaged, the file has changed since the build: delete it.
+
+To update, quit the app and replace it in Applications. To remove it, turn off
+start at login in the app, quit it and move it to the Trash. Accounts and settings
+stay in ~/Library/Application Support/silentsuite-bridge, or in the folder
+SILENTSUITE_DATA_DIR names. An empty graphics cache folder stays in
+~/Library/Caches/SilentSuite Bridge.
 
 
 What has and hasn't been tested
@@ -117,12 +153,11 @@ Not tested by hand yet:
 - the later network-policy activation, restart, rollback and UI work, which
   isn't built yet
 
-Platforms: the archive is built for Linux x86_64 and Windows x86_64 only.
-The Windows bundle relies on Windows' own C runtime files, which the spec
-leaves out. CI also builds and startup-tests a macOS app, but no macOS
-archive is produced. The macOS GUI is experimental and nobody has tested it
-by hand. Don't read this build as a statement about which operating systems
-are supported.
+Platforms: the download is built for Linux x86_64, Windows x86_64 and Macs with
+Apple silicon only. The Windows bundle relies on Windows' own C runtime files,
+which the spec leaves out. Nobody has tested the macOS app by hand. CI starts
+it on macOS 15 without the block described above, so that step isn't tested.
+Don't read this build as a statement about which operating systems are supported.
 
 The Windows download also holds an installer made from the same program folder.
 It adds a Start menu entry and, if you leave the box ticked, starts the app when
@@ -136,3 +171,9 @@ login, turn it off before removing the package; otherwise an unused entry stays
 in ~/.config/autostart. On systems with AppArmor 4 it
 also installs a small profile, so the browser sandbox works fully. The package
 isn't signed.
+
+The macOS browser component (QtWebEngineCore) contains small excerpts of
+Apple's configd, libmalloc and CF source. Their source code is available under
+the Apple Public Source License 2.0: it is in the qtwebengine-everywhere-src
+archive listed in SOURCE.txt, in the two folders named third_party/apple_apsl. The
+licence text is in NOTICES/shared/qtwebengine-6.140.0/0692.

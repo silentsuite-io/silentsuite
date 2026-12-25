@@ -16,12 +16,17 @@ bridge/entrypoint_desktop.py:
 
   Linux:   silentsuite-bridge-desktop/silentsuite-bridge-desktop + _internal/
   Windows: SilentSuite Bridge\SilentSuite Bridge.exe + _internal\
+  macOS:   SilentSuite Bridge.app, with the libraries in Contents/Frameworks
+           and data files in Contents/Resources
 
 Qt and PySide6 are not linked into the program statically. PyInstaller's own
-PySide6 hooks copy them into _internal/ as separate dynamic libraries (.so on
-Linux, .dll and .pyd on Windows), along with the QtWebEngineProcess helper
+PySide6 hooks copy them into _internal/ (Contents/Frameworks on macOS) as
+separate dynamic libraries (.so on Linux, .dll and .pyd on Windows, .framework,
+.dylib and .so on macOS), along with the QtWebEngineProcess helper
 and its resources and locales. The program loads them from there at startup.
-The spec turns off UPX and stripping, so the files are left as built.
+The spec turns off UPX and stripping, so the files are left as built. On macOS,
+PyInstaller keeps only the Apple silicon half of each library, points its load
+paths into the app and signs it again without a certificate ("ad hoc").
 
 Some things the spec does on purpose that a replacement has to respect:
 - It leaves out these Qt families, with their bindings and libraries and the
@@ -30,6 +35,8 @@ Some things the spec does on purpose that a replacement has to respect:
 - On Windows, the bundle uses the system API-set forwarders and UCRT. Qt
   uses Schannel. CPython uses its own OpenSSL 3.0.16 DLLs, which ship in
   the bundle with their source and licence.
+- On macOS, CPython also uses its own OpenSSL 3.0.16, with source and licence
+  included.
 
 The exact file list is in BUILD-INFO.json, and NOTICES lists the Qt
 libraries and their versions. Use those rather than guessing at paths.
@@ -45,6 +52,7 @@ Option 1: replace a library inside the bundle
 1. Copy the whole extracted program folder (or, after using the Windows
    installer, %LOCALAPPDATA%\Programs\SilentSuite Bridge, or after installing the
    Linux package, /opt/silentsuite-bridge) somewhere new and work on the copy. Keep the original for comparison.
+   On macOS, copy SilentSuite Bridge.app out of the disk image with ditto or Finder.
 2. Get the source for the exact version that shipped. SOURCE.txt says where
    the matching archives are, and NOTICES records the versions.
 3. Build your modified library against that same version, with a compatible
@@ -66,6 +74,13 @@ Option 1: replace a library inside the bundle
    SILENTSUITE_LISTEN_PORT, a synthetic account, start at login left off.
    Don't add --no-sandbox; the app refuses to start with a disabled sandbox
    or remote debugging anyway.
+
+On macOS there is one more step after step 4, because changing a file breaks the
+app's signature. Sign your library and then the app again on your own Mac. "-"
+means ad hoc: it needs no Apple account or certificate.
+
+  codesign --force --sign - "<your library, in its place in the app>"
+  codesign --force --sign - "SilentSuite Bridge.app"
 
 After this, the hashes in BUILD-INFO.json won't match your copy. That's
 expected, since they describe the original build.
@@ -89,10 +104,13 @@ The library:
            replacing the real file is enough.
   Windows: _internal\PySide6\plugins\platforms\qwindows.dll, Qt's Windows
            platform integration.
+  macOS:   Contents/Frameworks/PySide6/Qt/plugins/platforms/libqcocoa.dylib,
+           Qt's macOS platform integration.
 
 The change: a few lines appended to
-qtbase/src/plugins/platforms/xcb/qxcbintegration.cpp (Linux) or
-qtbase/src/plugins/platforms/windows/qwindowsintegration.cpp (Windows). When
+qtbase/src/plugins/platforms/xcb/qxcbintegration.cpp (Linux),
+qtbase/src/plugins/platforms/windows/qwindowsintegration.cpp (Windows) or
+qtbase/src/plugins/platforms/cocoa/qcocoaintegration.mm (macOS). When
 the environment variable SILENTSUITE_RELINK_WITNESS names a file, the library
 adds one line to that file as it loads. The test uses that line, and the
 operating system's list of loaded files, to tell the rebuilt library from the
@@ -124,6 +142,25 @@ installed.
   The new library is plugins\platforms\qwindows.dll. Copy it over
   _internal\PySide6\plugins\platforms\qwindows.dll.
 
+  macOS (macOS 15, Xcode command line tools, CMake and Ninja):
+
+    ../qtbase/configure -release -nomake examples -nomake tests -framework \
+        -- -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_OSX_ARCHITECTURES=arm64 -DQT_BUILD_TESTS=OFF
+    cmake --build . --target QCocoaIntegrationPlugin --parallel
+
+  The new library is plugins/platforms/libqcocoa.dylib. It still points to the
+  Qt libraries in your build folder, so make it use the ones in the app before
+  you copy it over the original:
+
+    otool -l plugins/platforms/libqcocoa.dylib | grep -A2 LC_RPATH
+    install_name_tool -delete_rpath <each path shown> plugins/platforms/libqcocoa.dylib
+    install_name_tool -add_rpath @loader_path/../../lib \
+        plugins/platforms/libqcocoa.dylib
+
+  Then copy it and sign as described in Option 1. "relink_control.py swap" does
+  these steps in CI.
+
 These are the options the Qt Company's own Qt 6.12.0 qtbase build records
 (config_qtbase.opt in its qtbase SDK package), minus settings that only
 concern its build machines, such as compiler caching, SBOM generation and
@@ -145,7 +182,7 @@ The source for this build includes a git archive of commit {{GIT_SHA}}.
 The steps below are the ones CI's frozen startup workflow
 (.github/workflows/test-bridge-desktop-frozen.yml) uses at that commit.
 That workflow runs CPython 3.12.16 on Ubuntu 22.04 and CPython 3.12.10
-on Windows. It installs the locked Etebase wheel and, on Linux, the
+on Windows and macOS 15. It installs the locked Etebase wheel and, on Linux, the
 pinned Ubuntu snapshot packages. See the workflow for those packages.
 
 From the bridge/ folder of the unpacked source, in a clean environment:
@@ -164,7 +201,8 @@ Then build:
   python -m PyInstaller silentsuite-bridge-desktop.spec --noconfirm --clean \
       --distpath <dist> --workpath <work>
 
-The program folder appears in <dist>, laid out as above. For building a Qt
+The program folder (on macOS SilentSuite Bridge.app, next to an unfinished folder
+you can ignore) appears in <dist>, laid out as above. For building a Qt
 library, see the tested example above and Qt's own documentation.
 
 
