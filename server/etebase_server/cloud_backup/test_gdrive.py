@@ -636,7 +636,7 @@ def test_unfinished_upload_is_deleted_by_the_next_run(connected, google):
     left = connected.row.files.get(state="uploading")
     assert left.remote_id in google.files
     google.answers.clear()
-    assert connected.step() == ["token", "delete", "look", *UPLOAD]
+    assert connected.step() == ["token", "delete", *UPLOAD]
     assert left.remote_id not in google.files and len(google.content()) == 2
     assert connected.outcome == ("active", "")
 
@@ -966,6 +966,27 @@ def test_replaced_during_the_exchange(drive, google, configured, then):
     if "account" in then:
         drive.step()
         assert drive.outcome == ("active", "")
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["removed", "replaced"])
+def test_replaced_during_the_exchange_without_knowing_the_account(drive, google, again):
+    drive.connect()
+
+    def replace():
+        drive.account.send("DELETE")
+        if again:
+            drive.connect()
+
+    google.during("token", replace)
+    google.fail("about", 503)
+    assert drive.step() == ["token", "about"]
+    google.answers.clear()
+    if again:
+        drive.step()
+    revoke_all(google)
+    # It may be the permission in use, so then it is only forgotten.
+    assert google.revoked == ([] if again else ["private-google-user"]) and not PendingRevoke.objects.exists()
+    assert not again or drive.outcome == ("active", "")
 
 
 @pytest.mark.parametrize("during", ["about", "id", "folder"])
