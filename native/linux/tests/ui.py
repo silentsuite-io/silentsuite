@@ -324,6 +324,21 @@ class AppTestCase(unittest.TestCase):
         self.focus(lambda: self.controls(name), f'“{name}”')
         key(with_key)
 
+    def choose(self, field, index):
+        """From a drop-down. A key can get lost while it opens, so the row says when it is reached."""
+        def rows():
+            boxes = [node for node in self.nodes(field) if node.get_role() == Atspi.Role.COMBO_BOX]
+            return [node for box in boxes for node in walk(box) if node.get_role() == Atspi.Role.LIST_ITEM]
+        self.press(field)
+        self.wait(lambda: len(rows()) > index, f'“{field}” does not open')
+        for _ in range(12):
+            if has(rows()[index], Atspi.StateType.FOCUSED):
+                break
+            key('Down')
+            time.sleep(0.2)
+        key('Return')
+        time.sleep(0.5)
+
     def type(self, text, name):
         self.focus(lambda: [self.field(name)], f'the field “{name}”')
         key('ctrl+a', 'Delete')
@@ -1124,15 +1139,6 @@ class TaskTests(AppTestCase):
         key('alt+2')
         self.see('Tax return,')
 
-    def pick(self, field, *keys):
-        self.press(field)
-        time.sleep(0.5)
-        # The first key can get lost while the list opens.
-        key('Home')
-        time.sleep(0.2)
-        key(*keys, 'Return')
-        time.sleep(0.5)
-
     def test_list(self):
         self.launch_tasks(has_lists=True)
         for heading in ['Overdue', 'Today', 'Next 7 Days', 'Later', 'No Date', 'Completed', 'Cancelled']:
@@ -1169,7 +1175,7 @@ class TaskTests(AppTestCase):
         self.launch_tasks()
         self.create('Paint the fence')
         self.press('Due')
-        self.pick('Priority', 'Down', 'Down', 'Down')
+        self.choose('Priority', 3)
         self.type('Garden', 'Add Label')
         self.screenshot('task-new')
         self.press('Save')
@@ -1178,7 +1184,7 @@ class TaskTests(AppTestCase):
         self.see('Garden')
 
         self.open_task('Paint the fence')
-        self.pick('Status', 'Down')
+        self.choose('Status', 1)
         self.type('Paint the shed', 'Title')
         self.press('Save')
         self.editor_closes()

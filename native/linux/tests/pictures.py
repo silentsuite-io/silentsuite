@@ -192,13 +192,7 @@ class Pictures(ui.AppTestCase):
         self.is_opened(title)
 
     def open_rule(self, name, steps):
-        self.press('Repeat frequency,')
-        time.sleep(1)
-        # The first key can get lost while the list opens.
-        for name_of_key in ['Home', *['Down'] * steps]:
-            key(name_of_key)
-            time.sleep(0.2)
-        key('Return')
+        self.choose('Repeat frequency,', steps)
         self.see(f'Repeat frequency, {name}')
         self.press('Custom')
         self.see('Simple')
