@@ -3,19 +3,17 @@
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { parseVTodo } from '@silentsuite/core/utils/ical-parser'
+import { splitTaskFile } from '@silentsuite/core/utils/ical-parser'
 import type { VTodo } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
-import { isCompletedVTodo } from './import-mappers'
-import { isKnownTimeZone, parseTodoistDate, taskICalDateFromProperty } from '@silentsuite/core'
-import type { TaskICalDate } from '@silentsuite/core'
+import { taskToImportTask } from './import-mappers'
+import { deserializeTask, isKnownTimeZone, parseTodoistDate, taskFromVTodo } from '@silentsuite/core'
+import type { Task } from '@silentsuite/core'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import type { Priority } from '@silentsuite/core'
-import { normalizeLabels } from '@/app/components/LabelEditor'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
 import { importOutcome, startImportReport } from '@/app/lib/import-report'
 
@@ -58,33 +56,6 @@ const PLATFORM_INSTRUCTIONS = [
     steps: 'Export your tasks as .ics (VTODO format)',
   },
 ]
-
-/** Extract VTODO blocks from a full VCALENDAR string */
-function extractVTodos(ical: string): VTodo[] {
-  const todos: VTodo[] = []
-  // Unfold lines first
-  const unfolded = ical.replace(/\r?\n[ \t]/g, '')
-  const lines = unfolded.split(/\r?\n/)
-  let inTodo = false
-  let todoLines: string[] = []
-
-  for (const line of lines) {
-    const normalized = line.trim().toUpperCase()
-    if (normalized === 'BEGIN:VTODO') {
-      inTodo = true
-      todoLines = ['BEGIN:VTODO']
-    } else if (normalized === 'END:VTODO') {
-      todoLines.push('END:VTODO')
-      todos.push(parseVTodo(todoLines.join('\r\n')))
-      inTodo = false
-      todoLines = []
-    } else if (inTodo) {
-      todoLines.push(line)
-    }
-  }
-
-  return todos
-}
 
 /** Simple Todoist CSV parser (fallback — the core csv-parser is being built separately) */
 function parseTodoistCsv(csv: string): VTodo[] {
@@ -207,23 +178,8 @@ function parseCSVLine(line: string): string[] {
   return fields
 }
 
-/** A DTSTART/DUE value as the same date and source identity the sync path reads. */
-function importedDate(value: string | undefined, params?: Record<string, string>): { date: Date | null; source?: TaskICalDate } {
-  if (!value) return { date: null }
-  const { date, source } = taskICalDateFromProperty(value, params)
-  return isNaN(date.getTime()) ? { date: null } : { date, source }
-}
-
-function mapPriorityToStore(icalPriority?: number): Priority | undefined {
-  if (!icalPriority) return undefined
-  if (icalPriority <= 1) return 'urgent'
-  if (icalPriority <= 4) return 'high'
-  if (icalPriority <= 6) return 'medium'
-  return 'low'
-}
-
 export default function TaskImport({ onImportComplete, heading }: TaskImportProps) {
-  const [tasks, setTasks] = useState<VTodo[]>([])
+  const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
   const [failedSave, setFailedSave] = useState<string | null>(null)
@@ -257,7 +213,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setImportedCount(null)
 
     try {
-      const allTasks: VTodo[] = []
+      const allTasks: Task[] = []
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) {
           setError('File is too large. Maximum size is 10 MB.')
@@ -265,9 +221,9 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         }
         const text = await file.text()
         if (file.name.endsWith('.csv')) {
-          allTasks.push(...parseTodoistCsv(text))
+          allTasks.push(...parseTodoistCsv(text).map(taskFromVTodo))
         } else {
-          allTasks.push(...extractVTodos(text))
+          allTasks.push(...splitTaskFile(text).map(({ content }) => deserializeTask(content)))
         }
       }
       if (allTasks.length === 0) {
@@ -285,23 +241,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setError(null)
     const report = startImportReport('tasks')
     try {
-      const newTasks = tasks.map((task) => {
-        const start = importedDate(task.dtstart, task.dtstartParams)
-        const due = importedDate(task.due, task.dueParams)
-        return {
-          title: task.summary || 'Untitled Task',
-          description: task.description ?? '',
-          start_date: start.date,
-          start_ical: start.source,
-          due_date: due.date,
-          due_ical: due.source,
-          priority: mapPriorityToStore(task.priority),
-          completed: isCompletedVTodo(task),
-          categories: normalizeLabels(task.categories ?? []),
-          listId: selectedListId,
-        }
-      })
-      const count = await importTasks(newTasks, report.facts)
+      const count = await importTasks(tasks.map((task) => taskToImportTask(task, selectedListId)), report.facts)
       report.finish('saved')
       setImportedCount(count)
       onImportComplete(count)
@@ -382,8 +322,8 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
       {tasks.length > 0 && (
         <ImportPreview
           items={tasks.map((t) => ({
-            title: t.summary || 'Untitled Task',
-            subtitle: t.due ? `Due: ${t.due}` : undefined,
+            title: t.title || 'Untitled Task',
+            subtitle: t.due_ical ? `Due: ${t.due_ical.value}` : undefined,
           }))}
           type="tasks"
           onImport={handleImport}

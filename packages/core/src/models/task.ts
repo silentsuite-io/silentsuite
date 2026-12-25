@@ -275,7 +275,15 @@ export function toVTodo(task: Task): string {
  */
 export function fromVTodo(vtodoStr: string): Task {
   const item = splitCalendarItem(vtodoStr, 'VTODO');
-  const vtodo = parseVTodo(item?.main ?? vtodoStr);
+  return {
+    ...taskFromVTodo(parseVTodo(item?.main ?? vtodoStr)),
+    ...(item?.vtimezones.length ? { vtimezones: item.vtimezones } : {}),
+    ...(item?.overrides.length ? { overrides: item.overrides } : {}),
+  };
+}
+
+/** Convert one parsed VTODO, without its time zone definitions and changed dates, into a Task. */
+export function taskFromVTodo(vtodo: VTodo): Task {
   const now = new Date();
 
   const start = vtodo.dtstart ? taskICalDateFromProperty(vtodo.dtstart, vtodo.dtstartParams) : null;
@@ -310,8 +318,6 @@ export function fromVTodo(vtodoStr: string): Task {
     ...(vtodo.unknownComponents && vtodo.unknownComponents.length > 0
       ? { unknownComponents: vtodo.unknownComponents.map((block) => [...block]) }
       : {}),
-    ...(item?.vtimezones.length ? { vtimezones: item.vtimezones } : {}),
-    ...(item?.overrides.length ? { overrides: item.overrides } : {}),
     created_at: vtodo.created ? parseICalDateValue(vtodo.created) : now,
     updated_at: vtodo.lastModified ? parseICalDateValue(vtodo.lastModified) : now,
   };

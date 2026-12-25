@@ -35,6 +35,9 @@ interface NewTask {
   listId?: string
 }
 
+/** A task read from a file: any other task field it carries is stored with it. */
+export type ImportedTask = NewTask & Partial<Omit<Task, 'id'>>
+
 export type TaskSyncOutcome = 'remote' | 'queued' | false
 
 /**
@@ -80,7 +83,7 @@ interface TaskActions {
   toggleComplete: (id: string) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
-  importTasks: (newTasks: NewTask[], report?: ImportFacts) => Promise<number>
+  importTasks: (newTasks: ImportedTask[], report?: ImportFacts) => Promise<number>
   syncFromRemote: (tasks: Task[]) => void
 }
 
@@ -536,7 +539,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         }
       },
 
-      importTasks: async (newTasks: NewTask[], facts?: ImportFacts) => {
+      importTasks: async (newTasks: ImportedTask[], facts?: ImportFacts) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         if (newTasks.length === 0) return 0
         const importEpoch = getAccountEpoch()
@@ -545,8 +548,9 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         const tasks: Task[] = newTasks.map((nt) => {
           const tempId = crypto.randomUUID()
           return {
+            ...nt,
             id: tempId,
-            uid: tempId,
+            uid: nt.uid ?? tempId,
             title: nt.title,
             description: nt.description ?? '',
             start_date: nt.start_date ?? null,
@@ -560,8 +564,8 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             url: nt.url ?? '',
             categories: nt.categories ?? [],
             listId: nt.listId ?? defaultTaskListId(),
-            created_at: now,
-            updated_at: now,
+            created_at: nt.created_at ?? now,
+            updated_at: nt.updated_at ?? now,
           }
         })
 

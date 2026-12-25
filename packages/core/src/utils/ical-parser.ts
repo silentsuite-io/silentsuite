@@ -938,32 +938,62 @@ export function generateVTodo(todo: VTodo): string {
   return lines.join('\r\n');
 }
 
+/** A file's VEVENTs or VTODOs as unfolded lines, grouped by UID. */
+function componentsByUid(ical: string, type: 'VEVENT' | 'VTODO'): string[][][] {
+  const begin = new RegExp(`^BEGIN:${type}\\s*$`, 'i');
+  const end = new RegExp(`^END:${type}\\s*$`, 'i');
+  const groups = new Map<string, string[][]>();
+  let block: string[] | undefined;
+  for (const line of unfoldLines(ical).split(/\r?\n/)) {
+    if (begin.test(line)) block = [`BEGIN:${type}`];
+    else if (block) {
+      block.push(line);
+      if (end.test(line)) {
+        // Missing UIDs must not accidentally join otherwise unrelated items.
+        const uid = topLevelProperty(block, 'UID')?.value;
+        const key = uid ? `uid:${uid}` : `missing:${groups.size}`;
+        const group = groups.get(key) ?? [];
+        group.push(block);
+        groups.set(key, group);
+        block = undefined;
+      }
+    }
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Split a file into tasks, each as the text of one stored item: a series with its changed dates,
+ * a changed date whose series is not in the file, or a single task, with the time zone
+ * definitions it uses. `uid` is empty when the file gives none.
+ */
+export function splitTaskFile(ical: string): { uid: string; content: string }[] {
+  const definitions = splitCalendarItem(ical, 'VTODO')?.vtimezones ?? [];
+  return componentsByUid(ical, 'VTODO').flatMap((blocks) => {
+    const masters = blocks.filter((block) => !topLevelProperty(block, 'RECURRENCE-ID'));
+    const [series, ...others] = masters;
+    const units = series
+      ? [[series, ...blocks.filter((block) => !masters.includes(block))], ...others.map((block) => [block])]
+      : blocks.map((block) => [block]);
+    return units.map((unit) => {
+      const lines = unit.flat();
+      const used = new Set(lines.map((line) => decodeTimeZone(parseProperty(line).params['TZID'] ?? '')));
+      const zones = definitions.filter((block) => used.has(topLevelProperty(block, 'TZID')?.value ?? ''));
+      return {
+        uid: topLevelProperty(unit[0]!, 'UID')?.value ?? '',
+        content: ['BEGIN:VCALENDAR', ...zones.flat(), ...lines, 'END:VCALENDAR'].join('\r\n'),
+      };
+    });
+  });
+}
+
 /**
  * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
  */
 export function parseVCalendar(ical: string): VEvent[] {
-  const unfolded = unfoldLines(ical);
-  const lines = unfolded.split(/\r?\n/);
   const events: VEvent[] = [];
   const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
-  const groups = new Map<string, string[][]>();
-  let eventLines: string[] | undefined;
-  for (const line of lines) {
-    if (/^BEGIN:VEVENT\s*$/i.test(line)) eventLines = ['BEGIN:VEVENT'];
-    else if (eventLines) {
-      eventLines.push(line);
-      if (/^END:VEVENT\s*$/i.test(line)) {
-        // Missing UIDs must not accidentally join otherwise unrelated events.
-        const uid = topLevelProperty(eventLines, 'UID')?.value;
-        const key = uid ? `uid:${uid}` : `missing:${groups.size}`;
-        const group = groups.get(key) ?? [];
-        group.push(eventLines);
-        groups.set(key, group);
-        eventLines = undefined;
-      }
-    }
-  }
-  for (const blocks of groups.values()) {
+  for (const blocks of componentsByUid(ical, 'VEVENT')) {
     const masters = blocks.filter(block => !topLevelProperty(block, 'RECURRENCE-ID'));
     // Without a master each detached occurrence is an independent import unit.
     const units = masters.length ? masters : blocks;
