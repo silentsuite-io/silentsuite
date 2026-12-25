@@ -90,7 +90,7 @@ enum Failure {
 // Row flags.
 const DELETED_ITEM: i32 = 1;
 const GROUP: i32 = 1;
-/// A listed contact or group that had a local change when its page arrived.
+/// A listed item that had a local change when its page arrived.
 const PENDING_ITEM: i32 = 2;
 
 /// A listed item: UID, revision and flags. For a local row: slot, file name (0 for none) and
@@ -238,18 +238,15 @@ impl Host {
         }))
     }
 
-    /// Looking up a contact costs a phone about 30 ms, and a new address book is always listed from
-    /// the start. So the caller marks the changed ones on each page. The contacts sync checks
+    /// A lookup costs a phone about 4 ms for an event and 30 ms for a contact, and a first download
+    /// lists everything. So the caller marks the changed items on each page. The app's sync checks
     /// again when it writes and keeps an edit made since. It does not for a deletion or a failed
     /// item, so those are always asked about.
     fn needs_local(&self, item: &Item<'_>) -> bool {
         let page = self.page.as_ref().expect("a fetched page");
         let flags = page.rows[self.row(item) as usize].flags;
         self.asks_local
-            && (!self.contacts
-                || flags & PENDING_ITEM != 0
-                || item.deleted
-                || self.blocked.contains(item.uid))
+            && (flags & PENDING_ITEM != 0 || item.deleted || self.blocked.contains(item.uid))
     }
 
     fn row(&self, item: &Item<'_>) -> i64 {
@@ -868,7 +865,7 @@ mod tests {
         block(run, 21);
         assert_eq!(listing(run), (FETCH, 0));
         row(run, 21, 31, false);
-        row(run, 22, 32, false);
+        super::row(run, 22, 32, PENDING_ITEM);
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
         assert_eq!(advance(run, YES), (LOCAL, 1));
         assert_eq!(advance(run, YES), (KEEP_EDIT, 1));
@@ -880,15 +877,14 @@ mod tests {
     fn a_task_edited_during_a_listing_from_the_start_is_kept() {
         let run = start(Target::Tasks, true, 9, 9, true);
         assert_eq!(listing(run), (FETCH, 0));
-        row(run, 21, 31, false);
+        super::row(run, 21, 31, PENDING_ITEM);
         row(run, 22, 32, true);
         row(run, 23, 33, false);
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
         assert_eq!(advance(run, YES), (KEEP_EDIT, 0));
         // The deletion of an edited task is neither applied nor cached.
         assert_eq!(advance(run, 0), (LOCAL, 1));
-        assert_eq!(advance(run, YES), (LOCAL, 2));
-        assert_eq!(advance(run, 0), (APPLY, 2));
+        assert_eq!(advance(run, YES), (APPLY, 2));
         assert_eq!(advance(run, 0), (SAVE_CURSOR, 9));
         assert_eq!(advance(run, 0), (POST_PROCESS, 0));
         assert_eq!(advance(run, 0), (COMPLETE, 9));
@@ -931,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_contact_is_asked_about_only_if_it_failed_or_is_deleted() {
+    fn an_unchanged_item_is_asked_about_only_if_it_failed_or_is_deleted() {
         let run = start(Target::AddressBook, true, 9, 9, true);
         block(run, 21);
         assert_eq!(listing(run), (FETCH, 0));

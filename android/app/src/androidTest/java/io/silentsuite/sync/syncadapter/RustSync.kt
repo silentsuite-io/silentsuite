@@ -105,8 +105,8 @@ internal object RustSync {
                     2 -> {
                         val response = sync.fetch(optional(argument))
                         page = response.data
-                        // Read once for each page. Looking up every contact instead takes a phone about 30 ms each.
-                        val changed: Set<String?> = if (contacts == null) emptySet()
+                        // Read once for each page. Looking up every item instead takes a phone 4 to 30 ms each.
+                        val changed: Set<String?> = if (contacts == null && !sync.rebuild && sync.failed.isEmpty()) emptySet()
                             else (local.findDirty() + local.findDeleted()).map { it.fileName }.toSet()
                         page.forEach { describe(it, changed) }
                         answer = (number(response.stoken) shl 1) or (if (response.isDone) 1L else 0L)
