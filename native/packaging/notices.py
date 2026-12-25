@@ -63,7 +63,9 @@ class Notices:
                 titles.append(title)
 
     def supplied(self, name, title):
-        found = sorted(SUPPLIED.glob(f'{name}.txt')) or sorted(SUPPLIED.glob(f'{name.split("_")[0]}.txt'))
+        # `uniffi` is also for `uniffi_core`, `libsecret` for `libsecret-sys`.
+        names = [name, re.split('[-_]', name)[0]]
+        found = [path for path in (SUPPLIED / f'{one}.txt' for one in names) if path.is_file()][:1]
         if not found:
             self.missing.append(title)
         return found

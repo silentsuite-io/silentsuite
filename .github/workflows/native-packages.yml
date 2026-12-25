@@ -19,7 +19,7 @@ env:
   # The apps are not on one branch yet. Once they are, this commit has them all.
   LINUX: fb4c2301cee99d5e140a900d5b8ed664467abe4a
   MACOS: bc70c4bf8c2a1cf595ed201f2338913e0eecb701
-  WINDOWS: c8c5822db30e56cdbd03983289d6d96ca27a3f4f
+  WINDOWS: 51b9648bcb1e3944cc7c847e27b749021a19fdcb
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   # The revision native/windows/make-core.ps1 names.

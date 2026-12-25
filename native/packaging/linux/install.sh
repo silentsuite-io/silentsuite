@@ -10,7 +10,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 entry=$data/applications/$id.desktop
 service=$data/dbus-1/services/$id.service
 icon=$data/icons/hicolor/512x512/apps/$id.png
-autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$id.desktop
+config=${XDG_CONFIG_HOME:-$HOME/.config}
 
 fail() {
   echo "$1" >&2
@@ -27,8 +27,8 @@ if [[ $(bus NameHasOwner "$id" || true) == *true* ]]; then
 fi
 
 if [[ ${1:-} == --remove ]]; then
-  rm -f "$entry" "$service" "$icon" "$autostart"
-  rm -rf "$program"
+  rm -f "$entry" "$service" "$icon" "$config/autostart/$id.desktop"
+  rm -rf "$program" "${config:?}/$id"
   bus ReloadConfig >/dev/null || true
   echo "SilentSuite Test is removed. Its data is still in $data/$id."
   exit
