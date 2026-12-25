@@ -6,6 +6,7 @@ import {
   canManageInvitation,
   distinctMailboxes,
   generateVTimezone,
+  generateLastingVTimezone,
   applyGuestChanges,
   assertInvitationSendable,
   InvitationUnsupportedError,
@@ -205,6 +206,30 @@ describe('invitation file', () => {
     const tz = generateVTimezone('Europe/Berlin', Date.UTC(2027, 0, 1), Date.UTC(2037, 0, 1));
     expect(tz.filter((line) => line === 'BEGIN:DAYLIGHT')).toHaveLength(10);
     expect(tz.filter((line) => line === 'BEGIN:STANDARD')).toHaveLength(11);
+  });
+
+  it('writes a lasting definition as yearly rules without an end', () => {
+    expect(generateLastingVTimezone('W. Europe Standard Time', 'Europe/Berlin', 2026)).toEqual([
+      'BEGIN:VTIMEZONE', 'TZID:W. Europe Standard Time',
+      'BEGIN:STANDARD', 'DTSTART:20000101T010000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0100', 'END:STANDARD',
+      'BEGIN:DAYLIGHT', 'DTSTART:20000326T020000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0200',
+      'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'END:DAYLIGHT',
+      'BEGIN:STANDARD', 'DTSTART:20001029T030000', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100',
+      'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'END:STANDARD',
+      'END:VTIMEZONE',
+    ]);
+  });
+
+  it('lists the dates of a lasting definition that follow no yearly rule', () => {
+    // Clock changes follow Ramadan, so no rule may be claimed and the list must stay compact.
+    const tz = generateLastingVTimezone('Africa/Casablanca', 'Africa/Casablanca', 2026);
+    expect(tz.filter((line) => line.startsWith('RRULE'))).toEqual([]);
+    expect(tz.filter((line) => line.startsWith('BEGIN:')).length).toBeLessThan(10);
+    // New York moved its changes in 2007: dates before, rules after.
+    const newYork = generateLastingVTimezone('America/New_York', 'America/New_York', 2026);
+    expect(newYork.filter((line) => line.startsWith('RDATE'))).toHaveLength(2);
+    const rule = newYork.indexOf('RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU');
+    expect(newYork[rule - 3]).toBe('DTSTART:20070311T020000');
   });
 
   it('writes a removed guest a cancellation of their place only, without notes or RSVP', () => {

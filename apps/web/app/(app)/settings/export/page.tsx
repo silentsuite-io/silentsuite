@@ -3,8 +3,8 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
-import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
+import { decodeTimeZone, generateLastingVTimezone, resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
+import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, parseProperty, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -170,6 +170,8 @@ function isFullerDefinition(text: string, existing: string, zone: string): boole
 
 function serializeEvents(events: CalendarEvent[]) {
   const definitions = new Map<string, string>()
+  // Each zone name the exported events use, with the earliest year it is used for.
+  const used = new Map<string, number>()
   const { vcomponents, skipped } = serializeAll(events, (event) => {
     const parts = splitCalendarItem(serializeCalendarEvent(event))
     if (!parts) throw new Error('Invalid calendar item')
@@ -192,8 +194,22 @@ function serializeEvents(events: CalendarEvent[]) {
     }
     // Register definitions only after the entire item passes the collision check.
     for (const [id, text] of pending) definitions.set(id, text)
+    for (const line of [parts.main.split('\r\n'), ...parts.overrides].flat()) {
+      const { params, value } = parseProperty(line)
+      if (!params['TZID']) continue
+      const id = decodeTimeZone(params['TZID'])
+      const year = Number(/^\d{4}/.exec(value)?.[0] ?? Infinity)
+      used.set(id, Math.min(year, used.get(id) ?? Infinity))
+    }
     return [main, ...parts.overrides.map(block => generateRetainedComponent(block, 'VEVENT'))].join('\r\n')
   })
+  // Events made here only name their zone, but RFC 5545 wants every name in the file defined. An
+  // unrecognised name stays without a definition, as there is nothing to derive one from.
+  for (const [id, year] of used) {
+    const zone = definitions.has(id) ? undefined : resolveTimeZone(id)
+    const text = zone && generateRetainedComponent(generateLastingVTimezone(id, zone, year), 'VTIMEZONE')
+    if (text) definitions.set(id, text)
+  }
   // Definitions go first: a later event can still replace the one an earlier event brought.
   return { vcomponents: [...definitions.values(), ...vcomponents], skipped }
 }
