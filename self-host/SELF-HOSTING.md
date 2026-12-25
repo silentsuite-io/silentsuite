@@ -574,7 +574,7 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.5.27-beta` or earlier to a later release.
+`v0.6.0-beta` or earlier to a later release.
 
 When upgrading from `v0.5.21-beta.2`, `v0.5.22-beta` or `v0.5.23-beta`,
 skip `v0.5.24-beta`. Its server runs under a different numeric user and cannot

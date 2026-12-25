@@ -175,6 +175,12 @@ def test_calendar_wake_setting_is_documented_and_off_by_default():
     assert "ETEBASE_CALENDAR_WAKE_ORIGIN=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
 
 
+def test_item_purge_setting_is_documented_and_on_by_default():
+    text = CONFIGURATION_DOC.read_text(encoding="utf-8")
+    assert "| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` |" in text
+    assert "ETEBASE_ITEM_PURGE_ENABLED=true" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+
+
 ORIGIN_UPGRADES = [
     (None, "", True),
     (None, "https://cloud.example.org", False),

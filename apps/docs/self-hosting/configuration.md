@@ -25,8 +25,9 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty | Base64url-encoded 32-byte key that encrypts authenticator secrets at rest. With no key the server refuses enrollment. Generate it once, back it up with the database and never commit it. |
 | `ETEBASE_WEBAUTHN_ORIGIN` | No | empty | One HTTPS web origin for [experimental security keys](#security-keys-for-web-sign-in). Leave empty to disable them. |
 | `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty | The public ntfy server for [faster Android calendar updates](#faster-android-calendar-updates), such as `https://push.example.org`. Leave empty to turn them off. |
+| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` | Lets an app permanently remove the encrypted earlier versions of items deleted at least 30 days ago. No SilentSuite app does this yet. Set to `false` to refuse it. Change it only after the upgrade that adds this setting; the updater refuses that upgrade if you set it to `false` first. |
 
-After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `SERVER_PORT`), recreate the server container:
+After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `ETEBASE_ITEM_PURGE_ENABLED`, `SERVER_PORT`), recreate the server container:
 
 ```bash
 docker compose up -d --force-recreate server
