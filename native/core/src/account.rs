@@ -1585,8 +1585,10 @@ mod tests {
         assert!(matches!(session, SessionState::SignedIn { .. }));
         assert!(account.due().unwrap() > Instant::now());
 
-        account.step();
-        account.step();
+        // The list, the change and the end.
+        for _ in 0..3 {
+            account.step();
+        }
         assert_eq!(phase(&account), SyncPhase::Idle);
         assert_eq!(account.open.as_ref().unwrap().queue.count(), 1);
     }

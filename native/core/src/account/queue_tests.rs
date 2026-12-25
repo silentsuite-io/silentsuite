@@ -494,6 +494,7 @@ fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
     };
     let swim = long(draft(&device.calendar, "Swim"));
     assert_eq!(account.create_event(&swim, None), SAVED);
+    account.show_state();
     assert_eq!(copy_state(&account), OfflineCopy::Failed);
 
     // While the new one is only in memory, the old one stays in the file, but nobody sees it.
@@ -617,11 +618,14 @@ fn changes_stay_in_the_file_without_a_stored_session() {
     device.secrets.fails.store(true, Ordering::Relaxed);
     let mut account = device.start();
     assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
+    // The first request is lost, so the file is still needed. A new change goes there as well.
+    device.line.loses.set(Loses::Requests);
+    assert_eq!(sync(&mut account), SyncPhase::Offline);
     assert_eq!(copy_state(&account), OfflineCopy::NotKept);
-    // A new one goes there as well.
     waits(create(&mut account, &device.calendar, "Swim"));
     assert!(entries(&account).iter().all(|entry| entry.stored));
     assert_eq!(entries(&account).len(), 2);
+    device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(on_server(&device), ["Mine", "Swim"]);
     assert!(!file.exists());

@@ -270,7 +270,14 @@ impl Writer {
     /// A whole sync. After a lost answer the app only sends again once the server has answered.
     fn sync(&self) {
         block_on(self.client.sync_now()).unwrap();
-        wait_until("the sync", || phase(&self.client) == SyncPhase::Idle);
+        wait_until("the sync", || {
+            let phase = phase(&self.client);
+            if phase == SyncPhase::Offline {
+                // One that began without a connection.
+                block_on(self.client.sync_now()).unwrap();
+            }
+            phase == SyncPhase::Idle
+        });
     }
 
     fn waiting(&self) -> Vec<String> {
@@ -497,7 +504,11 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     assert!(app.waiting().is_empty());
     // Without the user, the next sync finds it.
     change_id(app.create("Three", 3));
-    app.sync_until("the end of the doubt", || app.waiting().is_empty());
+    wait_until("the end of the doubt", || {
+        // One to send it, one to look for it.
+        block_on(app.client.sync_now()).unwrap();
+        app.waiting().is_empty()
+    });
     drop(lost);
     app.sync();
     assert!(app.shows(&[(1, "Renewed"), (2, "Two"), (3, "Three")]));
