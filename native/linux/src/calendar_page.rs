@@ -35,6 +35,7 @@ pub struct CalendarPage {
     views: gtk::Stack,
     results: gtk::Box,
     results_scroller: gtk::ScrolledWindow,
+    nothing: gtk::Label,
     /// What the search looks through. Nothing before the first search, and after a change.
     events: RefCell<Option<Rc<Vec<Occurrence>>>>,
     latest_search: Cell<u32>,
@@ -99,6 +100,13 @@ impl CalendarPage {
                 .build(),
             results,
             results_scroller,
+            nothing: gtk::Label::builder()
+                .label("No results")
+                .xalign(0.0)
+                .margin_top(8)
+                .visible(false)
+                .css_classes(["cal-note"])
+                .build(),
             events: RefCell::default(),
             latest_search: Cell::default(),
             toast: RefCell::default(),
@@ -116,6 +124,7 @@ impl CalendarPage {
             .build();
         finder.append(&page.search);
         finder.append(&page.results_scroller);
+        finder.append(&page.nothing);
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(|keys, key, _, _| {
             let entry = keys.widget().and_downcast::<gtk::Entry>();
@@ -222,6 +231,7 @@ impl CalendarPage {
         self.latest_search.set(request);
         let search = folded(self.search.text().trim());
         if search.is_empty() {
+            self.nothing.set_visible(false);
             return self.results_scroller.set_visible(false);
         }
         let known = self.events.borrow().clone();
@@ -264,15 +274,9 @@ impl CalendarPage {
             ));
             self.results.append(&button);
         }
-        if self.results.first_child().is_none() {
-            let nothing = gtk::Label::builder()
-                .label("No results")
-                .xalign(0.0)
-                .css_classes(["cal-note"])
-                .build();
-            self.results.append(&nothing);
-        }
-        self.results_scroller.set_visible(true);
+        let is_found = self.results.first_child().is_some();
+        self.results_scroller.set_visible(is_found);
+        self.nothing.set_visible(!is_found);
     }
 
     /// Says that an event was moved. `undo` moves it back.

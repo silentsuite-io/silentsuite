@@ -136,7 +136,7 @@ class Pictures(ui.AppTestCase):
         self.pick('Planning')
         self.take('calendar-edit-series-top')
         self.end('calendar-edit-series-end')
-        self.click_on('Custom')
+        self.press('Custom')
         self.see('Simple')
         self.end('calendar-edit-series')
         self.click_on('Delete event')
@@ -176,10 +176,13 @@ class Pictures(ui.AppTestCase):
 
     def open_rule(self, name, steps):
         self.press('Repeat frequency,')
-        time.sleep(0.5)
-        key(*['Down'] * steps, 'Return')
-        time.sleep(0.5)
-        self.click_on('Custom')
+        time.sleep(1)
+        for _ in range(steps):
+            key('Down')
+            time.sleep(0.1)
+        key('Return')
+        self.see(f'Repeat frequency, {name}')
+        self.press('Custom')
         self.see('Simple')
 
     def end(self, name):

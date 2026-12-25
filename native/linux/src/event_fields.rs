@@ -64,6 +64,8 @@ impl EventFields {
         heading.set_accessible_role(gtk::AccessibleRole::Heading);
         let summary = label("", "sheet-text");
         let middle = column(2);
+        // The web app has it in the middle between its two buttons.
+        middle.set_margin_start(5);
         heading.set_halign(gtk::Align::Center);
         summary.set_halign(gtk::Align::Center);
         middle.append(&heading);

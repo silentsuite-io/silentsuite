@@ -1141,6 +1141,10 @@ entry.cal-search > image:first-child {
   margin-right: 9px;
 }
 
+entry > text:focus:focus-visible {
+  outline: none;
+}
+
 entry.cal-search > text > placeholder,
 .sheet-body entry > text > placeholder {
   opacity: 1;
@@ -1536,7 +1540,7 @@ button.sheet-link:hover {
 }
 
 .sheet-all-day check {
-  margin-right: 4px;
+  margin-right: 2px;
 }
 
 .sheet-head button:disabled,

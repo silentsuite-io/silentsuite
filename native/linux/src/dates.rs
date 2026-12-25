@@ -46,11 +46,11 @@ impl Mode {
         (0..count).map(|day| add_days(first, day)).collect()
     }
 
-    /// The first day of the next or an earlier month or week.
-    pub fn step(self, date: CivilDate, steps: i32, first_weekday: i32) -> CivilDate {
+    /// The same day in the next or an earlier month or week.
+    pub fn step(self, date: CivilDate, steps: i32) -> CivilDate {
         match self {
-            Self::Week => add_days(self.days(date, first_weekday)[0], 7 * steps),
-            Self::Month => add_months(first_of_month(date), steps),
+            Self::Week => add_days(date, 7 * steps),
+            Self::Month => add_months(date, steps),
         }
     }
 
@@ -396,10 +396,9 @@ mod tests {
 
     #[test]
     fn a_step_never_skips_a_month() {
-        assert_eq!(Mode::Month.step(day(2026, 1, 31), 1, 1), day(2026, 2, 1));
-        assert_eq!(Mode::Month.step(day(2026, 1, 31), -1, 1), day(2025, 12, 1));
-        assert_eq!(Mode::Week.step(day(2026, 12, 31), 1, 1), day(2027, 1, 4));
-        assert_eq!(Mode::Week.step(day(2027, 1, 3), 1, 7), day(2027, 1, 10));
+        assert_eq!(Mode::Month.step(day(2026, 1, 31), 1), day(2026, 2, 28));
+        assert_eq!(Mode::Month.step(day(2026, 1, 31), -1), day(2025, 12, 31));
+        assert_eq!(Mode::Week.step(day(2026, 12, 31), 1), day(2027, 1, 7));
     }
 
     #[test]

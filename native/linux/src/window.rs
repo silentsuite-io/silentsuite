@@ -1056,10 +1056,7 @@ impl MainWindow {
     }
 
     fn step(&self, steps: i32) {
-        let date = self
-            .mode
-            .get()
-            .step(self.date.get(), steps, first_weekday());
+        let date = self.mode.get().step(self.date.get(), steps);
         self.go(self.mode.get(), date);
     }
 
