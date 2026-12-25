@@ -4,6 +4,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import CalendarImport from '../CalendarImport'
 import ContactImport from '../ContactImport'
 import TaskImport from '../TaskImport'
+import { readImportText } from '../read-import-text'
 
 const vcard = (...lines: string[]) => ['BEGIN:VCARD', ...lines, 'END:VCARD', ''].join('\r\n')
 const ics = (type: string, summary: string) => ['BEGIN:VCALENDAR', `BEGIN:${type}`, 'UID:a', 'DTSTART:20260601T090000Z', `SUMMARY:${summary}`, `END:${type}`, 'END:VCALENDAR', ''].join('\r\n')
@@ -38,5 +39,36 @@ describe('import file encodings', () => {
 
   it('keeps decoding quoted-printable vCard 2.1 text by its own charset', async () => {
     await preview(ContactImport, 'a.vcf', singleByte(vcard('VERSION:2.1', 'FN;CHARSET=Windows-1252;ENCODING=QUOTED-PRINTABLE:J=FCrgen')), 'Jürgen')
+  })
+})
+
+describe('readImportText', () => {
+  const utf8 = (text: string) => new TextEncoder().encode(text)
+  const read = (...parts: Uint8Array[]) => readImportText(new File(parts as BlobPart[], 'a.ics'))
+
+  it('reads only the lines that are not UTF-8 as Windows-1252', async () => {
+    expect(await read(utf8('A:Grüße Müller\r\n'), singleByte('B:für 5 €\r\n'), utf8('C:Zoë 日本\r\n')))
+      .toBe('A:Grüße Müller\r\nB:für 5 €\r\nC:Zoë 日本\r\n')
+    expect(await read(utf8('A:Grüße\n'), singleByte('B:für'))).toBe('A:Grüße\nB:für')
+  })
+
+  it('judges a folded line as a whole', async () => {
+    const folded = 'A:für\r\n Müller\r\n\tund Zoë\r\n'
+    expect(await read(singleByte(folded), utf8('B:日本\r\n'))).toBe(`${folded}B:日本\r\n`)
+  })
+
+  it.each(['\r\n ', '\n\t'])('joins a fold in the middle of a character, also beside a line that is not UTF-8', async (fold) => {
+    const [first, ...rest] = utf8('日本 Käse')
+    const split = [utf8('A:'), Uint8Array.of(first!), utf8(fold), Uint8Array.from(rest), utf8('\r\n')]
+    expect(await read(...split)).toBe('A:日本 Käse\r\n')
+    expect(await read(...split, singleByte('B:für\r\n'))).toBe('A:日本 Käse\r\nB:für\r\n')
+  })
+
+  it('reads whole files in one encoding, with or without a byte order mark', async () => {
+    const text = 'A:Grüße\r\n folded €\r\n\r\nB:Zoë'
+    expect(await read(utf8(text))).toBe(text)
+    expect(await read(Uint8Array.of(0xef, 0xbb, 0xbf), utf8(text))).toBe(text)
+    expect(await read(singleByte(text))).toBe(text)
+    expect(await read()).toBe('')
   })
 })

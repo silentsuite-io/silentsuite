@@ -14,15 +14,34 @@ function joinSplitCharacters(bytes: Uint8Array): Uint8Array {
   return joined.subarray(0, length)
 }
 
-/** An import file's text: UTF-8, or Windows-1252 (older Outlook files) when it is not valid UTF-8. */
+/** The bytes of each content line together with its folded continuation lines and line ends. */
+function logicalLines(bytes: Uint8Array): Uint8Array[] {
+  const lines: Uint8Array[] = []
+  let start = 0
+  for (let end = bytes.indexOf(0x0a) + 1; end > 0; end = bytes.indexOf(0x0a, end) + 1) {
+    if (bytes[end] === 0x20 || bytes[end] === 0x09) continue
+    lines.push(bytes.subarray(start, end))
+    start = end
+  }
+  lines.push(bytes.subarray(start))
+  return lines
+}
+
+function decodeUtf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * An import file's text: UTF-8, except lines that are not valid UTF-8, which are read as
+ * Windows-1252 (older Outlook files). Judged line by line because merged files mix both.
+ */
 export async function readImportText(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer())
-  for (const read of [() => bytes, () => joinSplitCharacters(bytes)]) {
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(read())
-    } catch {
-      // Not valid UTF-8 this way.
-    }
-  }
-  return new TextDecoder('windows-1252').decode(bytes)
+  return decodeUtf8(bytes) ?? logicalLines(bytes)
+    .map((line) => decodeUtf8(line) ?? decodeUtf8(joinSplitCharacters(line)) ?? new TextDecoder('windows-1252').decode(line))
+    .join('')
 }
