@@ -685,6 +685,8 @@ export default function SubscriptionPage() {
         setShowCancelDialog(false)
         setCancelledHere(true)
         setKeeping('idle')
+        // This cancellation ends paid access at once, so the rest of the app must know too.
+        if (wasPastDue && owner.user) void useAuthStore.getState().fetchSubscription()
       } else {
         const message = await readFailureDetail(res)
         if (ownerCurrent(owner)) setCancelError({ owner, message })

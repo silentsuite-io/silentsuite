@@ -1128,6 +1128,8 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
 
     it('waits for Billing to record the end and then shows the cancelled account', async () => {
       vi.useFakeTimers()
+      seedAccount(ACCOUNT_A)
+      useAuthStore.setState({ subscriptionStatus: 'past_due' } as unknown as Partial<AuthStoreState>)
       const calls = routeBilling([() => json(pastDue), () => json(pastDue), () => json(ended)], () => json({}))
       render(<SubscriptionPage />)
       await settle()
@@ -1140,6 +1142,8 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(screen.getByText('Cancelled')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /^cancel subscription$/i })).not.toBeInTheDocument()
+      // The rest of the app follows without a reload.
+      expect(useAuthStore.getState().subscriptionStatus).toBe('cancelled')
     })
 
     it('confirms the cancellation and offers no second one while Billing is still catching up', async () => {
