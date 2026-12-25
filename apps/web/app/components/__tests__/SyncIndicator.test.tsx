@@ -219,13 +219,23 @@ describe('SyncIndicator', () => {
       const view = renderWithIntl(<SyncIndicator />)
       expect(await screen.findByRole('img', { name: 'Sync status: syncing' })).toHaveClass('motion-safe:animate-pulse', 'ring-4')
       expect(screen.getByRole('status')).toHaveTextContent('Finishing sync…')
+      view.unmount()
+      mockSyncState.syncStatus = 'error'
+      const failing = renderWithIntl(<SyncIndicator />)
+      await act(async () => { window.dispatchEvent(new Event('systemsyncchange')) })
+      expect(screen.getByRole('img', { name: 'Sync status: error' })).not.toHaveClass('ring-4')
+      expect(screen.getByRole('status')).toHaveTextContent('Sync status: error')
+      failing.unmount()
+      mockSyncState.syncStatus = 'synced'
+      const restored = renderWithIntl(<SyncIndicator />)
+      expect(await screen.findByRole('img', { name: 'Sync status: syncing' })).toBeVisible()
       // A restored session replaces the epoch the header was mounted under.
       bumpAccountEpoch()
       label = 'SYNCED'
       await act(async () => { window.dispatchEvent(new Event('systemsyncchange')) })
       expect(screen.getByRole('img', { name: 'Sync status: synced' })).not.toHaveClass('ring-4')
       expect(screen.getByRole('status')).toBeEmptyDOMElement()
-      view.unmount()
+      restored.unmount()
       mockSyncState.syncStatus = 'syncing'
       renderWithIntl(<SyncIndicator />)
       expect(await screen.findByRole('img', { name: 'Sync status: syncing' })).toHaveClass('ring-4')

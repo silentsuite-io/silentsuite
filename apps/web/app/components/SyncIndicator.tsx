@@ -85,7 +85,8 @@ export function SyncIndicator() {
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
   // Android shows sync in progress here and nowhere else: this dot pulses, in the app or on the device.
-  const pulsing = isAndroidBundle && !isOffline && (isSyncing || !!systemProgress)
+  // The app's own problem stays visible meanwhile.
+  const pulsing = isAndroidBundle && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
   const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
     simulateSyncCycle()
@@ -177,7 +178,9 @@ export function SyncIndicator() {
           role={isAndroidBundle ? 'img' : 'status'}
           aria-label={pulsing ? t('statusSyncing') : needsAttention ? t('statusNeedsAttention') : syncedWarning ? t('statusSyncedWarning') : t(ariaLabels[syncStatus])}
         />
-        {isAndroidBundle && <span role="status" className="sr-only">{systemProgress && system(`status.${systemProgress}`)}</span>}
+        {isAndroidBundle && <span role="status" className="sr-only">
+          {isError || isOffline ? t(ariaLabels[syncStatus]) : systemProgress && system(`status.${systemProgress}`)}
+        </span>}
         {pendingQueueCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold leading-none text-white">
             {pendingQueueCount > 9 ? '9+' : pendingQueueCount}

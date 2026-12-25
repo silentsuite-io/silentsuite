@@ -110,7 +110,7 @@ internal class WebHomeStatus(
             systemDashboardState(service, mode, master, info.loadFailed)
         }.toMutableList()
         info.notes?.let {
-            services.add(reduceAccountDashboardState(AccountDashboardInput(
+            services.add(reduceWebHomeState(AccountDashboardInput(
                 loaded = true, running = it.refreshing, setupComplete = true, masterSyncEnabled = master,
                 permissionReady = true, providerReady = true, collectionsAvailable = true, status = it.status,
                 loadFailed = info.loadFailed, pending = it.pending, now = now,
@@ -143,12 +143,24 @@ private val progressStates = setOf(AccountDashboardState.RUNNING, AccountDashboa
 internal fun webHomePresentation(services: List<AccountDashboardModel>) = presentAccountDashboard(
     aggregateAccountDashboard(services.filterNot { it.state in progressStates }.ifEmpty { services }), null)
 
+/**
+ * Progress is quiet here, so work that only waits must not cover the last result: after a network failure Android
+ * keeps its retry pending for half an hour, and newer versions can leave the pending flag set after a job has ended.
+ */
+internal fun reduceWebHomeState(input: AccountDashboardInput): AccountDashboardModel {
+    val model = reduceAccountDashboardState(input)
+    if (model.state != AccountDashboardState.QUEUED && model.state != AccountDashboardState.REQUESTED) return model
+    val last = reduceAccountDashboardState(input.copy(pending = false, status = input.status?.copy(activeRequestId = null)))
+    val requested = input.status?.activeRequestId != null
+    return if (last.failure != null || (!requested && last.state == AccountDashboardState.SUCCESS)) last else model
+}
+
 internal fun systemDashboardState(
     service: AccountActivity.AccountInfo.ServiceInfo?,
     state: SystemSyncPolicy.Effective,
     master: Boolean,
     loadFailed: Boolean,
-) = reduceAccountDashboardState(AccountDashboardInput(
+) = reduceWebHomeState(AccountDashboardInput(
     loaded = service != null, running = service?.refreshing == true, setupComplete = true,
     masterSyncEnabled = master, permissionReady = state.permissionGranted,
     providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
