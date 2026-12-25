@@ -609,9 +609,9 @@ fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
     assert!([2, 4, 5].into_iter().all(has_daily) && !has_daily(3));
     for (title, on) in [("Once", 3), ("Daily", 2)] {
         let event = app.occurrence(title, on);
-        let deleted = app
-            .client
-            .delete_event(event.id, event.revision, EditScope::AllOccurrences, None);
+        let deleted =
+            app.client
+                .delete_event(event.id, event.revision, EditScope::AllOccurrences, None);
         assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     }
 }

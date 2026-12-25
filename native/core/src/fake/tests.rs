@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use futures_executor::block_on;
 use jiff::civil::Date;
 
+use super::contacts::{fit, numbered};
 use super::events::FakeEvent;
 use crate::types::*;
 use crate::CoreClient;
@@ -406,6 +407,34 @@ fn a_kept_contact_follows_its_rows() {
         values,
         ["+49 30 23125 199", "+49 30 23125 102", "+49 30 23125 107"]
     );
+}
+
+#[test]
+fn only_what_the_user_changed_comes_back_as_a_new_row() {
+    let row = |kind: &str, number: i32| ContactRow {
+        stored_row: None,
+        kind: kind.to_owned(),
+        value: format!("+49 30 23125 {number}"),
+    };
+    let draft = App::new("ada", true).contact("Ada").draft;
+    let with = |phones: Vec<ContactRow>| {
+        numbered(&ContactDraft {
+            phones,
+            ..draft.clone()
+        })
+    };
+    let base = with(vec![row("home", 101), row("work", 102), row("cell", 103)]);
+    // The user changes the second one, and another client the first one. It deletes the second one.
+    let mut typed = base.clone();
+    typed.phones[1].value = "+49 30 23125 199".to_owned();
+    let now = with(vec![row("cell", 103), row("home", 111)]);
+    fit(&mut typed, &base, &now);
+    let expected = [
+        row("work", 199),
+        now.phones[0].clone(),
+        now.phones[1].clone(),
+    ];
+    assert_eq!(typed.phones, expected);
 }
 
 #[test]

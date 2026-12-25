@@ -336,7 +336,8 @@ pub(super) fn trace(older: &WaitingContent, newer: &mut WaitingContent) {
 }
 
 /// The rows of `draft` name places in `base`. Afterwards they name the places of the same rows in
-/// `now`. A row that only `now` has is added, so that nobody takes it for a deleted one.
+/// `now`. A row that only `now` has is added, so that nobody takes it for a deleted one. One that the
+/// user did not touch goes if it is not in `now`, because another client changed or deleted it.
 pub(super) fn fit(draft: &mut ContactDraft, base: &ContactDraft, now: &ContactDraft) {
     fn rows<R: Row>(rows: &mut Vec<R>, base: &[R], now: &[R]) {
         let mut left: Vec<usize> = (0..now.len()).collect();
@@ -347,6 +348,10 @@ pub(super) fn fit(draft: &mut ContactDraft, base: &ContactDraft, now: &ContactDr
                 Some(left.remove(found))
             })
             .collect();
+        rows.retain(|row| {
+            let is_gone = |old: usize| places[old].is_none() && base[old].is_same(row);
+            !row.place().is_some_and(is_gone)
+        });
         for row in rows.iter_mut() {
             let place = row.place().and_then(|old| *places.get(old)?);
             row.set_place(place);
