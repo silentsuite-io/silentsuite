@@ -238,8 +238,10 @@ fn a_save_reports_what_became_of_it() {
         title: "unconfirmed".to_owned(),
         content: WaitingContent::ForEvent {
             occurrence_id: None,
+            revision: None,
             scope: EditScope::AllOccurrences,
             draft: Some(draft("unconfirmed", date)),
+            schedule_replaced: false,
         },
     };
     assert_eq!(block_on(client.waiting_changes()), Ok(vec![waiting]));

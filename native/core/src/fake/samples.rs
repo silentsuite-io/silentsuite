@@ -102,9 +102,13 @@ impl FakeAccount {
             Ok(())
         })?;
 
-        // A series that takes place a day later now.
+        // A series that the user wanted an hour later, and that takes place a day later now.
         let mut opened = self.occurrence("Planning", 22)?;
         opened.draft.title = "Planning and review".to_owned();
+        if let EventSpan::Timed { start, end, .. } = &mut opened.draft.span {
+            start.hour += 1;
+            end.hour += 1;
+        }
         let (id, revision) = (opened.occurrence_id, opened.revision);
         let kept = self.update_event(&id, &revision, opened.draft, ALL, None)?;
         self.fail_sample(&kept, conflict);
@@ -213,6 +217,7 @@ impl FakeAccount {
             item: 0,
             after: None,
             base: None,
+            edited: None,
             was_sent: false,
             based_on: None,
             shown: WaitingChange {

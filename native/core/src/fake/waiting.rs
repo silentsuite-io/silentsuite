@@ -4,10 +4,9 @@
 use std::time::{Instant, SystemTime};
 
 use super::contacts::{fit, trace};
-use super::events::{move_span, occurrence_id, read_id, start_day};
 use super::{Content, FakeAccount, Item, Later};
 use super::{CHANGED_AFTER, FOUND_AFTER, ONLINE_AFTER};
-use crate::days::{days_between, invalid};
+use crate::days::invalid;
 use crate::types::*;
 use crate::Result;
 
@@ -25,6 +24,8 @@ pub(super) struct Change {
     pub(super) after: Option<Item>,
     /// The version on the server that the user's edit goes back to. `None` for something new.
     pub(super) base: Option<Content>,
+    /// The version the user has edited, if an older change was in it.
+    pub(super) edited: Option<Content>,
     /// An answer to it is missing. It cannot take in more.
     pub(super) was_sent: bool,
     /// The change to the same item that has to be saved first.
@@ -240,6 +241,7 @@ impl FakeAccount {
             self.changes.push(Change {
                 item,
                 after,
+                edited: base.clone().filter(|_| based_on.is_some()),
                 base,
                 was_sent: false,
                 based_on,
@@ -471,52 +473,7 @@ impl FakeAccount {
     fn fit(&self, change: &Change, typed: &mut WaitingContent) -> Result<()> {
         let now = self.current(change.item).map(|(item, _)| item);
         match typed {
-            WaitingContent::ForEvent {
-                occurrence_id: Some(id),
-                scope,
-                draft,
-            } => {
-                let Some(Content::Event(event)) = now.map(|item| &item.content) else {
-                    return Ok(());
-                };
-                let (_, opened) = read_id(id)?;
-                if *scope == EditScope::ThisOccurrence {
-                    if let Some(draft) = draft {
-                        if event.occurrence(opened)?.is_some() {
-                            draft.repeat = event.draft.repeat.clone();
-                        }
-                    }
-                    return Ok(());
-                }
-                if change.is_waiting() {
-                    // The shown version has this change in it.
-                    if let Some(draft) = draft {
-                        if let Some((day, step)) = event.find_again(start_day(&draft.span)?, 0)? {
-                            *id = occurrence_id(change.item, day);
-                            draft.span = move_span(&draft.span, step)?;
-                        }
-                    }
-                    return Ok(());
-                }
-                let Some(Content::Event(base)) = &change.base else {
-                    return Ok(());
-                };
-                let since = days_between(base.first_day()?, event.first_day()?);
-                let Some((day, step)) = event.find_again(opened, since)? else {
-                    return Ok(());
-                };
-                *id = occurrence_id(change.item, day);
-                if let Some(draft) = draft {
-                    let was_moved = start_day(&draft.span)? != opened;
-                    // A day the user chose stays, and any other goes with the event.
-                    let days = if was_moved {
-                        step
-                    } else {
-                        days_between(opened, day)
-                    };
-                    draft.span = move_span(&draft.span, days)?;
-                }
-            }
+            WaitingContent::ForEvent { .. } => self.fit_event(change, typed)?,
             WaitingContent::ForContact {
                 contact_id: Some(_),
                 revision,
@@ -592,8 +549,10 @@ fn folded(
             };
             Some(WaitingContent::ForEvent {
                 occurrence_id: None,
+                revision: None,
                 scope: EditScope::AllOccurrences,
                 draft: Some(event.draft.clone()),
+                schedule_replaced: false,
             })
         }
         (

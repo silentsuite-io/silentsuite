@@ -1,10 +1,17 @@
 //! The values that cross into the apps.
 //!
 //! Names avoid two C# traps: a field named like its own type, and an error field named `message`.
+//!
+//! Those with `Serialize` are stored in waiting changes, see `queue.rs`. Their names are a part of that
+//! format.
 
 use std::time::SystemTime;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, uniffi::Record)]
+use serde::{Deserialize, Serialize};
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, uniffi::Record,
+)]
 pub struct CivilDate {
     pub year: i32,
     /// 1 to 12.
@@ -14,7 +21,9 @@ pub struct CivilDate {
 }
 
 /// A wall clock reading. The value that holds it says in which time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, uniffi::Record)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, uniffi::Record,
+)]
 pub struct CivilDateTime {
     pub date: CivilDate,
     pub hour: i32,
@@ -22,7 +31,7 @@ pub struct CivilDateTime {
     pub second: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum EventSpan {
     /// Both days are included: a one-day event has the same first and last day.
     AllDay {
@@ -74,7 +83,7 @@ pub struct DayEvents {
 }
 
 /// What the event editor shows and saves.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct EventDraft {
     pub calendar_id: String,
     pub title: String,
@@ -94,7 +103,7 @@ pub struct EventDetails {
     pub draft: EventDraft,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatRule {
     Never,
     Every {
@@ -109,7 +118,7 @@ pub enum RepeatRule {
     Custom,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatFrequency {
     Daily,
     Weekly,
@@ -117,7 +126,7 @@ pub enum RepeatFrequency {
     Yearly,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatEnd {
     Forever,
     AfterCount {
@@ -129,7 +138,7 @@ pub enum RepeatEnd {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Weekday {
     Monday,
     Tuesday,
@@ -142,7 +151,7 @@ pub enum Weekday {
 
 /// Which occurrences of a repeating event an edit or a delete applies to. An event that does not
 /// repeat has one occurrence, so both mean the same.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum EditScope {
     ThisOccurrence,
     AllOccurrences,
@@ -186,7 +195,7 @@ pub enum AccountAccess {
     /// The account can be read but not changed, for example after a hosted trial ended.
     ReadOnly,
     /// The hosted service has not confirmed the account, and no earlier answer counts any more. No
-    /// changes until then. Each start of the app still begins like this for a moment.
+    /// changes until then.
     Unconfirmed,
 }
 
@@ -225,7 +234,7 @@ pub enum SaveResult {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RefusalReason {
     /// The server answered no.
     Server,
@@ -255,7 +264,7 @@ pub struct WaitingChange {
     pub content: WaitingContent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum WaitingState {
     /// Not sent yet, or no answer came.
     Waiting,
@@ -276,12 +285,22 @@ pub enum WaitingContent {
     /// draft as a new event.
     ///
     /// The scope is `AllOccurrences` for a new event, for one that does not repeat, and for a whole
-    /// series. Then `occurrence_id` names an occurrence that exists now, and the draft fits it. Open
-    /// the editor with both. `NotFound` means that the event is gone.
+    /// series. Then `occurrence_id` names an occurrence that exists now, and the time and rule in the
+    /// draft fit it. Open the editor with both. `NotFound` means that the event is gone. Then, and if it
+    /// cannot be changed any more, the draft is the series the user left, for `create_event`.
+    ///
+    /// `revision` is the version that both fit. Pass this one to `update_event` or `delete_event`, not
+    /// the one from `event_details`, and read `waiting_changes` again after a `Conflict`. `None` if the
+    /// event is new, gone, not read yet or cannot be changed; `event_details` says which.
+    ///
+    /// `schedule_replaced`: the user had chosen another time or rule than the one in the draft, or the
+    /// draft of a new event lacks days that were deleted or changed on their own. Say so in the editor.
     ForEvent {
         occurrence_id: Option<String>,
+        revision: Option<String>,
         scope: EditScope,
         draft: Option<EventDraft>,
+        schedule_replaced: bool,
     },
     ForTask {
         task_id: Option<String>,

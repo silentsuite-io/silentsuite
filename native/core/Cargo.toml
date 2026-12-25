@@ -2,7 +2,7 @@
 name = "silentsuite-core"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -29,6 +29,8 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["blocking
 # The release etebase-rs needs, which does not compile with a newer rmp.
 rmp = "=0.8.9"
 rmp-serde = "=0.14.4"
+# The offline copy. It brings SQLite itself, so that every system has the same one.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_bytes = "=0.11.19"
 # Billing, and what the server says for it, are in JSON.
