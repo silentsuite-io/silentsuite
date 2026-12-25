@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { canDeleteCollection } from '@/app/lib/collection-access'
 import { useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
@@ -16,6 +17,7 @@ export function TaskListPanel() {
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const [isAdding, setIsAdding] = useState(false)
+  const offerPremiumIfFull = useNewCollectionOffer('tasks')
   const [newName, setNewName] = useState('')
   const isCreatingRef = useRef(false)
   // Show a skeleton, not the local "My Tasks" placeholder, until the real list names load.
@@ -61,7 +63,7 @@ export function TaskListPanel() {
           {t('title')}
         </span>
         <button
-          onClick={() => setIsAdding(true)}
+          onClick={() => { if (!offerPremiumIfFull()) setIsAdding(true) }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('add')}
         >

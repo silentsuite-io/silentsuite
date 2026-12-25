@@ -8,6 +8,10 @@ Compose and container runtime settings are environment variables in the `.env` f
 |---|---|---|---|
 | `SILENTSUITE_SERVER_IMAGE` | Yes | -- | The verified server image digest the installer wrote. Compose has no default and refuses to start without it. Do not edit by hand. |
 | `SERVER_PORT` | No | `3735` | Host loopback port Docker publishes the server on (`127.0.0.1:SERVER_PORT`). Your reverse proxy forwards traffic here. |
+| `SILENTSUITE_WEB_IMAGE` | Web app only | -- | The verified web app image digest, written when you choose to [host the web app](./quick-start.md#host-the-web-app-too). Do not edit by hand. |
+| `WEB_PORT` | No | `3736` | Host loopback port of the web app (`127.0.0.1:WEB_PORT`). |
+| `ETEBASE_OWNER_PASSWORD` | Web app only | -- | Installation password that every sign-up in your own web app asks for. 32 to 256 characters. The installer generates it. |
+| `ETEBASE_REGISTRATION_TOKEN` | Web app only | -- | Internal key that protects sign-up. At least 32 characters and different from the installation password. The installer generates it. |
 | `DATABASE_PASSWORD` | Yes | -- | Password for the PostgreSQL `silentsuite` user. Must match the `password` in the `[database]` section of `etebase-server.ini`. |
 | `SUPER_USER` | No | `admin` | Username for the Django admin panel at `https://your-domain/admin/`. |
 | `SUPER_PASS` | No | -- | Password for the Django admin panel; the installer generates one. When both `SUPER_USER` and `SUPER_PASS` are set, the container creates that admin login on first start if it does not exist yet. These credentials only open the admin panel; they are not a SilentSuite account you can sign in with from the app. |
@@ -21,8 +25,9 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty | Base64url-encoded 32-byte key that encrypts authenticator secrets at rest. With no key the server refuses enrollment. Generate it once, back it up with the database and never commit it. |
 | `ETEBASE_WEBAUTHN_ORIGIN` | No | empty | One HTTPS web origin for [experimental security keys](#security-keys-for-web-sign-in). Leave empty to disable them. |
 | `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty | The public ntfy server for [faster Android calendar updates](#faster-android-calendar-updates), such as `https://push.example.org`. Leave empty to turn them off. |
+| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` | Lets an app permanently remove the encrypted earlier versions of items deleted at least 30 days ago. No SilentSuite app does this yet. Set to `false` to refuse it. Change it only after the upgrade that adds this setting; the updater refuses that upgrade if you set it to `false` first. |
 
-After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `SERVER_PORT`), recreate the server container:
+After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `ETEBASE_ITEM_PURGE_ENABLED`, `SERVER_PORT`), recreate the server container:
 
 ```bash
 docker compose up -d --force-recreate server

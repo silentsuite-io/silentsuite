@@ -166,6 +166,17 @@ describe('signup-scoped registration token through the real SDK transport', () =
     expectNoTokenAnywhereExceptSignupHeader();
   }, 60_000);
 
+  it('sends a bootstrap token in the URL with the sign-up only', async () => {
+    const account = await core.signUp(`${SERVER_URL}?bootstrap_token=one-time`, 'synthetic@example.invalid', PASSWORD);
+    expect(requestsTo('/authentication/signup/')[0].url).toBe('https://umbrel.test.invalid/api/v1/authentication/signup/?bootstrap_token=one-time');
+    expect(account.serverUrl).toBe(SERVER_URL);
+
+    // A session saved before the query was dropped loses it when it is restored.
+    account.serverUrl = `${SERVER_URL}?bootstrap_token=one-time`;
+    const restored = await core.restoreSession(SERVER_URL, await core.saveSession(account));
+    expect(restored.serverUrl).toBe(SERVER_URL);
+  }, 60_000);
+
   it('does not retain the token in the account, saved session, or later operations', async () => {
     const account = await core.signUp(SERVER_URL, 'synthetic@example.invalid', PASSWORD, {
       registrationToken: SYNTHETIC_TOKEN,

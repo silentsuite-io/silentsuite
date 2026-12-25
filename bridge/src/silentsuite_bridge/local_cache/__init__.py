@@ -2573,6 +2573,7 @@ class Etebase:
                 return
             item_mgr = col_mgr.get_item_manager(col)
 
+            busy_reports = {"wanted": True}  # shared by every batch of this push
             # A second pass uploads conflict copies made by the first.
             for _pass in range(2):
                 changed = list(self._collection_dirty_get(cache_col))
@@ -2589,15 +2590,15 @@ class Etebase:
                     deletes = [row for row in changed if row.deleted]
                     if len(deletes) != len(changed):
                         for chunk in batch(deletes, CHUNK_PUSH):
-                            self._push_chunk(cache_col, col, item_mgr, chunk)
+                            self._push_chunk(cache_col, col, item_mgr, chunk, busy_reports)
                         raise StorageException("Collection paused")
                 copies = 0
                 for chunk in batch(changed, CHUNK_PUSH):
-                    copies += self._push_chunk(cache_col, col, item_mgr, chunk)
+                    copies += self._push_chunk(cache_col, col, item_mgr, chunk, busy_reports)
                 if not copies:
                     return
 
-    def _push_chunk(self, cache_col, col, item_mgr, chunk):
+    def _push_chunk(self, cache_col, col, item_mgr, chunk, busy_reports):
         original_rows = [
             (item.id, item.eb_item, item.dirty, item.new) for item in chunk
         ]
@@ -2634,11 +2635,13 @@ class Etebase:
             item_mgr.transaction([local for _original, local in upload], None, None)
             logger.info("PUSH collection: batch upload succeeded")
             self._acknowledge_push(cache_col, item_mgr, upload)
-            if col.collection_type == scheduler_busy.CALENDAR_TYPE and (
+            if busy_reports["wanted"] and col.collection_type == scheduler_busy.CALENDAR_TYPE and (
                 getattr(self, "_sync_plan", None) or hosted_plan.for_service(self)
             ).allows_premium:
                 # Never raises: a share it cannot update stays all-busy.
-                scheduler_busy.report_upload(self.etebase, item_mgr, col.uid, [local for _original, local in upload])
+                busy_reports["wanted"] = scheduler_busy.report_upload(
+                    self.etebase, item_mgr, col.uid, [local for _original, local in upload]
+                )
         if conflicts or acknowledged:
             logger.info(
                 "PUSH collection: %d conflicts (%d kept as copies), "

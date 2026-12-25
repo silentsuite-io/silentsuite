@@ -24,6 +24,32 @@
     "failed": "Das hat nicht geklappt. Bitte versuche es erneut.",
     "close": "Schließen"
   },
+  "Premium": {
+    "yourPlan": "Dein Tarif",
+    "storage": "Speicher",
+    "title": "Mehr mit Premium",
+    "short": "Premium",
+    "price": "{price} im Monat, jährliche Zahlung",
+    "get": "Premium holen",
+    "dontShowAgain": "Nicht mehr anzeigen",
+    "notNow": "Nicht jetzt",
+    "close": "Schließen",
+    "whatYouGet": "Was bekomme ich?",
+    "benefits": {
+      "collections": "Mehr Kalender, Listen und Notizbücher",
+      "sharing": "Verschlüsselt mit anderen teilen",
+      "apps": "Funktioniert mit Thunderbird und Apple Kalender",
+      "contacts": "Geburtstagskalender und Kontaktkarte",
+      "storage": "Mehr Speicher"
+    },
+    "features": {
+      "calendar": "Weiterer Kalender mit Premium",
+      "tasks": "Weitere Aufgabenliste mit Premium",
+      "contacts": "Weiteres Adressbuch mit Premium",
+      "notes": "Weiteres Notizbuch mit Premium",
+      "share": "Weitere Freigaben annehmen mit Premium"
+    }
+  },
   "CollectionLoad": {
     "calendar": "Dein Kalender konnte nicht geladen werden",
     "contacts": "Deine Kontakte konnten nicht geladen werden",
@@ -732,7 +758,8 @@
     "readWrite": "Lesen und schreiben",
     "unknownAccess": "Zugriff unbekannt",
     "missingKey": "Schlüssel des Absenders nicht verfügbar",
-    "unsupportedType": "Diese Einladung gilt für eine Art von Sammlung, die die App nicht verwendet. Du kannst sie ablehnen.",
+    "cannotOpen": "Diese Einladung kann nicht geöffnet werden.",
+    "unsupportedType": "Diese Einladung gilt für eine Art von Sammlung, die die App nicht verwendet.",
     "decline": "Ablehnen",
     "review": "Prüfen",
     "refresh": "Aktualisieren",
@@ -1207,8 +1234,6 @@
     "cancel": "Abbrechen",
     "delete": "Löschen",
     "e2eEncrypted": "Ende-zu-Ende-verschlüsselt",
-    "upgradePremium": "Auf Premium upgraden",
-    "upgradePremiumShort": "Upgrade",
     "userMenu": "Benutzermenü",
     "themeLight": "Hell",
     "themeDark": "Dunkel",

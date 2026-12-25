@@ -3,7 +3,8 @@
 set -euo pipefail
 
 # Reuse the pinned toolchain provisioned by build-etebase-client-16kb.sh.
-# Keep these comparison libraries out of the app, the AAR and the upload staging area.
+# Keep these comparison libraries out of the app, the AAR and the upload staging area. The app's
+# instrumentation tests take their own copy from $RUNNER_TEMP/sync-core-test-only.
 cd "$(dirname "$0")/.."
 source scripts/reproducible-build-contract.sh
 ss_require_clean_toolchain_env
@@ -12,6 +13,8 @@ work=$(mktemp -d "${RUNNER_TEMP:?}/sync-core.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 build=(cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" build --manifest-path sync-core/jni/Cargo.toml --release --locked --offline)
+
+cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" test --manifest-path sync-core/jni/Cargo.toml --locked --offline
 
 # A successful cross-build alone cannot detect a mismatched Java method signature.
 "${build[@]}"
@@ -34,6 +37,8 @@ build_android x86_64 x86_64-linux-android x86_64-linux-android21-clang
 
 (cd "$work" && zip -qr comparison.zip jni)
 python3 scripts/verify-native-16kb.py --require-lib "$lib" --require-android-ndk-major "$lib=28" "$work/comparison.zip"
+mkdir "$RUNNER_TEMP/sync-core-test-only"
+cp -R "$work/jni/." "$RUNNER_TEMP/sync-core-test-only/"
 
 # Package the arm64 library and the classes checked above as a test-only APK for a phone
 # (sync-core/jni/policytest/README.md). The signing key is throwaway: it is deleted with $work.

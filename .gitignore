@@ -53,13 +53,6 @@ tsconfig.tsbuildinfo
 
 # IDE / tools
 
-# Syncthing
-.stversions/
-.stfolder/
-.stignore
-*.sync-conflict-*
-*.syncthing.*.tmp
-
 # Private directories
 _bmad/
 _bmad-output/

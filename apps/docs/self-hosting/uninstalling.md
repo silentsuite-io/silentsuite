@@ -42,6 +42,8 @@ docker compose down
 docker image rm postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e
 # Use the exact reference saved in .env for this installation.
 docker image rm "$(sed -n 's/^SILENTSUITE_SERVER_IMAGE=//p' .env)"
+# Only if you host the web app.
+docker image rm "$(sed -n 's/^SILENTSUITE_WEB_IMAGE=//p' .env)"
 ```
 
 The installation directory and two data volumes still exist at this point.

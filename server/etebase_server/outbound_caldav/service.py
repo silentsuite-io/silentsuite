@@ -424,8 +424,10 @@ def fresh(grant, token, now):
             return False
         # No lease: the publication holds until a covered calendar changes. Served
         # busy time also includes every server-held booking (served_busy), so no
-        # owner app needs to be online to keep it correct.
-        return bool(token and grant.published_at and grant.published_token == token)
+        # owner app needs to be online to keep it correct. valid_until may be past, but
+        # not empty: the first schema cleared only that field when an owner app withdrew
+        # a publication, and such a share stays stale until it is published again.
+        return bool(token and grant.published_at and grant.valid_until and grant.published_token == token)
     return bool(token and grant.published_token == token and grant.valid_until and grant.valid_until > now)
 
 

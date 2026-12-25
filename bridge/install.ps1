@@ -111,10 +111,20 @@ function Invoke-BridgeCommand([string]$Argument) {
 function Get-InstalledBridgeProcesses([string]$Target) {
     $FullTarget = [IO.Path]::GetFullPath($Target)
     $Name = [IO.Path]::GetFileNameWithoutExtension($FullTarget)
+    $Session = (Get-Process -Id $PID).SessionId
     foreach ($Process in @(Get-Process -Name $Name -ErrorAction SilentlyContinue)) {
         if ($Process.HasExited) { continue }
         $Image = $Process.Path
-        if (-not $Image) { throw 'Could not identify a running bridge executable; quit it before upgrading.' }
+        if (-not $Image) {
+            # Another signed-in user's bridge is only in the way if it holds the
+            # port. Session 0 (services, scheduled tasks) does not tell whose it is.
+            if ($Process.SessionId -notin @(0, $Session)) {
+                $Port = ([Uri]$BridgeDashboardUrl).Port
+                $Listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+                if (@($Listeners | ForEach-Object { $_.OwningProcess }) -notcontains $Process.Id) { continue }
+            }
+            throw 'Could not identify a running bridge executable; quit it before upgrading.'
+        }
         if ([StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFullPath($Image), $FullTarget)) {
             $null = $Process.Handle
             $Process

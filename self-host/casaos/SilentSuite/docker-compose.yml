@@ -239,7 +239,7 @@ services:
         write("/visible/password.txt", values["owner-password"] + "\n", 0, 0, 0o600)
         own("/visible", 0, 0, 0o700, directory=True)
         print("[init] Ready. The installation password is in "
-              "/DATA/AppData/silentsuite/installation-password/password.txt")
+              "installation-password/password.txt in the app's data folder.")
     volumes:
       - /DATA/AppData/$AppID/server-secrets:/secrets
       - /DATA/AppData/$AppID/server:/data

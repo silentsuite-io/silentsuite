@@ -3,11 +3,21 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.content.Context
+import android.webkit.ServiceWorkerClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.LocaleManagerCompat
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+
+/**
+ * The bundle registers no service worker; one that appears anyway gets nothing.
+ * A web profile keeps its client after the screen closes, so the client must not refer to a screen.
+ */
+internal object BlockedServiceWorkers : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest) = WebBundleResponses.blocked()
+}
 
 /** Responses for files of the bundled web app, shared by the web home and the web sign-in. */
 internal object WebBundleResponses {

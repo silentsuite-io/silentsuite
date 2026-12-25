@@ -70,6 +70,8 @@ def complete_assets(tmp_path_factory) -> dict[str, bytes]:
             AMD64_DIGEST,
             "--arm64-digest",
             ARM64_DIGEST,
+            "--web-index-digest",
+            "sha256:" + "4" * 64,
             "--self-host-dir",
             str(ROOT / "self-host"),
             "--output-dir",

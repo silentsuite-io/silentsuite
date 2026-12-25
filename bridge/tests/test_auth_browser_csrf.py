@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,7 +31,7 @@ from silentsuite_bridge.web import COPY_SCRIPT, DASHBOARD_HTML
 NODE = shutil.which("node")
 
 
-def _post_auth(server, fields):
+def _post_auth(server, fields, timeout=5):
     url = f"http://127.0.0.1:{server.server_address[1]}/auth"
     request = urllib.request.Request(
         url,
@@ -39,7 +40,7 @@ def _post_auth(server, fields):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read())
@@ -340,6 +341,80 @@ def test_auth_request_logging_does_not_retain_request_target(caplog):
     assert private_target not in caplog.text
     assert "private.person@example.invalid" not in caplog.text
     assert "Auth server request completed (method=GET status=200)" in caplog.text
+
+
+def test_sign_in_page_keeps_answering_next_to_unfinished_connections(monkeypatch):
+    # No connection may end by itself here, so the page has to answer next to them.
+    monkeypatch.setattr(AuthCallbackHandler, "timeout", 120)
+    request_started = threading.Event()
+    trusted_request = AuthCallbackHandler._trusted_request
+
+    def observed_check(handler, **kwargs):
+        request_started.set()
+        return trusted_request(handler, **kwargs)
+
+    monkeypatch.setattr(AuthCallbackHandler, "_trusted_request", observed_check)
+    server = BoundedAuthHTTPServer(("127.0.0.1", 0), AuthCallbackHandler)
+    server.csrf_token = "expected-token"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        with (
+            socket.create_connection(server.server_address, timeout=30),
+            socket.create_connection(server.server_address, timeout=30) as unfinished,
+        ):
+            unfinished.sendall(
+                f"POST /auth HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 10\r\n\r\n".encode()
+            )
+            assert request_started.wait(30)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30) as response:
+                assert b"expected-token" in response.read()
+            with patch(
+                "silentsuite_bridge.auth_browser.Account.login",
+                side_effect=etebase_python.Error("Wrong password for user."),
+            ):
+                status, payload = _post_auth(server, {
+                    "email": "alice@example.com",
+                    "password": "secret",
+                    "server_url": "https://server.silentsuite.io",
+                    "csrf_token": "expected-token",
+                }, timeout=30)
+            assert status == 401
+            assert payload == {"success": False, "error": "Wrong email or password."}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["", "POST /auth HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 60000\r\n\r\n"],
+    ids=["headers", "body"],
+)
+def test_request_time_limit_covers_the_whole_request(monkeypatch, start):
+    monkeypatch.setattr(AuthCallbackHandler, "timeout", 1)
+    server = BoundedAuthHTTPServer(("127.0.0.1", 0), AuthCallbackHandler)
+    server.csrf_token = "expected-token"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    closed = False
+    try:
+        with socket.create_connection(server.server_address, timeout=30) as client:
+            client.sendall(start.format(port=server.server_address[1]).encode())
+            client.settimeout(0.05)
+            give_up = time.monotonic() + 30
+            while not closed and time.monotonic() < give_up:
+                try:
+                    client.sendall(b"x")
+                    closed = client.recv(1) == b""
+                except TimeoutError:
+                    pass  # Still open.
+                except OSError:
+                    closed = True
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert closed
 
 
 def test_auth_post_rejects_wrong_csrf_before_login():

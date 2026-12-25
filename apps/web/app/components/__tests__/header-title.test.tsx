@@ -39,25 +39,24 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
-  it('offers Upgrade to Premium only to Free accounts outside the store apps', () => {
+  it('offers Premium only to Free accounts outside the store apps', () => {
     nav.plan = 'free'
     const free = renderHeader('en')
-    const link = screen.getByRole('link', { name: 'Upgrade to Premium' })
-    expect(link).toHaveAttribute('href', '/settings/subscription')
-    expect(screen.getByText('Upgrade')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
+    expect(screen.getByRole('button', { name: 'Get more with Premium' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('Premium')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
     free.unmount()
 
     for (const plan of ['premium', null] as const) {
       nav.plan = plan
       const view = renderHeader('en')
       expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+      expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
       view.unmount()
     }
     nav.plan = 'free'
     nav.android = true
     renderHeader('en')
-    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
   })
 
   it.each([

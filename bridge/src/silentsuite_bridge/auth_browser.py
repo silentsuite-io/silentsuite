@@ -15,11 +15,13 @@ In the future, this will redirect to app.silentsuite.io/bridge-auth.
 import hmac
 import html as html_mod
 import http.server
+import io
 import json
 import logging
 import re
 import secrets
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -34,6 +36,7 @@ from . import activity, config, etebase_transport
 from .accounts import store_authenticated_account
 from .local_cache import CacheServerIdentityError
 from .privacy_logging import log_bounded_failure
+from .radicale.creds import Credentials
 from .web import COPY_SCRIPT
 
 logger = logging.getLogger("silentsuite-bridge.auth")
@@ -919,15 +922,40 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
 </html>"""
 
 
+class _RequestReader(io.RawIOBase):
+    """Read a whole request within ``seconds``; a socket timeout covers only one read."""
+
+    def __init__(self, connection, seconds):
+        self._connection = connection
+        self._seconds = seconds
+        self._deadline = time.monotonic() + seconds
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self._connection.settimeout(remaining)
+        try:
+            return self._connection.recv_into(buffer)
+        finally:
+            self._connection.settimeout(self._seconds)  # For the response.
+
+
 class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
     """HTTP request handler for the browser auth flow."""
 
-    # Longest wait for the browser's next bytes. The listener handles one
-    # connection at a time, so a silent one (browsers also open spare
-    # connections) would hold up sign-in and closing the listener. The sign-in
-    # itself is not limited by this.
+    # Seconds for the browser to send its whole request. Closing the listener
+    # waits for open connections, and browsers also open spare ones that stay
+    # silent. The sign-in itself is not limited by this.
     timeout = 5
     server_instance = None
+
+    def setup(self):
+        super().setup()
+        self.rfile = io.BufferedReader(_RequestReader(self.connection, self.timeout))
 
     @staticmethod
     def _valid_csrf(provided, expected):
@@ -1064,109 +1092,119 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
         return None
 
     def do_POST(self):
+        params = self._read_form()
+        if params is not None:
+            # Held until auth_complete is set, see _signed_in_elsewhere. Taken
+            # only after reading, so a slow connection cannot hold up a sign-in.
+            with self.server.sign_in_lock:
+                self._handle_form(params)
+
+    def _read_form(self):
+        """Return the fields of an accepted sign-in request, or answer it and return None."""
         if not self._trusted_request(state_changing=True):
             self.send_error(403)
-            return
-        if self.path in {"/auth", "/auth/mfa"}:
-            try:
-                content_length = int(self.headers.get("Content-Length", 0))
-                if content_length < 0:
-                    raise ValueError("Negative request length")
-                if content_length > 64 * 1024:
-                    self._json_response(413, {"success": False, "error": "Sign-in request is too large."})
-                    return
-                body = self.rfile.read(content_length)
-                if len(body) != content_length:
-                    raise ValueError("Incomplete request")
-                params = urllib.parse.parse_qs(body.decode(), max_num_fields=16)
-            except ValueError:
-                self._json_response(400, {"success": False, "error": "Invalid authentication request."})
-                return
-            email = params.get("email", [""])[0].strip()
-            password = params.get("password", [""])[0]
-            server_url = params.get("server_url", [config.ETEBASE_SERVER_URL])[0].strip()
-            csrf_token = params.get("csrf_token", [""])[0]
-            if not self._valid_csrf(csrf_token, self.server.csrf_token):
-                self._json_response(403, {
-                    "success": False,
-                    "error": "Invalid CSRF token.",
-                })
-                return
-
-            attempt = params.get("attempt", [""])[0]
-            if self.path == "/auth/mfa" and params.get("cancel"):
-                cancel_sign_in(attempt, self.server)
-                self._json_response(200, {"success": False, "cancelled": True})
-                return
-            try:
-                if self.path == "/auth/mfa":
-                    result = continue_sign_in(
-                        attempt, params.get("method", [""])[0], params.get("code", [""])[0], self.server,
-                    )
-                else:
-                    result = sign_in(email, password, server_url, self.server)
-            except ValueError as exc:
-                log_bounded_failure(
-                    logger,
-                    logging.WARNING,
-                    "Authentication request was rejected",
-                    exc,
-                )
-                self._json_response(400, {
-                    "success": False,
-                    "error": (
-                        str(exc) if isinstance(exc, CacheServerIdentityError)
-                        else "Invalid authentication request."
-                    ),
-                })
-                return
-            except AuthenticationError as exc:
-                log_bounded_failure(
-                    logger,
-                    logging.WARNING,
-                    "Authentication failed",
-                    exc,
-                )
-                self._json_response(401, {
-                    "success": False,
-                    "error": str(exc),
-                })
-                return
-            except Exception as exc:
-                log_bounded_failure(
-                    logger,
-                    logging.ERROR,
-                    "Authentication persistence failed",
-                    exc,
-                )
-                self._json_response(500, {
-                    "success": False,
-                    "error": "Authentication could not be completed.",
-                })
-                return
-
-            if isinstance(result, PendingMfa):
-                self._json_response(200, {
-                    "success": False,
-                    "mfaRequired": True,
-                    "attempt": result.attempt,
-                    "error": result.error,
-                })
-                return
-
-            # Store the email and server URL for the success handler
-            self.server.authenticated_email = result.username
-            self.server.authenticated_server_url = result.server_url
-
-            try:
-                response = {"success": True, "setupPage": self._success_page()}
-                if result.dav_password is not None:
-                    response["davPassword"] = result.dav_password
-                self._json_response(200, response)
-            finally:
-                self._signal_complete()
-        else:
+            return None
+        if self.path not in {"/auth", "/auth/mfa"}:
             self.send_error(404)
+            return None
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length < 0:
+                raise ValueError("Negative request length")
+            if content_length > 64 * 1024:
+                self._json_response(413, {"success": False, "error": "Sign-in request is too large."})
+                return None
+            body = self.rfile.read(content_length)
+            if len(body) != content_length:
+                raise ValueError("Incomplete request")
+            params = urllib.parse.parse_qs(body.decode(), max_num_fields=16)
+        except ValueError:
+            self._json_response(400, {"success": False, "error": "Invalid authentication request."})
+            return None
+        if not self._valid_csrf(params.get("csrf_token", [""])[0], self.server.csrf_token):
+            self._json_response(403, {
+                "success": False,
+                "error": "Invalid CSRF token.",
+            })
+            return None
+        return params
+
+    def _handle_form(self, params):
+        email = params.get("email", [""])[0].strip()
+        password = params.get("password", [""])[0]
+        server_url = params.get("server_url", [config.ETEBASE_SERVER_URL])[0].strip()
+        attempt = params.get("attempt", [""])[0]
+        if self.path == "/auth/mfa" and params.get("cancel"):
+            cancel_sign_in(attempt, self.server)
+            self._json_response(200, {"success": False, "cancelled": True})
+            return
+        try:
+            if self.path == "/auth/mfa":
+                result = continue_sign_in(
+                    attempt, params.get("method", [""])[0], params.get("code", [""])[0], self.server,
+                )
+            else:
+                result = sign_in(email, password, server_url, self.server)
+        except ValueError as exc:
+            log_bounded_failure(
+                logger,
+                logging.WARNING,
+                "Authentication request was rejected",
+                exc,
+            )
+            self._json_response(400, {
+                "success": False,
+                "error": (
+                    str(exc) if isinstance(exc, CacheServerIdentityError)
+                    else "Invalid authentication request."
+                ),
+            })
+            return
+        except AuthenticationError as exc:
+            log_bounded_failure(
+                logger,
+                logging.WARNING,
+                "Authentication failed",
+                exc,
+            )
+            self._json_response(401, {
+                "success": False,
+                "error": str(exc),
+            })
+            return
+        except Exception as exc:
+            log_bounded_failure(
+                logger,
+                logging.ERROR,
+                "Authentication persistence failed",
+                exc,
+            )
+            self._json_response(500, {
+                "success": False,
+                "error": "Authentication could not be completed.",
+            })
+            return
+
+        if isinstance(result, PendingMfa):
+            self._json_response(200, {
+                "success": False,
+                "mfaRequired": True,
+                "attempt": result.attempt,
+                "error": result.error,
+            })
+            return
+
+        # Store the email and server URL for the success handler
+        self.server.authenticated_email = result.username
+        self.server.authenticated_server_url = result.server_url
+
+        try:
+            response = {"success": True, "setupPage": self._success_page()}
+            if result.dav_password is not None:
+                response["davPassword"] = result.dav_password
+            self._json_response(200, response)
+        finally:
+            self._signal_complete()
 
     def _json_response(self, code, data):
         self.send_response(code)
@@ -1180,8 +1218,16 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
             self.server.auth_complete.set()
 
 
-class BoundedAuthHTTPServer(http.server.HTTPServer):
-    """Suppress request/parser tracebacks and attacker-controlled values."""
+class BoundedAuthHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    """Suppress request/parser tracebacks and attacker-controlled values.
+
+    One thread per connection, so the page keeps answering next to a silent
+    one. ``server_close`` waits for them, so no sign-in outlives the page.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sign_in_lock = threading.Lock()
 
     def handle_error(self, request, client_address):
         logger.error("Auth server request failed")
@@ -1207,6 +1253,40 @@ def _start_command():
     return "silentsuite-bridge"
 
 
+def _saved_sign_ins(creds):
+    return {user: creds.session_binding(user) for user in creds.content.get("users", {})}
+
+
+def _signed_in_elsewhere(server, creds, before):
+    """The account that got a new sign-in since ``before``, but not on this page."""
+    if not server.sign_in_lock.acquire(blocking=False):
+        return None
+    try:
+        if server.auth_complete.is_set():
+            return None
+        creds.load()
+        for user, binding in _saved_sign_ins(creds).items():
+            if binding and binding != before.get(user):
+                return user
+    except OSError:
+        pass  # Being replaced right now; the next check reads it.
+    finally:
+        server.sign_in_lock.release()
+    return None
+
+
+def _wait_for_sign_in(server, creds, before):
+    """Wait up to five minutes for a sign-in on this page or in a running bridge."""
+    for _ in range(300):
+        if server.auth_complete.wait(timeout=1):
+            return True
+        user = _signed_in_elsewhere(server, creds, before)
+        if user:
+            server.authenticated_email = user
+            return True
+    return False
+
+
 def browser_login(running_bridge=False):
     """Run the browser-based login flow.
 
@@ -1229,6 +1309,11 @@ def browser_login(running_bridge=False):
     server.authenticated_server_url = config.ETEBASE_SERVER_URL
     server.csrf_token = secrets.token_urlsafe(32)
 
+    # A running bridge has its own sign-in page and shares only the saved
+    # accounts with this process, so a sign-in there shows up as a change.
+    creds = Credentials()
+    before = _saved_sign_ins(creds)
+
     auth_url = f"http://127.0.0.1:{port}/"
 
     logger.info("Starting auth server on port %d", port)
@@ -1247,7 +1332,7 @@ def browser_login(running_bridge=False):
 
     # Wait for auth to complete (or timeout after 5 minutes)
     try:
-        completed = server.auth_complete.wait(timeout=300)
+        completed = _wait_for_sign_in(server, creds, before)
         if not completed:
             logger.warning("Auth timed out after 5 minutes")
             print("Authentication timed out. Please try again.")

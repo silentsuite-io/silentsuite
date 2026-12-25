@@ -10,7 +10,7 @@ import { z } from 'zod'
 import {
   Shield, Lock, Check, KeyRound, ChevronRight, Crown,
   ShieldCheck,
-  Users, Settings, Activity, ExternalLink, CreditCard,
+  CreditCard,
   Gift, ArrowLeft, Bitcoin,
 } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
@@ -18,7 +18,7 @@ import { Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { completedPlanStep } from '@/app/lib/public-analytics'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
-import { normalizeServerUrl } from '@/app/lib/server-url'
+import { normalizeServerUrl, withProtocol } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
@@ -63,6 +63,7 @@ import {
   referralBenefitCopy,
   formatAnnualOfferAmount,
   isAnnualOfferProviderAvailable,
+  wholeEuros,
 } from '@/app/lib/annual-offer-presentation'
 
 const CRYPTO_CHECKOUT_ENABLED = process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED === 'true'
@@ -76,11 +77,6 @@ const EMAIL_LINK_LIFETIME_MINUTES = 15
  * address. One send every 3 minutes stays inside that budget.
  */
 const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
-
-/** Whole-euro amounts drop the ".00" on the plan screen; cents still show when present. */
-function wholeEuros(amountMinor: number, currency: string) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
-}
 
 const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'XMR-CHAIN': 2 }) as Record<string, number>)[id] ?? 3)
 
@@ -1493,7 +1489,7 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">You&apos;re self-hosting</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Your account was created on your own server. All features are unlocked.
+          Your account was created on your own server.
         </p>
       </div>
 
@@ -1506,8 +1502,7 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
           <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">Free forever</h3>
         </div>
         <p className="text-sm leading-relaxed text-[rgb(var(--muted))]">
-          Self-hosting is completely free. No limits, no feature gates, no expiry.
-          You run the server, you own the data.
+          Self-hosting is completely free. You run the server, you own the data.
         </p>
         <div className="mt-4">
           <Button
@@ -1525,86 +1520,10 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 2c: Admin Info (self-hosters only)
-// ---------------------------------------------------------------------------
-
-function StepAdminInfo({ serverUrl, onNext }: { serverUrl: string; onNext: () => void }) {
-  const adminUrl = serverUrl ? `${serverUrl.replace(/\/+$/, '')}/admin/` : ''
-
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10">
-          <Shield className="h-7 w-7 text-emerald-500" />
-        </div>
-        <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">You&apos;re the admin</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">
-          As the first user on this server, you have admin privileges.
-        </p>
-      </div>
-
-      <div className="space-y-3">
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Users className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">User management</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              View, create, and manage all user accounts on your server via the admin panel.
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Activity className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Server monitoring</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              Monitor collections, check database state, and review server health.
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 flex items-start gap-3">
-          <Settings className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Full control</p>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              All features are unlocked for every user. No subscription tiers or feature gates.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {adminUrl && (
-        <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-4">
-          <p className="text-xs text-[rgb(var(--muted))] mb-2">Your admin panel:</p>
-          <a
-            href={adminUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-2 text-sm font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-500 dark:hover:text-emerald-400 transition-colors"
-          >
-            {adminUrl}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          <p className="text-[10px] text-[rgb(var(--muted))] mt-2">
-            Log in with the admin credentials from your .env file.
-          </p>
-        </div>
-      )}
-
-      <Button onClick={onNext} className="w-full">
-        Continue
-      </Button>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Progress Stepper
 // ---------------------------------------------------------------------------
 
-type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'admin' | 'paidAccount' | 'vault'
+type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'paidAccount' | 'vault'
 
 // Shown from the first screen on, so the number of steps never grows midway through signup.
 const STEPS_HOSTED = [
@@ -1620,8 +1539,7 @@ const STEPS_FREE_ONLY = STEPS_HOSTED.slice(0, 3)
 const STEPS_SELFHOST = [
   { key: 'account' as const, label: 'Account', number: 1 },
   { key: 'selfhost' as const, label: 'Self-Hosting', number: 2 },
-  { key: 'admin' as const, label: 'Admin Setup', number: 3 },
-  { key: 'vault' as const, label: 'Setup', number: 4 },
+  { key: 'vault' as const, label: 'Setup', number: 3 },
 ]
 
 function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify'; steps: readonly { key: string; label: string; number: number }[] }) {
@@ -2185,11 +2103,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     formDataRef.current = data
     setReferralDeclined(false)
     // The store saves this server selection once the account exists on it, so a
-    // failed or abandoned signup keeps the previous setting.
-    const normalizedUrl = serverUrl.trim() ? normalizeServerUrl(serverUrl) : undefined
+    // failed or abandoned signup keeps the previous setting. It also drops the
+    // one-time ?bootstrap_token= that this request may still need.
+    const normalizedUrl = serverUrl.trim() ? withProtocol(serverUrl) : undefined
 
     const identifier = normalizeEmailForComparison(data.email || '')
-    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl)
+    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl && normalizeServerUrl(normalizedUrl))
 
     if (selfHosted) {
       // A fresh attempt supersedes any pending installation-owner request.
@@ -2275,12 +2194,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } catch {
       // Error displayed by store
     }
-    setStep('admin')
-  }, [signup])
-
-  const handleAdminInfoComplete = useCallback(() => {
     setStep('vault')
-  }, [])
+  }, [signup])
 
   // The password screen can also be reached after an existing-account error.
   // A reserved checkout still belongs to that attempt until cancellation succeeds.
@@ -3275,9 +3190,6 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         )}
         {step === 'selfhost' && (
           <StepSelfHostSupport onNext={handleSelfHostChoice} />
-        )}
-        {step === 'admin' && (
-          <StepAdminInfo serverUrl={serverUrl.trim()} onNext={handleAdminInfoComplete} />
         )}
         {step === 'plan' && paymentSwitch && <PaymentBackModal provider={paymentSwitch} restoreFocusTo={paymentBackOpener.current}
           cooldownUntil={cancelCooldown && cancelCooldown.identity === useAuthStore.getState().pendingSignup?.paymentSessionRequestKey ? cancelCooldown.until : undefined}

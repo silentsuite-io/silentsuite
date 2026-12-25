@@ -97,6 +97,12 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
     fun complete(): List<T> = changes.orEmpty()
 }
 
+/**
+ * Test seam: uploads or discards the local changes and lists the server's in place of
+ * [SyncManager.performSync]'s own loops, and returns how many items still need a retry. The app never sets it.
+ */
+@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null
+
 abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
 
@@ -219,6 +225,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rebuild = replayFromStart(sharedToken)
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
+            remoteSyncOverride?.let { sync ->
+                val retry = sync(RemoteSync(sharedToken, rebuild))
+                return if (retry > 0) failUnresolved(retry) else finished()
+            }
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
@@ -286,12 +296,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 synchronized(etebaseLocalCache) {
                     for (uid in blocked - unresolved) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
                 }
-                syncResult.stats.numParseExceptions += unresolved.size.toLong()
-                val message = context.getString(R.string.sync_items_pending, unresolved.size)
-                notificationManager.setThrowable(IllegalArgumentException(message), authority)
-                notificationManager.setAccount(account, accountCreationId)
-                notificationManager.notify(syncErrorTitle, message, null, notificationManager.detailsIntent)
-                return ProviderOutcome.FAILURE
+                return failUnresolved(unresolved.size)
             }
             postProcess()
             SystemSyncPolicy.checkRun()
@@ -304,13 +309,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 for (uid in blocked) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
             }
 
-            if (numDiscarded > 0) {
-                notifyDiscardedChange()
-            }
-            notifyUserOnSync()
-
-            Logger.log.info("Finished sync")
-            return ProviderOutcome.SUCCESS
+            return finished()
         } catch (e: SSLHandshakeException) {
             syncResult.stats.numIoExceptions++
 
@@ -375,6 +374,68 @@ constructor(protected val context: Context, protected val account: Account, prot
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
             return ProviderOutcome.FAILURE
         }
+    }
+
+    private fun failUnresolved(count: Int): ProviderOutcome {
+        syncResult.stats.numParseExceptions += count.toLong()
+        val message = context.getString(R.string.sync_items_pending, count)
+        notificationManager.setThrowable(IllegalArgumentException(message), authority)
+        notificationManager.setAccount(account, accountCreationId)
+        notificationManager.notify(syncErrorTitle, message, null, notificationManager.detailsIntent)
+        return ProviderOutcome.FAILURE
+    }
+
+    private fun finished(): ProviderOutcome {
+        if (numDiscarded > 0) {
+            notifyDiscardedChange()
+        }
+        notifyUserOnSync()
+
+        Logger.log.info("Finished sync")
+        return ProviderOutcome.SUCCESS
+    }
+
+    /** What [performSync]'s loops read and write, for [remoteSyncOverride]. It keeps no state of its own. */
+    internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
+        val manager get() = this@SyncManager
+        val local get() = localCollection!!
+        val items get() = itemMgr
+        val cache get() = etebaseLocalCache
+        val collection get() = cachedCollection.col.uid
+        val stats get() = syncResult.stats
+        val discardsChanges get() = discardsLocalChanges()
+        val remoteToken get() = remoteCTag
+        val failed get() = blocked
+
+        fun checkRun() {
+            SystemSyncPolicy.checkRun()
+            if (Thread.interrupted())
+                throw InterruptedException()
+        }
+
+        fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
+        fun hasPendingChange(item: Item) = hasLocalChange(item)
+
+        /** False for an item that cannot be stored. */
+        fun apply(item: Item) = applyRemoteItem(item)
+
+        /** Cache [item] as the base of the local change's upload, without touching the row. */
+        fun keepLocalChange(item: Item) = persistItem(item)
+
+        fun markFailed(uid: String, failed: Boolean) = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, failed)
+        }
+
+        fun saveToken(token: String) = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
+        }
+
+        fun discarded(count: Int) {
+            numDiscarded += count
+        }
+
+        fun postProcess() = this@SyncManager.postProcess()
+        fun complete(token: String?) = onListingCompleted(token)
     }
 
     private fun notifyUserOnSync() {
@@ -479,20 +540,28 @@ constructor(protected val context: Context, protected val account: Account, prot
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue
             }
-            try {
-                processItem(item)
-            } catch (e: Exception) {
-                if (serviceType != CollectionInfo.Type.CALENDAR && serviceType != CollectionInfo.Type.ADDRESS_BOOK) throw e
-                if (e !is InvalidRemoteItem && e !is at.bitfire.ical4android.ProviderRowTooLargeException &&
-                    e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
+            if (!applyRemoteItem(item)) {
                 SystemSyncPolicy.checkRun()
                 synchronized(etebaseLocalCache) { etebaseLocalCache.markFailed(cachedCollection.col.uid, item.uid, true) }
                 unresolved.add(item.uid)
                 continue
             }
-            persistItem(item)
             unresolved.remove(item.uid)
         }
+    }
+
+    /** Stores and caches [item]. False for a calendar or contact item that cannot be stored; other failures throw. */
+    private fun applyRemoteItem(item: Item): Boolean {
+        try {
+            processItem(item)
+        } catch (e: Exception) {
+            if (serviceType != CollectionInfo.Type.CALENDAR && serviceType != CollectionInfo.Type.ADDRESS_BOOK) throw e
+            if (e !is InvalidRemoteItem && e !is at.bitfire.ical4android.ProviderRowTooLargeException &&
+                e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
+            return false
+        }
+        persistItem(item)
+        return true
     }
 
     protected open fun hasLocalChange(item: Item): Boolean = false

@@ -1045,21 +1045,27 @@ def test_scheduler_offline_migration_upgrade_and_reverse(owner, _backend):
         token_now = service.current_token(source)
         past = timezone.now() - timedelta(hours=1)
         grants = {}
-        for mode in ("scheduler", "full"):
-            grants[mode] = OldGrant.objects.create(
-                owner_id=user.pk, source_id=source.pk, mode=mode, username=_uid(mode)[:43], salt=bytes(32),
+        # The first schema marked a share its owner app withdrew by clearing valid_until alone.
+        for name, mode, valid_until in (
+            ("scheduler", "scheduler", past), ("withdrawn", "scheduler", None), ("full", "full", past),
+        ):
+            grants[name] = OldGrant.objects.create(
+                owner_id=user.pk, source_id=source.pk, mode=mode, username=_uid(name)[:43], salt=bytes(32),
                 verifier=bytes(32), label="Synthetic", zone="UTC", published_token=token_now, published_at=past,
-                valid_until=past,
+                valid_until=valid_until,
             )
             OldResource.objects.create(
-                grant=grants[mode], href=f"{mode}.ics", uid=mode, native_uid=_uid("n"), native_etag=_uid("e"),
+                grant=grants[name], href=f"{name}.ics", uid=name, native_uid=_uid("n"), native_etag=_uid("e"),
                 ics=ics(), size=1, etag="synthetic",
             )
         MigrationExecutor(connection).migrate([LATEST])
         assert set(Resource.objects.values_list("version", "copied_version")) == {(1, 1)}
-        scheduler, full = (Grant.objects.get(pk=grants[mode].pk) for mode in ("scheduler", "full"))
+        scheduler, withdrawn, full = (
+            Grant.objects.get(pk=grants[name].pk) for name in ("scheduler", "withdrawn", "full")
+        )
         assert (scheduler.published_token, scheduler.published_stokens, scheduler.busy_source_uids) == (token_now, {}, [])
         assert service.fresh(scheduler, service.grant_tokens(scheduler)[1], timezone.now())
+        assert not service.fresh(withdrawn, service.grant_tokens(withdrawn)[1], timezone.now())
         assert not service.fresh(full, service.grant_tokens(full)[1], timezone.now())
 
         waiting = Resource.objects.create(grant=scheduler, href="waiting.ics", uid="waiting", ics=ics(), size=1, etag="x")
@@ -1076,7 +1082,7 @@ def test_scheduler_offline_migration_upgrade_and_reverse(owner, _backend):
         MigrationExecutor(connection).migrate([initial])
         old = MigrationExecutor(connection).loader.project_state([initial]).apps
         remaining = set(old.get_model("outbound_caldav", "Grant").objects.values_list("pk", flat=True))
-        assert remaining == {grants["scheduler"].pk, grants["full"].pk} and multi.pk not in remaining
+        assert remaining == {row.pk for row in grants.values()} and multi.pk not in remaining
     finally:
         MigrationExecutor(connection).migrate([LATEST])
 

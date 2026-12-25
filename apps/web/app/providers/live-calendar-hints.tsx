@@ -136,6 +136,7 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
         if (response.redirected) return
         if (response.status !== 200) {
           // A server without Redis returns 501. Leave unsupported and refused sessions on ordinary polling.
+          if (response.status === 501) useExperimentalStore.setState({ liveCalendarUnsupported: fingerprint })
           if (response.status >= 500 && response.status !== 501) reconnect()
           return
         }
@@ -152,7 +153,7 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
           clearTimeout(handshake)
           if (ws.protocol !== protocol) return disconnect()
           opened = Date.now()
-          useExperimentalStore.setState({ liveCalendarConnected: fingerprint })
+          useExperimentalStore.setState({ liveCalendarConnected: fingerprint, liveCalendarUnsupported: null })
           if (delay > 1000) changed()
         }
         ws.onmessage = event => {

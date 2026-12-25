@@ -512,10 +512,15 @@ async function removeStoredSessionIfSame(seen: WrappedSession | string, current?
   }
 }
 
+/** Browsers offer WebCrypto in a secure context only, so not on a plain http origin. */
+function canWrapSessions(): boolean {
+  return !!globalThis.crypto?.subtle && !!globalThis.crypto.getRandomValues
+}
+
 /** Wrap `value` under a fresh non-extractable key and IV. Throws without WebCrypto. */
 async function wrapSession(value: string): Promise<{ record: WrappedSession; key: CryptoKey }> {
   const webCrypto = globalThis.crypto
-  if (!webCrypto?.subtle || !webCrypto.getRandomValues) throw new Error('WebCrypto is not available')
+  if (!canWrapSessions()) throw new Error('WebCrypto is not available')
   const key = await webCrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const iv = webCrypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)))
   const ct = await webCrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(value))
@@ -524,11 +529,17 @@ async function wrapSession(value: string): Promise<{ record: WrappedSession; key
 
 /**
  * Wrap a plain copy left by an older version, replacing it only while it is
- * still that copy (its owner is kept). On failure the plain copy stays as it
- * was and the next read tries again.
+ * still that copy (its owner is kept). When that fails, the plain copy stays as
+ * it was and the next read tries again. A browser that cannot wrap it at all
+ * deletes it instead, as it keeps no new session either: false, and the user
+ * signs in again.
  */
-function rewrapLegacySession(legacy: string, current: () => boolean): Promise<void> {
+function rewrapLegacySession(legacy: string, current: () => boolean): Promise<boolean> {
   return serialized(async () => {
+    if (!canWrapSessions()) {
+      await removeStoredSessionIfSame(legacy, current)
+      return false
+    }
     try {
       const { record, key } = await wrapSession(legacy)
       await withCommittedStore((store) => {
@@ -542,6 +553,7 @@ function rewrapLegacySession(legacy: string, current: () => boolean): Promise<vo
     } catch (err) {
       console.error('[secure-storage] Failed to wrap the stored session', getSafeErrorDetails(err))
     }
+    return true
   })
 }
 
@@ -564,7 +576,7 @@ async function readOwnedStoredSession(owner: string | null, deviceRead: boolean)
     // A stored-only read still reports it, so that a session end can remove it.
     if (deviceRead && isReplacedSession(snapshot.record)) return null
     const value = await storedPlaintext(snapshot.record, snapshot.key)
-    if (current() && deviceRead && typeof snapshot.record === 'string') await rewrapLegacySession(snapshot.record, current)
+    if (current() && deviceRead && typeof snapshot.record === 'string' && !await rewrapLegacySession(snapshot.record, current)) return null
     return current() ? value : null
   } catch {
     return null

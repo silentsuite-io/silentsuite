@@ -53,7 +53,7 @@ To decrypt your data, the web app needs your account's encryption key, so a sign
 Where the key is kept depends on how you signed in:
 
 - **"Keep me signed in on this device" off** (the default): the key stays in that browser tab only. Closing the tab removes it, although a browser's "restore tabs" feature can keep it for longer. A fresh tab asks for your password again; a duplicated tab, or one the app opens, may carry the sign-in over.
-- **"Keep me signed in on this device" on**, or a **self-hosted server**: the key stays in the browser's storage until you log out.
+- **"Keep me signed in on this device" on**, or a **self-hosted server**: the key stays in the browser's storage until you log out. A self-hosted server opened over plain HTTP is the exception (except on `localhost`): the browser cannot encrypt the stored key there, so the key stays in the open tab only and you sign in again after a reload.
 
 Some things to know:
 

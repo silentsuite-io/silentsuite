@@ -11,6 +11,7 @@ operator's disk, and if it leaves no temporary files behind when it does.
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import termios
 from pathlib import Path
 
 import pytest
@@ -41,6 +43,7 @@ COMMIT = "a" * 40
 INDEX_DIGEST = "sha256:" + "1" * 64
 AMD64_DIGEST = "sha256:" + "2" * 64
 ARM64_DIGEST = "sha256:" + "3" * 64
+WEB_IMAGE = "ghcr.io/silentsuite-io/silentsuite-web-selfhost@sha256:" + "4" * 64
 SERVER_IMAGE = f"ghcr.io/silentsuite-io/silentsuite-server@{INDEX_DIGEST}"
 IDENTITY = ReleaseIdentity(TAG, COMMIT, INDEX_DIGEST, AMD64_DIGEST, ARM64_DIGEST)
 
@@ -136,6 +139,7 @@ case "$1" in
   pull)
     case "$2" in
       postgres@*) if [ "${SILENTSUITE_FAKE_PG_PULL_FAILS:-0}" = "1" ]; then exit 1; fi ;;
+      *silentsuite-web-selfhost@*) if [ "${SILENTSUITE_FAKE_WEB_PULL_FAILS:-0}" = "1" ]; then exit 1; fi ;;
       *) if [ "${SILENTSUITE_FAKE_PULL_FAILS:-0}" = "1" ]; then exit 1; fi ;;
     esac
     # Race hook: the image pull is the longest window between the target check
@@ -161,6 +165,13 @@ case "$1" in
           *) printf '\\n' ;;
         esac
         ;;
+      *silentsuite-web-selfhost@*)
+        case "$format" in
+          *revision*) printf '%s\\n' "${SILENTSUITE_FAKE_WEB_REVISION:-$SILENTSUITE_FAKE_REVISION}" ;;
+          *Architecture*) printf '%s\\n' "${SILENTSUITE_FAKE_WEB_PLATFORM:-linux/amd64}" ;;
+          *RepoDigests*) printf '["%s"]\\n' "${SILENTSUITE_FAKE_WEB_REPO_DIGEST:-$reference}" ;;
+        esac
+        ;;
       *)
         case "$format" in
           *revision*) printf '%s\\n' "${SILENTSUITE_FAKE_REVISION:-REVISION}" ;;
@@ -174,6 +185,7 @@ case "$1" in
     ;;
   container)
     if [ "$2" = "inspect" ] && [ "${SILENTSUITE_FAKE_EXISTING_CONTAINER:-0}" = "1" ]; then exit 0; fi
+    if [ "$2" = "inspect" ] && [ "${SILENTSUITE_FAKE_EXISTING_CONTAINER:-0}" = "$3" ]; then exit 0; fi
     exit 1
     ;;
   inspect)
@@ -343,6 +355,7 @@ def run_installer(workspace, *arguments, env=None) -> subprocess.CompletedProces
         }
     )
     environment.pop("SILENTSUITE_VERSION", None)
+    environment.pop("SILENTSUITE_WEB_APP", None)
     if env:
         environment.update(env)
     return subprocess.run(
@@ -1570,3 +1583,246 @@ def test_upgrade_publishers_and_transport_are_fixed_in_the_shipped_interface():
             r"|\bSILENTSUITE_[A-Z_]*(?:PUBLISHER|REPO(?:SITORY)?|REGISTRY|API_(?:BASE|URL)|ENDPOINT)\b",
             source,
         )
+
+
+# ── Optional web app ──────────────────────────────────────────────────
+
+
+def publish_with_web_app(workspace, pins=1):
+    compose = (ROOT / "self-host" / "docker-compose.yml").read_text(encoding="utf-8")
+    placeholder = "# Web app image: set by the release build"
+    assert placeholder in compose
+    workspace["release"].publish(
+        replace_compose=compose.replace(placeholder, "\n".join([f"# Web app image: {WEB_IMAGE}"] * pins))
+    )
+
+
+def answer_prompts(workspace, answers: str) -> tuple[int, str]:
+    """Run the installer with a real terminal, since it reads /dev/tty."""
+
+    environment = dict(os.environ)
+    for name in ("SILENTSUITE_DOMAIN", "SILENTSUITE_PROXY_NETWORK", "SILENTSUITE_WEB_APP", "SILENTSUITE_VERSION"):
+        environment.pop(name, None)
+    environment.update(
+        {
+            "PATH": f"{workspace['bin']}:{environment['PATH']}",
+            "TMPDIR": str(workspace["tmp"]),
+            "SILENTSUITE_FIXTURES": str(workspace["fixtures"]),
+            "SILENTSUITE_DIR": str(install_dir(workspace)),
+            "SILENTSUITE_FAKE_REVISION": COMMIT,
+            "SILENTSUITE_FAKE_REPO_DIGEST": SERVER_IMAGE,
+        }
+    )
+    master, slave = os.openpty()
+    os.write(master, answers.encode())
+    process = subprocess.Popen(
+        ["bash", str(INSTALLER)],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        cwd=workspace["root"],
+        env=environment,
+        start_new_session=True,
+        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+    )
+    os.close(slave)
+    output = b""
+    while True:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:  # Linux reports EIO once the installer has closed the terminal.
+            break
+        if not chunk:
+            break
+        output += chunk
+    os.close(master)
+    return process.wait(timeout=60), output.decode()
+
+
+@pytest.mark.parametrize(
+    ("answer", "hosted"), [("", False), ("n", False), ("maybe\nno", False), ("y", True), ("YES", True)]
+)
+def test_the_installer_asks_whether_to_host_the_web_app(workspace, answer, hosted):
+    publish_with_web_app(workspace)
+
+    code, output = answer_prompts(workspace, f"{answer}\nsync.example.test\n\n")
+
+    assert code == 0, output
+    assert "Do you want to host the SilentSuite web app on this server too?" in output
+    assert "enter your server address there" in output
+    assert "needs fewer resources" in output
+    assert (install_dir(workspace) / "docker-compose.override.yml").exists() is hosted
+    assert (f"pull {WEB_IMAGE}" in (workspace["fixtures"] / "docker.log").read_text()) is hosted
+
+
+def env_values(workspace) -> dict[str, str]:
+    lines = (install_dir(workspace) / ".env").read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+@pytest.mark.parametrize("proxy", ["", "npm_proxy"])
+def test_hosting_the_web_app_configures_the_installation_password(workspace, proxy):
+    publish_with_web_app(workspace)
+
+    result = run_installer(
+        workspace, env={"SILENTSUITE_WEB_APP": "yes", "SILENTSUITE_PROXY_NETWORK": proxy}
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = env_values(workspace)
+    assert values["SILENTSUITE_WEB_IMAGE"] == WEB_IMAGE
+    assert values["ETEBASE_BOOTSTRAP_ADMIN_TOKEN"] == "", "the web app cannot send a bootstrap token"
+    assert values["ETEBASE_OWNER_PASSWORD"] != values["ETEBASE_REGISTRATION_TOKEN"]
+    assert oct((install_dir(workspace) / ".env").stat().st_mode & 0o777) == "0o600"
+    override = (install_dir(workspace) / "docker-compose.override.yml").read_text()
+    assert "container_name: silentsuite-web" in override
+    assert values["ETEBASE_OWNER_PASSWORD"] not in override
+    assert ("name: npm_proxy" in override) is bool(proxy)
+    # The next steps match this kind of install.
+    assert "https://sync.example.test/signup" in result.stdout
+    assert values["ETEBASE_OWNER_PASSWORD"] in result.stdout
+    assert ("silentsuite-web:3000" if proxy else "127.0.0.1:3736") in result.stdout
+    assert "bootstrap_token" not in result.stdout
+    assert "app.silentsuite.io" not in result.stdout
+    assert "registration is currently ENABLED" not in result.stdout
+
+
+def test_the_installation_secrets_meet_the_server_minimum():
+    source = INSTALLER.read_text(encoding="utf-8")
+    owner = (ROOT / "server/etebase_server/fastapi/routers/owner.py").read_text(encoding="utf-8")
+    for name, constant in (
+        ("INSTALLATION_PASSWORD", "MIN_OWNER_PASSWORD_LENGTH"),
+        ("REGISTRATION_TOKEN", "MIN_SIGNING_MATERIAL_LENGTH"),
+    ):
+        length = 2 * int(re.search(rf"{name}=\$\(openssl rand -hex (\d+)\)", source).group(1))
+        assert length >= int(re.search(rf"^{constant} = (\d+)$", owner, re.MULTILINE).group(1))
+
+
+@pytest.mark.parametrize("env", [{}, {"SILENTSUITE_WEB_APP": "no"}], ids=["automation-default", "no"])
+def test_declining_the_web_app_keeps_todays_install(workspace, env):
+    publish_with_web_app(workspace)
+
+    result = run_installer(workspace, env=env)
+
+    assert result.returncode == 0, result.stderr
+    assert "Host the web app?" not in result.stdout + result.stderr
+    assert not (install_dir(workspace) / "docker-compose.override.yml").exists()
+    values = env_values(workspace)
+    assert values["ETEBASE_BOOTSTRAP_ADMIN_TOKEN"]
+    assert not {"SILENTSUITE_WEB_IMAGE", "ETEBASE_OWNER_PASSWORD", "ETEBASE_REGISTRATION_TOKEN"} & set(values)
+    assert "bootstrap_token=" in result.stdout
+    assert "silentsuite-web-selfhost" not in (workspace["fixtures"] / "docker.log").read_text()
+
+
+def test_an_older_release_is_installed_without_the_question(workspace):
+    workspace["release"].publish()
+
+    code, output = answer_prompts(workspace, "sync.example.test\n\n")
+
+    assert code == 0, output
+    assert "Host the web app?" not in output
+
+
+@pytest.mark.parametrize(
+    ("pins", "env", "expected"),
+    [
+        (0, {}, "does not include the web app option"),
+        (2, {}, "names more than one web app image"),
+        (1, {"SILENTSUITE_WEB_APP": "true"}, "must be 'yes' or 'no'"),
+        (1, {"SILENTSUITE_FAKE_WEB_PULL_FAILS": "1"}, "could not pull"),
+        (1, {"SILENTSUITE_FAKE_WEB_REVISION": "b" * 40}, "reports revision"),
+        (1, {"SILENTSUITE_FAKE_WEB_PLATFORM": "linux/arm64"}, "is linux/arm64, expected linux/amd64"),
+        (1, {"SILENTSUITE_FAKE_WEB_REPO_DIGEST": "other@sha256:" + "4" * 64}, "is not ghcr.io"),
+        (1, {"SILENTSUITE_FAKE_EXISTING_CONTAINER": "silentsuite-web"}, "container 'silentsuite-web' already exists"),
+    ],
+    ids=["old-release", "two-pins", "bad-answer", "pull", "revision", "platform", "identity", "container"],
+)
+def test_a_web_app_that_cannot_be_verified_stops_before_the_target_exists(workspace, pins, env, expected):
+    publish_with_web_app(workspace, pins) if pins else workspace["release"].publish()
+
+    result = run_installer(workspace, env={"SILENTSUITE_WEB_APP": "yes", **env})
+
+    assert result.returncode != 0
+    assert expected in result.stderr
+    assert not install_dir(workspace).exists()
+    assert leftover_temporaries(workspace) == []
+
+
+def test_an_existing_web_container_does_not_block_an_installation_without_it(workspace):
+    publish_with_web_app(workspace)
+
+    result = run_installer(
+        workspace, env={"SILENTSUITE_WEB_APP": "no", "SILENTSUITE_FAKE_EXISTING_CONTAINER": "silentsuite-web"}
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_server_can_read_its_welcome_page_after_a_private_umask(workspace):
+    workspace["release"].publish()
+
+    previous = os.umask(0o077)
+    try:
+        result = run_installer(workspace)
+    finally:
+        os.umask(previous)
+
+    assert result.returncode == 0, result.stderr
+    assert oct((install_dir(workspace) / "success.html").stat().st_mode & 0o777) == "0o644"
+
+
+# ── Domain and signup helpers ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("domain", ["https://sync.example.test/", "sync.example.test:8443", "sync.example.test/path", "-x"])
+def test_a_domain_that_is_not_a_host_name_is_refused_before_any_download(workspace, domain):
+    workspace["release"].publish()
+
+    result = run_installer(workspace, env={"SILENTSUITE_DOMAIN": domain})
+
+    assert result.returncode != 0
+    assert "must be a host name" in result.stderr
+    assert not install_dir(workspace).exists()
+    assert not (workspace["fixtures"] / "requests.log").exists()
+
+
+def test_the_domain_prompt_repeats_until_it_gets_a_host_name(workspace):
+    workspace["release"].publish()
+
+    code, output = answer_prompts(workspace, "https://sync.example.test/\n\nsync.example.test\n\n")
+
+    assert code == 0, output
+    assert output.count("Enter only the host name") == 2
+    assert "allowed_host1 = sync.example.test\n" in (install_dir(workspace) / "etebase-server.ini").read_text()
+
+
+def test_close_signups_applies_the_setting_again_after_a_failed_run(workspace):
+    target = workspace["home"] / "installed"
+    target.mkdir()
+    (target / "close-signups.sh").write_bytes((ROOT / "self-host" / "close-signups.sh").read_bytes())
+    (target / ".env").write_text("ETEBASE_DISABLE_SIGNUP=false\n")
+    write_stub(
+        workspace["bin"],
+        "docker",
+        '#!/bin/bash\n[ "$2" = version ] && exit 0\necho "$*" >> "$SILENTSUITE_FIXTURES/docker.log"\nexit "${FAKE_UP:-0}"\n',
+    )
+    environment = {
+        **os.environ,
+        "PATH": f"{workspace['bin']}:{os.environ['PATH']}",
+        "SILENTSUITE_FIXTURES": str(workspace["fixtures"]),
+    }
+
+    def close(status):
+        return subprocess.run(
+            ["bash", str(target / "close-signups.sh")],
+            env={**environment, "FAKE_UP": status},
+            capture_output=True,
+            text=True,
+        )
+
+    assert close("1").returncode != 0
+    again = close("0")
+    assert again.returncode == 0, again.stderr
+    assert "now DISABLED" in again.stdout
+    assert (target / ".env").read_text() == "ETEBASE_DISABLE_SIGNUP=true\n"
+    assert (workspace["fixtures"] / "docker.log").read_text().count("up -d --force-recreate server") == 2

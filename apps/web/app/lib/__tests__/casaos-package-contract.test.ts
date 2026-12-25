@@ -209,7 +209,12 @@ describe('CasaOS listing copy', () => {
   it('says HTTPS is required before signup works, and where the installation password is', () => {
     expect(tips).toContain('HTTPS is required')
     expect(tips).toContain(PASSWORD_PATH)
-    expect(program('silentsuite-init')).toContain(PASSWORD_PATH)
+  })
+
+  it('names the password file in the init log without a host path, which the container cannot know', () => {
+    const init = program('silentsuite-init')
+    expect(init).toContain('installation-password/password.txt in the app\'s data folder')
+    expect(init).not.toContain('/DATA/')
   })
 
   it('documents a stopped, ownership-preserving backup and a move-aside restore', () => {

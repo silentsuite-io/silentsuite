@@ -1,6 +1,6 @@
 import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import { describe, expect, it, vi } from 'vitest'
-import { readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, buildSameOriginReturnUrl, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, fetchAuthenticatedAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
+import { readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
 
 const requestId = 'e91a6d70-0d4e-4352-9bdc-426d1f76d771'
 const requestKey = '5fd4d86d-34de-4b82-9a66-9598ddf6e02f'
@@ -45,13 +45,6 @@ describe('billing v2 public authority client', () => {
       email: 'customer@example.test', requestId, checkoutIntentToken: signedCheckoutIntent, emailOwnershipToken: signedEmailProof })).rejects.toMatchObject({ billingStatus: status })
   })
 
-  it('builds only absolute same-origin HTTP(S) return URLs', () => {
-    expect(buildSameOriginReturnUrl('/signup', 'https://app.example.test')).toBe('https://app.example.test/signup')
-    expect(buildSameOriginReturnUrl('/signup/pending-payment', 'https://app.example.test')).toBe('https://app.example.test/signup/pending-payment')
-    expect(() => buildSameOriginReturnUrl('//evil.example/path', 'https://app.example.test')).toThrow('same-origin')
-    expect(() => buildSameOriginReturnUrl('https://evil.example/path', 'https://app.example.test')).toThrow('same-origin')
-  })
-
   it('rejects relative payment return URLs before fetch', async () => {
     const fetcher = vi.fn<BillingV2Fetch>()
     await expect(startAuthenticatedAnnualPayment({ fetcher, billingApiUrl: 'https://billing.example.test', checkoutIntentToken: signedCheckoutIntent, returnUrl: '/settings/subscription' })).rejects.toThrow('absolute HTTP')
@@ -84,12 +77,12 @@ describe('billing v2 public authority client', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ contractVersion: 2, kind: 'stripe', authorityId, clientSecret: 'pi_secret' })))
     await requestSignupEmailOwnership({ fetcher, billingApiUrl: 'https://billing.example.test', email: 'customer@example.test', requestId })
     await consumeSignupEmailOwnership({ fetcher, billingApiUrl: 'https://billing.example.test', email: 'customer@example.test', token })
-    const authenticatedOffer = await fetchAuthenticatedAnnualOffer({ fetcher, billingApiUrl: 'https://billing.example.test' })
+    const { offer: authenticatedOffer } = await fetchAuthenticatedAccountOffer({ fetcher, billingApiUrl: 'https://billing.example.test' })
     await activateAuthenticatedAnnualCheckout({ fetcher, billingApiUrl: 'https://billing.example.test', offer: authenticatedOffer, trialPath: 'immediate', provider: 'stripe', behavior: 'immediate_card' })
     await startSignupAnnualPayment({ fetcher, billingApiUrl: 'https://billing.example.test', checkoutIntentToken: signedCheckoutIntent, email: 'customer@example.test', requestKey, recoverySecret: token, wantsProductUpdates: true, rememberDevice: false, returnUrl: 'https://app.example.test/signup/success' })
     await expect(startAuthenticatedAnnualPayment({ fetcher, billingApiUrl: 'https://billing.example.test', checkoutIntentToken: signedCheckoutIntent, returnUrl: 'https://app.example.test/settings/subscription' }))
       .resolves.toEqual({ contractVersion: 2, kind: 'stripe', authorityId, clientSecret: 'pi_secret' })
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://billing.example.test/auth/signup-email-verifications/v2', 'https://billing.example.test/auth/signup-email-verifications/v2/consume', 'https://billing.example.test/subscription/offers/v2', 'https://billing.example.test/subscription/offers/v2/activate', 'https://billing.example.test/auth/signup/payment-session/v2', 'https://billing.example.test/subscription/payment-flows/v2'])
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://billing.example.test/auth/signup-email-verifications/v2', 'https://billing.example.test/auth/signup-email-verifications/v2/consume', 'https://billing.example.test/subscription/offers/v2?preview=1', 'https://billing.example.test/subscription/offers/v2/activate', 'https://billing.example.test/auth/signup/payment-session/v2', 'https://billing.example.test/subscription/payment-flows/v2'])
     expect(JSON.parse(String(fetcher.mock.calls[4][1]?.body))).toEqual({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, email: 'customer@example.test', requestKey, recoverySecret: token, wantsProductUpdates: true, rememberDevice: false, returnUrl: 'https://app.example.test/signup/success' })
     expect(JSON.parse(String(fetcher.mock.calls[5][1]?.body))).toEqual({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, returnUrl: 'https://app.example.test/settings/subscription' })
   })

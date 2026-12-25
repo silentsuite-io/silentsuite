@@ -240,7 +240,7 @@ def note_is_skipped(meta):
 
 
 def _read_yaml_title(value):
-    value = value.strip()
+    value = value.strip(_JS_WHITESPACE)
     if value.startswith('"'):
         if not re.fullmatch(r'"(?:[^"\\]|\\(?:"|\\|[nrt]|u[0-9A-Fa-f]{4}))*"', value):
             raise ProjectionError()

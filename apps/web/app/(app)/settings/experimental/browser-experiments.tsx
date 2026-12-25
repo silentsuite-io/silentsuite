@@ -21,6 +21,7 @@ function LiveCalendarSetting() {
   const hydrated = useExperimentalStore((state) => state.hydrated)
   const enabled = useExperimentalStore((state) => !!fingerprint && state.liveCalendarAccounts.includes(fingerprint))
   const connected = useExperimentalStore((state) => state.liveCalendarConnected === fingerprint)
+  const unsupported = useExperimentalStore((state) => state.liveCalendarUnsupported === fingerprint)
   const [failed, setFailed] = useState(false)
   return (
     <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
@@ -51,7 +52,7 @@ function LiveCalendarSetting() {
         Regular sync continues even if live updates are unavailable.
       </p>
       {enabled && <p role="status" className="text-sm text-[rgb(var(--muted))]">
-        {connected ? "Connected for live updates." : "Using regular sync until live updates connect."}
+        {connected ? "Connected for live updates." : unsupported ? "This server has no live updates." : "Using regular sync until live updates connect."}
       </p>}
       {failed && <p role="alert">Could not save this setting. Check that browser storage is available and try again.</p>}
     </div>

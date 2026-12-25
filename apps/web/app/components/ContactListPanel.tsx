@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
@@ -16,6 +17,7 @@ export function ContactListPanel() {
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const [isAdding, setIsAdding] = useState(false)
+  const offerPremiumIfFull = useNewCollectionOffer('contacts')
   const [newName, setNewName] = useState('')
   const isCreatingRef = useRef(false)
   const t = useTranslations('Collections')
@@ -73,7 +75,7 @@ export function ContactListPanel() {
           {lt('title')}
         </span>
         <button
-          onClick={() => setIsAdding(true)}
+          onClick={() => { if (!offerPremiumIfFull()) setIsAdding(true) }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={lt('add')}
         >

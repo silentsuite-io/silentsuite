@@ -7,8 +7,10 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
+import { ChevronDown, X } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
 import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -18,8 +20,10 @@ import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment
 import { annualOfferClassLabel, formatAnnualOfferAmount } from '@/app/lib/annual-offer-presentation'
 import { formatDaysLeft, isHostedBillingAccount, useEligibleAccountNotice, useTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePremiumStore } from '@/app/stores/use-premium-store'
 import AddCardBanner from '@/app/components/add-card-banner'
 import { ModalDialog } from '@/app/components/modal-dialog'
+import { PremiumBenefits } from '@/app/components/premium-offer'
 import PaymentChoicePanel, { readCurrentPaymentFlow } from '@/app/components/payment-choice-panel'
 import { useReportCardEndedNotice } from '@/app/components/read-only-overlay'
 import { getPaidBonusAccessDate } from './bonus-access'
@@ -300,6 +304,7 @@ function PaymentChoiceDialog({
   onDismissibilityChange,
   onBusyChange,
   restoreFocusTo,
+  title = 'Choose how to pay',
 }: {
   dismissible: boolean
   busy: boolean
@@ -308,43 +313,60 @@ function PaymentChoiceDialog({
   onDismissibilityChange: (dismissible: boolean) => void
   onBusyChange: (busy: boolean) => void
   restoreFocusTo: HTMLElement | null
+  title?: string
 }) {
+  const t = useTranslations('Premium')
   // The settings pane sits below the fixed mobile navigation. Keep checkout
   // outside that stacking context so its controls stay reachable.
   return createPortal(
     <ModalDialog
-      title="Choose how to pay"
-      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4"
+      title={title}
+      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4 md:max-w-3xl [&>h2]:mb-4 [&>h2]:pr-9"
       description="Choose a payment method for your annual plan."
       onClose={onClose}
       closeOnEscape={dismissible}
       closeOnBackdrop={dismissible}
       restoreFocusTo={restoreFocusTo}
     >
-      <PaymentChoicePanel
-        onSuccess={onSuccess}
-        onCancel={onClose}
-        onDismissibilityChange={onDismissibilityChange}
-        onBusyChange={onBusyChange}
-        title={null}
-      />
       {/* While a payment may exist, Escape and the backdrop stay disabled, but
           the user can leave on purpose. Close only unmounts the panel: it
           cancels and starts nothing, and reopening mounts a fresh panel that
           re-checks the current payment before any new payment can start. It
           waits while a start, a card confirmation or a crypto completion is
           in flight, because unmounting then would drop the success handling. */}
-      {!dismissible && (
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={busy} className="mt-3 w-full max-md:min-h-[44px]">
-          Close
-        </Button>
-      )}
+      <button type="button" aria-label="Close" onClick={onClose} disabled={busy}
+        className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50">
+        <X className="h-5 w-5" aria-hidden="true" />
+      </button>
+      <PaymentChoicePanel
+        onSuccess={onSuccess}
+        onCancel={onClose}
+        onDismissibilityChange={onDismissibilityChange}
+        onBusyChange={onBusyChange}
+        title={null}
+        benefits={(
+          <details className="group border-t border-[rgb(var(--border))] pt-2">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-semibold text-[rgb(var(--foreground))] [&::-webkit-details-marker]:hidden">
+              {t('whatYouGet')}
+              <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <PremiumBenefits />
+          </details>
+        )}
+      />
     </ModalDialog>,
     document.body,
   )
 }
 
 export default function SubscriptionPage() {
+  const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
+  if (ownServer) return <p className="text-sm text-[rgb(var(--muted))]">Your own server needs no subscription.</p>
+  return <HostedSubscriptionPage />
+}
+
+function HostedSubscriptionPage() {
+  const t = useTranslations('Premium')
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'
       ? { hasStripeParameters: false, paymentIntent: null, redirectStatus: null }
@@ -479,7 +501,8 @@ export default function SubscriptionPage() {
   useEffect(() => {
     const sequence = ++offerSequenceRef.current
     setOfferQuote(null)
-    if (!purchaseAction) return
+    // A Free account sees its price in the checkout, not on this card.
+    if (!purchaseAction || data?.hostedPlan === 'free') return
     const owner = captureOwner()
     if (!owner) return
     const live = () => sequence === offerSequenceRef.current && ownerCurrent(owner)
@@ -641,7 +664,9 @@ export default function SubscriptionPage() {
   }
 
   function captureModalOpener() {
-    setModalOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    // Opened from another page: its button is gone, so focus returns to the card's heading.
+    const opener = document.activeElement === document.body ? cardHeadingRef.current : document.activeElement
+    setModalOpener(opener instanceof HTMLElement ? opener : null)
   }
 
   function openPaymentRecovery() {
@@ -654,6 +679,17 @@ export default function SubscriptionPage() {
     setPaymentChoiceBusy(false)
     setShowPlanSelection(true)
   }
+
+  // "Get Premium" elsewhere in the app lands here with the checkout open. The dialog itself still
+  // checks for a payment in progress, and nothing starts before a method is confirmed.
+  const checkoutRequested = usePremiumStore((state) => state.checkoutRequested)
+  useEffect(() => {
+    if (!checkoutRequested || loading) return
+    usePremiumStore.setState({ checkoutRequested: false })
+    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) openPaymentRecovery()
+  // One request opens the dialog at most once, with the account data already on the page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkoutRequested, loading])
 
   function closePaymentRecovery() {
     setPaymentChoiceDismissible(false)
@@ -843,7 +879,7 @@ export default function SubscriptionPage() {
   const endedHere = pageOwned && cancelledHere
   const canCancelNow = data.status === 'past_due' && capabilities.canCancelNow === true && !endedHere
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
-  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? 'Upgrade to Premium' : capabilities.canRetryPayment
+  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
     ? 'Retry payment'
     : endedHistory === 'subscription'
       ? 'Reactivate'
@@ -865,7 +901,7 @@ export default function SubscriptionPage() {
       {/* Subscription details card */}
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
+          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : 'Subscription'}</h2>
           {!notice && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
@@ -1012,9 +1048,9 @@ export default function SubscriptionPage() {
           </p>
         )}
 
-        {purchaseAction && (!free || offerPrice) && (
+        {purchaseAction && !free && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            {!free && <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>}
+            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
@@ -1047,6 +1083,13 @@ export default function SubscriptionPage() {
               </>
             )}
             {keepFailure !== null && <ActionFailure message={keepFailure} />}
+          </div>
+        )}
+
+        {free && purchaseAction && (
+          <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
+            <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h3>
+            <PremiumBenefits />
           </div>
         )}
 
@@ -1128,6 +1171,7 @@ export default function SubscriptionPage() {
           onDismissibilityChange={setPaymentChoiceDismissible}
           onBusyChange={setPaymentChoiceBusy}
           restoreFocusTo={modalOpener}
+          title={free ? 'Get Premium' : undefined}
         />
       )}
     </>

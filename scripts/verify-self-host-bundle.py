@@ -13,6 +13,7 @@ Checks:
   * every archive member is a safe relative path under the bundle root
   * the bundle inventory is exactly the expected file set
   * the manifest inside the bundle is byte-identical to the published sidecar
+  * the bundled Compose file pins the expected web app image
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from selfhost_release_contract import (  # noqa: E402
     assert_archive_members_safe,
     assert_bundle_inventory,
     assert_manifest_matches,
+    assert_web_pin,
     bundle_basename,
     bundle_prefix,
     parse_checksum_file,
@@ -47,6 +49,7 @@ def main() -> int:
     parser.add_argument("--index-digest", required=True)
     parser.add_argument("--amd64-digest", required=True)
     parser.add_argument("--arm64-digest", required=True)
+    parser.add_argument("--web-index-digest", required=True)
     arguments = parser.parse_args()
 
     directory = Path(arguments.directory)
@@ -82,6 +85,10 @@ def main() -> int:
         if member is None:
             raise ContractError("bundle does not contain a readable manifest")
         embedded = member.read().decode("utf-8")
+        compose = handle.extractfile(f"{bundle_prefix(arguments.tag)}/docker-compose.yml")
+        if compose is None:
+            raise ContractError("bundle does not contain a readable docker-compose.yml")
+        assert_web_pin(compose.read().decode("utf-8"), arguments.web_index_digest)
     if embedded != manifest_text:
         raise ContractError("manifest inside the bundle differs from the published manifest")
 

@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceRuleMovedWith, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -914,6 +914,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
         newRecurring.exceptions = patch.exceptions
           ?? shiftRecurrenceExclusions(master, newRecurringBase, newRecurring, laterExclusions)
+        newRecurring.recurrenceRule = recurrenceRuleMovedWith(newRecurringBase, newRecurring) ?? newRecurring.recurrenceRule
         return saveScopedEdit(updatedMaster, newRecurring)
       }
       case 'all': {
@@ -923,9 +924,12 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         if (!('exceptions' in patch) && master.exceptions.length) {
           updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions)
         }
-        // An invited series' changed dates move with it, as its EXDATEs do: a date's own guests
-        // (or emptied list) stay with that date. Other series keep their overrides as they were.
-        if (isInvitedEvent(master)) Object.assign(updated, overridesMovedWith(master, updated))
+        const movedRule = recurrenceRuleMovedWith(master, updated)
+        if (movedRule) updated.recurrenceRule = movedRule
+        // The changed dates of an invited series, or of one moved to another day, move with it, as
+        // its EXDATEs do: a date's own guests (or emptied list) stay with that date. Otherwise the
+        // overrides stay as they were.
+        if (isInvitedEvent(master) || movedRule) Object.assign(updated, overridesMovedWith(master, updated))
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })

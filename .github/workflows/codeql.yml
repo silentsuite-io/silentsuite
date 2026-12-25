@@ -64,8 +64,8 @@ jobs:
             apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
             LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown \
             tests/fixtures/external-caldav tests/mtls
-          include_if_changed rust android/sync-core
           include_if_changed swift ios .github/workflows/ios.yml
+          include_if_changed rust native/core native/linux android/sync-core android/scripts
           jq -cnr --args '"languages=" + ($ARGS.positional | tojson)' "${languages[@]}" >> "$GITHUB_OUTPUT"
 
   analyze:
@@ -103,10 +103,18 @@ jobs:
           pnpm --filter @silentsuite/web... install --frozen-lockfile
           node desktop/build-bundle.mjs fixture ios/WebBundle --ios
 
+      # The core depends on it by path, so its types are unknown without it.
+      - name: Check out and patch etebase-rs
+        if: matrix.language == 'rust'
+        run: native/core/scripts/prepare-etebase.sh
+
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ (matrix.language == 'java-kotlin' || matrix.language == 'swift') && 'manual' || 'none' }}
+          config: |
+            paths-ignore:
+              - native/core/vendor
           dependency-caching: false
           trap-caching: false
 
@@ -132,7 +140,7 @@ jobs:
           upload-database: false
 
       - name: Check that CodeQL extracted app sources
-        if: matrix.language == 'java-kotlin' || matrix.language == 'swift'
+        if: contains(fromJSON('["java-kotlin", "swift", "rust"]'), matrix.language)
         shell: bash
         env:
           DATABASES: ${{ steps.analyze.outputs.db-locations }}
@@ -141,6 +149,8 @@ jobs:
           database=$(jq -er '.[]' <<< "$DATABASES")
           if [[ "$LANGUAGE" == java-kotlin ]]; then
             pattern='(^|/)android/app/src/main/.*\.kt$'
+          elif [[ "$LANGUAGE" == rust ]]; then
+            pattern='(^|/)native/core/src/.*\.rs$'
           else
             pattern='(^|/)ios/SilentSuite/.*\.swift$'
           fi

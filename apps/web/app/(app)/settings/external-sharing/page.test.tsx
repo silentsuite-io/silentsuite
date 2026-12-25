@@ -1498,3 +1498,18 @@ it('allows explicit calendar revocation on Free without starting approval or pub
     useAuthStore.setState({ hostedPlan: null })
   }
 })
+
+it.each([[404, false], [200, true]])('on the user\u2019s own server answering %s, shows the switch: %s', async (status, shown) => {
+  const send = vi.fn<typeof fetch>().mockResolvedValue(status === 200 ? Response.json({ enabled: true }) : new Response(null, { status }))
+  vi.stubGlobal('fetch', send)
+  useAuthStore.setState({ user: { id: 'self-hosted' }, hostedPlan: null } as never)
+  try {
+    render(<ExternalSharingSetting />)
+    expect(screen.queryByRole('switch', { name: toggleName })).toBeNull()
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve)) })
+    expect(!!screen.queryByRole('switch', { name: toggleName })).toBe(shown)
+  } finally {
+    useAuthStore.setState({ user: { id: 'auth-user' } } as never)
+  }
+})

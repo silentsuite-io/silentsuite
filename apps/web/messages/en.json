@@ -24,6 +24,32 @@
     "failed": "That didn't work. Please try again.",
     "close": "Close"
   },
+  "Premium": {
+    "yourPlan": "Your plan",
+    "storage": "Storage",
+    "title": "Get more with Premium",
+    "short": "Premium",
+    "price": "{price} a month, billed yearly",
+    "get": "Get Premium",
+    "dontShowAgain": "Don’t show again",
+    "notNow": "Not now",
+    "close": "Close",
+    "whatYouGet": "What do I get?",
+    "benefits": {
+      "collections": "More calendars, lists and notebooks",
+      "sharing": "Share with others, encrypted",
+      "apps": "Works with Thunderbird and Apple Calendar",
+      "contacts": "Birthday calendar and contact map",
+      "storage": "More storage"
+    },
+    "features": {
+      "calendar": "Add another calendar with Premium",
+      "tasks": "Add another task list with Premium",
+      "contacts": "Add another address book with Premium",
+      "notes": "Add another notebook with Premium",
+      "share": "Accept more shares with Premium"
+    }
+  },
   "CollectionLoad": {
     "calendar": "Couldn't load your calendar",
     "contacts": "Couldn't load your contacts",
@@ -732,7 +758,8 @@
     "readWrite": "Read/write",
     "unknownAccess": "Unknown access",
     "missingKey": "Sender key unavailable",
-    "unsupportedType": "This invitation is for a kind of collection the app does not use. You can decline it.",
+    "cannotOpen": "This invitation cannot be opened.",
+    "unsupportedType": "This invitation is for a kind of collection the app does not use.",
     "decline": "Decline",
     "review": "Review",
     "refresh": "Refresh",
@@ -1207,8 +1234,6 @@
     "cancel": "Cancel",
     "delete": "Delete",
     "e2eEncrypted": "E2E Encrypted",
-    "upgradePremium": "Upgrade to Premium",
-    "upgradePremiumShort": "Upgrade",
     "userMenu": "User menu",
     "themeLight": "Light",
     "themeDark": "Dark",

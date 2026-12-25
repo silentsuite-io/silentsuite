@@ -23,7 +23,7 @@ Run the SilentSuite sync server on your own infrastructure. Your data stays on y
 
 ## How It Works
 
-You run the SilentSuite sync server and a PostgreSQL database. That's it -- two containers.
+You run the SilentSuite sync server and a PostgreSQL database. That's it -- two containers. The installer can add the web app as a third if you want it on [your own domain](./quick-start.md#host-the-web-app-too).
 
 Your users connect using [app.silentsuite.io](https://app.silentsuite.io) or the SilentSuite mobile apps. They enter your server URL in **Advanced Settings** during signup, and all their data syncs to your server, encrypted end-to-end.
 
@@ -34,7 +34,7 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 - **Full data sovereignty** -- your data stays on your infrastructure, under your control.
 - **No third-party dependencies** -- nothing phones home.
 - **All features unlocked** -- every feature, no subscription required.
-- **Minimal footprint** -- just 2 containers, ~200 MB RAM.
+- **Minimal footprint** -- just 2 containers, ~200 MB RAM. The optional web app needs more.
 
 ## Support the Project
 

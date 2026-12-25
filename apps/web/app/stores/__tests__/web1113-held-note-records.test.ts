@@ -9,7 +9,7 @@ import {
   replay,
 } from '@/app/lib/offline-queue'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { useFreeSelection } from '@/app/lib/hosted-plan'
+import { currentUsage, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
 import {
   _resetForTests as resetDataCache,
   ensureEncryptedEnvelope,
@@ -342,6 +342,11 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
       useFreeSelection.setState(useFreeSelection.getInitialState(), true)
     })
 
+    // The kept text of the deleted note is none of the notes Free counts: it locks nothing, itself included.
+    const store = useNoteStore.getState()
+    expect(store.notes.filter((note) => !store.canWriteNote(note))).toEqual([])
+    expect(ownNotes(store.notes, currentUsage())).toHaveLength(live)
+
     const result = await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)
 
     expect(result).toMatchObject(kind === 'copied' ? { kind } : { kind, reason: 'note-limit' })
@@ -356,6 +361,26 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     const { notes, canWriteNote } = useNoteStore.getState()
     expect(notes.some((note) => note.id === item.uid)).toBe(false)
     expect(notes.filter((note) => !canWriteNote(note))).toEqual([])
+  })
+
+  it('counts a note with held text among the notes Free includes until the server no longer lists it', async () => {
+    const { collection, item } = await refusedText()
+    const at = new Date(1000)
+    const row = { id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: item.etag }
+    const other = { ...row, id: 'other-1113', uid: 'other-1113' }
+    const { syncFromRemote } = useNoteStore.getState()
+    const counted = () => ownNotes(useNoteStore.getState().notes, null).map((note) => note.id).sort()
+
+    syncFromRemote([row, other])
+    // A sync of the other note only says nothing about this one.
+    syncFromRemote([other], new Set([other.id]))
+    expect(counted()).toEqual([item.uid, other.id].sort())
+    // Deleted elsewhere: still shown, no longer counted.
+    syncFromRemote([], new Set([item.uid]))
+    expect(useNoteStore.getState().notes).toHaveLength(2)
+    expect(counted()).toEqual([other.id])
+    syncFromRemote([row, other])
+    expect(counted()).toEqual([item.uid, other.id].sort())
   })
 
   it('never opens or reopens another account\'s held records', async () => {

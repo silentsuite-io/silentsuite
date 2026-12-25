@@ -3,8 +3,10 @@
 import Link from 'next/link'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useState } from 'react'
+import type { CalendarSession } from '../calendar-session'
 import { verifiedNativeOrigin } from './control'
-import { setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
+import { useOwnServerLacks } from '../own-server-feature'
+import { openOwnerScope, setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
 
 const manageButton = 'max-md:min-h-[44px] inline-flex items-center rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))]'
 
@@ -31,17 +33,25 @@ export function SharingTabs({ current }: { current: typeof TABS[number]['id'] })
   </nav>
 }
 
+async function askSharing(session: CalendarSession) {
+  const scope = openOwnerScope(session, 'manual')
+  try { await scope.control.capability() }
+  finally { scope.close() }
+}
+
 export function ExternalSharingSetting() {
   const account = useHydratedNativeAccount()
   const free = useAuthStore(s => s.hostedPlan === 'free')
+  const ownServer = useAuthStore(s => s.user?.id === 'self-hosted')
   if (free) return <Link className={manageButton} href="/settings/external-sharing">Manage existing shares</Link>
-  if (!account || !verifiedNativeOrigin(account.serverUrl)) return <SharingPreference checked={false} />
+  if (!account || !verifiedNativeOrigin(account.serverUrl)) return ownServer ? null : <SharingPreference checked={false} />
   return <AccountSharingPreference />
 }
 
 function AccountSharingPreference() {
   const session = useOutboundSession()
   const enabled = useExternalSharingEnabled(session)
+  const lacks = useOwnServerLacks(session, askSharing)
   const [failed, setFailed] = useState(false)
   const toggle = () => {
     if (!session) return
@@ -49,6 +59,8 @@ function AccountSharingPreference() {
     try { setSharingPreference(session, !enabled) }
     catch { setFailed(true) }
   }
+  // A switch that is already on stays, so it can be turned off.
+  if (lacks && !enabled) return null
   return <SharingPreference checked={enabled} toggle={session ? toggle : undefined} failed={failed} />
 }
 

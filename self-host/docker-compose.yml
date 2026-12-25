@@ -1,3 +1,8 @@
+# Optional web app, recorded here so the bundle's checksum covers it. The release
+# build replaces the next line with the verified image. The web service itself is
+# in the docker-compose.override.yml that install.sh writes when you ask for it:
+# older updaters refuse any change to the services below.
+# Web app image: set by the release build
 services:
   postgres:
     # PostgreSQL 16.16-alpine, pinned to its immutable multi-platform OCI index

@@ -1,0 +1,241 @@
+package io.silentsuite.sync.syncadapter
+
+import at.bitfire.ical4android.CalendarStorageException
+import at.bitfire.ical4android.Event
+import at.bitfire.ical4android.Task
+import at.bitfire.vcard4android.Contact
+import at.bitfire.vcard4android.ContactsStorageException
+import com.etebase.client.Item
+import com.etebase.client.ItemMetadata
+import io.silentsuite.sync.model.CollectionInfo
+import io.silentsuite.sync.resource.LocalAddress
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalContact
+import io.silentsuite.sync.resource.LocalEvent
+import io.silentsuite.sync.resource.LocalGroup
+import io.silentsuite.sync.resource.LocalResource
+import io.silentsuite.sync.resource.LocalTask
+import io.silentsuite.sync.resource.LocalTaskList
+import io.silentsuite.sync.resource.UploadSnapshot
+import java.io.StringReader
+import java.util.UUID
+
+/**
+ * Runs a whole calendar, task list or address book sync with the Rust sync core, on the calling sync thread and for
+ * [remoteSyncOverride].
+ * The library is only in the test APK. Command and reply values mirror sync-core/jni/src/host.rs.
+ */
+internal object RustSync {
+    init {
+        System.loadLibrary("silentsuite_sync_jni")
+    }
+
+    /** Runs that Rust drove, failed ones included, so a test can prove that Rust ran. */
+    @Volatile var runs = 0
+        private set
+
+    private external fun start(kind: Int, writable: Boolean, shared: Long, remote: Long, rebuild: Boolean): Long
+    private external fun block(handle: Long, uid: Long)
+    private external fun row(handle: Long, uid: Long, etag: Long, deleted: Boolean)
+    private external fun next(handle: Long, answer: Long): Long
+    private external fun close(handle: Long)
+
+    private const val PAIR_BITS = 27
+
+    /** An SDK item that Rust names by its slot, with what its upload replaces. */
+    private class Stored(val item: Item, val base: UploadBase, var content: String? = null)
+
+    /** Returns the number of items that still need a retry. An exception ends the Rust run too. */
+    fun run(any: SyncManager<*>.RemoteSync): Int {
+        @Suppress("UNCHECKED_CAST")
+        val sync = any as SyncManager<LocalResource<*>>.RemoteSync
+        val local = sync.local
+        val tasks = local as? LocalTaskList
+        val contacts = sync.manager as? ContactsSyncManager
+        // Rust compares the numbers. 0 means none.
+        val numbers = HashMap<String, Long>()
+        val names = ArrayList<String>()
+        fun number(name: String?): Long =
+            if (name == null) 0 else numbers.getOrPut(name) { names += name; names.size.toLong() }
+        fun name(number: Long): String = names[number.toInt() - 1]
+        fun optional(number: Long): String? = if (number == 0L) null else name(number)
+
+        // Slots start at 1. Rows, items and the batch last for one round, claimed uploads for the whole run.
+        val rows = ArrayList<LocalResource<*>>()
+        val items = ArrayList<Stored>()
+        val batch = ArrayList<Stored>()
+        val claimed = ArrayList<UploadSnapshot>()
+        val report = CalendarUploadReport<Pair<Item, UploadedChange>>(when {
+            tasks != null -> CollectionInfo.Type.TASKS
+            contacts != null -> CollectionInfo.Type.ADDRESS_BOOK
+            else -> CollectionInfo.Type.CALENDAR
+        })
+
+        val handle = start(if (tasks != null) 1 else if (contacts != null) 2 else 0, !sync.discardsChanges,
+            number(sync.sharedToken), number(sync.remoteToken), sync.rebuild)
+        check(handle != 0L)
+        runs++
+        fun offer(found: List<LocalResource<*>>) = found.forEach {
+            rows += it
+            row(handle, rows.size.toLong(), number(it.fileName), it is LocalGroup)
+        }
+        fun describe(item: Item) = row(handle, number(item.uid), number(item.etag), item.isDeleted)
+        fun store(stored: Stored): Long {
+            items += stored
+            describe(stored.item)
+            return items.size.toLong()
+        }
+        try {
+            for (uid in sync.failed) block(handle, number(uid))
+            var page = emptyArray<Item>()
+            var answer = 0L
+            while (true) {
+                val command = next(handle, answer)
+                val argument = command shr 8
+                // Only commands with two arguments use these.
+                val first = argument shr PAIR_BITS
+                val second = argument and ((1L shl PAIR_BITS) - 1)
+                fun row(slot: Long) = rows[slot.toInt() - 1]
+                fun item(slot: Long) = items[slot.toInt() - 1]
+                fun claim(slot: Long) = claimed[slot.toInt() - 1]
+                answer = 0
+                if (command and 128 != 0L) sync.checkRun()
+                when ((command and 127).toInt()) {
+                    2 -> {
+                        val response = sync.fetch(optional(argument))
+                        page = response.data
+                        page.forEach(::describe)
+                        answer = (number(response.stoken) shl 1) or (if (response.isDone) 1L else 0L)
+                    }
+                    3 -> page[argument.toInt()].let { listed ->
+                        // The task manager has no such check of its own to call.
+                        val pending = if (tasks == null) sync.hasPendingChange(listed)
+                            else tasks.findByFilename(listed.uid)?.id?.let(tasks::hasPendingChange) == true
+                        val contact = if (pending && contacts != null) local.findByFilename(listed.uid) as? LocalContact else null
+                        if (pending) answer = (number(contact?.eTag) shl 1) or 1
+                    }
+                    4 -> if (!sync.apply(page[argument.toInt()])) answer = 1
+                    5 -> page[argument.toInt()].let { listed ->
+                        // A kept contact still takes the server's labels, and a kept group its members.
+                        if (contacts == null) sync.keepLocalChange(listed)
+                        else if (!sync.apply(listed)) answer = 1
+                        else check(sync.hasPendingChange(listed)) { "The contacts sync did not keep what Rust kept" }
+                    }
+                    6 -> sync.markFailed(name(argument), true)
+                    7 -> sync.saveToken(name(argument))
+                    8 -> sync.postProcess()
+                    9 -> sync.complete(optional(argument))
+                    10 -> sync.markFailed(name(argument), false)
+                    11 -> return when ((argument and 7).toInt()) {
+                        0, 1 -> 0
+                        2 -> throw PagedListingStalledException("The Rust item listing stalled")
+                        3 -> (argument shr 3).toInt()
+                        4 -> "The server copy of a read-only item is unavailable".let {
+                            throw if (contacts == null) CalendarStorageException(it) else ContactsStorageException(it)
+                        }
+                        else -> error("Unknown Rust outcome")
+                    }
+
+                    12 -> {
+                        rows.clear()
+                        items.clear()
+                        (local as? LocalCalendar)?.processDirtyExceptions()
+                        contacts?.settleLocalGroups()
+                    }
+                    13 -> offer(local.findDeleted())
+                    14 -> offer(local.findDirty(argument.toInt()).filterNot {
+                        contacts?.waitsForServer(it as LocalAddress) == true
+                    })
+                    15 -> synchronized(sync.cache) { sync.cache.itemGet(sync.items, sync.collection, name(argument)) }?.let {
+                        answer = store(Stored(it.item, if (it.item.isDeleted) UploadBase.None else UploadBase.Content(it.content),
+                            it.content))
+                    }
+                    16 -> row(argument).delete()
+
+                    17 -> (sync.manager as? CalendarSyncManager)?.inviteAttendees(row(argument) as LocalEvent)
+                    18 -> synchronized(sync.cache) { sync.cache.pendingCreateLoad(sync.collection, name(argument)) }?.let {
+                        answer = store(Stored(sync.items.cacheLoad(it), UploadBase.Unknown))
+                    }
+                    19 -> answer = store(Stored(sync.items.create(ItemMetadata().apply {
+                        name = row(argument).uuid ?: UUID.randomUUID().toString()
+                        mtime = System.currentTimeMillis()
+                    }, ""), UploadBase.None))
+                    20 -> item(argument).item.let {
+                        synchronized(sync.cache) { sync.cache.pendingCreateSave(sync.collection, it.uid, sync.items.cacheSave(it)) }
+                    }
+                    21 -> item(second).item.let { row(first).prepareForUpload(it.uid, checkNotNull(it.meta.name)) }
+                    22 -> item(second).let { stored ->
+                        row(first).captureUpload(stored.item.uid)?.let {
+                            stored.fill(it.content)
+                            // Rust keeps the claim for the whole run, so do not keep its content too.
+                            claimed += UploadSnapshot("", it.isPending, it.acknowledge)
+                            answer = claimed.size.toLong()
+                        }
+                    }
+                    23 -> item(second).let {
+                        it.fill(row(first).content)
+                        it.item.delete()
+                        sync.stats.numDeletes++
+                    }
+                    24 -> batch += item(argument)
+                    25 -> {
+                        sync.items.batch(batch.map { it.item }.toTypedArray())
+                        for (stored in batch) {
+                            describe(stored.item)
+                            report.record {
+                                stored.item to UploadedChange(stored.item.uid,
+                                    if (stored.item.isDeleted) null else stored.content, stored.base)
+                            }
+                        }
+                        batch.clear()
+                    }
+                    26 -> synchronized(sync.cache) { sync.cache.itemSet(sync.items, sync.collection, item(argument).item) }
+                    27 -> synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
+                    28 -> if (claim(first).acknowledge(name(second))) answer = 1
+                    29 -> if (claim(argument).isPending()) answer = 1
+                    30 -> report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
+
+                    31 -> if (row(argument).uuid != null) answer = 1
+                    32 -> row(argument).resetDeleted()
+                    33 -> item(second).let {
+                        // Read the server's copy first, so an unreadable one leaves the row alone.
+                        val copy = StringReader(checkNotNull(it.content))
+                        when (val target = row(first)) {
+                            is LocalEvent -> {
+                                val event = Event.eventsFromReader(copy).firstOrNull() ?: throw unreadable()
+                                target.eTag = it.item.etag
+                                target.update(event)
+                            }
+                            is LocalTask -> {
+                                val task = Task.tasksFromReader(copy).firstOrNull() ?: throw unreadable()
+                                target.eTag = it.item.etag
+                                target.update(task)
+                            }
+                            is LocalContact -> {
+                                val contact = Contact.fromReader(copy, null).firstOrNull()
+                                    ?: throw ContactsStorageException("The server copy of a read-only contact is invalid")
+                                target.eTag = it.item.etag
+                                target.update(contact)
+                            }
+                            else -> error("Unknown local item")
+                        }
+                    }
+                    34 -> row(first).clearDirty(optional(second))
+                    35 -> sync.discarded(argument.toInt())
+                    36 -> checkNotNull(contacts).markGroupsWithChangedMembers()
+                    else -> error("The Rust sync ended without an outcome")
+                }
+            }
+        } finally {
+            close(handle)
+        }
+    }
+
+    private fun unreadable() = CalendarStorageException("The server copy of a read-only item is invalid")
+
+    private fun Stored.fill(ics: String) {
+        item.meta = item.meta.apply { setMtime(System.currentTimeMillis()) }
+        item.setContent(ics)
+        content = ics
+    }
+}

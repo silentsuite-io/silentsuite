@@ -666,6 +666,95 @@ describe('#744 the contact store saves through the captured record base', () => 
     expect([stored(item.uid).organization, stored(item.uid).notes, saveStateOf(item.uid)]).toEqual(['Refused org', 'Later note', 'refused'])
   })
 
+  /** Shows the account's contacts through the sync page consumer, as a poll does. */
+  async function pollContacts(account: any, collection: any, items?: any[]) {
+    const rows = items ?? (await account.getCollectionManager().getItemManager(collection).list()).data
+    const page = await createWebPageConsumer(core, account, getAccountEpoch()).begin('etebase.vcard', collection.uid)!(rows, true, () => true)
+    if (!page) throw new Error('Expected a contact page')
+    page.check()
+    page.publish()
+  }
+
+  /** Replays the queue as another tab does: this tab never hears the acknowledgement. */
+  async function replayInAnotherTab() {
+    const guard = queueGuard()
+    await replay(async (queued, checkpoint) => {
+      const result = await useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint)
+      return result && { ...result, onAcknowledged: undefined }
+    }, guard)
+    expect(await readAllRecords('silentsuite-offline-queue', 'mutations')).toEqual([])
+  }
+
+  /** An edit refused here, before or after this tab reads the favorite another tab replayed. */
+  async function favoriteReplayedInAnotherTab(refusal: 'before the sync' | 'after the sync' = 'before the sync') {
+    const shown = await shownSavedContact()
+    const uid = shown.item.uid
+    const refuseEdit = async () => {
+      server.offline = true
+      expect(await useContactStore.getState().updateContact(uid, { organization: 'Refused org' })).toBe(false)
+      server.offline = false
+    }
+    server.offline = true
+    await useContactStore.getState().setContactFavorite(uid, true)
+    if (refusal === 'before the sync') await refuseEdit()
+    server.offline = false
+    await replayInAnotherTab()
+    expect(await serverFavorite(shown.account, shown.collection, uid)).toBe(true)
+    await pollContacts(shown.account, shown.collection)
+    if (refusal === 'after the sync') await refuseEdit()
+    expect([stored(uid).organization, stored(uid).favorite, saveStateOf(uid)]).toEqual(['Refused org', true, 'refused'])
+    return shown
+  }
+
+  it.each(['before the sync', 'after the sync'] as const)('saves a later edit when another tab replayed the favorite and an edit was refused %s', async (refusal) => {
+    const { account, collection, item } = await favoriteReplayedInAnotherTab(refusal)
+
+    expect(await useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).toBe(true)
+
+    const onServer = deserializeContact((await serverText(account, collection, item.uid))!)
+    expect([onServer.favorite, onServer.organization, onServer.notes]).toEqual([true, 'Refused org', 'Later note'])
+    expect(saveStateOf(item.uid)).toBeUndefined()
+  })
+
+  it.each(['before the sync', 'after the sync'] as const)('deletes a contact when another tab replayed the favorite and an edit was refused %s', async (refusal) => {
+    const { account, collection, item } = await favoriteReplayedInAnotherTab(refusal)
+
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(true)
+
+    expect((await account.getCollectionManager().getItemManager(collection).fetch(item.uid)).isDeleted).toBe(true)
+    expect([stored(item.uid), saveStateOf(item.uid)]).toEqual([undefined, undefined])
+  })
+
+  it.each([true, false])('still refuses a save and delete after another tab replayed the favorite when another device changed the contact (change synced: %s)', async (synced) => {
+    const { account, collection, item } = await favoriteReplayedInAnotherTab()
+    const current = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
+    await peerWrites(account, collection, current, PEER_GIVEN)
+    if (synced) await pollContacts(account, collection)
+    const peerText = await serverText(account, collection, item.uid)
+
+    expect(await useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).toBe(false)
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(false)
+
+    expect(await serverText(account, collection, item.uid)).toBe(peerText)
+    expect([stored(item.uid).organization, stored(item.uid).notes, saveStateOf(item.uid)]).toEqual(['Refused org', 'Later note', 'refused'])
+  })
+
+  it('refuses a delete over a refused edit while the queued favorite is still unsent', async () => {
+    const { account, collection, item, vcard } = await shownSavedContact()
+    server.offline = true
+    await useContactStore.getState().setContactFavorite(item.uid, true)
+    await useContactStore.getState().updateContact(item.uid, { organization: 'Refused org' })
+    server.offline = false
+    const queued = await readAllRecords('silentsuite-offline-queue', 'mutations')
+    await pollContacts(account, collection)
+
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(false)
+
+    expect(await serverText(account, collection, item.uid)).toBe(vcard)
+    expect(await readAllRecords('silentsuite-offline-queue', 'mutations')).toEqual(queued)
+    expect([stored(item.uid).organization, saveStateOf(item.uid)]).toEqual(['Refused org', 'refused'])
+  })
+
   it('#744 holds an offline favorite as base-changed and sends nothing when an unseen peer replaced its base', async () => {
     const { account, collection, item } = await shownSavedContact()
     server.offline = true
@@ -735,15 +824,6 @@ describe('#744 the contact store saves through the captured record base', () => 
     // Written by another app: its own PRODID, REV format, property order and final line break.
     const FOREIGN = ['BEGIN:VCARD', 'VERSION:3.0', 'PRODID:-//Example//Other app//EN', 'FN:Foreign Person', 'N:Person;Foreign;;;',
       'UID:foreign-card', 'NOTE:A note long enough to be folded over', '  two lines', 'X-OTHER-APP:kept', 'REV:2026-01-01T00:00:00Z', 'END:VCARD', ''].join('\r\n')
-
-    /** Shows the account's contacts through the sync page consumer, as a poll does. */
-    async function pollContacts(account: any, collection: any, items?: any[]) {
-      const rows = items ?? (await account.getCollectionManager().getItemManager(collection).list()).data
-      const page = await createWebPageConsumer(core, account, getAccountEpoch()).begin('etebase.vcard', collection.uid)!(rows, true, () => true)
-      if (!page) throw new Error('Expected a contact page')
-      page.check()
-      page.publish()
-    }
 
     async function shownForeignContact() {
       const shown = await shownSavedContact(FOREIGN)

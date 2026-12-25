@@ -24,6 +24,32 @@
     "failed": "Non ha funzionato. Riprova.",
     "close": "Chiudi"
   },
+  "Premium": {
+    "yourPlan": "Il tuo piano",
+    "storage": "Spazio",
+    "title": "Di più con Premium",
+    "short": "Premium",
+    "price": "{price} al mese, pagamento annuale",
+    "get": "Passa a Premium",
+    "dontShowAgain": "Non mostrare più",
+    "notNow": "Non ora",
+    "close": "Chiudi",
+    "whatYouGet": "Cosa ottengo?",
+    "benefits": {
+      "collections": "Più calendari, elenchi e blocchi appunti",
+      "sharing": "Condivisione cifrata con altri",
+      "apps": "Funziona con Thunderbird e Calendario Apple",
+      "contacts": "Calendario dei compleanni e mappa dei contatti",
+      "storage": "Più spazio"
+    },
+    "features": {
+      "calendar": "Un altro calendario con Premium",
+      "tasks": "Un altro elenco di attività con Premium",
+      "contacts": "Un’altra rubrica con Premium",
+      "notes": "Un altro blocco appunti con Premium",
+      "share": "Accetta più condivisioni con Premium"
+    }
+  },
   "CollectionLoad": {
     "calendar": "Impossibile caricare il calendario",
     "contacts": "Impossibile caricare i contatti",
@@ -732,7 +758,8 @@
     "readWrite": "Lettura e scrittura",
     "unknownAccess": "Accesso sconosciuto",
     "missingKey": "Chiave del mittente non disponibile",
-    "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa. Puoi rifiutarlo.",
+    "cannotOpen": "Impossibile aprire questo invito.",
+    "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa.",
     "decline": "Rifiuta",
     "review": "Verifica",
     "refresh": "Aggiorna",
@@ -1207,8 +1234,6 @@
     "cancel": "Annulla",
     "delete": "Elimina",
     "e2eEncrypted": "Crittografia end-to-end",
-    "upgradePremium": "Passa a Premium",
-    "upgradePremiumShort": "Premium",
     "userMenu": "Menu utente",
     "themeLight": "Chiaro",
     "themeDark": "Scuro",

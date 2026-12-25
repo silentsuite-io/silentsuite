@@ -112,6 +112,25 @@ POLICY_TEST_UPLOAD = {
         "overwrite": True,
     },
 }
+# The same libraries for the app's instrumentation tests, packaged from androidTest/jniLibs into the test APK only.
+SYNC_CORE_ARTIFACT = "sync-core-test-only-${{ github.sha }}"
+SYNC_CORE_UPLOAD = {
+    "name": "Upload test-only sync core libraries",
+    "uses": UPLOAD,
+    "with": {
+        "name": SYNC_CORE_ARTIFACT,
+        "path": "${{ runner.temp }}/sync-core-test-only",
+        "if-no-files-found": "error",
+        "retention-days": 1,
+        "overwrite": True,
+    },
+}
+SYNC_CORE_DOWNLOAD = {
+    "name": "Download test-only sync core libraries",
+    "uses": DOWNLOAD,
+    "with": {"name": SYNC_CORE_ARTIFACT, "path": "android/app/src/androidTest/jniLibs"},
+}
+SYNC_CORE_CONSUMERS = ("build-pr", "account-recreation-runtime")
 CONCURRENCY = {
     "group": (
         "${{ github.workflow }}-${{ github.event_name == 'pull_request' && "
@@ -163,6 +182,7 @@ REPORT_CONDITION_VIOLATION = "build-pr: only the two report uploads may carry a 
 BUILD_PR_CONTINUE_VIOLATION = "build-pr: must not continue on error"
 
 POLICY_TEST_UPLOAD_VIOLATION = f"{PRODUCER}: must upload the test-only APK exactly as reviewed"
+SYNC_CORE_UPLOAD_VIOLATION = f"{PRODUCER}: must upload the test-only sync core libraries exactly as reviewed"
 CONCURRENCY_VIOLATION = "concurrency: must cancel only superseded pull_request runs in workflow-and-PR groups"
 
 
@@ -283,14 +303,26 @@ def ci_speed_violations(workflow: dict) -> list[str]:
         build = _index(steps, lambda step: _run(step).strip() == BUILD_SCRIPT)
         native = _index(steps, _is_native_verify)
         record = _index(steps, lambda step: _run(step).strip() == RECORD)
-        upload = _index(steps, lambda step: _uses(step) == UPLOAD and step != POLICY_TEST_UPLOAD)
+        upload = _index(steps, lambda step: _uses(step) == UPLOAD and step not in (POLICY_TEST_UPLOAD, SYNC_CORE_UPLOAD))
         if None in (build, native, record, upload) or not build < native < record < upload == len(steps) - 1:
             violations.append(f"{PRODUCER}: producer must build, verify, record, then upload last")
         if steps.count(POLICY_TEST_UPLOAD) != 1:
             violations.append(POLICY_TEST_UPLOAD_VIOLATION)
+        if steps.count(SYNC_CORE_UPLOAD) != 1:
+            violations.append(SYNC_CORE_UPLOAD_VIOLATION)
         last = steps[-1] if steps else {}
         if _uses(last) != UPLOAD or last.get("with") != UPLOAD_WITH:
             violations.append(f"{PRODUCER}: last step must be the pinned overwrite upload of the fixed staging folder")
+
+    for name, job in jobs.items():
+        steps = job.get("steps") or []
+        downloads = [index for index, step in enumerate(steps)
+                     if _uses(step) == DOWNLOAD and (step.get("with") or {}).get("name") == SYNC_CORE_ARTIFACT]
+        if name not in SYNC_CORE_CONSUMERS:
+            if downloads:
+                violations.append(f"{name}: must not take the test-only sync core")
+        elif len(downloads) != 1 or steps[downloads[0]] != SYNC_CORE_DOWNLOAD or downloads[0] >= _first_build(steps):
+            violations.append(f"{name}: must take the test-only sync core into the test APK before its first build")
 
     for name in CONSUMERS:
         job = jobs.get(name)
@@ -531,6 +563,12 @@ def _mutation(workflow: dict, case: str) -> None:
         del _step_named(jobs[PRODUCER], POLICY_TEST_UPLOAD["name"])["if"]
     elif case == "policy-test-upload-wider-path":
         _step_named(jobs[PRODUCER], POLICY_TEST_UPLOAD["name"])["with"]["path"] = "${{ runner.temp }}"
+    elif case == "sync-core-upload-wider-path":
+        _step_named(jobs[PRODUCER], SYNC_CORE_UPLOAD["name"])["with"]["path"] = "${{ runner.temp }}"
+    elif case == "sync-core-in-the-app":
+        _step_named(jobs["build-pr"], SYNC_CORE_DOWNLOAD["name"])["with"]["path"] = "android/app/src/main/jniLibs"
+    elif case == "sync-core-in-another-job":
+        jobs["mtls-runtime"]["steps"].insert(0, copy.deepcopy(SYNC_CORE_DOWNLOAD))
     elif case == "producer-needs-conscrypt":
         jobs[PRODUCER]["needs"] = ["signing-policy", CHANGES_JOB, "conscrypt-r28"]
     elif case == "static-job-waits":
@@ -606,6 +644,9 @@ MUTATIONS = {
     "upload-not-last": f"{PRODUCER}: producer must build, verify, record, then upload last",
     "policy-test-upload-unconditional": POLICY_TEST_UPLOAD_VIOLATION,
     "policy-test-upload-wider-path": POLICY_TEST_UPLOAD_VIOLATION,
+    "sync-core-upload-wider-path": SYNC_CORE_UPLOAD_VIOLATION,
+    "sync-core-in-the-app": "build-pr: must take the test-only sync core into the test APK before its first build",
+    "sync-core-in-another-job": "mtls-runtime: must not take the test-only sync core",
     "producer-needs-conscrypt": f"{PRODUCER}: producer must need only signing-policy",
     "static-job-waits": f"{STATIC_JOB}: must not depend on another job",
     "static-job-conditional": f"{STATIC_JOB}: must not be conditional",

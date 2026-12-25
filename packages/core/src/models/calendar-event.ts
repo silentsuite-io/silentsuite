@@ -1,7 +1,7 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
+import { expandRecurrence, moveRecurrenceRule, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
 
@@ -496,6 +496,26 @@ function recurrenceCivil(date: Date, zone: string | undefined, allDay: boolean):
   return allDay ? Date.UTC(y, m, d) : Date.UTC(y, m, d, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
 }
 
+/** The event's first wall clock in its recurrence frame, as civil ms. */
+function startCivil(event: CalendarEvent): number {
+  const wall = validStartWallClock(event);
+  return (wall ? wallClockToCivil(wall) : null) ?? recurrenceCivil(event.startDate, recurrenceTimeZone(event), event.allDay);
+}
+
+/**
+ * The rule of `after`, an edit of the series `before`, when its start moved to another day (see
+ * {@link moveRecurrenceRule}). An end changed in the same edit is kept as chosen. Undefined when
+ * the rule stays as it is.
+ */
+export function recurrenceRuleMovedWith(before: CalendarEvent, after: CalendarEvent): string | undefined {
+  if (!before.recurrenceRule || !after.recurrenceRule) return undefined;
+  const until = (rule: string) => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
+  return moveRecurrenceRule(
+    after.recurrenceRule, startCivil(before), startCivil(after), recurrenceTimeZone(after),
+    until(before.recurrenceRule) === until(after.recurrenceRule),
+  );
+}
+
 /**
  * Move the original exclusions with the new series' start. The source is the
  * original recurrence slot, including when an override shows at another time.
@@ -509,11 +529,7 @@ export function shiftRecurrenceExclusions(
   if (exclusions.length === 0) return exclusions;
   const sourceZone = recurrenceTimeZone(slot);
   const targetZone = recurrenceTimeZone(continuation);
-  const startCivil = (event: CalendarEvent, zone: string | undefined) => {
-    const wall = validStartWallClock(event);
-    return (wall ? wallClockToCivil(wall) : null) ?? recurrenceCivil(event.startDate, zone, event.allDay);
-  };
-  const shift = startCivil(continuation, targetZone) - startCivil(slot, sourceZone);
+  const shift = startCivil(continuation) - startCivil(slot);
   if (shift === 0 && sourceZone === targetZone && startForm(slot) === startForm(continuation)) return exclusions;
 
   return exclusions.map((date) => {
