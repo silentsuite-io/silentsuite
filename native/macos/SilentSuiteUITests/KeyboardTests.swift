@@ -27,7 +27,7 @@ final class KeyboardTests: AppTestCase {
         let personal = app.checkBoxes["Personal"]
         XCTAssertTrue(personal.waitForExistence(timeout: 5), app.debugDescription)
         var tries = 0
-        while !controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Calendars'") }), tries < 60 {
+        while !controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Shown Calendars'") }), tries < 60 {
             app.typeKey(.tab, modifierFlags: [])
             tries += 1
         }

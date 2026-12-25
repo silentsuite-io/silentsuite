@@ -39,7 +39,10 @@ final class ReminderTests: AppTestCase {
                       until isTrue: () -> Bool) {
         let end = Date(timeIntervalSinceNow: seconds)
         while !isTrue() {
-            if Date.now > end { return XCTFail("\(problem)\n\(app.debugDescription)") }
+            if Date.now > end {
+                screen("whole-screen")
+                return XCTFail("\(problem)\n\(app.debugDescription)")
+            }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
         }
     }

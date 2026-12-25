@@ -34,11 +34,12 @@ enum WindowArea: CaseIterable {
         }
     }
 
+    /// For screen readers: the calendars, task lists or address books in the sidebar.
     var collectionsTitle: LocalizedStringResource {
         switch self {
-        case .calendar: "Calendars"
-        case .tasks: "Task Lists"
-        case .contacts: "Address Books"
+        case .calendar: "Shown Calendars"
+        case .tasks: "Shown Tasks"
+        case .contacts: "Shown Contacts"
         }
     }
 

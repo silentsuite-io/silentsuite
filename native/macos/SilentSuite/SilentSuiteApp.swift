@@ -25,6 +25,9 @@ struct SilentSuiteApp: App {
             .frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 1100, height: 720)
+        // Otherwise macOS starts the app without its window if that was hidden at the end.
+        .defaultLaunchBehavior(.presented)
+        .restorationBehavior(.disabled)
         .commands {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)
