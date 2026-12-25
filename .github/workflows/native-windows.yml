@@ -11,7 +11,7 @@ on:
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-windows.yml
   push:
-    branches: [main]
+    branches: [main, 'feature/native-**']
     paths:
       - native/windows/**
       - native/core/**
@@ -24,11 +24,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request cancels its superseded run. Every other
-# event gets a group of its own run, so main pushes are never cancelled.
+# A newer push to the same branch cancels its superseded run. A push and the pull request of
+# its branch share a group, so one push does not run twice. Runs of main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
