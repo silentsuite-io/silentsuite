@@ -63,16 +63,45 @@ impl Mode {
             return text(date, "%OB %Y");
         }
         let days = self.days(date, first_weekday);
-        format!(
-            "{} – {}",
-            text(days[0], "%-d %b"),
-            text(days[6], "%-d %b %Y")
-        )
+        let (first, last) = (days[0], days[6]);
+        let end = text(last, "%-d, %Y");
+        if first.month == last.month {
+            format!("{}–{end}", text(first, "%B %-d"))
+        } else if first.year == last.year {
+            format!("{} – {}", text(first, "%B %-d"), text(last, "%B %-d, %Y"))
+        } else {
+            format!(
+                "{} – {}",
+                text(first, "%B %-d, %Y"),
+                text(last, "%B %-d, %Y")
+            )
+        }
     }
 }
 
+static STOPPED: OnceLock<glib::DateTime> = OnceLock::new();
+
+/// From now on it is this time, such as `2026-12-24T10:05:00`, so that pictures of the made-up account
+/// can be compared.
+pub fn stop_the_clock(time: &str) {
+    let zone = glib::TimeZone::local();
+    let time = glib::DateTime::from_iso8601(time, Some(&zone));
+    let _ = STOPPED.set(time.expect("it is a time"));
+}
+
+pub fn now() -> glib::DateTime {
+    let stopped = STOPPED.get().cloned();
+    stopped.unwrap_or_else(|| glib::DateTime::now_local().expect("the clock is set"))
+}
+
 pub fn today() -> CivilDate {
-    civil(&glib::DateTime::now_local().expect("the clock is set"))
+    civil(&now())
+}
+
+/// The days that the small calendar shows: always six weeks, with the month of `date`.
+pub fn six_weeks(date: CivilDate, first_weekday: i32) -> Vec<CivilDate> {
+    let first = Mode::Month.days(date, first_weekday)[0];
+    (0..42).map(|day| add_days(first, day)).collect()
 }
 
 pub fn utc(date: CivilDate) -> glib::DateTime {
@@ -112,11 +141,11 @@ pub fn add_days(date: CivilDate, days: i32) -> CivilDate {
     civil(&utc(date).add_days(days).expect("the day is in range"))
 }
 
-fn add_months(date: CivilDate, months: i32) -> CivilDate {
+pub fn add_months(date: CivilDate, months: i32) -> CivilDate {
     civil(&utc(date).add_months(months).expect("the day is in range"))
 }
 
-fn first_of_month(date: CivilDate) -> CivilDate {
+pub fn first_of_month(date: CivilDate) -> CivilDate {
     CivilDate { day: 1, ..date }
 }
 
@@ -205,6 +234,31 @@ mod tests {
         assert_eq!((days[0], days.len()), (day(2027, 1, 31), 35));
         let days = Mode::Month.days(day(2026, 8, 31), 1);
         assert_eq!((days[0], days.len()), (day(2026, 7, 27), 42));
+    }
+
+    #[test]
+    fn a_week_is_named_like_in_the_web_app() {
+        let title = |date| Mode::Week.title(date, 1);
+        assert_eq!(title(day(2026, 12, 24)), "December 21–27, 2026");
+        assert_eq!(
+            title(day(2026, 12, 1)),
+            "November 30 – December 6, 2026"
+        );
+        assert_eq!(
+            title(day(2026, 12, 31)),
+            "December 28, 2026 – January 3, 2027"
+        );
+    }
+
+    #[test]
+    fn the_small_calendar_has_the_days_of_each_view() {
+        for (date, first_weekday) in [(day(2027, 2, 28), 1), (day(2026, 8, 31), 7)] {
+            let small = six_weeks(date, first_weekday);
+            for mode in [Mode::Month, Mode::Week, Mode::Agenda] {
+                let days = mode.days(date, first_weekday);
+                assert!(days.iter().all(|day| small.contains(day)));
+            }
+        }
     }
 
     #[test]

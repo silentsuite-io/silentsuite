@@ -284,7 +284,7 @@ fn name(number: u32) -> String {
     format!("reminder-{number}")
 }
 
-fn store(file: &glib::KeyFile, path: &Path) -> bool {
+pub fn store(file: &glib::KeyFile, path: &Path) -> bool {
     let has_folder = path.parent().map(fs::create_dir_all);
     matches!(has_folder, Some(Ok(()))) && file.save_to_file(path).is_ok()
 }

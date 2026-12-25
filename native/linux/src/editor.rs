@@ -11,11 +11,12 @@ use silentsuite_core::{
     EventSpan, RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
 };
 
-use crate::dates::{add_days, first_weekday, text, today, weekday};
+use crate::dates::{add_days, first_weekday, now, text, today, weekday};
 use crate::form::{Ending, EventForm, Repeat, WEEKDAYS};
 use crate::frame::{Fields, Frame, Problem, Target};
 use crate::moment_row::MomentRow;
 use crate::notes::text_view;
+use crate::question::{self, Kind};
 use crate::sign_in::name_entry;
 
 const REPEATS: [(&str, Repeat); 5] = [
@@ -80,8 +81,7 @@ impl Editor {
             Target::NewEvent(day) => {
                 let hour = if day == today() {
                     // The next full hour.
-                    let now = glib::DateTime::now_local().expect("the clock is set");
-                    (now.hour() + 1).min(23)
+                    (now().hour() + 1).min(23)
                 } else {
                     9
                 };
@@ -602,20 +602,16 @@ impl Editor {
     ) -> Option<EditScope> {
         // Only a series has a question before it is changed.
         let note = (!is_destructive).then_some("Events changed on their own stay as they are.");
-        let alert = adw::AlertDialog::new(Some(question), note);
-        alert.add_response("cancel", "Cancel");
-        let appearance = if is_destructive {
-            adw::ResponseAppearance::Destructive
+        let kind = if is_destructive {
+            Kind::Danger
         } else {
-            adw::ResponseAppearance::Default
+            Kind::Main
         };
-        for (label, _) in choices {
-            alert.add_response(label, label);
-            alert.set_response_appearance(label, appearance);
-        }
-        let response = alert.choose_future(Some(&self.frame.dialog)).await;
-        let chosen = choices.iter().find(|(label, _)| response == *label);
-        chosen.map(|(_, scope)| *scope)
+        let mut answers = vec![("Cancel", Kind::Quiet)];
+        answers.extend(choices.iter().map(|(label, _)| (*label, kind)));
+        let answer = question::ask(&self.frame.dialog, question, note, &answers).await;
+        let chosen = answer.checked_sub(1).map(|answer| choices[answer]);
+        chosen.map(|(_, scope)| scope)
     }
 }
 

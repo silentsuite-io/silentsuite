@@ -146,7 +146,7 @@ class Notifications:
 
 
 class AppTestCase(unittest.TestCase):
-    def launch(self, *arguments, zone='Etc/UTC', is_installed=False, **environment):
+    def launch(self, *arguments, zone='Etc/UTC', is_installed=False, clock='24h', **environment):
         home = tempfile.mkdtemp()
         self.home = pathlib.Path(home)
         self.app_id = 'io.silentsuite.SilentSuite.' + ('Demo' if '--demo' in arguments else 'Test')
@@ -154,6 +154,9 @@ class AppTestCase(unittest.TestCase):
             entry = self.home / 'applications' / f'{self.app_id}.desktop'
             entry.parent.mkdir()
             entry.write_text('[Desktop Entry]\nType=Application\nName=SilentSuite\nExec=silentsuite\n')
+        self.settings = {'org/gnome/desktop/interface': {'clock-format': f"'{clock}'"}}
+        self.write_settings()
+        if is_installed:
             self.allow_notifications(True)
         settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
         settings.parent.mkdir()
@@ -176,11 +179,16 @@ class AppTestCase(unittest.TestCase):
 
     def allow_notifications(self, are_allowed):
         """As the settings of GNOME do."""
-        settings = self.home / 'glib-2.0/settings/keyfile'
-        settings.parent.mkdir(parents=True, exist_ok=True)
         name = self.app_id.lower().replace('.', '-')
-        settings.write_text(f'[org/gnome/desktop/notifications/application/{name}]\n'
-                            f'enable={str(are_allowed).lower()}\n')
+        self.settings[f'org/gnome/desktop/notifications/application/{name}'] = {'enable': str(are_allowed).lower()}
+        self.write_settings()
+
+    def write_settings(self):
+        file = self.home / 'glib-2.0/settings/keyfile'
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(''.join(
+            f'[{group}]\n' + ''.join(f'{name}={value}\n' for name, value in values.items())
+            for group, values in self.settings.items()))
 
     def start(self):
         self.app = subprocess.Popen([BINARY, *self.arguments], env=self.environment)
@@ -378,7 +386,9 @@ class AppTestCase(unittest.TestCase):
         return self.place(node).y >= above.y + above.height
 
     def sign_out(self):
-        self.choose_from_menu(0)
+        self.press('User menu')
+        self.wait(lambda: self.controls('Log out'), 'the menu does not open')
+        self.press('Log out')
 
     def choose_from_menu(self, index):
         """GTK 4.14 has no names for the items of a menu."""
@@ -446,13 +456,13 @@ class DemoTests(AppTestCase):
     def test_month(self):
         self.launch_demo()
         for name in ['Personal', 'Work', 'Familie', 'Team holidays']:
-            self.assertTrue(self.controls(name), name)
+            self.assertTrue(self.controls(f'Hide {name}'), name)
         self.see('Lisbon,')
         self.screenshot('month-light')
 
-        self.press('Personal')
+        self.press('Hide Personal')
         self.see_no('Zahnarzt Müller,')
-        self.press('Personal')
+        self.press('Show Personal')
         self.see('Zahnarzt Müller,')
 
         today = datetime.datetime.now(datetime.timezone.utc).date()
@@ -943,7 +953,7 @@ class TaskTests(AppTestCase):
         self.see('Water the plants,')
 
         self.assertFalse(self.is_on(self.controls('Order coffee')[0]))
-        self.press('Shared')
+        self.press('Hide Shared')
         self.see_no('Order coffee')
 
         # Labels are found as well.
@@ -1066,7 +1076,7 @@ class ContactTests(AppTestCase):
             self.select(name, None)
             self.see_no('Edit')
 
-        self.press('Team')
+        self.press('Hide Team')
         self.see_no('Front Desk')
         key('ctrl+f')
         subprocess.run(['xdotool', 'type', 'hopper'], check=True)

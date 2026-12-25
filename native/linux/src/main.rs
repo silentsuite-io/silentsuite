@@ -10,15 +10,20 @@ mod event;
 mod form;
 mod frame;
 mod labels;
+mod look;
 mod model;
 mod moment_row;
 mod month;
 mod notes;
+mod popup;
 mod preferences;
+mod question;
 mod reminders;
 mod search;
 mod secrets;
+mod shell;
 mod sign_in;
+mod small_calendar;
 mod task_editor;
 mod tasks;
 mod week;
@@ -29,7 +34,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use silentsuite_core::CoreClient;
 
 use window::MainWindow;
@@ -40,13 +45,17 @@ const SERVICE: &str = "--gapplication-service";
 fn main() -> glib::ExitCode {
     // A made-up account in memory, for the UI tests.
     let is_demo = is_given("--demo");
+    if let Some(time) = std::env::var("SILENTSUITE_DEMO_NOW").ok().filter(|_| is_demo) {
+        dates::stop_the_clock(&time);
+    }
     let in_background = is_given(reminders::BACKGROUND);
     let app = adw::Application::builder()
         .application_id(if is_demo { DEMO_ID } else { app::ID })
         .build();
     glib::set_application_name(app::NAME);
     app.connect_startup(|app| {
-        load_style(include_str!("style.css"));
+        look::load();
+        look::load_style(include_str!("style.css"));
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &adw::Application, _, _| app.quit())
             .build();
@@ -107,17 +116,4 @@ fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
     }
     let folder = folder.into_os_string().into_string().map_err(|_| FAILED)?;
     CoreClient::open(folder, Arc::new(secrets::Keyring)).map_err(|_| FAILED)
-}
-
-fn load_style(style: &str) -> gtk::CssProvider {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(style);
-    if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
-    provider
 }

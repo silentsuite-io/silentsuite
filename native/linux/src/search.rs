@@ -25,6 +25,10 @@ impl Search {
             .margin_end(12)
             .build();
         entry.update_property(&[accessible::Property::Label("Search")]);
+        // GTK has no other way to choose it.
+        if let Some(image) = entry.first_child().and_downcast::<gtk::Image>() {
+            image.set_icon_name(Some("lucide-search-symbolic"));
+        }
         entry.connect_stop_search(|entry| entry.set_text(""));
         let changed: Rc<OnceCell<Box<dyn Fn()>>> = Rc::default();
         let listener = changed.clone();
@@ -61,7 +65,7 @@ impl Search {
         let (title, icon) = if self.text().is_empty() {
             (self.nothing, self.icon)
         } else {
-            ("No Results", "system-search-symbolic")
+            ("No Results", "lucide-search-symbolic")
         };
         self.empty.set_title(title);
         self.empty.set_icon_name(Some(icon));

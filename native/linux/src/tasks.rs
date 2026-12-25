@@ -43,7 +43,7 @@ impl TasksView {
             .build();
         let view = Rc::new(Self {
             root: gtk::Box::new(gtk::Orientation::Vertical, 0),
-            search: Search::new("No Tasks", "object-select-symbolic"),
+            search: Search::new("No Tasks", "lucide-square-check-big-symbolic"),
             pages: gtk::Stack::builder().vexpand(true).build(),
             list,
             rows: RefCell::default(),
@@ -183,7 +183,7 @@ impl TasksView {
         if task.repeats {
             line.append(
                 &gtk::Image::builder()
-                    .icon_name("media-playlist-repeat-symbolic")
+                    .icon_name("lucide-repeat-symbolic")
                     .css_classes(["dim-label"])
                     .build(),
             );
@@ -229,9 +229,9 @@ fn folder(group: TaskGroup, is_open: bool) -> gtk::ListBoxRow {
         .css_classes(["agenda-event"])
         .build();
     let icon = if is_open {
-        "pan-down-symbolic"
+        "lucide-chevron-down-symbolic"
     } else {
-        "pan-end-symbolic"
+        "lucide-chevron-right-symbolic"
     };
     line.append(&gtk::Image::from_icon_name(icon));
     let label = title_label(name(group));

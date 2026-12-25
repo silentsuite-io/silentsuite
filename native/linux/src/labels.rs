@@ -82,7 +82,7 @@ impl Labels {
 
 pub fn remove_button(name: &str) -> gtk::Button {
     let button = gtk::Button::builder()
-        .icon_name("list-remove-symbolic")
+        .icon_name("lucide-x-symbolic")
         .tooltip_text(name)
         .valign(gtk::Align::Center)
         .css_classes(["flat"])

@@ -38,7 +38,7 @@ impl AgendaView {
             scrolled: Cell::default(),
         });
         let empty = adw::StatusPage::builder()
-            .icon_name("x-office-calendar-symbolic")
+            .icon_name("lucide-calendar-days-symbolic")
             .title("No Events")
             .build();
         view.root.add_named(&view.scroller, Some("list"));
@@ -128,7 +128,7 @@ fn row(event: &DayEvent) -> gtk::ListBoxRow {
     if event.occurrence.repeats {
         line.append(
             &gtk::Image::builder()
-                .icon_name("media-playlist-repeat-symbolic")
+                .icon_name("lucide-repeat-symbolic")
                 .css_classes(["dim-label"])
                 .build(),
         );

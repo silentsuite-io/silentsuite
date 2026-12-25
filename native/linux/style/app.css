@@ -1,0 +1,1048 @@
+/* The look of the web app. native/parity/gtk.py makes light.css and dark.css from this file and
+   explains the names with a dollar sign. */
+
+/* Colours that libadwaita uses in what is not styled below. */
+@define-color window_bg_color $background;
+@define-color window_fg_color $foreground;
+@define-color view_bg_color $background;
+@define-color view_fg_color $foreground;
+@define-color headerbar_bg_color $background;
+@define-color headerbar_fg_color $foreground;
+@define-color headerbar_border_color $border;
+@define-color headerbar_backdrop_color $background;
+@define-color headerbar_shade_color $border;
+@define-color sidebar_bg_color $surface;
+@define-color sidebar_fg_color $foreground;
+@define-color card_bg_color $surface;
+@define-color card_fg_color $foreground;
+@define-color card_shade_color $border;
+@define-color dialog_bg_color $background;
+@define-color dialog_fg_color $foreground;
+@define-color popover_bg_color $background;
+@define-color popover_fg_color $foreground;
+@define-color thumbnail_bg_color $surface;
+@define-color thumbnail_fg_color $foreground;
+@define-color accent_bg_color $primary-strong;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color $primary-text;
+@define-color destructive_bg_color $red-600;
+@define-color destructive_fg_color #ffffff;
+@define-color destructive_color $danger-text;
+@define-color error_bg_color $red-600;
+@define-color error_fg_color #ffffff;
+@define-color error_color $danger-text;
+@define-color success_color $success-text;
+@define-color warning_color light-dark($amber-600, $amber-400);
+@define-color borders $border;
+
+window,
+tooltip {
+  color: $foreground;
+  font-family: "Inter Variable", "Inter", system-ui, sans-serif;
+  font-variation-settings: "opsz" 14;
+  $text-sm;
+}
+
+window {
+  background: $background;
+}
+
+/* Also for keys only: GTK shows it after a key was pressed. */
+*:focus-visible {
+  outline: 2px solid $focus-ring;
+  outline-offset: 2px;
+}
+
+/* Text */
+
+.text-xs { $text-xs; }
+.text-sm { $text-sm; }
+.text-base { $text-base; }
+.text-lg { $text-lg; }
+.medium { font-weight: 500; }
+.semibold { font-weight: 600; }
+.muted { color: $muted; }
+
+/* The frame of the window, which the web does not have. */
+
+.frame-bar {
+  background: $surface;
+  border-bottom: 1px solid $border;
+  box-shadow: none;
+  color: $muted;
+  min-height: 36px;
+}
+
+.frame-bar > windowhandle > box {
+  min-height: 36px;
+  padding: 0 6px;
+}
+
+.frame-bar .title {
+  font-weight: 500;
+  $text-xs;
+}
+
+.frame-bar button {
+  border: none;
+  margin: 0;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+
+/* Controls */
+
+button {
+  background: none;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: none;
+  color: $foreground;
+  font-weight: 500;
+  min-height: 20px;
+  padding: 7px 15px;
+  transition: background-color 150ms, color 150ms, border-color 150ms;
+  $text-sm;
+}
+
+button:hover {
+  background: $surface;
+}
+
+button:active {
+  background: $surface;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+button.flat {
+  border-color: transparent;
+}
+
+button.flat.image-button,
+button.circular {
+  border-radius: $radius-md;
+  min-width: 20px;
+  padding: 5px;
+}
+
+button.suggested-action {
+  background: $primary-strong;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+button.suggested-action:hover {
+  background: $primary-strong-hover;
+}
+
+button.destructive-action {
+  background: $red-600;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+button.destructive-action:hover {
+  background: $red-500;
+}
+
+button.pill {
+  border-radius: $radius-lg;
+}
+
+button.compact {
+  min-height: 20px;
+  padding: 5px 11px;
+}
+
+button.link {
+  color: $primary-text;
+}
+
+entry,
+spinbutton,
+textview {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: none;
+  color: $foreground;
+  min-height: 20px;
+  outline: none;
+  padding: 8px 11px;
+  $text-sm;
+}
+
+entry:focus-within,
+spinbutton:focus-within {
+  border-color: transparent;
+  border-radius: $radius-DEFAULT;
+  outline: 2px solid $accent-line-500;
+  outline-offset: -1px;
+}
+
+entry > text > placeholder {
+  color: $muted;
+}
+
+entry image {
+  color: $muted;
+}
+
+entry.search > image:first-child {
+  margin-right: 8px;
+}
+
+spinbutton button {
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 4px;
+}
+
+textview,
+textview text {
+  background: none;
+}
+
+selection {
+  background: $primary/30;
+  color: $foreground;
+}
+
+/* The boxes of the web are those of the browser, with the accent as the fill. */
+
+check,
+radio {
+  background: $background;
+  border: 1px solid $muted;
+  box-shadow: none;
+  color: #ffffff;
+  min-height: 14px;
+  min-width: 14px;
+  padding: 0;
+  -gtk-icon-size: 12px;
+}
+
+check {
+  border-radius: 3px;
+}
+
+check:checked,
+check:indeterminate,
+radio:checked {
+  background: $accent-600;
+  border-color: $accent-600;
+  color: #ffffff;
+}
+
+check:checked {
+  -gtk-icon-source: -gtk-icontheme("lucide-check-symbolic");
+}
+
+switch {
+  background: $border;
+  border-radius: $radius-full;
+  box-shadow: none;
+}
+
+switch:checked {
+  background: $accent-600;
+}
+
+switch > slider {
+  background: #ffffff;
+  box-shadow: none;
+}
+
+dropdown > button,
+combobox > box > button {
+  background: $surface;
+  border-radius: $radius-md;
+  font-weight: 400;
+  padding: 8px 11px;
+}
+
+dropdown arrow,
+combobox arrow {
+  color: $muted;
+  -gtk-icon-source: -gtk-icontheme("lucide-chevron-down-symbolic");
+}
+
+popover {
+  background: none;
+}
+
+popover > contents {
+  background: $background;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-lg;
+  color: $foreground;
+}
+
+popover > arrow {
+  background: $background;
+  border: 1px solid $border;
+}
+
+popover.menu > contents {
+  padding: 4px 0;
+}
+
+popover.menu modelbutton,
+popover.menu listview > row {
+  border-radius: 0;
+  min-height: 20px;
+  padding: 8px 12px;
+  $text-sm;
+}
+
+popover.menu modelbutton:hover,
+popover.menu modelbutton:selected,
+popover.menu listview > row:hover,
+popover.menu listview > row:selected {
+  background: $surface;
+  color: $foreground;
+}
+
+popover.menu listview > row image {
+  color: $primary-text;
+}
+
+popover.menu separator {
+  background: $border;
+  margin: 4px 0;
+}
+
+tooltip {
+  background: $foreground;
+  border: none;
+  border-radius: $radius-md;
+  box-shadow: $shadow-lg;
+  padding: 0;
+}
+
+tooltip.background,
+tooltip > box {
+  background: $foreground;
+  color: $background;
+}
+
+tooltip > box {
+  border-radius: $radius-md;
+  min-height: 16px;
+  padding: 4px 8px;
+}
+
+tooltip label {
+  $text-xs;
+}
+
+scrollbar {
+  background: none;
+  border: none;
+}
+
+scrollbar > range > trough {
+  background: none;
+  border-radius: 0;
+  margin: 0;
+}
+
+scrollbar > range > trough > slider {
+  background: $muted/20;
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+  margin: 0;
+  min-height: 40px;
+  min-width: 6px;
+}
+
+scrollbar.horizontal > range > trough > slider {
+  min-height: 6px;
+  min-width: 40px;
+}
+
+scrollbar > range > trough > slider:hover {
+  background-color: $muted/35;
+}
+
+separator {
+  background: $border;
+}
+
+spinner {
+  color: $muted;
+}
+
+/* Rows, cards and lists */
+
+list,
+listview {
+  background: none;
+  color: $foreground;
+}
+
+list.boxed-list,
+.card {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: none;
+}
+
+row {
+  transition: background-color 150ms;
+}
+
+row.activatable:hover,
+row:selected {
+  background: $primary/10;
+  color: $foreground;
+}
+
+list.boxed-list > row {
+  border-color: $border;
+}
+
+row label.subtitle,
+.dim-label {
+  color: $muted;
+  opacity: 1;
+}
+
+.heading {
+  font-weight: 600;
+}
+
+/* Banners push the page down. */
+
+banner > revealer > widget {
+  background: $amber-500/10;
+  border: 1px solid $amber-500/30;
+  border-radius: $radius-lg;
+  color: light-dark($amber-800, $amber-200);
+  margin: 8px 16px 0;
+  min-height: 20px;
+  padding: 7px 11px;
+}
+
+banner label {
+  font-weight: 400;
+  $text-sm;
+}
+
+banner button {
+  background: none;
+  border-color: $amber-600/40;
+  border-radius: $radius-md;
+  color: light-dark($amber-800, $amber-200);
+  min-height: 16px;
+  padding: 3px 9px;
+}
+
+banner button label {
+  font-weight: 500;
+  $text-xs;
+}
+
+banner button:hover {
+  background: $amber-500/20;
+}
+
+/* Dialogs */
+
+floating-sheet > dimming,
+bottom-sheet > dimming {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+floating-sheet > sheet,
+bottom-sheet > sheet {
+  background: $background;
+  border: 1px solid $border;
+  border-radius: $radius-xl;
+  box-shadow: $shadow-2xl;
+  color: $foreground;
+}
+
+dialog headerbar,
+.dialog-bar {
+  background: $background;
+  border: none;
+  box-shadow: none;
+}
+
+.question {
+  padding: 19px;
+}
+
+.question-title {
+  font-weight: 600;
+  $text-base;
+}
+
+.question-text {
+  color: $muted;
+  margin-top: 4px;
+  $text-sm;
+}
+
+.question-sign {
+  background: $red-500/10;
+  border-radius: $radius-full;
+  color: $danger-text;
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.question-answers {
+  margin-top: 20px;
+}
+
+/* A page without content */
+
+statuspage > scrolledwindow > viewport > box {
+  margin: 64px 24px;
+}
+
+statuspage .icon {
+  background: $primary/10;
+  border-radius: $radius-2xl;
+  color: $primary-text/60;
+  margin-bottom: 16px;
+  min-height: 64px;
+  min-width: 64px;
+  opacity: 1;
+  -gtk-icon-size: 32px;
+}
+
+statuspage .title {
+  font-weight: 500;
+  margin-bottom: 6px;
+  $text-base;
+}
+
+statuspage .description {
+  color: $muted;
+  $text-sm;
+}
+
+/* The line over a page */
+
+.page-tools {
+  padding: 16px 16px 12px;
+}
+
+.page-title {
+  font-weight: 600;
+  $text-lg;
+}
+
+.today-button {
+  border-radius: $radius-md;
+  padding: 6px 11px;
+}
+
+.segments {
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+}
+
+.segments > button {
+  background: $surface;
+  border: none;
+  border-radius: 0;
+  color: $muted;
+  min-height: 20px;
+  padding: 6px 12px;
+}
+
+.segments > button:hover {
+  color: $foreground;
+}
+
+.segments > button:checked {
+  background: $primary-strong;
+  color: #ffffff;
+}
+
+.segments > button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The sidebar */
+
+.sidebar {
+  background: $surface;
+  border-right: 1px solid $border;
+}
+
+.logo-row {
+  min-height: 48px;
+  padding: 0 12px;
+}
+
+.brand {
+  font-weight: 600;
+  letter-spacing: -0.56px;
+  $text-sm;
+}
+
+.brand-accent {
+  color: $primary-text;
+}
+
+.lists-block {
+  border-bottom: 1px solid $border;
+  border-top: 1px solid $border;
+}
+
+.small-calendar {
+  padding: 12px 8px;
+}
+
+.small-calendar .month {
+  font-weight: 500;
+  $text-xs;
+}
+
+.small-calendar .weekday {
+  color: $muted;
+  font-weight: 500;
+  padding: 0;
+  $text-[10px];
+}
+
+.small-day {
+  all: unset;
+  border-radius: $radius-DEFAULT;
+  font-size: 11px;
+  min-height: 28px;
+  transition: background-color 100ms, color 100ms;
+}
+
+.small-day:hover {
+  background: $background;
+}
+
+.small-day.other-month {
+  color: $muted;
+}
+
+.small-day.selected {
+  background: $primary/20;
+  color: light-dark($accent-800, $primary-text);
+  font-weight: 500;
+}
+
+.small-day.today {
+  background: $primary-strong;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.small-day:focus-visible,
+.icon-button:focus-visible,
+.tiny-button:focus-visible {
+  outline: 2px solid $accent-line-500;
+  outline-offset: 0;
+}
+
+.list-panel {
+  padding: 8px 12px;
+}
+
+.list-panel .heading {
+  color: $muted;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  $text-[10px];
+}
+
+.list-row {
+  border-radius: $radius-DEFAULT;
+  min-height: 20px;
+  padding: 4px;
+  transition: background-color 150ms;
+}
+
+.list-row:hover {
+  background: $background;
+}
+
+.list-row.has-menu {
+  background: $border/50;
+}
+
+.list-row label {
+  $text-xs;
+}
+
+.list-row.is-hidden label {
+  color: $muted;
+}
+
+.swatch {
+  all: unset;
+  border-radius: $radius-DEFAULT;
+  min-height: 20px;
+  min-width: 20px;
+}
+
+.swatch:hover {
+  background: none;
+}
+
+.square {
+  border: 2px solid transparent;
+  border-radius: $radius-sm;
+  min-height: 8px;
+  min-width: 8px;
+}
+
+.square.is-hidden {
+  background: none;
+}
+
+.small-dot {
+  border-radius: $radius-full;
+  box-shadow: 0 0 0 0.5px $background;
+  min-height: 4px;
+  min-width: 4px;
+}
+
+.count {
+  color: $muted;
+  $text-[10px];
+}
+
+.swatch:focus-visible {
+  outline: 2px solid $focus-ring;
+  outline-offset: 0;
+}
+
+.default-star {
+  color: light-dark($amber-800, $amber-400);
+}
+
+.navigation {
+  padding: 8px 8px 4px;
+}
+
+.navigation-bottom {
+  border-top: 1px solid $border;
+  padding: 8px;
+}
+
+.nav {
+  all: unset;
+  border-radius: $radius-md;
+  color: $muted;
+  min-height: 20px;
+  padding: 8px;
+  transition: background-color 150ms, color 150ms;
+}
+
+.nav:hover {
+  background: $background;
+  color: $foreground;
+}
+
+.nav:checked {
+  background: $primary/10;
+  color: $primary-text;
+  font-weight: 500;
+}
+
+.nav:focus-visible {
+  border-radius: $radius-DEFAULT;
+  outline: 2px solid $accent-line-500;
+  outline-offset: 2px;
+}
+
+/* The bar above the page */
+
+.top-bar {
+  background: $background;
+  border-bottom: 1px solid $border;
+  min-height: 46px;
+  padding: 1px 16px 0;
+}
+
+.top-bar .page-name {
+  font-weight: 600;
+}
+
+.sync-dot {
+  background: $success-500;
+  border-radius: $radius-full;
+  box-shadow: 0 0 6px $success-500/50;
+  min-height: 8px;
+  min-width: 8px;
+  transition: background-color 300ms, box-shadow 300ms;
+}
+
+.sync-dot.syncing {
+  background: $amber-400;
+  box-shadow: none;
+}
+
+.sync-dot.offline {
+  background: $gray-400;
+  box-shadow: none;
+}
+
+.sync-dot.failed {
+  background: $red-500;
+  box-shadow: 0 0 6px $red-500/50;
+}
+
+.sync-dot.attention {
+  background: $amber-400;
+  box-shadow: 0 0 6px $amber-400/45;
+}
+
+.sync-count {
+  background: $amber-500;
+  border-radius: $radius-full;
+  color: #ffffff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 8px;
+  min-height: 14px;
+  min-width: 14px;
+}
+
+.sync-words {
+  color: $amber-400;
+  $text-xs;
+}
+
+.sync-words.failed {
+  color: $rose-400;
+}
+
+.lock-badge {
+  background: $success-500/10;
+  border-radius: $radius-full;
+  color: $success-text;
+  font-weight: 500;
+  padding: 4px 8px;
+  $text-[10px];
+}
+
+.icon-button,
+.tiny-button {
+  all: unset;
+  transition: background-color 150ms, color 150ms;
+}
+
+.icon-button {
+  border-radius: $radius-md;
+  min-height: 32px;
+  min-width: 32px;
+}
+
+.icon-button:hover {
+  background: $surface;
+}
+
+.icon-button.small {
+  color: $muted;
+  min-height: 26px;
+  min-width: 26px;
+}
+
+.icon-button.small:hover {
+  color: $foreground;
+}
+
+.icon-button.off {
+  opacity: 0.4;
+}
+
+.icon-button.turns image {
+  animation: turn 1s linear infinite;
+}
+
+@keyframes turn {
+  to { -gtk-icon-transform: rotate(1turn); }
+}
+
+.icon-button.step {
+  color: $muted;
+}
+
+.icon-button.step:hover {
+  color: $foreground;
+}
+
+.icon-button.account {
+  color: $muted;
+  min-height: 16px;
+  min-width: 0;
+  padding: 6px 8px;
+  $text-xs;
+}
+
+.tiny-button {
+  border-radius: $radius-DEFAULT;
+  color: $muted;
+  min-height: 24px;
+  min-width: 24px;
+}
+
+.tiny-button:hover {
+  color: $foreground;
+}
+
+/* It is as tall as the row without making the row taller. */
+.list-row .tiny-button {
+  margin: -2px 0;
+}
+
+.tiny-button.add {
+  min-height: 18px;
+  min-width: 18px;
+}
+
+/* Menus */
+
+popover.panel {
+  background: none;
+}
+
+popover.panel > contents {
+  background: $background;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-lg;
+  color: $foreground;
+  padding: 4px 0;
+}
+
+.menu-item {
+  all: unset;
+  min-height: 20px;
+  padding: 8px 12px;
+  transition: background-color 150ms;
+}
+
+.menu-item:hover,
+.menu-item:focus {
+  background: $surface;
+}
+
+.menu-item:focus-visible {
+  outline: none;
+}
+
+.menu-item.small {
+  min-height: 16px;
+  padding: 6px 12px;
+  $text-xs;
+}
+
+.menu-item.small image {
+  color: $muted;
+}
+
+.menu-item.small:focus-visible {
+  outline: 2px solid $focus-ring;
+  outline-offset: -2px;
+}
+
+.menu-item.small:disabled {
+  color: $muted;
+}
+
+.menu-item.small.danger,
+.menu-item.small.danger image {
+  color: $danger-text;
+}
+
+.menu-item.small.danger:hover,
+.menu-item.small.danger:focus {
+  background: $red-500/10;
+}
+
+.menu-item .check {
+  color: $primary-text;
+}
+
+.menu-item.small .default-star {
+  color: light-dark($amber-800, $amber-400);
+}
+
+.menu-head {
+  border-bottom: 1px solid $border;
+  color: $muted;
+  padding: 8px 12px;
+  $text-xs;
+}
+
+.menu-hint {
+  color: $muted;
+  padding: 2px 12px 0;
+  $text-[10px];
+}
+
+/* Hints */
+
+popover.hint > contents {
+  border-radius: $radius-md;
+  $text-xs;
+}
+
+popover.nav-hint > contents {
+  background: $foreground;
+  border: none;
+  box-shadow: $shadow-lg;
+  color: $background;
+  padding: 4px 8px;
+}
+
+popover.sync-hint > contents {
+  box-shadow: $shadow-md;
+  padding: 6px 10px;
+}
+
+popover.sync-hint > arrow {
+  background: $border;
+  border: none;
+  min-height: 4px;
+  min-width: 8px;
+}
+
+/* Inside the pages */
+
+.logo {
+  border-radius: 16px;
+}
+
+.notes,
+.notes text {
+  background: none;
+}
+
+.closed-task {
+  text-decoration: line-through;
+}
+
+.chip {
+  background: $primary/10;
+  border-radius: $radius-full;
+  padding: 2px 8px;
+  $text-xs;
+}
+
+.priority.low { color: light-dark($accent-800, $accent-300); }
+.priority.medium { color: light-dark($amber-800, $amber-300); }
+.priority.high { color: light-dark($orange-800, $orange-300); }
+.priority.urgent { color: light-dark($red-800, $red-300); }

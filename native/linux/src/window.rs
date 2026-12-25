@@ -2,10 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{accessible, gdk, gio, glib, pango};
+use gtk::{accessible, gdk, gio, glib};
 use silentsuite_core::{
     AccountAccess, CivilDate, CoreClient, CoreError, ItemList, SaveResult, SessionState, SyncPhase,
     SyncStatus, WaitingChange, WaitingContent, WaitingState,
@@ -15,15 +15,20 @@ use crate::agenda::AgendaView;
 use crate::app::{self, NAME};
 use crate::contact_editor::ContactEditor;
 use crate::contacts::ContactsView;
-use crate::dates::{first_weekday, time_text, today, Mode};
+use crate::dates::{
+    add_months, first_of_month, first_weekday, six_weeks, today, Mode,
+};
 use crate::editor::Editor;
-use crate::event::{arrange, color_styles, dot};
+use crate::event::{arrange, color_styles};
 use crate::frame::{Frame, Problem, Target};
+use crate::look::{self, icon, Choices, Theme};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
 use crate::moment_row::name_menu_button;
 use crate::month::MonthView;
 use crate::preferences;
+use crate::question::{self, Kind};
 use crate::reminders::Reminders;
+use crate::shell::{icon_button, Dot, Entry, Shell, Words};
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
 use crate::tasks::TasksView;
@@ -50,47 +55,62 @@ pub const KEYS: [(&str, &[&str]); 17] = [
     ("app.quit", &["<Ctrl>q"]),
 ];
 
+/// Where the web app has something that this app does not have yet.
+const NOT_YET: [&str; 2] = ["Not available yet", "Use the web app for this."];
+
 /// What the window is about, as the sidebar offers it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Area {
     Calendar,
     Tasks,
+    Notes,
     Contacts,
+    /// Of an own server.
+    Admin,
+    Settings,
 }
 
 impl Area {
-    const ALL: [Self; 3] = [Self::Calendar, Self::Tasks, Self::Contacts];
+    const ALL: [Self; 6] = [
+        Self::Calendar,
+        Self::Tasks,
+        Self::Notes,
+        Self::Contacts,
+        Self::Admin,
+        Self::Settings,
+    ];
+
+    fn entry(self) -> Entry {
+        let (name, title, icon) = match self {
+            Self::Calendar => ("calendar", "Calendar", "calendar-days"),
+            Self::Tasks => ("tasks", "Tasks", "square-check-big"),
+            Self::Notes => ("notes", "Notes", "sticky-note"),
+            Self::Contacts => ("contacts", "Contacts", "users"),
+            Self::Admin => ("admin", "Admin", "shield"),
+            Self::Settings => ("settings", "Settings", "settings"),
+        };
+        Entry { name, title, icon }
+    }
 
     fn name(self) -> &'static str {
-        match self {
-            Self::Calendar => "calendar",
-            Self::Tasks => "tasks",
-            Self::Contacts => "contacts",
-        }
+        self.entry().name
     }
 
     fn title(self) -> &'static str {
-        match self {
-            Self::Calendar => "Calendar",
-            Self::Tasks => "Tasks",
-            Self::Contacts => "Contacts",
-        }
+        self.entry().title
     }
 
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Calendar => "x-office-calendar-symbolic",
-            Self::Tasks => "object-select-symbolic",
-            Self::Contacts => "x-office-address-book-symbolic",
-        }
-    }
-
-    fn new_title(self) -> &'static str {
-        match self {
-            Self::Calendar => "New Event",
-            Self::Tasks => "New Task",
-            Self::Contacts => "New Contact",
-        }
+    /// What its lists are called, and what the button for something new says. The other areas are
+    /// not there yet.
+    fn words(self) -> Option<(Words, &'static str)> {
+        let (title, one, new) = match self {
+            Self::Calendar => ("Calendars", "calendar", "New Event"),
+            Self::Tasks => ("Task Lists", "task list", "New Task"),
+            Self::Contacts => ("Address Books", "address book", "New Contact"),
+            Self::Notes => ("Notebooks", "notebook", ""),
+            Self::Admin | Self::Settings => return None,
+        };
+        Some((Words { title, one }, new))
     }
 
     /// The one whose editor the change belongs to.
@@ -114,13 +134,12 @@ pub struct MainWindow {
     pages: gtk::Stack,
     /// Made anew for each time the user is signed out, so nothing typed stays behind.
     sign_in: RefCell<Option<Rc<SignIn>>>,
+    /// Over the page, next to the buttons that change it.
     title: gtk::Label,
-    /// The calendars, task lists or address books.
-    sidebar: gtk::Box,
-    account_menu: gio::Menu,
+    shell: Rc<Shell>,
+    choices: Choices,
     app_menu: gio::Menu,
     preferences: gio::SimpleAction,
-    sync: gtk::Button,
     access: adw::Banner,
     /// The changes that wait.
     waiting: adw::Banner,
@@ -133,7 +152,8 @@ pub struct MainWindow {
     colors: gtk::CssProvider,
     new: gio::SimpleAction,
     new_button: gtk::Button,
-    /// The buttons that only the calendar has.
+    /// The line over the page, and the buttons in it that only the calendar has.
+    tools: gtk::Box,
     calendar_buttons: [gtk::Box; 2],
     view: gio::SimpleAction,
     area: Cell<Area>,
@@ -144,6 +164,8 @@ pub struct MainWindow {
     hidden: RefCell<HashSet<String>>,
     /// Those the sidebar shows.
     lists: RefCell<Vec<ItemList>>,
+    /// Whose they are.
+    listed: Cell<Option<Area>>,
     /// The tasks and contacts that are changed without an editor. Until they are read again, another
     /// click would change a version that is not there any more.
     changing: RefCell<HashSet<String>>,
@@ -176,6 +198,21 @@ impl MainWindow {
         let today = today();
         let text = glib::VariantTy::STRING;
         let model = Model::new(client.clone());
+        let choices = Choices::new(app);
+        let first = [Area::Calendar, Area::Tasks, Area::Notes, Area::Contacts];
+        let synced = glib::clone!(
+            #[weak]
+            model,
+            #[upgrade_or_default]
+            move || sync_text(model.sync().as_ref())
+        );
+        let shell = Shell::new(
+            &first.map(Area::entry),
+            Area::Admin.entry(),
+            Area::Settings.entry(),
+            synced,
+        );
+        shell.set_theme(choices.theme());
         let main = Rc::new(Self {
             tasks: TasksView::new(),
             contacts: ContactsView::new(client),
@@ -184,22 +221,24 @@ impl MainWindow {
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title(NAME)
-                .default_width(1100)
-                .default_height(760)
-                .width_request(720)
+                .default_width(1280)
+                .default_height(837)
+                .width_request(768)
                 .height_request(480)
                 .build(),
             pages: gtk::Stack::new(),
             sign_in: RefCell::default(),
-            title: gtk::Label::builder().css_classes(["title"]).build(),
-            sidebar: gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .css_classes(["calendars"])
+            title: gtk::Label::builder()
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["page-title"])
+                .accessible_role(gtk::AccessibleRole::Heading)
                 .build(),
-            account_menu: gio::Menu::new(),
+            shell,
+            choices,
             app_menu: gio::Menu::new(),
             preferences: action("preferences", None),
-            sync: icon_button("view-refresh-symbolic", "Sync", "win.sync"),
             access: adw::Banner::new(""),
             waiting: adw::Banner::builder()
                 .use_markup(false)
@@ -209,10 +248,17 @@ impl MainWindow {
             month: MonthView::new(),
             week: WeekView::new(),
             agenda: AgendaView::new(),
-            colors: crate::load_style(""),
+            colors: look::load_style(""),
             new: gio::SimpleAction::new("new", None),
-            new_button: icon_button("list-add-symbolic", "New Event", "win.new"),
-            calendar_buttons: std::array::from_fn(|_| gtk::Box::builder().spacing(6).build()),
+            new_button: gtk::Button::builder()
+                .css_classes(["suggested-action", "compact"])
+                .action_name("win.new")
+                .build(),
+            tools: gtk::Box::builder()
+                .spacing(8)
+                .css_classes(["page-tools"])
+                .build(),
+            calendar_buttons: std::array::from_fn(|_| gtk::Box::builder().spacing(8).build()),
             view: gio::SimpleAction::new_stateful("view", Some(text), &"month".to_variant()),
             area: Cell::new(Area::Calendar),
             area_action: gio::SimpleAction::new_stateful(
@@ -225,6 +271,7 @@ impl MainWindow {
             today: Cell::new(today),
             hidden: RefCell::default(),
             lists: RefCell::default(),
+            listed: Cell::default(),
             changing: RefCell::default(),
             checking: Cell::default(),
             locked: Cell::default(),
@@ -240,7 +287,7 @@ impl MainWindow {
         if is_visible {
             main.window.present();
         }
-        main.model.show(&main.dates());
+        main.model.show(&main.shown_days());
         // This keeps the window's state for as long as the app runs.
         let watcher = main.clone();
         main.model.listen(move |change| match change {
@@ -430,16 +477,10 @@ impl MainWindow {
     /// Asks before changes are lost. `waiting` is how many the server has not confirmed.
     async fn may_delete(&self, question: &str, button: &str, waiting: usize) -> bool {
         let text = format!("Changes the server has not confirmed: {waiting}");
-        let alert = adw::AlertDialog::new(Some(question), (waiting > 0).then_some(&*text));
-        alert.add_responses(&[("cancel", "Cancel"), ("delete", button)]);
-        alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        self.ask(alert).await == "delete"
-    }
-
-    /// Nobody sees a question in a hidden window.
-    async fn ask(&self, alert: adw::AlertDialog) -> glib::GString {
+        let text = (waiting > 0).then_some(&*text);
+        // Nobody sees a question in a hidden window.
         self.show_window();
-        alert.choose_future(Some(&self.window)).await
+        question::may_delete(&self.window, question, text, button).await
     }
 
     fn refresh_editor(&self) {
@@ -471,11 +512,33 @@ impl MainWindow {
                 main.go(Mode::Week, day);
             }
         });
+        self.on(&action("show-day", Some(&day)), |main, value| {
+            if let Some(day) = value.and_then(day_from) {
+                main.show_area(Area::Calendar);
+                main.go(main.mode.get(), day);
+            }
+        });
+        let steps = Some(glib::VariantTy::INT32);
+        self.on(&action("step-month", steps), |main, value| {
+            if let Some(steps) = value.and_then(|value| value.get()) {
+                let month = first_of_month(main.date.get());
+                main.go(main.mode.get(), add_months(month, steps));
+            }
+        });
+        self.on(&action("show-list", Some(text)), |main, value| {
+            if let Some(id) = value.and_then(|value| value.get::<String>()) {
+                if !main.hidden.borrow_mut().remove(&id) {
+                    main.hidden.borrow_mut().insert(id);
+                }
+                main.draw();
+            }
+        });
         self.on(&self.new, |main, _| {
             match main.area.get() {
                 Area::Calendar => {}
                 Area::Tasks => return main.edit(Target::NewTask),
                 Area::Contacts => return main.edit(Target::NewContact),
+                Area::Notes | Area::Admin | Area::Settings => return,
             }
             // Today if it is on screen, otherwise the first day of the month or week.
             let (mode, today) = (main.mode.get(), main.today.get());
@@ -516,6 +579,7 @@ impl MainWindow {
                 Area::Calendar => false,
                 Area::Tasks => main.tasks.search.entry.grab_focus(),
                 Area::Contacts => main.contacts.search.entry.grab_focus(),
+                Area::Notes | Area::Admin | Area::Settings => false,
             };
         });
         self.on(&action("sync", None), |main, _| {
@@ -542,8 +606,31 @@ impl MainWindow {
             );
             preferences::open(&main.reminders, &main.window, chosen);
         });
+        self.on(&action("account", None), |main, _| main.show_area(Area::Settings));
+        self.on(&action("not-yet", None), |main, _| {
+            let main = main.clone();
+            glib::spawn_future_local(async move { main.say(NOT_YET[0], NOT_YET[1]).await });
+        });
+        let theme = self.choices.theme().name().to_variant();
+        let theme = gio::SimpleAction::new_stateful("theme", Some(text), &theme);
+        self.on(&theme, |main, value| {
+            let name: String = value.and_then(|value| value.get()).unwrap_or_default();
+            let theme = Theme::from_name(&name);
+            let is_stored = main.choices.set_theme(theme);
+            main.shell.set_theme(theme);
+            if !is_stored {
+                main.say_went_wrong();
+            }
+        });
+        self.on(&action("show-sidebar", None), |main, _| {
+            let is_collapsed = !main.shell.is_collapsed();
+            main.shell.set_collapsed(is_collapsed);
+            if !main.choices.set_collapsed(is_collapsed) {
+                main.say_went_wrong();
+            }
+        });
         self.on(&action("about", None), |main, _| {
-            about().present(Some(&main.window))
+            look::at_once(|| about().present(Some(&main.window)));
         });
     }
 
@@ -586,67 +673,37 @@ impl MainWindow {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
-        self.pages
-            .add_named(&with_header(&spinner), Some("loading"));
+        self.pages.add_named(&spinner, Some("loading"));
         self.pages.add_named(
-            &with_header(&problem_page(&format!("{NAME} Could Not Start"))),
+            &problem_page(&format!("{NAME} Could Not Start")),
             Some("problem"),
         );
         self.pages.add_named(&adw::Bin::new(), Some("sign-in"));
+        self.add_shell();
         self.pages
-            .add_named(&self.calendar_page(), Some("calendar"));
-        self.window.set_content(Some(&self.pages));
+            .add_named(&self.shell.root, Some("calendar"));
+
+        let menu = gtk::MenuButton::builder()
+            .icon_name("lucide-menu-symbolic")
+            .tooltip_text("Main Menu")
+            .menu_model(&self.app_menu)
+            .primary(true)
+            .build();
+        name_menu_button(&menu, "Main Menu");
+        let frame = adw::HeaderBar::builder()
+            .css_classes(["frame-bar"])
+            .build();
+        frame.pack_start(&menu);
+        let content = adw::ToolbarView::builder().content(&self.pages).build();
+        content.add_top_bar(&frame);
+        self.window.set_content(Some(&content));
 
         let help = gtk::Builder::from_string(include_str!("shortcuts.ui"));
         self.window
             .set_help_overlay(help.object::<gtk::ShortcutsWindow>("shortcuts").as_ref());
     }
 
-    fn calendar_page(self: &Rc<Self>) -> adw::OverlaySplitView {
-        let menu = gio::Menu::new();
-        menu.append_section(None, &self.account_menu);
-        menu.append_section(None, &self.app_menu);
-        let menu = gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
-            .tooltip_text("Main Menu")
-            .menu_model(&menu)
-            .primary(true)
-            .build();
-        name_menu_button(&menu, "Main Menu");
-
-        let side_header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new(NAME, ""))
-            .build();
-        side_header.pack_end(&menu);
-        let calendars = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&self.sidebar)
-            .build();
-        // Buttons, because a list would open each area that the Tab key only passes.
-        let areas = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["areas"])
-            .build();
-        for area in Area::ALL {
-            let line = gtk::Box::builder().spacing(12).build();
-            line.append(&gtk::Image::from_icon_name(area.icon()));
-            line.append(&gtk::Label::new(Some(area.title())));
-            let button = gtk::ToggleButton::builder()
-                .child(&line)
-                .css_classes(["flat"])
-                .action_name("win.area")
-                .action_target(&area.name().to_variant())
-                .build();
-            button.update_property(&[accessible::Property::Label(area.title())]);
-            areas.append(&button);
-        }
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        content.append(&areas);
-        content.append(&calendars);
-        let side = adw::ToolbarView::builder().content(&content).build();
-        side.add_top_bar(&side_header);
-
+    fn add_shell(self: &Rc<Self>) {
         self.views.add_named(&self.month.root, Some("month"));
         self.views.add_named(&self.week.root, Some("week"));
         self.views.add_named(&self.agenda.root, Some("agenda"));
@@ -662,19 +719,35 @@ impl MainWindow {
             .css_classes(["pill"])
             .build();
         let locked = adw::StatusPage::builder()
-            .icon_name("network-offline-symbolic")
+            .icon_name("lucide-wifi-off-symbolic")
             .title("No Connection")
             .description("Connect to the internet to see your data.")
             .child(&again)
             .build();
         self.views.add_named(&locked, Some("locked"));
-        // Not as top bars: those get the height of one line, and a longer banner covers more.
-        let below = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        below.append(&self.access);
-        below.append(&self.waiting);
-        below.append(&self.views);
-        let content = adw::ToolbarView::builder().content(&below).build();
-        content.add_top_bar(&self.header());
+        for area in [Area::Notes, Area::Admin, Area::Settings] {
+            let page = not_yet_page(area.entry());
+            if area == Area::Settings {
+                let reminders = gtk::Button::builder()
+                    .label("Reminders")
+                    .halign(gtk::Align::Center)
+                    .action_name("win.preferences")
+                    .build();
+                // Off where the desktop shows none.
+                self.preferences
+                    .bind_property("enabled", &reminders, "visible")
+                    .sync_create()
+                    .build();
+                page.set_child(Some(&reminders));
+            }
+            self.views.add_named(&page, Some(area.name()));
+        }
+        self.add_tools();
+        let page = &self.shell.page;
+        page.append(&self.access);
+        page.append(&self.waiting);
+        page.append(&self.tools);
+        page.append(&self.views);
         self.access.connect_button_clicked(glib::clone!(
             #[weak(rename_to = main)]
             self,
@@ -688,50 +761,55 @@ impl MainWindow {
             }
         ));
 
-        let split = adw::OverlaySplitView::builder()
-            .sidebar(&side)
-            .content(&content)
-            .min_sidebar_width(180.0)
-            .max_sidebar_width(220.0)
-            .build();
-        self.window.add_action(&gio::PropertyAction::new(
-            "show-sidebar",
-            &split,
-            "show-sidebar",
-        ));
-        let narrow = adw::BreakpointCondition::parse("max-width: 860sp").expect("it is valid");
+        // Narrower than this there is little room next to it. What the user chose stays.
+        let narrow = adw::BreakpointCondition::parse("max-width: 1279px").expect("it is valid");
         let narrow = adw::Breakpoint::new(narrow);
-        narrow.add_setters(&[(&split, "collapsed", true)]);
+        for is_narrow in [true, false] {
+            let change = glib::clone!(
+                #[weak(rename_to = main)]
+                self,
+                move |_: &adw::Breakpoint| {
+                    if main.choices.is_collapsed().is_none() {
+                        main.shell.set_collapsed(is_narrow);
+                    }
+                }
+            );
+            if is_narrow {
+                narrow.connect_apply(change);
+            } else {
+                narrow.connect_unapply(change);
+            }
+        }
         self.window.add_breakpoint(narrow);
-        split
+        if let Some(is_collapsed) = self.choices.is_collapsed() {
+            self.shell.set_collapsed(is_collapsed);
+        }
     }
 
-    fn header(&self) -> adw::HeaderBar {
-        let header = adw::HeaderBar::builder().title_widget(&self.title).build();
-        let sidebar = gtk::ToggleButton::builder()
-            .icon_name("sidebar-show-symbolic")
-            .tooltip_text("Sidebar")
-            .action_name("win.show-sidebar")
-            .build();
-        header.pack_start(&sidebar);
+    fn add_tools(&self) {
         let [steps, modes] = &self.calendar_buttons;
-        steps.append(&icon_button(
-            "go-previous-symbolic",
-            "Previous",
-            "win.previous",
-        ));
         let today = gtk::Button::builder()
             .label("Today")
+            .css_classes(["today-button"])
             .action_name("win.today")
             .build();
         steps.append(&today);
-        steps.append(&icon_button("go-next-symbolic", "Next", "win.next"));
-        header.pack_start(steps);
-
-        let views = gtk::Box::builder().css_classes(["linked"]).build();
+        for (image, name, action) in [
+            ("chevron-left", "Previous", "win.previous"),
+            ("chevron-right", "Next", "win.next"),
+        ] {
+            let button = icon_button(image, 20, name, &["icon-button", "step"]);
+            button.set_action_name(Some(action));
+            steps.append(&button);
+        }
+        let views = gtk::Box::builder()
+            .css_classes(["segments"])
+            .valign(gtk::Align::Center)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
         for (label, mode) in [
-            ("Month", Mode::Month),
             ("Week", Mode::Week),
+            ("Month", Mode::Month),
             ("Agenda", Mode::Agenda),
         ] {
             let button = gtk::ToggleButton::builder()
@@ -742,10 +820,11 @@ impl MainWindow {
             views.append(&button);
         }
         modes.append(&views);
-        header.pack_end(&self.new_button);
-        header.pack_end(&self.sync);
-        header.pack_end(modes);
-        header
+        self.tools.append(steps);
+        self.tools.append(&self.title);
+        self.tools.append(modes);
+        self.new_button.set_valign(gtk::Align::Center);
+        self.tools.append(&self.new_button);
     }
 
     fn connect_views(self: &Rc<Self>) {
@@ -840,6 +919,7 @@ impl MainWindow {
             }
             Area::Tasks => self.model.task_lists(),
             Area::Contacts => self.model.address_books(),
+            Area::Notes | Area::Admin | Area::Settings => Vec::new(),
         }
     }
 
@@ -849,6 +929,11 @@ impl MainWindow {
 
     fn dates(&self) -> Vec<CivilDate> {
         self.mode.get().days(self.date.get(), first_weekday())
+    }
+
+    /// What is read: the small calendar has the days of every view.
+    fn shown_days(&self) -> Vec<CivilDate> {
+        six_weeks(self.date.get(), first_weekday())
     }
 
     fn step(&self, steps: i32) {
@@ -863,7 +948,7 @@ impl MainWindow {
         self.mode.set(mode);
         self.date.set(date);
         self.view.set_state(&mode.name().to_variant());
-        self.model.show(&self.dates());
+        self.model.show(&self.shown_days());
     }
 
     fn watch_the_clock(self: &Rc<Self>) {
@@ -907,12 +992,18 @@ impl MainWindow {
 
         self.draw_access();
 
-        self.account_menu.remove_all();
-        if let Some(username) = self.model.username() {
-            let account = gio::Menu::new();
-            account.append(Some("Sign Out"), Some("win.sign-out"));
-            self.account_menu.append_section(Some(&username), &account);
-        }
+        let account = match &session {
+            Some(
+                SessionState::SignedIn {
+                    username, hosted, ..
+                }
+                | SessionState::Ended {
+                    username, hosted, ..
+                },
+            ) => (username.as_str(), *hosted),
+            _ => ("", false),
+        };
+        self.shell.set_account(account.0, account.1);
         self.draw_app_menu();
     }
 
@@ -966,7 +1057,7 @@ impl MainWindow {
         let sign_in = SignIn::new(self.model.client.clone(), None, done);
         let page = self.pages.child_by_name("sign-in");
         if let Some(page) = page.and_downcast::<adw::Bin>() {
-            page.set_child(Some(&with_header(&sign_in.root)));
+            page.set_child(Some(&sign_in.root));
         }
         sign_in
     }
@@ -985,9 +1076,8 @@ impl MainWindow {
     }
 
     async fn say(&self, what: &str, text: &str) {
-        let alert = adw::AlertDialog::new(Some(what), Some(text));
-        alert.add_response("ok", "OK");
-        self.ask(alert).await;
+        self.show_window();
+        question::say(&self.window, what, text).await;
     }
 
     fn sign_in_again(self: &Rc<Self>) {
@@ -1008,7 +1098,7 @@ impl MainWindow {
         let session = self.model.session();
         let sign_in = SignIn::new(self.model.client.clone(), session.as_ref(), close);
         dialog.set_child(Some(&with_header(&sign_in.root)));
-        dialog.present(Some(&self.window));
+        look::at_once(|| dialog.present(Some(&self.window)));
         sign_in.focus();
         // The form lives as long as its dialog is open.
         let kept = Cell::new(Some(sign_in));
@@ -1025,10 +1115,16 @@ impl MainWindow {
         }
         let area = self.area.get();
         self.new.set_enabled(self.can_create(area));
-        let new_title = area.new_title();
-        self.new_button.set_tooltip_text(Some(new_title));
-        self.new_button
-            .update_property(&[accessible::Property::Label(new_title)]);
+        let words = area.words();
+        let new_title = words.map_or("", |(_, new)| new);
+        if self.new_button.tooltip_text().as_deref() != Some(new_title) {
+            self.new_button.set_child(Some(&new_label(new_title)));
+            self.new_button.set_tooltip_text(Some(new_title));
+            self.new_button
+                .update_property(&[accessible::Property::Label(new_title)]);
+        }
+        self.tools.set_visible(!new_title.is_empty());
+        self.shell.set_title(area.title());
         for buttons in &self.calendar_buttons {
             buttons.set_visible(area == Area::Calendar);
         }
@@ -1042,18 +1138,28 @@ impl MainWindow {
         let mode = self.mode.get();
         self.title.set_label(&match area {
             Area::Calendar => mode.title(self.date.get(), first_weekday()),
-            Area::Tasks | Area::Contacts => area.title().to_owned(),
+            _ => area.title().to_owned(),
         });
         let lists = self.lists(area);
-        if lists != *self.lists.borrow() {
-            self.draw_sidebar(&lists);
+        if lists != *self.lists.borrow() || self.listed.replace(Some(area)) != Some(area) {
+            self.lists.replace(lists.clone());
+            if area == Area::Calendar {
+                self.colors.load_from_string(&color_styles(&lists));
+            }
+            self.shell.draw_lists(words.map(|(words, _)| words), &lists);
         }
+        self.shell
+            .draw_hidden(|id| self.hidden.borrow().contains(id));
+        self.draw_small_calendar();
 
         self.locked.set(self.model.is_locked());
         let failed = match area {
             Area::Calendar => self.model.failed(),
             Area::Tasks => self.model.tasks_failed(),
             Area::Contacts => self.model.contacts_failed(),
+            Area::Notes | Area::Admin | Area::Settings => {
+                return self.views.set_visible_child_name(area.name());
+            }
         };
         if self.locked.get() || failed {
             let page = if self.locked.get() {
@@ -1087,10 +1193,18 @@ impl MainWindow {
             }
             Area::Contacts => {
                 let mut contacts = self.model.contacts();
+                // Otherwise they are only those that the search finds.
+                if self.contacts.search.text().is_empty() {
+                    self.shell.draw_counts(|id| {
+                        let all = contacts.iter();
+                        all.filter(|contact| contact.book_id == id).count()
+                    });
+                }
                 contacts.retain(|contact| !is_hidden(&contact.book_id));
                 self.contacts.draw(contacts);
                 self.views.set_visible_child_name(area.name());
             }
+            Area::Notes | Area::Admin | Area::Settings => {}
         }
         // What had the focus was drawn anew.
         if let Some(widget) = focused.and_then(|name| find(&self.views, &name)) {
@@ -1098,80 +1212,50 @@ impl MainWindow {
         }
     }
 
-    fn draw_sidebar(self: &Rc<Self>, lists: &[ItemList]) {
-        self.lists.replace(lists.to_vec());
-        if self.area.get() == Area::Calendar {
-            self.colors.load_from_string(&color_styles(lists));
-        }
-        while let Some(child) = self.sidebar.first_child() {
-            self.sidebar.remove(&child);
-        }
-        for list in lists {
-            let line = gtk::Box::builder().spacing(6).build();
-            line.append(&dot(&list.color, false));
-            let name = gtk::Label::builder()
-                .label(list.name.as_str())
-                .xalign(0.0)
-                .hexpand(true)
-                .ellipsize(pango::EllipsizeMode::End)
-                .build();
-            line.append(&name);
-            let check = gtk::CheckButton::builder()
-                .child(&line)
-                .active(!self.hidden.borrow().contains(&list.id))
-                .build();
-            check.update_property(&[accessible::Property::Label(&list.name)]);
-            if !list.can_write {
-                line.append(&gtk::Image::from_icon_name("changes-prevent-symbolic"));
-                check.set_tooltip_text(Some("Read-Only"));
-            }
-            let id = list.id.clone();
-            check.connect_toggled(glib::clone!(
-                #[weak(rename_to = main)]
-                self,
-                move |check| {
-                    if check.is_active() {
-                        main.hidden.borrow_mut().remove(&id);
-                    } else {
-                        main.hidden.borrow_mut().insert(id.clone());
-                    }
-                    main.draw();
+    fn draw_small_calendar(&self) {
+        let days = self.shown_days();
+        let events = self.model.days();
+        let mut calendars = self.model.calendars();
+        calendars.retain(|calendar| !self.hidden.borrow().contains(&calendar.id));
+        let colors = |date| {
+            let day = events.iter().find(|day| day.date == date);
+            let occurrences = day.map_or(&[][..], |day| &day.occurrences);
+            let mut colors: Vec<String> = Vec::new();
+            for calendar in &calendars {
+                let has_one = occurrences
+                    .iter()
+                    .any(|occurrence| occurrence.calendar_id == calendar.id);
+                if has_one && !colors.contains(&calendar.color) {
+                    colors.push(calendar.color.clone());
                 }
-            ));
-            self.sidebar.append(&check);
-        }
+            }
+            colors
+        };
+        self.shell
+            .calendar
+            .draw(days[0], self.date.get(), self.today.get(), colors);
     }
 
     fn draw_sync(&self) {
         let sync = self.model.sync();
-        let (icon, text) = match sync.as_ref().map(|sync| sync.phase) {
-            Some(SyncPhase::Syncing) => ("view-refresh-symbolic", "Syncing".to_owned()),
-            Some(SyncPhase::Offline) => ("network-offline-symbolic", "Offline".to_owned()),
-            Some(SyncPhase::Failed) => ("dialog-warning-symbolic", "Sync Failed".to_owned()),
-            Some(SyncPhase::Idle) | None => {
-                let last = sync
-                    .and_then(|sync| sync.last_synced)
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .and_then(|time| glib::DateTime::from_unix_local(time.as_secs() as i64).ok());
-                let text = last.map_or_else(
-                    || "Not synced yet".to_owned(),
-                    |time| {
-                        let day = time.format("%x").expect("the format is valid");
-                        format!("Synced {day} {}", time_text(time.hour(), time.minute()))
-                    },
-                );
-                ("view-refresh-symbolic", text)
-            }
+        let waiting = self.model.waiting();
+        let needs_answer = waiting.iter().any(|change| {
+            matches!(
+                change.state,
+                WaitingState::Conflict | WaitingState::Refused { .. } | WaitingState::Unreadable
+            )
+        });
+        let dot = match sync.as_ref().map(|sync| sync.phase) {
+            Some(SyncPhase::Syncing) => Dot::Syncing,
+            Some(SyncPhase::Offline) => Dot::Offline,
+            Some(SyncPhase::Failed) => Dot::Failed,
+            Some(SyncPhase::Idle) | None if needs_answer => Dot::Attention,
+            Some(SyncPhase::Idle) | None => Dot::Synced,
         };
-        self.sync.set_icon_name(icon);
-        self.sync.set_tooltip_text(Some(&text));
-        self.sync.update_property(&[
-            accessible::Property::Label("Sync"),
-            accessible::Property::Description(&text),
-        ]);
+        self.shell
+            .draw_sync(dot, waiting.len(), &sync_text(sync.as_ref()));
 
         self.draw_access();
-        let waiting = self.model.waiting();
         let titles = waiting.iter().map(|change| change.title.as_str());
         let titles: Vec<_> = titles.filter(|title| !title.is_empty()).collect();
         let is_shown = !waiting.is_empty() && !self.model.is_locked();
@@ -1319,9 +1403,7 @@ impl MainWindow {
             Some(Problem::Refused(reason)) => Some(refusal(*reason)),
             Some(Problem::Other(_)) | None => None,
         };
-        let alert = adw::AlertDialog::new(Some(&what), why);
-        alert.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
-        alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        let mut answers = vec![("Cancel", Kind::Quiet), ("Discard", Kind::Danger)];
         let area = match &change.content {
             WaitingContent::ForEvent { draft: Some(_), .. } => Some(Area::Calendar),
             WaitingContent::ForTask { draft: Some(_), .. } => Some(Area::Tasks),
@@ -1329,18 +1411,19 @@ impl MainWindow {
             _ => None,
         };
         if problem.is_some() && area.is_some_and(|area| self.can_create(area)) {
-            alert.add_response("edit", "Edit");
+            answers.push(("Edit", Kind::Main));
         }
-        let response = self.ask(alert).await;
-        match (response.as_str(), problem) {
-            ("discard", _) => {
+        self.show_window();
+        let answer = question::ask(&self.window, &what, why, &answers).await;
+        match (answers[answer].0, problem) {
+            ("Discard", _) => {
                 let result = self.model.client.discard_change(change.change_id).await;
                 if let Some(why) = result.err().as_ref().and_then(discard_problem) {
                     self.say(&why, "").await;
                 }
                 false
             }
-            ("edit", Some(problem)) => {
+            ("Edit", Some(problem)) => {
                 // Read again: the core fits the draft to what is on the server now.
                 let waiting = self
                     .model
@@ -1403,14 +1486,37 @@ fn day_from(value: &glib::Variant) -> Option<CivilDate> {
     Some(CivilDate { year, month, day })
 }
 
-fn icon_button(icon: &str, name: &str, action: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(name)
-        .action_name(action)
-        .build();
-    button.update_property(&[accessible::Property::Label(name)]);
-    button
+fn new_label(title: &str) -> gtk::Box {
+    let line = gtk::Box::builder().spacing(6).build();
+    line.append(&icon("plus", 16));
+    line.append(&gtk::Label::new(Some(title)));
+    line
+}
+
+/// What the web app says about the last sync, or about the one that is running.
+fn sync_text(sync: Option<&SyncStatus>) -> String {
+    let last = sync.and_then(|sync| sync.last_synced);
+    let ago = last.map(|time| {
+        let seconds = time.elapsed().unwrap_or_default().as_secs();
+        match seconds {
+            0..5 => "just now".to_owned(),
+            5..60 => format!("{seconds}s ago"),
+            60..3600 => format!("{} min ago", seconds / 60),
+            3600..86_400 => format!("{} hr ago", seconds / 3600),
+            _ => format!("{}d ago", seconds / 86_400),
+        }
+    });
+    let ago = ago.map(|ago| format!("Synced {ago}"));
+    let with_ago = |text: &str| match &ago {
+        Some(ago) => format!("{text} · {ago}"),
+        None => text.to_owned(),
+    };
+    match sync.map(|sync| sync.phase) {
+        Some(SyncPhase::Syncing) => "Syncing...".to_owned(),
+        Some(SyncPhase::Offline) => with_ago("Offline"),
+        Some(SyncPhase::Failed) => with_ago("Sync failed"),
+        Some(SyncPhase::Idle) | None => ago.unwrap_or_else(|| "Not synced yet".to_owned()),
+    }
 }
 
 fn with_header(content: &impl IsA<gtk::Widget>) -> adw::ToolbarView {
@@ -1421,8 +1527,16 @@ fn with_header(content: &impl IsA<gtk::Widget>) -> adw::ToolbarView {
 
 fn problem_page(title: &str) -> adw::StatusPage {
     adw::StatusPage::builder()
-        .icon_name("dialog-warning-symbolic")
+        .icon_name("lucide-triangle-alert-symbolic")
         .title(title)
+        .build()
+}
+
+fn not_yet_page(entry: Entry) -> adw::StatusPage {
+    adw::StatusPage::builder()
+        .icon_name(format!("lucide-{}-symbolic", entry.icon))
+        .title(NOT_YET[0])
+        .description(NOT_YET[1])
         .build()
 }
 

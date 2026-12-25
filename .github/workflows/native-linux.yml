@@ -5,7 +5,9 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - native/parity/**
       - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
       - packages/core/src/utils/windows-zones.ts
       - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
@@ -16,7 +18,9 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - native/parity/**
       - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
       - packages/core/src/utils/windows-zones.ts
       - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
@@ -83,7 +87,7 @@ jobs:
         # The system's Python has the bindings for the accessibility bus.
         run: |
           node tests/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
-            xvfb-run -a -s '-screen 0 1100x760x24' dbus-run-session -- \
+            xvfb-run -a -s '-screen 0 1280x837x24' dbus-run-session -- \
             /usr/bin/python3 tests/ui.py target/debug/silentsuite "$RUNNER_TEMP/screenshots"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
@@ -96,3 +100,44 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+
+  # The app next to the web app: native/parity/compare.py lays these beside the pictures of the web.
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native/linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the styles and icons are made from the web's values
+        run: python3 ../parity/gtk.py --check
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Install GTK and the test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
+            xvfb xauth openbox dbus xdotool imagemagick locales \
+            at-spi2-core gir1.2-atspi-2.0 python3-gi \
+            gsettings-desktop-schemas \
+            fonts-noto-cjk fonts-noto-color-emoji
+          sudo locale-gen en_GB.UTF-8
+      - name: Check out and patch etebase-rs
+        run: ../core/scripts/prepare-etebase.sh
+      - name: Build
+        run: cargo build --locked
+      - name: Take the pictures
+        run: |
+          xvfb-run -a -s '-screen 0 1280x837x24' dbus-run-session -- \
+            /usr/bin/python3 tests/pictures.py target/debug/silentsuite "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

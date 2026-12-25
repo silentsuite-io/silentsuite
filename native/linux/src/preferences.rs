@@ -5,6 +5,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use crate::look::at_once;
 use crate::reminders::Reminders;
 
 /// `chosen` is called after each choice and says whether it could be stored.
@@ -83,5 +84,5 @@ pub fn open(
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Preferences");
     dialog.add(&page);
-    dialog.present(Some(window));
+    at_once(|| dialog.present(Some(window)));
 }

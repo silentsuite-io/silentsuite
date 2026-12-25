@@ -829,7 +829,7 @@ fn entry(frame: &Rc<Frame>, title: &str) -> adw::EntryRow {
 fn add_button(what: &str) -> gtk::Button {
     let name = format!("Add {what}");
     let button = gtk::Button::builder()
-        .icon_name("list-add-symbolic")
+        .icon_name("lucide-plus-symbolic")
         .tooltip_text(name.as_str())
         .css_classes(["flat"])
         .build();

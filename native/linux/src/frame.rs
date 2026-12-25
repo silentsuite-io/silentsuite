@@ -14,7 +14,9 @@ use silentsuite_core::{
     CivilDate, CoreClient, CoreError, RefusalReason, SaveResult, WaitingChange,
 };
 
+use crate::look::at_once;
 use crate::model::{discard_problem, message, refusal};
+use crate::question;
 
 /// What an editor is opened for. The texts are IDs.
 pub enum Target {
@@ -146,7 +148,7 @@ impl Frame {
         self.dialog.set_default_widget(Some(&self.save));
         self.connect(&content);
         self.update();
-        self.dialog.present(Some(window));
+        at_once(|| self.dialog.present(Some(window)));
     }
 
     fn connect(self: &Rc<Self>, content: &adw::ToolbarView) {
@@ -269,7 +271,7 @@ impl Frame {
 
     pub fn close(&self) {
         if !self.closed.get() {
-            self.dialog.force_close();
+            at_once(|| self.dialog.force_close());
         }
     }
 
@@ -442,16 +444,11 @@ impl Frame {
     }
 
     pub async fn say(&self, what: &str) {
-        let alert = adw::AlertDialog::new(Some(what), None);
-        alert.add_response("ok", "OK");
-        alert.choose_future(Some(&self.dialog)).await;
+        question::say(&self.dialog, what, "").await;
     }
 
     /// Asks before something is deleted.
     pub async fn may_delete(&self, question: &str, button: &str) -> bool {
-        let alert = adw::AlertDialog::new(Some(question), None);
-        alert.add_responses(&[("cancel", "Cancel"), ("delete", button)]);
-        alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        alert.choose_future(Some(&self.dialog)).await == "delete"
+        question::may_delete(&self.dialog, question, None, button).await
     }
 }

@@ -37,7 +37,7 @@ impl ContactsView {
         list.update_property(&[accessible::Property::Label("Contacts")]);
         let view = Rc::new(Self {
             root: gtk::Box::new(gtk::Orientation::Horizontal, 0),
-            search: Search::new("No Contacts", "x-office-address-book-symbolic"),
+            search: Search::new("No Contacts", "lucide-users-symbolic"),
             client,
             pages: gtk::Stack::builder().vexpand(true).build(),
             list,
@@ -160,7 +160,7 @@ impl ContactsView {
             Ok(details) => self.card_of(&contact, &details.draft).upcast(),
             Err(CoreError::NotFound) => return,
             Err(_) => adw::StatusPage::builder()
-                .icon_name("dialog-warning-symbolic")
+                .icon_name("lucide-triangle-alert-symbolic")
                 .title("Could Not Load Your Data")
                 .build()
                 .upcast(),
@@ -175,7 +175,7 @@ impl ContactsView {
     fn avatar(&self, contact: &ContactEntry, size: i32) -> adw::Avatar {
         let avatar = adw::Avatar::new(size, Some(&contact.name), !contact.is_group);
         if contact.is_group {
-            avatar.set_icon_name(Some("system-users-symbolic"));
+            avatar.set_icon_name(Some("lucide-users-symbolic"));
         }
         if contact.has_photo {
             let (client, id) = (self.client.clone(), contact.id.clone());
@@ -223,7 +223,7 @@ impl ContactsView {
             spoken.push("Not synced yet");
         }
         if contact.favorite {
-            line.append(&gtk::Image::from_icon_name("starred-symbolic"));
+            line.append(&gtk::Image::from_icon_name("lucide-star-filled-symbolic"));
             spoken.push("Favorite");
         }
         let row = gtk::ListBoxRow::builder()
@@ -250,8 +250,8 @@ impl ContactsView {
         content.append(&self.card_header(contact, draft));
 
         for (rows, launch) in [
-            (&draft.phones, ("tel", "call-start-symbolic", "Call")),
-            (&draft.emails, ("mailto", "mail-unread-symbolic", "Write")),
+            (&draft.phones, ("tel", "lucide-phone-symbolic", "Call")),
+            (&draft.emails, ("mailto", "lucide-mail-symbolic", "Write")),
         ] {
             let lines = rows.iter().map(|row| {
                 let line = property(&kind_name(&row.kind), &row.value);
@@ -316,9 +316,9 @@ impl ContactsView {
         header.append(&names);
         if contact.can_write {
             let (icon, title) = if contact.favorite {
-                ("starred-symbolic", "Remove from Favorites")
+                ("lucide-star-filled-symbolic", "Remove from Favorites")
             } else {
-                ("non-starred-symbolic", "Add to Favorites")
+                ("lucide-star-symbolic", "Add to Favorites")
             };
             // The name is to find it again when the card is made anew.
             let star = gtk::Button::builder()
