@@ -16,6 +16,9 @@ on:
       types:
         description: JSON list of the test methods
         default: '["calendarsSurviveRandomOrders","addressBooksSurviveRandomOrders","taskListsSurviveRandomOrders"]'
+      plant:
+        description: Leave out the protection of an edit made during its own upload, to see that the test finds it
+        default: 'false'
       core_only:
         description: Only the Rust core
         default: 'false'
@@ -109,6 +112,11 @@ jobs:
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --install "ndk;28.2.13676358" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Plant a bug
+        if: inputs.plant == 'true'
+        run: |
+          sed -i 's/if accepted == etag \&\& adapter/if false \&\& accepted == etag \&\& adapter/' sync-core/src/upload.rs
+          grep -q 'if false && accepted' sync-core/src/upload.rs
       - name: Build
         run: |
           chmod +x gradlew
