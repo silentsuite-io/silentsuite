@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # The apps are not on one branch yet. Once they are, this commit has them all.
-  LINUX: fb4c2301cee99d5e140a900d5b8ed664467abe4a
+  LINUX: 03a16dc2658ff7533163e0a8e160b084f9b286fa
   MACOS: bc70c4bf8c2a1cf595ed201f2338913e0eecb701
   WINDOWS: 51b9648bcb1e3944cc7c847e27b749021a19fdcb
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -57,7 +57,10 @@ jobs:
       - name: Install, start and remove
         run: |
           archive=$(ls "$RUNNER_TEMP"/out/*)
-          env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1100x760x24' \
+          home=$(mktemp -d)
+          # D-Bus takes the home folder from the user's account and not from HOME.
+          env HOME="$home" XDG_DATA_HOME="$home/.local/share" XDG_CONFIG_HOME="$home/.config" \
+            xvfb-run -a -s '-screen 0 1100x760x24' \
             dbus-run-session -- native/packaging/linux/start.sh "$archive"
 
   macos:
