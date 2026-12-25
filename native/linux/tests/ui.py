@@ -368,11 +368,14 @@ class AppTestCase(unittest.TestCase):
         return self.place(node).y >= above.y + above.height
 
     def sign_out(self):
+        self.choose_from_menu(0)
+
+    def choose_from_menu(self, index):
+        """GTK 4.14 has no names for the items of a menu."""
         def items():
             return [node for node in walk(self.root()) if node.get_role() == Atspi.Role.MENU_ITEM]
         key('F10')
-        # GTK 4.14 has no names for the items of a menu. This is the first.
-        self.focus(lambda: items()[:1], 'the main menu')
+        self.focus(lambda: items() and [items()[index]], 'the main menu')
         key('Return')
 
     # Reminders
@@ -409,7 +412,7 @@ class AppTestCase(unittest.TestCase):
 
     @staticmethod
     def has_window():
-        found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^SilentSuite$'],
+        found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^SilentSuite Test$'],
                                stdout=subprocess.PIPE, check=False)
         return bool(found.stdout)
 
@@ -1361,6 +1364,11 @@ class ReminderTests(AppTestCase):
         key('F10')
         self.screenshot('menu-with-reminders')
         key('Escape')
+        # The last one is Quit.
+        self.choose_from_menu(-2)
+        self.see('0.1.0')
+        self.screenshot('about')
+        key('Escape')
         self.open_preferences()
         self.assertTrue(self.is_checked('Reminders'))
         self.assertTrue(self.is_checked('Start at Login'))
@@ -1499,6 +1507,7 @@ class RealTests(AppTestCase):
         # In the same desktop session the second copy hands over to the first and ends.
         again = subprocess.run([BINARY], env=self.environment, timeout=20, check=False)
         self.assertEqual(again.returncode, 0)
+        self.see('Test build. Use a test account.')
         # In another session of the same user it says why it does not start.
         # Its own accessibility bus would take the place of the one the tests use.
         other = subprocess.Popen(['dbus-run-session', '--', BINARY], env={**self.environment, 'GTK_A11Y': 'none'})

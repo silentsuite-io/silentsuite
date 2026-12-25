@@ -10,6 +10,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use silentsuite_core::{device_zone, CivilDate, Reminder, ReminderTarget, SessionState, TaskDate};
 
+use crate::app::NAME;
 use crate::dates::{near_text, time_text, today};
 use crate::model::Model;
 use crate::tasks::due_text;
@@ -159,7 +160,7 @@ impl Reminders {
         };
         let file = glib::KeyFile::new();
         file.set_string(ENTRY, "Type", "Application");
-        file.set_string(ENTRY, "Name", "SilentSuite");
+        file.set_string(ENTRY, "Name", NAME);
         file.set_string(ENTRY, "Exec", &command);
         store(&file, &entry)
     }
@@ -264,10 +265,7 @@ mod tests {
             minute: 0,
             second: 0,
         };
-        Some(TaskDate::Timed {
-            at,
-            zone: "Etc/UTC".to_owned(),
-        })
+        Some(TaskDate::Timed { at, zone: None })
     }
 
     fn event(title: &str, when: Option<TaskDate>) -> Reminder {

@@ -28,7 +28,7 @@ impl SecretStore for Keyring {
             Some(&schema()),
             HashMap::from([ATTRIBUTE]),
             keyring,
-            "SilentSuite",
+            crate::app::NAME,
             &text,
             NO_CANCEL,
         )
@@ -113,7 +113,7 @@ fn is_stored() -> Result<bool> {
 fn schema() -> Schema {
     let (name, _) = ATTRIBUTE;
     Schema::new(
-        crate::APP_ID,
+        crate::app::ID,
         SchemaFlags::NONE,
         HashMap::from([(name, SchemaAttributeType::String)]),
     )

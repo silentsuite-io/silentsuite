@@ -5,13 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use adw::prelude::*;
-use gtk::{accessible, gio, glib, pango};
+use gtk::{accessible, gdk, gio, glib, pango};
 use silentsuite_core::{
     AccountAccess, CivilDate, CoreClient, CoreError, ItemList, SaveResult, SessionState, SyncPhase,
     SyncStatus, WaitingChange, WaitingContent, WaitingState,
 };
 
 use crate::agenda::AgendaView;
+use crate::app::{self, NAME};
 use crate::contact_editor::ContactEditor;
 use crate::contacts::ContactsView;
 use crate::dates::{first_weekday, time_text, today, Mode};
@@ -171,7 +172,7 @@ impl MainWindow {
             model,
             window: adw::ApplicationWindow::builder()
                 .application(app)
-                .title("SilentSuite")
+                .title(NAME)
                 .default_width(1100)
                 .default_height(760)
                 .width_request(720)
@@ -531,7 +532,7 @@ impl MainWindow {
         self.pages
             .add_named(&with_header(&spinner), Some("loading"));
         self.pages.add_named(
-            &with_header(&problem_page("SilentSuite Could Not Start")),
+            &with_header(&problem_page(&format!("{NAME} Could Not Start"))),
             Some("problem"),
         );
         self.pages.add_named(&adw::Bin::new(), Some("sign-in"));
@@ -557,7 +558,7 @@ impl MainWindow {
         name_menu_button(&menu, "Main Menu");
 
         let side_header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new("SilentSuite", ""))
+            .title_widget(&adw::WindowTitle::new(NAME, ""))
             .build();
         side_header.pack_end(&menu);
         let calendars = gtk::ScrolledWindow::builder()
@@ -862,12 +863,12 @@ impl MainWindow {
         let are_offered = self.reminders.are_offered();
         self.preferences.set_enabled(are_offered);
         self.app_menu.remove_all();
-        let add = |label, action| self.app_menu.append(Some(label), Some(action));
+        let add = |label: &str, action: &str| self.app_menu.append(Some(label), Some(action));
         if are_offered {
             add("Preferences", "win.preferences");
         }
         add("Keyboard Shortcuts", "win.show-help-overlay");
-        add("About SilentSuite", "win.about");
+        add(&format!("About {NAME}"), "win.about");
         // Otherwise closing the window does that.
         if self.reminders.are_on() {
             add("Quit", "app.quit");
@@ -1328,7 +1329,7 @@ impl MainWindow {
 pub fn open_problem(app: &adw::Application, problem: &str) {
     adw::ApplicationWindow::builder()
         .application(app)
-        .title("SilentSuite")
+        .title(NAME)
         .default_width(600)
         .default_height(400)
         .content(&with_header(&problem_page(problem)))
@@ -1369,13 +1370,19 @@ fn problem_page(title: &str) -> adw::StatusPage {
 }
 
 fn about() -> adw::AboutDialog {
-    adw::AboutDialog::builder()
-        .application_name("SilentSuite")
-        .version(env!("CARGO_PKG_VERSION"))
+    let dialog = adw::AboutDialog::builder()
+        .application_name(NAME)
+        .version(app::version())
         .website("https://silentsuite.io")
         .issue_url("https://github.com/silentsuite-io/silentsuite/issues")
         .license_type(gtk::License::Agpl30Only)
-        .build()
+        .build();
+    // Only an installed app has one.
+    let icons = gdk::Display::default().map(|display| gtk::IconTheme::for_display(&display));
+    if icons.is_some_and(|icons| icons.has_icon(app::ID)) {
+        dialog.set_application_icon(app::ID);
+    }
+    dialog
 }
 
 /// The widget of an event, a task or a contact, see `DayEvent::connect`: `name` is the start of its

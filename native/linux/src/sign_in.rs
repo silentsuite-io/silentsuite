@@ -97,6 +97,9 @@ impl SignIn {
         }
 
         content.append(&logo());
+        if let Some(hint) = crate::app::HINT {
+            content.append(&gtk::Label::new(Some(hint)));
+        }
         let account = adw::PreferencesGroup::new();
         account.add(&sign_in.own_server);
         for row in [&sign_in.server, &sign_in.username] {

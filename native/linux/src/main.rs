@@ -1,6 +1,7 @@
 //! The SilentSuite app for Linux. It draws what the core returns and holds no data of its own.
 
 mod agenda;
+mod app;
 mod contact_editor;
 mod contacts;
 mod dates;
@@ -33,9 +34,6 @@ use silentsuite_core::CoreClient;
 
 use window::MainWindow;
 
-/// Also names the data folder and the entry in the keyring. Until the first release it ends in
-/// "Test", so that a release never opens the data of a test build.
-const APP_ID: &str = "io.silentsuite.SilentSuite.Test";
 const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
 const SERVICE: &str = "--gapplication-service";
 
@@ -44,9 +42,9 @@ fn main() -> glib::ExitCode {
     let is_demo = is_given("--demo");
     let in_background = is_given(reminders::BACKGROUND);
     let app = adw::Application::builder()
-        .application_id(if is_demo { DEMO_ID } else { APP_ID })
+        .application_id(if is_demo { DEMO_ID } else { app::ID })
         .build();
-    glib::set_application_name("SilentSuite");
+    glib::set_application_name(app::NAME);
     app.connect_startup(|app| {
         load_style(include_str!("style.css"));
         let quit = gio::ActionEntry::builder("quit")
@@ -70,7 +68,7 @@ fn main() -> glib::ExitCode {
         Some(window) => window.present(),
         None => match open_core(is_demo) {
             Ok(client) => MainWindow::open(app, client, !in_background),
-            Err(problem) => window::open_problem(app, problem),
+            Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
         },
     });
     let mut arguments = vec!["silentsuite"];
@@ -85,13 +83,14 @@ fn is_given(option: &str) -> bool {
     std::env::args().any(|argument| argument == option)
 }
 
+/// Gives what goes wrong after the name of the app.
 fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
-    const FAILED: &str = "SilentSuite Could Not Start";
+    const FAILED: &str = "Could Not Start";
 
     if is_demo {
         return CoreClient::fake(dates::today()).map_err(|_| FAILED);
     }
-    let folder = glib::user_data_dir().join(APP_ID);
+    let folder = glib::user_data_dir().join(app::ID);
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -103,7 +102,7 @@ fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
     match lock.try_lock() {
         // Never closed: the lock lasts until the app ends, also after a crash.
         Ok(()) => std::mem::forget(lock),
-        Err(TryLockError::WouldBlock) => return Err("SilentSuite Is Already Running"),
+        Err(TryLockError::WouldBlock) => return Err("Is Already Running"),
         Err(TryLockError::Error(_)) => return Err(FAILED),
     }
     let folder = folder.into_os_string().into_string().map_err(|_| FAILED)?;
