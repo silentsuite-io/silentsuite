@@ -97,7 +97,8 @@ jobs:
       - name: Start the server
         working-directory: server
         run: |
-          mkdir -p "$DJANGO_MEDIA_ROOT" "$ROUNDTRIP_OUT"
+          # The server mounts its static folder at start; nothing here needs what is in it.
+          mkdir -p static "$DJANGO_MEDIA_ROOT" "$ROUNDTRIP_OUT"
           python manage.py migrate --verbosity 0
           uvicorn etebase_server.asgi:application --host 127.0.0.1 --port 3735 --no-access-log > ../roundtrip/server.log 2>&1 &
           curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused "$ROUNDTRIP_SERVER/api/v1/authentication/is_etebase/"
