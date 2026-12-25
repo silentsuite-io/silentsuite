@@ -3,8 +3,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
-import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -31,6 +29,15 @@ import {
   readNotesForExport,
   type ExportableNoteItem,
 } from '@/app/lib/notes-export'
+import {
+  NOTES_ZIP_FOLDER,
+  buildCalendarIcs,
+  buildContactsVcf,
+  collectionName,
+  serializeContacts,
+  serializeEvents,
+  serializeTasks,
+} from '@/app/lib/export-files'
 
 /**
  * Above this combined item count we surface a "this may take a minute" warning
@@ -40,9 +47,6 @@ const LARGE_EXPORT_THRESHOLD = 1000
 
 /** Sentinel value meaning "export every collection of this type". */
 const ALL_COLLECTIONS = 'all'
-
-/** Folder that holds the notebooks inside the all-data ZIP. */
-const NOTES_ZIP_FOLDER = 'silentsuite-notes'
 
 /**
  * Domains this page exports. Calendar, tasks and contacts are serialized from
@@ -79,16 +83,6 @@ function isDomainLoaded(domain: ExportDomain): boolean {
   return loaded && isSnapshotApplied(useDomainSnapshotStore.getState().appliedEpoch, domain)
 }
 
-/** A notebook's own name from its encrypted metadata, or '' when it has none or cannot be read. */
-function collectionName(collection: { getMeta?: () => { name?: unknown } }): string {
-  try {
-    const name = collection.getMeta?.()?.name
-    return typeof name === 'string' ? name : ''
-  } catch {
-    return ''
-  }
-}
-
 /** Whether the current account has notebooks, read at click time. */
 function hasNotebooksNow(): boolean {
   return useEtebaseStore.getState().collections.notes.length > 0
@@ -118,92 +112,6 @@ function downloadFile(content: string | Blob | Uint8Array, filename: string, mim
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
-}
-
-function buildCalendarIcs(vcomponents: string[]): string {
-  return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//SilentSuite//EN',
-    ...vcomponents,
-    'END:VCALENDAR',
-  ].join('\r\n')
-}
-
-// Apple Contacts rejects a leading UTF-8 BOM before BEGIN:VCARD.
-// Use the same CRLF-terminated UTF-8 bytes for downloads and ZIP entries.
-function buildContactsVcf(vcomponents: string[]): Uint8Array {
-  return new TextEncoder().encode(vcomponents.map((card) => `${card}\r\n`).join(''))
-}
-
-/** Serialize each item independently and skip the ones that throw, so a single
- * malformed event doesn't take the whole export down silently. Returns the
- * successfully-serialized payload plus a count of skipped items, which we
- * surface in a warning toast.
- */
-function serializeAll<T>(items: T[], serialize: (item: T) => string): { vcomponents: string[]; skipped: number } {
-  const vcomponents: string[] = []
-  let skipped = 0
-  for (const item of items) {
-    try {
-      vcomponents.push(serialize(item))
-    } catch (err) {
-      skipped++
-      console.warn('[export] Skipped item that failed to serialize', getSafeErrorDetails(err))
-    }
-  }
-  return { vcomponents, skipped }
-}
-
-/**
- * Whether `text` should replace `existing` as the definition of the recognised `zone`: it has summer
- * and standard time and `existing` does not, which puts events of half the year an hour off for
- * readers that trust the file over the name. Not for a zone without summer time today, such as
- * Europe/Moscow: there the definition with summer time is the outdated one.
- */
-function isFullerDefinition(text: string, existing: string, zone: string): boolean {
-  const hasBoth = (definition: string) => /^BEGIN:STANDARD$/im.test(definition) && /^BEGIN:DAYLIGHT$/im.test(definition)
-  if (!hasBoth(text) || hasBoth(existing)) return false
-  const year = new Date().getUTCFullYear()
-  return zoneOffsetMs(zone, Date.UTC(year, 0, 1)) !== zoneOffsetMs(zone, Date.UTC(year, 6, 1))
-}
-
-function serializeEvents(events: CalendarEvent[]) {
-  const definitions = new Map<string, string>()
-  const { vcomponents, skipped } = serializeAll(events, (event) => {
-    const parts = splitCalendarItem(serializeCalendarEvent(event))
-    if (!parts) throw new Error('Invalid calendar item')
-    const main = parts.main.split('\r\n').map(foldRetainedLine).join('\r\n')
-    const pending = new Map<string, string>()
-    for (const block of parts.vtimezones) {
-      const id = topLevelProperty(block, 'TZID')?.value
-      const text = generateRetainedComponent(block, 'VTIMEZONE')
-      if (!id || text === null) throw new Error('Invalid time zone definition')
-      const existing = pending.get(id) ?? definitions.get(id)
-      // Apps word the same zone differently, and a file holds one definition per name. Readers
-      // know a recognised name's rules, so the first one serves unless a later one is fuller.
-      // A custom name has only its definition.
-      if (existing !== undefined && existing !== text) {
-        const zone = resolveTimeZone(id)
-        if (!zone) throw new Error('Conflicting time zone definitions')
-        if (!isFullerDefinition(text, existing, zone)) continue
-      }
-      pending.set(id, text)
-    }
-    // Register definitions only after the entire item passes the collision check.
-    for (const [id, text] of pending) definitions.set(id, text)
-    return [main, ...parts.overrides.map(block => generateRetainedComponent(block, 'VEVENT'))].join('\r\n')
-  })
-  // Definitions go first: a later event can still replace the one an earlier event brought.
-  return { vcomponents: [...definitions.values(), ...vcomponents], skipped }
-}
-
-function serializeTasks(tasks: Task[]) {
-  return serializeAll(tasks, toVTodo)
-}
-
-function serializeContacts(contacts: Contact[]) {
-  return serializeAll(contacts, toVCard)
 }
 
 function reportSkipped(label: string, skipped: number) {
