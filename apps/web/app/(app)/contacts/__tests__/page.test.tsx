@@ -342,6 +342,19 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.queryByText('org')).toBeNull()
   })
 
+  it.each([
+    ['John Doe', 'Dr.', 'Dr. John Doe'],
+    ['Dr. John Doe', 'Dr.', 'Dr. John Doe'],
+    ['Example Org', 'Dr.', 'Example Org'],
+    ['John Doe', '', 'John Doe'],
+  ])('shows %s with the prefix "%s" as %s in the contact view', (displayName, prefix, shown) => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [contactWith({ displayName, name: { prefix, given: 'John', family: 'Doe', suffix: '' } })]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText(displayName))
+    expect(screen.getByRole('heading', { level: 3, name: shown })).toBeInTheDocument()
+  })
+
   it('shows retained custom properties as read-only Other fields rows (#865)', () => {
     const raw = ['X-TESTA:testA', 'X-TestB:testB', 'X-testC:testC', 'X-testd:testD']
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]

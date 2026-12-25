@@ -62,6 +62,13 @@ function personalDisplayName(given: string, family: string): string {
   return [given.trim(), family.trim()].filter(Boolean).join(' ')
 }
 
+// The saved display name has no prefix when it was composed here. A name from another app may
+// already contain it ("Dr. Ada Lovelace"), so only the plain given and family name gets one.
+function nameWithPrefix({ displayName, name }: Contact): string {
+  const prefix = name.prefix.trim()
+  return prefix && displayName.trim() === personalDisplayName(name.given, name.family) ? `${prefix} ${displayName}` : displayName
+}
+
 // Family name, then given name, then display name, so "Dr. Ada Lovelace" files under L.
 // A contact without a family name files under its given name, or else its display name.
 function sortContacts(contacts: Contact[]): Contact[] {
@@ -1216,7 +1223,7 @@ function ContactDetail({
             </button>
           )}
           <div className="text-center">
-            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
+            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{nameWithPrefix(contact)}</h3>
             {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
                 {contact.title && subtitleOrg
