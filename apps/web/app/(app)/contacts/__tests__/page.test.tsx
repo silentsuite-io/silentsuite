@@ -326,6 +326,22 @@ describe('ContactsPage mobile reachability', () => {
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('custom', expect.objectContaining({ phones: [{ type: 'work', value: '111' }, { type: 'home,voice', value: '222' }] }))
   })
 
+  it('labels every field that only had a placeholder, in the editor and in New Contact', () => {
+    const fields = ['Given name', 'Family name', 'Prefix (e.g. Dr.)', 'Suffix (e.g. Jr.)', 'Phone number', 'Email address', 'Street', 'City', 'State', 'Postal code', 'Country', 'Organization', 'Job title', 'Notes']
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [contactWith({})]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+    for (const add of ['+ Add phone', '+ Add email', '+ Add address']) fireEvent.click(screen.getByRole('button', { name: add }))
+    for (const field of fields) expect(screen.getByLabelText(field)).toHaveAttribute('placeholder', field)
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    const form = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    fireEvent.click(form.getByRole('button', { name: '+ Add address' }))
+    for (const field of fields) expect(form.getByLabelText(field)).toHaveAttribute('placeholder', field)
+  })
+
   it('shows an organization once in the header and translates its contact kind', () => {
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
     storeMock.contactState.contacts = [{
