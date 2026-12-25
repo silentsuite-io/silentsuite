@@ -191,6 +191,7 @@ class AppTestCase(unittest.TestCase):
     def launch_demo(self, **options):
         self.launch('--demo', **options)
         self.see('Stand-up,', timeout=30)
+        self.wait(self.has_focus, 'the window gets no keys')
 
     def quit(self):
         self.app.terminate()
@@ -415,6 +416,12 @@ class AppTestCase(unittest.TestCase):
         found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^SilentSuite Test$'],
                                stdout=subprocess.PIPE, check=False)
         return bool(found.stdout)
+
+    @staticmethod
+    def has_focus():
+        found = subprocess.run(['xdotool', 'getwindowfocus', 'getwindowname'], text=True,
+                               stdout=subprocess.PIPE, check=False)
+        return found.stdout.strip() == 'SilentSuite Test'
 
     def window_goes(self):
         self.wait(lambda: not self.has_window(), 'the window does not go away')
@@ -1318,6 +1325,7 @@ class ReminderTests(AppTestCase):
         self.editor_closes()
 
         # The next account starts without them, and what is shown goes away.
+        key('alt+1')
         self.change_account('somebody')
         self.assertEqual(NOTIFICATIONS.shown, {})
         self.assertEqual(NOTIFICATIONS.removed, {f'reminder-{number}' for number in range(1, 65)})
@@ -1369,6 +1377,7 @@ class ReminderTests(AppTestCase):
         self.see('0.1.0')
         self.screenshot('about')
         key('Escape')
+        self.see_no('0.1.0')
         self.open_preferences()
         self.assertTrue(self.is_checked('Reminders'))
         self.assertTrue(self.is_checked('Start at Login'))
@@ -1464,6 +1473,7 @@ class RealTests(AppTestCase):
     def test_reminder_without_a_window(self):
         NOTIFICATIONS.forget()
         password = self.new_account('linux-reminders@example.test')
+        self.addCleanup(KEYRING.forget_the_session)
         self.launch(is_installed=True)
         self.sign_in(password)
         self.see('First,', timeout=30)
@@ -1510,9 +1520,11 @@ class RealTests(AppTestCase):
         self.see('Test build. Use a test account.')
         # In another session of the same user it says why it does not start.
         # Its own accessibility bus would take the place of the one the tests use.
-        other = subprocess.Popen(['dbus-run-session', '--', BINARY], env={**self.environment, 'GTK_A11Y': 'none'})
+        other = subprocess.Popen(['dbus-run-session', '--', BINARY], env={**self.environment, 'GTK_A11Y': 'none'},
+                                 start_new_session=True)
         self.addCleanup(other.wait, 10)
-        self.addCleanup(other.terminate)
+        # With the app in it, whose window would stay.
+        self.addCleanup(os.killpg, other.pid, signal.SIGTERM)
         time.sleep(5)
         self.assertIsNone(other.poll())
         self.screenshot('already-running')
