@@ -258,7 +258,7 @@ impl Shell {
 
         let bar = gtk::Box::builder()
             .spacing(4)
-            .css_classes(["top-bar"])
+            .css_classes(["page-bar"])
             .build();
         for part in [
             self.title.upcast_ref::<gtk::Widget>(),

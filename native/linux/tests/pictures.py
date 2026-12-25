@@ -32,6 +32,10 @@ class Pictures(ui.AppTestCase):
             SILENTSUITE_DEMO_NOW='2026-12-24T10:05:00', LC_TIME='en_GB.UTF-8')
         self.see('Stand-up,', timeout=30)
         self.wait(self.has_focus, 'the window gets no keys')
+        # Without its borders the window has just the size of the web page.
+        subprocess.run(['xdotool', 'mousemove', '300', '15', 'click', '--repeat', '2', '--delay', '80', '1'],
+                       check=True)
+        self.see('Collapse sidebar')
 
         key('ctrl+1')
         self.take('calendar-month')

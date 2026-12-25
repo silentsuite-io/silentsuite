@@ -45,6 +45,12 @@ window {
   background: #0a1018;
 }
 
+window.solid-csd.maximized {
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
 *:focus-visible {
   outline: 2px solid #34d399;
   outline-offset: 2px;
@@ -754,14 +760,14 @@ statuspage .description {
 }
 
 
-.top-bar {
+.page-bar {
   background: #0a1018;
   border-bottom: 1px solid #253549;
   min-height: 46px;
   padding: 1px 16px 0;
 }
 
-.top-bar .page-name {
+.page-bar .page-name {
   font-weight: 600;
 }
 
