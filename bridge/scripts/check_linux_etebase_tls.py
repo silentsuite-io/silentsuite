@@ -15,8 +15,10 @@ against a local HTTPS server and a throwaway CA:
 
 Each case runs in a fresh interpreter, so no TLS state carries over between them.
 A rejection counts only if no request reached the server (the handshake failed)
-and the error names certificate or host name verification, so an unrelated
-connection error cannot pass as a TLS rejection.
+and the client ended the handshake with the TLS alert OpenSSL sends for that
+certificate problem, so an unrelated connection error cannot pass as a TLS
+rejection. The server reads the alert because etebase 0.32.1 no longer puts the
+cause into its error text.
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ from __future__ import annotations
 import datetime
 import http.server
 import os
-import re
 import ssl
 import subprocess
 import sys
@@ -119,9 +120,10 @@ def make_leaf(directory: Path, ca: x509.Certificate, ca_key, host: str, label: s
     return cert_path, key_path
 
 
-# What native-tls/OpenSSL reports for both an untrusted chain and a host name
-# mismatch (OpenSSL checks the name during chain verification).
-VERIFY_ERROR = re.compile(r"SSL routines:tls_post_process_server_certificate:certificate verify failed")
+# The alerts OpenSSL's client sends for an untrusted chain and for a host name
+# mismatch (it checks the name during chain verification), as Python names them.
+UNKNOWN_CA = "TLSV1_ALERT_UNKNOWN_CA"
+BAD_CERTIFICATE = "SSLV3_ALERT_BAD_CERTIFICATE"
 
 
 class _IsEtebase(http.server.BaseHTTPRequestHandler):
@@ -138,8 +140,23 @@ class _IsEtebase(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def serve(cert: Path, key: Path) -> http.server.HTTPServer:
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _IsEtebase)
+class _AlertServer(http.server.ThreadingHTTPServer):
+    """Records why each failed TLS handshake ended; accept() does the handshake."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _IsEtebase)
+        self.alerts: list[str | None] = []
+
+    def get_request(self):
+        try:
+            return super().get_request()
+        except ssl.SSLError as error:
+            self.alerts.append(error.reason)
+            raise
+
+
+def serve(cert: Path, key: Path) -> _AlertServer:
+    server = _AlertServer()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -150,7 +167,8 @@ def serve(cert: Path, key: Path) -> http.server.HTTPServer:
 def probe(port: int, cert_file: Path, home: Path) -> tuple[int, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("SSL_CERT_")}
     env["SSL_CERT_FILE"] = str(cert_file)
-    # An empty directory, so only SSL_CERT_FILE can supply trust.
+    # An empty directory. The SDK may still add the system's certificates, which
+    # don't matter here: both CAs exist only for this check.
     env["SSL_CERT_DIR"] = str(home)
     result = subprocess.run(
         [sys.executable, "-c", PROBE, f"https://localhost:{port}/"],
@@ -170,12 +188,12 @@ def main() -> None:
         trusted, trusted_key, trusted_pem = make_ca(directory, "trusted")
         untrusted, untrusted_key, _ = make_ca(directory, "untrusted")
         cases = [
-            ("untrusted CA", make_leaf(directory, untrusted, untrusted_key, "localhost", "untrusted"), False),
-            ("wrong host name", make_leaf(directory, trusted, trusted_key, "other.invalid", "wronghost"), False),
-            ("trusted CA and host name", make_leaf(directory, trusted, trusted_key, "localhost", "good"), True),
+            ("untrusted CA", make_leaf(directory, untrusted, untrusted_key, "localhost", "untrusted"), UNKNOWN_CA),
+            ("wrong host name", make_leaf(directory, trusted, trusted_key, "other.invalid", "wronghost"), BAD_CERTIFICATE),
+            ("trusted CA and host name", make_leaf(directory, trusted, trusted_key, "localhost", "good"), None),
         ]
         failed = False
-        for label, (cert, key), should_pass in cases:
+        for label, (cert, key), alert in cases:
             _IsEtebase.served = 0
             server = serve(cert, key)
             try:
@@ -184,11 +202,14 @@ def main() -> None:
                 server.shutdown()
                 server.server_close()
             served = _IsEtebase.served
-            if should_pass:
-                ok = code == 0 and served == 1
+            if alert is None:
+                ok = code == 0 and served == 1 and not server.alerts
             else:
-                ok = code == 3 and served == 0 and bool(VERIFY_ERROR.search(output))
-            print(f"{'ok  ' if ok else 'FAIL'} {label}: exit {code}, requests served {served}: {output}")
+                ok = code == 3 and served == 0 and bool(server.alerts) and set(server.alerts) == {alert}
+            print(
+                f"{'ok  ' if ok else 'FAIL'} {label}: exit {code}, requests served {served}, "
+                f"handshake alerts {server.alerts}: {output}"
+            )
             failed |= not ok
         if failed:
             sys.exit("ERROR: Etebase TLS verification check failed")

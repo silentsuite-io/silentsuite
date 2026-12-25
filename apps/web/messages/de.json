@@ -625,7 +625,6 @@
     "next": "Weiter"
   },
   "AndroidSettings": {
-    "notRecommended": "Nicht empfohlen",
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
     "enableReminders": "In SilentSuite benachrichtigen",
@@ -1605,7 +1604,7 @@
     "welcomeTitle": "Willkommen bei SilentSuite",
     "recommended": "Empfohlen",
     "usual": "Empfohlene Einrichtung verwenden",
-    "usualDetail": "Kalender und Kontakte in den Apps deines Telefons. Aufgaben und Notizen in SilentSuite.",
+    "usualDetail": "Kalender, Kontakte und Aufgaben in den Apps deines Telefons. Notizen in SilentSuite.",
     "custom": "Selbst auswählen",
     "customDetail": "Entscheide für jeden Bereich.",
     "contacts": "Kontakte",
@@ -1634,8 +1633,8 @@
         "detail": "Deine SilentSuite-Kontakte erscheinen in deiner gewohnten Kontakte-App, und bei Anrufen siehst du ihre Namen. Dort kannst du sie ansehen, hinzufügen, ändern und löschen. Andere Apps mit Kontaktzugriff können sie auch lesen."
       },
       "tasks": {
-        "lead": "Bleiben in SilentSuite",
-        "detail": "Deine Aufgaben siehst, ergänzt, änderst und löschst du hier in dieser App. Andere Apps auf deinem Telefon können sie nicht lesen."
+        "lead": "Mit deiner Aufgaben-App synchronisiert",
+        "detail": "In Tasks.org oder OpenTasks kannst du sie ansehen, hinzufügen, ändern und löschen. Ohne eine dieser Apps bleiben deine Aufgaben in SilentSuite. Andere Apps mit Aufgabenzugriff können sie auch lesen."
       },
       "notes": {
         "lead": "Bleiben in SilentSuite",

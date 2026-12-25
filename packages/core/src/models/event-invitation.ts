@@ -11,8 +11,9 @@
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
 import { isUtcTimeZone, resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, inUtcForm, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
+import { fromVEvent, inUtcForm, movedOccurrence, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
+import type { RecurrenceMove } from '../utils/recurrence.js';
 
 export const INVITATION_MARKER = 'X-SILENTSUITE-INVITE';
 /** Guests per event, and recipients per hosted request. */
@@ -568,8 +569,11 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
  * keeps its own guests (or its emptied list) instead of naming a slot the series no longer has.
  * Only that line is rewritten; the date's own DTSTART and fields stay. Undefined when nothing
  * moved or the series changed between dates and times (the existing form handling applies).
+ *
+ * With `move` (one of the series' days moved) each date follows its own day. When two of them fall
+ * together the one that stayed keeps its changes, and a cancelled date cancels no other.
  */
-export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
+export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, move?: RecurrenceMove): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
   if (!before.overrides?.length) return undefined;
   let form: TimeForm;
   try {
@@ -579,7 +583,10 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent):
     return undefined;
   }
   let moved = false;
-  const overrides = before.overrides.map((block) => {
+  /** With `move`: the override kept for each slot, by its instant. */
+  const kept = new Map<number, number>();
+  const dropped = new Set<number>();
+  const overrides = before.overrides.map((block, blockIndex) => {
     const at = overrideRecurrenceId(before, block);
     let depth = 0;
     const index = block.findIndex((line) => {
@@ -589,7 +596,20 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent):
       return false;
     });
     if (!at || index === -1) return block;
-    const shifted = shiftRecurrenceExclusions(before, before, after, [at])[0]!;
+    let shifted: Date;
+    if (move) {
+      const slot = movedOccurrence(before, after, at, move);
+      shifted = slot.date;
+      const other = kept.get(shifted.getTime());
+      if (slot.isLive && topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED') dropped.add(blockIndex);
+      else if (other !== undefined && !slot.stayed) dropped.add(blockIndex);
+      else {
+        if (other !== undefined) dropped.add(other);
+        kept.set(shifted.getTime(), blockIndex);
+      }
+    } else {
+      shifted = shiftRecurrenceExclusions(before, before, after, [at])[0]!;
+    }
     if (shifted.getTime() !== at.getTime()) moved = true;
     // Other parameters (RANGE=THISANDFUTURE) say which dates the override is for: they stay.
     const params = Object.entries(topLevelProperty(block, 'RECURRENCE-ID')!.params)
@@ -599,7 +619,7 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent):
     next[index] = timeProperty(`RECURRENCE-ID${params.join('')}`, shifted, form);
     return next;
   });
-  return moved ? { overrides, overridesForm: storedForm(form) } : undefined;
+  return moved || dropped.size > 0 ? { overrides: overrides.filter((_, index) => !dropped.has(index)), overridesForm: storedForm(form) } : undefined;
 }
 
 /** Every guest of a series: its own, and those invited to one of its dates only. */

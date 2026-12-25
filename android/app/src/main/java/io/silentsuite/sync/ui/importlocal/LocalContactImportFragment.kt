@@ -158,7 +158,10 @@ class LocalContactImportFragment : Fragment() {
 
         lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { doImportContacts(localAddressBook, progressDialog, identity, applicationContext, profile) }
+                withContext(Dispatchers.IO) {
+                    doImportContacts(localAddressBook, progressDialog, identity, applicationContext, profile)
+                        .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
+                }
             } finally {
                 importInProgress = false
             }

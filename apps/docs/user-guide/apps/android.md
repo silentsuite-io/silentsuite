@@ -109,10 +109,11 @@ For a self-hosted server, tap **Own server or classic app** instead. Then tap **
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
-  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
-  grant the requested permissions. Other apps with permission can also read
-  these copies.
+- **Use the recommended setup** syncs calendars, contacts and tasks with your phone's apps.
+  Notes stay in SilentSuite, and so do tasks if this phone has no
+  [task app](#choosing-a-task-app); you can switch them later in **Android settings**.
+  A few screens explain each one. Then grant the requested permissions. Other apps
+  with permission can also read these copies.
 - **Choose yourself** asks separately for contacts, calendar and tasks. Pick
   **SilentSuite** each time to keep everything in SilentSuite on this phone.
   You can still sync across devices without granting calendar or contacts access.
@@ -172,7 +173,9 @@ Tap the sync icon at the top right or pull down at the top of a page to
 refresh the app and request a sync for all enabled Android integrations.
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
-under **System sync**.
+under **System sync**. **Only sync to Android** is the default, also after an update
+if you never chose something else. Tasks stay in SilentSuite if the phone has no task app
+during setup. If you install one later, choose **Only sync to Android** for Tasks here.
 
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
@@ -204,7 +207,7 @@ Only SilentSuite calendars sync. If your events are in a calendar that was alrea
 
 1. In the SilentSuite app, open the SilentSuite calendar you want the events in, open the menu and tap **Import**.
 2. Copy the events from the other calendar on the phone, or pick an `.ics` file you exported from it. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing; for those, export an `.ics` file.
-3. Check that the events show up in the web app.
+3. Let the app sync, then check that the events show up in the web app.
 4. Delete the old calendar from the phone, or hide it in your calendar app.
 
 After that, every calendar app on the phone shows the same SilentSuite events. When you add an event, check that a SilentSuite calendar is selected, not the old one.

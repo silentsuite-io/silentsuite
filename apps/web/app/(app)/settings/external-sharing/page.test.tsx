@@ -200,8 +200,8 @@ it('uses only verified calendars the account administers, requires consent, then
   expect(schedulingWarning).toHaveTextContent(
     'Your busy times will no longer be end-to-end encrypted. SilentSuite keeps the combined busy times from 1 calendar and the bookings people make in readable form on its servers. Busy times can reveal your schedule.',
   )
-  const schedulingHint = screen.getByText('Busy shows availability without event details. The app can add and manage appointments in Bookings.')
-  expect(schedulingWarning.nextElementSibling).toBe(schedulingHint)
+  expect(screen.getByRole('option', { name: 'Availability + bookings', selected: true })).toBeInTheDocument()
+  expect(screen.getByText("Shows when you're busy, never event names or details. The app can also add and manage its own bookings.")).toBeVisible()
   fireEvent.change(access, { target: { value: 'full' } })
   expect(screen.getByRole('checkbox', { name: 'Personal calendar' })).toBeChecked()
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Synthetic recipient' } })
@@ -352,6 +352,7 @@ it('creates an availability login for explicit picks and revokes it without copy
   await screen.findByRole('checkbox', { name: 'Work' })
   fireEvent.change(screen.getByLabelText('Access'), { target: { value: 'availability' } })
   expect(screen.getByRole('option', { name: 'Availability only', selected: true })).toBeInTheDocument()
+  expect(screen.getByText("Shows when you're busy, never event names or details.")).toBeVisible()
   expect(screen.queryByLabelText('Bookings go to')).toBeNull()
   expect(new URL(String(send.mock.calls.find(([url]) => String(url).includes('/sources?'))![0])).search).toBe('?kinds=1')
   const check = (name: string) => screen.getByRole('checkbox', { name })
@@ -401,7 +402,7 @@ it('lists the calendars of a scheduling share and flags a missing one', async ()
   renderSettings()
   fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
   await screen.findByText('Cal.com')
-  expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · Personal, Work · Out of date')
+  expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · Personal, Work · Out of date')
   expect(screen.getByText('A calendar in this share is no longer available. Revoke this share and create a new one.')).toBeInTheDocument()
 })
 
@@ -848,10 +849,10 @@ it('reports a published scheduling share without an approval unavailable and say
   localStorage.setItem(preference, 'on')
   renderSettings()
   await waitFor(() => expect(reports()).toEqual([{ generation: 1, sourceToken: 'token-a' }]))
-  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · cal-a · Needs your confirmation · Still shared, not updated'))
+  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · cal-a · Needs your confirmation · Still shared, not updated'))
   expect(screen.getByRole('button', { name: 'Confirm share for Cal.com' })).toBeInTheDocument()
   await act(async () => report())
-  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · cal-a · Needs your confirmation · Not published'), { timeout: 4000 })
+  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · cal-a · Needs your confirmation · Not published'), { timeout: 4000 })
   // At most one report per generation.
   const generations = reports().map(({ generation }) => generation)
   expect(new Set(generations).size).toBe(generations.length)
@@ -882,7 +883,7 @@ it('creates a single full-access calendar share in the original request shape on
   expect(screen.queryByRole('checkbox', { name: 'book-a' })).not.toBeInTheDocument()
   const access = screen.getByLabelText('Access', { exact: true }) as HTMLSelectElement
   expect([...access.options].map((option) => option.value)).toEqual(['full', 'scheduler'])
-  expect(screen.getByText('This server can share one calendar with full access, or calendars with scheduling access.')).toBeInTheDocument()
+  expect(screen.getByText('This server can share one calendar with full access, or calendars with availability + bookings.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('checkbox', { name: 'cal-a' }))
   expect(screen.getByRole('checkbox', { name: 'cal-b' })).toBeDisabled()
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Calendar app' } })
@@ -1168,7 +1169,7 @@ async function selectForAgent() {
   await reviewAgent()
   const calendar = await screen.findByRole('checkbox', { name: 'cal-a' })
   expect(calendar).not.toBeChecked()
-  expect(screen.queryByRole('option', { name: 'Scheduling access' })).toBeNull()
+  expect(screen.queryByRole('option', { name: 'Availability + bookings' })).toBeNull()
   // Requested and supported: calendars and notebooks. Task lists were not requested; address books are not supported.
   expect(screen.getByRole('checkbox', { name: 'note-a' })).not.toBeChecked()
   for (const name of ['task-a', 'book-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()

@@ -366,6 +366,7 @@
     <string name="import_dialog_adding_entries">Einträge werden hinzugefügt…</string>
     <string name="import_dialog_success">%1$d Einträge verarbeitet.\nHinzugefügt: %2$d\nGeändert: %3$d\nÜbersprungen: %4$d</string>
     <string name="import_dialog_partial_success">%1$d Einträge verarbeitet.\nHinzugefügt: %2$d\nGeändert: %3$d\nÜbersprungen: %4$d\nFehlgeschlagen: %5$d\n\nEinige Einträge konnten nicht importiert werden.</string>
+    <string name="import_dialog_after_sync">Neue und geänderte Einträge erscheinen nach der nächsten Synchronisierung in SilentSuite.</string>
     <string name="import_account_top_notice">Wähle aus, was in diese Sammlung kopiert werden soll. Es werden nur Konten angezeigt, die ihre Daten mit Android teilen, daher fehlen manche Einrichtungen möglicherweise, etwa einige Outlook-Konten.</string>
     <string name="import_device_permission_calendar">Um Termine aus einem anderen Konto auf diesem Smartphone zu kopieren, braucht SilentSuite Lese- und Schreibzugriff auf Kalender.</string>
     <string name="import_device_permission_contacts">Um Kontakte aus einem anderen Konto auf diesem Smartphone zu kopieren, braucht SilentSuite Lese- und Schreibzugriff auf Kontakte.</string>

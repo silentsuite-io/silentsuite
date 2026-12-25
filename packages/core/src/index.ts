@@ -10,6 +10,7 @@ export {
   changePassword,
   signLoginEmailChange,
   signMfaAction,
+  signCloudBackupConnect,
   isMfaRequiredError,
   encodeMfaRequest,
   decodeMfaResponse,
@@ -20,6 +21,8 @@ export {
   setSessionRenewer,
 } from './etebase/client.js';
 export type { LoginEmailChangeSignature, MfaFactor, LogInOptions, RenewedSession } from './etebase/client.js';
+export { cloudBackupTargetDigest } from './etebase/cloud-backup-proof.js';
+export type { CloudBackupTarget } from './etebase/cloud-backup-proof.js';
 
 // Etebase constants
 export {
@@ -253,7 +256,8 @@ export {
   validStartWallClock,
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
-  recurrenceRuleMovedWith,
+  movedSeriesTimes,
+  recurrenceMovedWith,
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesBefore,

@@ -2,6 +2,7 @@ import { createPublicKey, randomBytes, verify, webcrypto } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cloudBackupTargetDigest } from './cloud-backup-proof.js';
 
 // Exercises the real etebase SDK (key derivation, crypto, Msgpack, URL building and
 // its browser XMLHttpRequest transport) against an in-memory test server. The fake
@@ -372,6 +373,30 @@ it('binds the web security key action, code and removal target in every SDK buil
       });
       expect(LoginCryptoManager.verifyDetached(signed.response, signed.signature, signupBody.loginPubkey)).toBe(true);
     }
+  }
+}, 60_000);
+
+it.each([undefined, { method: 'totp', code: '012345' } as const])('signs exactly one backup destination in every SDK build (factor: %o)', async (factor) => {
+  const { saved, signup } = JSON.parse(readFileSync(loginAsset, 'utf8'));
+  signupBody = codec.msgpackDecode(bytes(signup));
+  const { LoginCryptoManager } = require('etebase/dist/lib-cjs/Crypto.js');
+  const esm = await import('etebase/dist/lib/Etebase.js');
+  vi.stubGlobal('self', globalThis);
+  const umd = require('etebase/dist/umd/Etebase.js');
+  const target = await cloudBackupTargetDigest({
+    kind: 'webdav', url: 'https://cloud.example.test', username: 'alice', password: 'synthetic', nextcloud: true,
+  });
+  for (const sdk of [Etebase, esm, umd]) {
+    await sdk.ready;
+    const restored = await sdk.Account.restore(saved);
+    requests.length = 0;
+    const signed = await core.signCloudBackupConnect(restored, target, factor);
+    expect(requests.map((r) => new URL(r.url).pathname)).toEqual(['/api/v1/authentication/login_challenge/']);
+    expect(codec.msgpackDecode(signed.response)).toStrictEqual({
+      username: 'device@example.invalid', challenge, host: 'umbrel.test.invalid', action: 'cloudBackupConnect', target,
+      ...(factor ? { mfaMethod: factor.method, mfaCode: factor.code } : {}),
+    });
+    expect(LoginCryptoManager.verifyDetached(signed.response, signed.signature, signupBody.loginPubkey)).toBe(true);
   }
 }, 60_000);
 

@@ -531,7 +531,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 501
+    assert len(canonical) == len(runtime_methods) == ledger_size == 502
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -561,8 +561,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 499, 501)
-    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 271, 146)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 500, 502)
+    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 271, 147)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -613,7 +613,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 271, 146)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 271, 147)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical

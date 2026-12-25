@@ -486,10 +486,7 @@ describe('Android Settings', () => {
 
     const calendar = screen.getByRole('combobox', { name: 'Calendar' })
     await waitFor(() => expect(calendar).toBeEnabled())
-    const tasks = screen.getByRole('combobox', { name: 'Tasks' })
-    expect(tasks.querySelector('option[value="androidOnly"]')).toHaveTextContent('Not recommended')
-    expect(tasks.querySelector('option[value="both"]')).not.toHaveTextContent('Not recommended')
-    expect(calendar).not.toHaveTextContent('Not recommended')
+    expect(screen.queryByText(/Not recommended/)).toBeNull()
     await new Promise<void>(resolve => {
       void runAndroidDomainWrite('calendar', false, () => {
         fireEvent.change(calendar, { target: { value: 'androidOnly' } })

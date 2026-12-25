@@ -307,6 +307,34 @@ _MFA_VERIFY_PATH = "api/v1/authentication/mfa/verify/"
 MFA_INVALID_MESSAGE = "That code didn't work. Try again."
 # A relayed sign-in that could not reach the server, as the SDK reports it.
 _TEMPORARY_ERROR = "Temporary server error"
+# Connection, DNS, TLS and timeout failures carry reqwest's error text, which
+# starts with one of these. reqwest 0.12 leaves out the cause.
+UNREACHABLE_PREFIXES = ("error sending request", "request or response body error", "error decoding response body")
+# etebase 0.32.1 quotes the start of an error body it cannot decode, such as a
+# gateway's HTML page, where it used to give the fallback text for the status.
+_UNDECODABLE_REPLY = re.compile(r"(?:HTTP error \d{3}! )?Failed to decode error response \(HTTP (\d{3})\): ")
+_STATUS_FALLBACKS = {401: "Unauthorized", 403: "PermissionDenied", 404: "NotFound", 409: "Conflict"}
+_NO_DETAILS = "No details provided."
+
+
+def sdk_error_detail(error):
+    """The text of an SDK error, with a quoted undecodable body replaced by the status's fallback text.
+
+    A gateway's reply then reads the same as an error without a body, and
+    nothing it wrote is passed on.
+    """
+    detail = str(error)
+    match = _UNDECODABLE_REPLY.match(detail)
+    if match is None:
+        return detail
+    status = int(match[1])
+    if 502 <= status <= 504:
+        return _TEMPORARY_ERROR
+    if status >= 500:
+        return "Server error"
+    return _STATUS_FALLBACKS.get(status, f"HTTP error {status}! {_NO_DETAILS}")
+
+
 # SDK texts for a reply no SilentSuite server sends: a 404 without detail, a
 # redirect, an HTTP error without an Etebase error body, or a body that does
 # not decode as msgpack (serde's decode error texts).
@@ -322,11 +350,11 @@ _NOT_SILENTSUITE_PREFIXES = (
 
 
 def is_not_silentsuite_reply(detail):
-    """Whether an SDK error text says the server is not a SilentSuite server."""
+    """Whether an ``sdk_error_detail`` text says the server is not a SilentSuite server."""
     return (
         detail in _NOT_SILENTSUITE_DETAILS
         or detail.startswith(_NOT_SILENTSUITE_PREFIXES)
-        or (detail.startswith("HTTP error ") and detail.endswith("Detail: 'null'"))
+        or (detail.startswith("HTTP error ") and detail.endswith(_NO_DETAILS))
     )
 
 
@@ -705,12 +733,16 @@ def _login_worker(send, proxy, url, server_url, username, password):
             if key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
                 del os.environ[key]
         os.environ["HTTP_PROXY"] = proxy
+        # On Windows the SDK takes the system proxy's exception list when
+        # NO_PROXY is empty, even with HTTP_PROXY set. A server on that list
+        # would then be contacted without the relay, and so without TLS.
+        os.environ["NO_PROXY"] = "relay-only.invalid"
         try:
             account = Account.login(Client("silentsuite-bridge", url), username, password)
             account.force_server_url(server_url)
             send.send(("ok", account.save(None)))
         except etebase_python.Error as exc:
-            detail = str(exc)
+            detail = sdk_error_detail(exc)
             # Do not let SDK URLs, relay capabilities, or arbitrary remote
             # error text escape the isolated worker.
             if detail in {_CERT_REQUIRED, _CERT_REJECTED}:
@@ -722,7 +754,7 @@ def _login_worker(send, proxy, url, server_url, username, password):
                 "User not found", "Wrong password for user.", "Unauthorized", "NotFound",
                 _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL, _TEMPORARY_ERROR, "Server error",
             }:
-                if detail.startswith(("error sending request", "request or response body error")):
+                if detail.startswith(UNREACHABLE_PREFIXES):
                     detail = _TEMPORARY_ERROR
                 elif is_not_silentsuite_reply(detail):
                     detail = "NotFound"
@@ -752,14 +784,14 @@ def login_session(account_class, client_class, server_url, username, password, m
         try:
             return account_class.login(client_class("silentsuite-bridge", server_url), username, password).save(None)
         except etebase_python.Error as exc:
-            detail = str(exc)
+            detail = sdk_error_detail(exc)
             if detail == _MFA_REQUIRED_DETAIL:
                 # Refuse an insecure server before asking for a code it can't take.
                 _mfa_server(server_url)
                 raise MfaRequired() from exc
             if detail == _MFA_UNAVAILABLE_DETAIL:
                 raise MfaError("mfa_unavailable") from exc
-            if detail.startswith(("error sending request", "request or response body error")):
+            if detail.startswith(UNREACHABLE_PREFIXES):
                 # The SDK's transport suffix varies with the OS/TLS backend.
                 # Only a verified alert from the fresh HTTPS connection is specific.
                 suffix = detail.rpartition("): ")[2].lower()

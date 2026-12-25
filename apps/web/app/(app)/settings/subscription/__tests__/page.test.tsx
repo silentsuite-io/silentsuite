@@ -280,6 +280,29 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     expect(screen.queryByRole('button', { name: /cancel subscription/i })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['premium', /If you do nothing, your account returns to Free when the trial ends/],
+    [undefined, /If you do nothing, your account becomes read-only when the trial ends/],
+  ])('says what follows a no-card trial for hostedPlan %s', async (hostedPlan, text) => {
+    mockSubscription({
+      status: 'trialing',
+      ...(hostedPlan && { hostedPlan }),
+      trial: { active: true, endsAt: '2026-07-03T00:00:00.000Z', daysRemaining: 3 },
+      trialPath: '7day',
+      renewalDate: null,
+      capabilities: {
+        ...baseSubscription.capabilities,
+        trialActive: true,
+        needsPaymentMethod: true,
+        canSetupCard: true,
+      },
+    })
+
+    render(<SubscriptionPage />)
+
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
   it('routes the no-card CTA through the sole labelled, inert, focus-restoring payment dialog and permits direct close only after no-flow verification', async () => {
     mockSubscription({
       status: 'trialing',

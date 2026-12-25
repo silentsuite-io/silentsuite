@@ -1,7 +1,8 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, moveRecurrenceRule, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
+import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
+import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
 
@@ -502,52 +503,113 @@ function startCivil(event: CalendarEvent): number {
   return (wall ? wallClockToCivil(wall) : null) ?? recurrenceCivil(event.startDate, recurrenceTimeZone(event), event.allDay);
 }
 
+/** The wall clock of the date of `master` at `date` in `zone`, its recurrence frame, as civil ms. */
+function occurrenceCivil(master: CalendarEvent, date: Date, zone: string | undefined, allDay: boolean): number {
+  // A normalized gap instant can otherwise look like an hour later than its original slot.
+  const wall = zone && zone !== 'UTC' && !master.allDay
+    ? eventOccurrenceWallClock(master, date)
+    : master.floating && master.recurrenceRule
+      ? occurrenceWallClock(master.recurrenceRule, master.startDate, date)
+      : undefined;
+  return (wall ? wallClockToCivil(wall) : null) ?? recurrenceCivil(date, zone, allDay);
+}
+
+/** The instant of a wall clock (civil ms) in the event's recurrence frame. */
+function civilInstant(event: CalendarEvent, civil: number): Date {
+  const zone = recurrenceTimeZone(event);
+  if (zone === 'UTC') return new Date(civil);
+  if (zone) return new Date(wallTimeToInstant(zone, civil) ?? civil);
+  const local = new Date(civil);
+  return event.allDay
+    ? new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())
+    : new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(),
+      local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds(), local.getUTCMilliseconds());
+}
+
 /**
- * The rule of `after`, an edit of the series `before`, when its start moved to another day (see
- * {@link moveRecurrenceRule}). An end changed in the same edit is kept as chosen. Undefined when
- * the rule stays as it is.
+ * How the series `before` changes when its date at `instance` moved to another day in the edit
+ * `after`, whose start moved by the same days (see {@link moveRecurrence}). An end changed in the
+ * same edit is kept as chosen. `earlier` is the part of the series that stays on its own, for "this
+ * and future". Undefined when the rule and its dates stay as they are.
  */
-export function recurrenceRuleMovedWith(before: CalendarEvent, after: CalendarEvent): string | undefined {
+export function recurrenceMovedWith(
+  before: CalendarEvent,
+  after: CalendarEvent,
+  instance: Date,
+  earlier?: CalendarEvent,
+): RecurrenceMove | undefined {
   if (!before.recurrenceRule || !after.recurrenceRule) return undefined;
   const until = (rule: string) => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
-  return moveRecurrenceRule(
-    after.recurrenceRule, startCivil(before), startCivil(after), recurrenceTimeZone(after),
-    until(before.recurrenceRule) === until(after.recurrenceRule),
-  );
+  const civil = (event: CalendarEvent) => (date: Date) => occurrenceCivil(event, date, recurrenceTimeZone(event), event.allDay);
+  const isCancelled = (block: readonly string[]) => topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED';
+  /** The slots of the changed dates of `event` that pass `keep`. */
+  const slots = (event: CalendarEvent, keep: (block: readonly string[]) => boolean) => (event.overrides ?? [])
+    .filter(keep)
+    .map((block) => overrideInstant(block, overrideZone(event)))
+    .filter((at): at is number => at !== null);
+  const cancelled = slots(before, isCancelled);
+  // A move back can only meet dates between the new and the old day. A slot whose own date was
+  // cancelled or shows at another time is free.
+  const shownDates = (event: CalendarEvent) => {
+    const free = new Set(slots(event, (block) => isCancelled(block)
+      || overrideInstant(block, overrideZone(event), 'DTSTART') !== overrideInstant(block, overrideZone(event))));
+    return expandEventRecurrence(event, { start: after.startDate, end: before.startDate }).filter((date) => !free.has(date.getTime()));
+  };
+  return moveRecurrence(after.recurrenceRule, startCivil(before), startCivil(after), civil(before)(instance), recurrenceTimeZone(after), {
+    keepUntil: until(before.recurrenceRule) !== until(after.recurrenceRule),
+    removed: [...before.exceptions, ...cancelled.map((at) => new Date(at))].map(civil(before)),
+    taken: earlier && after.startDate < before.startDate ? shownDates(earlier).map(civil(after)) : [],
+  });
+}
+
+/** Where the date of `before` at `date` goes, whether it stays on its day, and whether a date that was not removed goes there. */
+export function movedOccurrence(before: CalendarEvent, after: CalendarEvent, date: Date, move: RecurrenceMove): { date: Date; stayed: boolean; isLive: boolean } {
+  const from = occurrenceCivil(before, date, recurrenceTimeZone(before), before.allDay);
+  const to = move.at(from);
+  return { date: civilInstant(after, to), stayed: Math.floor(from / 86_400_000) === Math.floor(to / 86_400_000), isLive: move.isLive(to) };
+}
+
+/** The rule, start and end of `after` as the moved series has them. */
+export function movedSeriesTimes(
+  after: CalendarEvent,
+  move: RecurrenceMove,
+): Pick<CalendarEvent, 'recurrenceRule' | 'startDate' | 'endDate' | 'startWallClock'> {
+  const shift = move.start - startCivil(after);
+  if (shift === 0) return { recurrenceRule: move.rule, startDate: after.startDate, endDate: after.endDate, startWallClock: after.startWallClock };
+  const startDate = civilInstant(after, move.start);
+  return {
+    recurrenceRule: move.rule,
+    startDate,
+    endDate: after.allDay
+      ? civilInstant(after, recurrenceCivil(after.endDate, undefined, true) + shift)
+      : occurrenceEnd(after, startDate),
+    startWallClock: after.allDay ? undefined : gapWallClock(after.timezone, civilToWallClock(move.start)),
+  };
 }
 
 /**
  * Move the original exclusions with the new series' start. The source is the
- * original recurrence slot, including when an override shows at another time.
+ * original recurrence slot, including when an override shows at another time. With `move` each
+ * one goes where its own date went, and the dates the new rule must not have are added.
  */
 export function shiftRecurrenceExclusions(
   master: CalendarEvent,
   slot: CalendarEvent,
   continuation: CalendarEvent,
   exclusions: Date[],
+  move?: RecurrenceMove,
 ): Date[] {
-  if (exclusions.length === 0) return exclusions;
   const sourceZone = recurrenceTimeZone(slot);
-  const targetZone = recurrenceTimeZone(continuation);
+  const civil = (date: Date) => occurrenceCivil(master, date, sourceZone, slot.allDay);
+  if (move) {
+    // A removed date that fell together with another one no longer removes anything.
+    const moved = exclusions.map((date) => move.at(civil(date))).filter((at) => !move.isLive(at));
+    return [...new Set([...moved, ...move.extra])].map((at) => civilInstant(continuation, at));
+  }
+  if (exclusions.length === 0) return exclusions;
   const shift = startCivil(continuation) - startCivil(slot);
-  if (shift === 0 && sourceZone === targetZone && startForm(slot) === startForm(continuation)) return exclusions;
-
-  return exclusions.map((date) => {
-    // A normalized gap instant can otherwise look like an hour later than its original slot.
-    const wall = sourceZone && sourceZone !== 'UTC' && !master.allDay
-      ? eventOccurrenceWallClock(master, date)
-      : master.floating && master.recurrenceRule
-        ? occurrenceWallClock(master.recurrenceRule, master.startDate, date)
-        : undefined;
-    const civil = ((wall ? wallClockToCivil(wall) : null) ?? recurrenceCivil(date, sourceZone, slot.allDay)) + shift;
-    if (targetZone === 'UTC') return new Date(civil);
-    if (targetZone) return new Date(wallTimeToInstant(targetZone, civil) ?? civil);
-    const local = new Date(civil);
-    return continuation.allDay
-      ? new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())
-      : new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(),
-        local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds(), local.getUTCMilliseconds());
-  });
+  if (shift === 0 && sourceZone === recurrenceTimeZone(continuation) && startForm(slot) === startForm(continuation)) return exclusions;
+  return exclusions.map((date) => civilInstant(continuation, civil(date) + shift));
 }
 
 /**
@@ -620,11 +682,11 @@ function propertyIndex(block: readonly string[], name: string): number {
 }
 
 /**
- * The instant an override's RECURRENCE-ID names: with its own TZID, else in `zone` for a
+ * The instant an override's RECURRENCE-ID (or its own DTSTART) names: with its own TZID, else in `zone` for a
  * floating value (host-local when undefined); a DATE is host-local midnight. Null if unreadable.
  */
-function overrideInstant(block: readonly string[], zone: string | undefined): number | null {
-  const rid = topLevelProperty(block, 'RECURRENCE-ID');
+function overrideInstant(block: readonly string[], zone: string | undefined, name = 'RECURRENCE-ID'): number | null {
+  const rid = topLevelProperty(block, name);
   if (!rid) return null;
   const isDate = (rid.params['VALUE'] ?? '').toUpperCase() === 'DATE' || /^\d{8}$/.test(rid.value);
   const tzid = unquote(rid.params['TZID']) ?? (isDate ? undefined : zone);

@@ -625,7 +625,6 @@
     "next": "Next"
   },
   "AndroidSettings": {
-    "notRecommended": "Not recommended",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
@@ -1605,7 +1604,7 @@
     "welcomeTitle": "Welcome to SilentSuite",
     "recommended": "Recommended",
     "usual": "Use the recommended setup",
-    "usualDetail": "Calendar and contacts in your phone’s apps. Tasks and notes in SilentSuite.",
+    "usualDetail": "Calendar, contacts and tasks in your phone’s apps. Notes in SilentSuite.",
     "custom": "Choose yourself",
     "customDetail": "Decide for each one.",
     "contacts": "Contacts",
@@ -1634,8 +1633,8 @@
         "detail": "Your SilentSuite contacts appear in the contacts app you already use, and their names show when they call. View, add, change and delete them there. Other apps with contacts access can read them too."
       },
       "tasks": {
-        "lead": "Stay in SilentSuite",
-        "detail": "View, add, change and delete your tasks here in this app. Other apps on your phone cannot read them."
+        "lead": "Synced with your tasks app",
+        "detail": "View, add, change and delete them in Tasks.org or OpenTasks. Without one of these apps, your tasks stay in SilentSuite. Other apps with tasks access can read them too."
       },
       "notes": {
         "lead": "Stay in SilentSuite",

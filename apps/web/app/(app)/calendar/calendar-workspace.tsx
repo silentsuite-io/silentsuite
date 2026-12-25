@@ -214,6 +214,7 @@ function CalendarPageBody() {
 
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null)
   const [eventInstanceDate, setEventInstanceDate] = useState<Date | undefined>(undefined)
+  const [eventDropped, setEventDropped] = useState<EventClickInfo['dropped']>(undefined)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
   const customText = useTranslations('CustomCalendarViews')
@@ -469,6 +470,7 @@ function CalendarPageBody() {
 
   const handleEventClick = useCallback((info: EventClickInfo) => {
     setEventInstanceDate(info.instanceDate)
+    setEventDropped(info.dropped)
     // Close create dialog if open
     setCreateDialog(null)
   }, [])
@@ -476,6 +478,7 @@ function CalendarPageBody() {
   const handleEventDetailClose = useCallback(() => {
     setSelectedEvent(null)
     setEventInstanceDate(undefined)
+    setEventDropped(undefined)
   }, [setSelectedEvent])
 
   const selectedEvent = useMemo(
@@ -862,6 +865,8 @@ function CalendarPageBody() {
           mode="edit"
           event={selectedEvent}
           instanceDate={eventInstanceDate}
+          startDate={eventDropped?.startDate}
+          endDate={eventDropped?.endDate}
           onClose={handleEventDetailClose}
         />
       )}

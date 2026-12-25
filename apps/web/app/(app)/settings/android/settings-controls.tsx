@@ -470,9 +470,6 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                   <Toggle label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
                   {integrationTypes.map(type => {
                     const current = account?.integrations[type]
-                    const labels = type === 'tasks'
-                      ? { ...modeLabels, androidOnly: `${modeLabels.androidOnly} (${t('notRecommended')})` }
-                      : modeLabels
                     const showTasks = repairs && type === 'tasks' && current?.mode !== 'webOnly'
                     const missing = showTasks && repairs.taskProvider === 'none'
                     const selected = showTasks && !missing && !repairs.installTasksOrg && !repairs.installOpenTasks
@@ -482,7 +479,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                         <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode}
                           // Existing dual-mode selections must always show their real saved value.
                           options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
-                          labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                          labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
                         {!repairs ? (
                           <>
                             {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}

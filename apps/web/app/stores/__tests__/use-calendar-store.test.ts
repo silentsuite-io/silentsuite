@@ -1669,6 +1669,81 @@ describe('useCalendarStore moves a repeating event to another day', () => {
     expect(starts([moved])).toEqual(at9('06-10', '06-12', '06-15'))
   })
 
+  it.each([
+    ['all', '06-10', '06-11', ['06-01', '06-04', '06-05', '06-08', '06-11', '06-12', '06-15']],
+    ['this_and_future', '06-10', '06-11', ['06-01', '06-03', '06-05', '06-08', '06-11', '06-12', '06-15']],
+    // Onto a weekday the series already has: one event on that day.
+    ['all', '06-10', '06-12', ['06-01', '06-05', '06-08', '06-12', '06-15']],
+    // Back onto a date that stays in the earlier part: not listed twice.
+    ['this_and_future', '06-10', '06-08', ['06-01', '06-03', '06-05', '06-08', '06-12', '06-15']],
+    // The earlier part keeps its 8 June, and the new one does not add another 10 June.
+    ['this_and_future', '06-12', '06-09', ['06-01', '06-03', '06-05', '06-08', '06-09', '06-10', '06-15']],
+  ] as const)('%s: moves only the weekday of the moved event (%s to %s)', async (scope, from, to, expected) => {
+    const master = series('FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20260615T235959Z', { startDate: new Date('2026-06-01T09:00:00Z') })
+    useCalendarStore.setState({ events: [master] })
+    const slot = new Date(`2026-${from}T09:00:00Z`)
+    const dropped = new Date(`2026-${to}T09:00:00Z`)
+    // "All events" carries the series start moved by the same days, "this and future" the new date.
+    const startDate = scope === 'all' ? new Date(+master.startDate + +dropped - +slot) : dropped
+    await useCalendarStore.getState().updateRecurringEvent(master.id, { startDate, endDate: new Date(+startDate + HOUR / 2) }, scope, slot)
+    expect(starts(useCalendarStore.getState().events)).toEqual(at9(...expected))
+  })
+
+  it('this and all future events: each part has its share of a number of events', async () => {
+    const master = series('FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=7', { startDate: new Date('2026-06-01T09:00:00Z') })
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-11T09:00:00Z'), endDate: new Date('2026-06-11T09:30:00Z'),
+    }, 'this_and_future', new Date('2026-06-10T09:00:00Z'))
+    expect(starts(useCalendarStore.getState().events)).toEqual(at9('06-01', '06-03', '06-05', '06-08', '06-11', '06-12', '06-15'))
+  })
+
+  it.each([
+    ['cancelled there', ['DTSTART;TZID=Europe/Berlin:20260608T100000', 'STATUS:CANCELLED'], ['06-08']],
+    ['moved away from there', ['DTSTART;TZID=Europe/Berlin:20260607T100000'], ['06-07', '06-08']],
+    ['only renamed there', ['DTSTART;TZID=Europe/Berlin:20260608T100000', 'SUMMARY:Renamed'], ['06-08']],
+  ])('this and all future events: moved back onto a day whose own date was %s', async (_name, lines, around) => {
+    const master = seedRemote([
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+      'BEGIN:VEVENT', 'UID:back', 'DTSTART;TZID=Europe/Berlin:20260601T100000', 'DTEND;TZID=Europe/Berlin:20260601T110000',
+      'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20260619T215959Z', 'SUMMARY:Days', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:back', 'RECURRENCE-ID;TZID=Europe/Berlin:20260608T100000', ...lines, 'END:VEVENT',
+      'END:VCALENDAR', '',
+    ].join('\r\n'))
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-08T08:00:00Z'), endDate: new Date('2026-06-08T09:00:00Z'),
+    }, 'this_and_future', new Date('2026-06-10T08:00:00Z'))
+    // The moved event shows there exactly once.
+    expect(starts(useCalendarStore.getState().events).map((start) => start.slice(5, 10)))
+      .toEqual(['06-01', '06-03', '06-05', ...around, '06-12', '06-15', '06-19'])
+  })
+
+  it('saves removed and changed dates with their own weekday', async () => {
+    const event = seedRemote([
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+      'BEGIN:VEVENT', 'UID:days', 'DTSTART;TZID=Europe/Berlin:20260601T100000', 'DTEND;TZID=Europe/Berlin:20260601T110000',
+      'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=9', 'EXDATE;TZID=Europe/Berlin:20260603T100000,20260605T100000', 'SUMMARY:Days', 'END:VEVENT',
+      ...['20260610', '20260612'].flatMap((day) => [
+        'BEGIN:VEVENT', 'UID:days', `RECURRENCE-ID;TZID=Europe/Berlin:${day}T100000`,
+        `DTSTART;TZID=Europe/Berlin:${day}T150000`, `DTEND;TZID=Europe/Berlin:${day}T160000`, 'SUMMARY:Changed', 'END:VEVENT',
+      ]),
+      'END:VCALENDAR',
+    ].join('\r\n'))
+    await useCalendarStore.getState().updateRecurringEvent(event.id, {
+      startDate: new Date('2026-06-02T08:00:00Z'), endDate: new Date('2026-06-02T09:00:00Z'),
+    }, 'all', new Date('2026-06-17T08:00:00Z'))
+
+    const saved = lastUpdated()
+    expect(saved).toContain('DTSTART;TZID=Europe/Berlin:20260601T100000')
+    expect(saved).toContain('RRULE:FREQ=WEEKLY;BYDAY=MO,TH,FR;COUNT=9')
+    expect(saved).toContain('EXDATE;TZID=Europe/Berlin:20260604T100000,20260605T100000')
+    expect(saved.match(/^RECURRENCE-ID.*$/gm)!.map((line) => line.trim().split(':')[1])).toEqual(['20260611T100000', '20260612T100000'])
+    // The changed dates keep the times they were changed to.
+    expect(starts([deserializeCalendarEvent(saved)])).toEqual([
+      '2026-06-01T08:00', '2026-06-08T08:00', '2026-06-10T13:00', '2026-06-12T13:00', '2026-06-15T08:00', '2026-06-18T08:00', '2026-06-19T08:00',
+    ])
+  })
+
   it('an end the user chose in the same edit is kept', async () => {
     const master = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617T235959Z')
     useCalendarStore.setState({ events: [master] })

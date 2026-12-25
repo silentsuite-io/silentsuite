@@ -463,11 +463,15 @@ def test_only_the_sdks_own_account_class_signs_in_through_the_relay():
         "User not found",
         "Server error",
         "Temporary server error",
-        "error sending request for url (http://server.test/capability/api/v1/authentication/login/): reset",
-        "request or response body error: operation timed out",
+        "error sending request for url (http://server.test/capability/api/v1/authentication/login/)",
+        "request or response body error",
+        "error decoding response body",
+        'Failed to decode error response (HTTP 502): "capability"',
+        'Failed to decode error response (HTTP 401): "capability"',
+        'HTTP error 405! Failed to decode error response (HTTP 405): "capability"',
         "NotFound",
         "Got a redirect - should never happen",
-        "HTTP error 405! Code: 'null'. Detail: 'null'",
+        "HTTP error 405! No details provided.",
         "invalid type: integer `60`, expected struct LoginResponse",
         "Login challenge has expired",
     ],
@@ -499,6 +503,9 @@ def test_relayed_sign_in_keeps_the_message_a_direct_sign_in_shows(monkeypatch, s
     monkeypatch.setattr(etebase.Account, "login", login)
     etebase_transport._login_worker(Pipe(), "http://127.0.0.1:1", "http://server.test/c/", SERVER, "u", "pw")
 
+    assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:1"
+    # Never empty: the SDK would fall back to the Windows proxy exception list.
+    assert os.environ["NO_PROXY"] == "relay-only.invalid"
     [(result, detail)] = sent
     assert result == "error"
     # The worker never passes on SDK URLs or remote text, but the user is

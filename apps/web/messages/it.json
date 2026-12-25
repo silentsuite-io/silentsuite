@@ -625,7 +625,6 @@
     "next": "Avanti"
   },
   "AndroidSettings": {
-    "notRecommended": "Non consigliato",
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
@@ -1605,7 +1604,7 @@
     "welcomeTitle": "Ti diamo il benvenuto in SilentSuite",
     "recommended": "Consigliato",
     "usual": "Usa la configurazione consigliata",
-    "usualDetail": "Calendario e contatti nelle app del telefono. Attività e note in SilentSuite.",
+    "usualDetail": "Calendario, contatti e attività nelle app del telefono. Note in SilentSuite.",
     "custom": "Scegli tu",
     "customDetail": "Decidi per ogni voce.",
     "contacts": "Contatti",
@@ -1634,8 +1633,8 @@
         "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso ai contatti possono leggerli."
       },
       "tasks": {
-        "lead": "Restano in SilentSuite",
-        "detail": "Vedi, aggiungi, modifichi ed elimini le attività qui in questa app. Le altre app del telefono non possono leggerle."
+        "lead": "Sincronizzate con la tua app per le attività",
+        "detail": "In Tasks.org o OpenTasks puoi vederle, aggiungerle, modificarle ed eliminarle. Senza una di queste app, le attività restano in SilentSuite. Anche altre app con accesso alle attività possono leggerle."
       },
       "notes": {
         "lead": "Restano in SilentSuite",

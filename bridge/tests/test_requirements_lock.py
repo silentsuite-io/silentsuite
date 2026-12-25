@@ -28,7 +28,7 @@ LOCK_INPUTS = BRIDGE_ROOT / "requirements-lock.in"
 LOCK_OVERRIDES = BRIDGE_ROOT / "requirements-lock-overrides.txt"
 ETEBASE_BUILD_LOCK = BRIDGE_ROOT / "requirements-etebase-build.txt"
 ETEBASE_BUILD_INPUTS = BRIDGE_ROOT / "requirements-etebase-build.in"
-# build-system.requires of the etebase 0.32.0 sdist: maturin>=1.7,<2.0.
+# build-system.requires of the etebase 0.32.1 sdist: maturin>=1.7,<2.0.
 ETEBASE_BUILD_SYSTEM = {"maturin"}
 ETEBASE_BUILD_COMMAND = (
     "uv pip compile requirements-etebase-build.in --python-platform x86_64-apple-darwin "
@@ -216,7 +216,7 @@ def test_lock_matches_pyproject():
         ('requires = ["hatchling"]', 'requires = ["hatchling>=2"]'),
         ('"appdirs>=1.4.3",', '"appdirs>=1.4.3",\n    "click>=8",'),
         ('"radicale==3.9.2"', '"radicale==3.9.3"'),
-        ('"etebase==0.32.0"', '"etebase==0.32.1"'),
+        ('"etebase==0.32.1"', '"etebase==0.32.2"'),
         ('"ruff>=0.1.0",', ""),
         ('"pytest>=7.0"', "\"pytest>=7.0 ; sys_platform == 'linux'\""),
     ],

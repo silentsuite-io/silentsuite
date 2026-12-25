@@ -532,7 +532,7 @@ def test_collection_item_iteration_does_not_leak_transaction_to_consumer(tmp_pat
 
 
 def _envelope(wrapped_key, *, legacy=False):
-    """A collection envelope in the shape etebase 0.6.1's cache_save writes.
+    """A collection envelope in the shape etebase 0.6.5's cache_save writes.
 
     rmp-serde writes structs as arrays and the outer data field (a plain Vec<u8>) as an
     array of integers; only the wrapped key and collection type are msgpack bin.
