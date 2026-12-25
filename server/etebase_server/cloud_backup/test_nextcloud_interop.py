@@ -6,14 +6,13 @@ import json
 import os
 import secrets
 import tempfile
-import time
 import urllib.parse
 import urllib.request
 from types import SimpleNamespace
 
 import pytest
 
-from .webdav import CloudError, WebDav, parse_address, request
+from .webdav import CloudError, WebDav
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("CLOUD_BACKUP_NEXTCLOUD_URL"), reason="requires the Nextcloud interop job",
@@ -67,7 +66,9 @@ class Nextcloud:
         return WebDav(link.url, "", link.password, allow_private=True)
 
     def by_app_password(self):
-        password = self.ocs("GET", "core/getapppassword", self.user)["apppassword"]
+        return self.with_password(self.ocs("GET", "core/getapppassword", self.user)["apppassword"])
+
+    def with_password(self, password):
         return WebDav(self.files, self.user[0], password, allow_private=True)
 
 
@@ -131,36 +132,48 @@ def test_read_only_link(nextcloud):
 def test_300_mb_in_one_upload(nextcloud):
     folder, name = nextcloud.by_link(nextcloud.link()), new_name()
     stream, sha256 = spool(300 * MIB)
-    began = time.monotonic()
     folder.put(name, stream)
-    print(f"300 MiB uploaded in {time.monotonic() - began:.1f} s")
     assert folder.matches(name, 300 * MIB, sha256)
     folder.delete(name)
 
 
-def test_probe(nextcloud):
-    link = nextcloud.link()
-    to = parse_address(link.url, allow_private=True)
+def test_upload_over_the_limit_of_the_server(nextcloud):
+    """The official image accepts 1 GiB per upload. It refuses more before reading it, and we see its answer."""
+    folder, name = nextcloud.by_link(nextcloud.link()), new_name()
+    with tempfile.TemporaryFile() as stream:
+        stream.truncate((1 << 30) + 1)
+        assert failure(folder.put, name, stream) == "too_large"
+    assert folder.size(name) is None
 
-    def status(method, headers, body=None, name=new_name(), to=to):
-        try:
-            with request(to.host, method, to.path + name, headers, body, time.monotonic() + 60, port=to.port,
-                         tls=to.tls, allow_private=True) as answer:
-                return answer.status, answer.getheader("Retry-After"), answer.read(300)
-        except CloudError as error:
-            return error.code
-    for user in ("anonymous", link.token, "", "someone"):
-        for method in ("PUT", "GET", "HEAD", "DELETE"):
-            print("PROBE user", repr(user.replace(link.token, "<token>")), method, status(method, basic(user, link.password), b"x"))
-    print("PROBE no login", status("PUT", {}, b"x"))
-    print("PROBE wrong password", status("PUT", basic("anonymous", "wrong"), b"x"))
-    big = tempfile.TemporaryFile()
-    big.truncate((1 << 30) + 1)
+
+# Last, because Nextcloud slows down and then refuses an address after several failed logins.
+
+
+def assert_no_access(folder):
+    name = new_name()
+    assert failure(folder.put, name, spool(MIB)[0]) == "unauthorized"
+    assert failure(folder.matches, name, MIB, "0" * 64) == "unauthorized"
+    assert failure(folder.size, name) == "unauthorized"
+    assert failure(folder.delete, name) == "unauthorized"
+
+
+def test_deleted_link(nextcloud):
+    link = nextcloud.link()
     folder = nextcloud.by_link(link)
-    print("PROBE over 1 GiB", failure(folder.put, new_name(), big))
+    folder.put(new_name(), spool(MIB)[0])
     nextcloud.ocs("DELETE", f"apps/files_sharing/api/v1/shares/{link.id}", nextcloud.user)
-    for method in ("PUT", "GET", "HEAD", "DELETE"):
-        print("PROBE deleted link", method, status(method, basic("anonymous", link.password), b"x"))
-    for number in range(14):
-        began = time.monotonic()
-        print("PROBE repeated deleted link", number, status("PUT", basic("anonymous", link.password), b"x"), round(time.monotonic() - began, 1))
+    assert_no_access(folder)
+
+
+def test_revoked_app_password(nextcloud):
+    password = nextcloud.ocs("GET", "core/getapppassword", nextcloud.user)["apppassword"]
+    folder = nextcloud.with_password(password)
+    folder.put(new_name(), spool(MIB)[0])
+    nextcloud.ocs("DELETE", "core/apppassword", (nextcloud.user[0], password))
+    assert failure(folder.put, new_name(), spool(MIB)[0]) == "unauthorized"
+
+
+def test_wrong_link_password(nextcloud):
+    link = nextcloud.link()
+    link.password = "wrong"
+    assert failure(nextcloud.by_link(link).put, new_name(), spool(MIB)[0]) == "unauthorized"

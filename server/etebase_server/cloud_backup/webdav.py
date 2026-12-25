@@ -219,7 +219,7 @@ class WebDav:
         self.address = parse_address(url, allow_private=allow_private)
         self._allow_private = allow_private
         if self.address.share:
-            username = "anonymous"  # The link itself says which folder. Nextcloud wants a name all the same.
+            username = "anonymous"  # Nextcloud ignores the name here and checks only the link's password.
         if not username or ":" in username:  # Basic authentication cannot carry a colon in the name.
             raise CloudError("invalid")
         login = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")

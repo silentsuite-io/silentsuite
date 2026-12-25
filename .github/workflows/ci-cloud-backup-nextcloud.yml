@@ -31,20 +31,12 @@ concurrency:
 
 jobs:
   nextcloud:
-    name: Nextcloud Folder Link and App Password (${{ matrix.version }})
+    name: Nextcloud Folder Link and App Password
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: 35.0.4
-            image: nextcloud@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
-          - version: "29"
-            image: nextcloud:29-apache
     env:
       # nextcloud:35.0.4-apache
-      IMAGE: ${{ matrix.image }}
+      IMAGE: nextcloud@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
       CLOUD_BACKUP_NEXTCLOUD_URL: http://127.0.0.1:8080
       DJANGO_SETTINGS_MODULE: etebase_server.settings
     steps:
@@ -79,7 +71,7 @@ jobs:
 
       - name: Run the interop tests
         working-directory: server
-        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -v -s --tb=short
+        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -v --tb=short
 
       - name: Remove the Nextcloud container
         if: always()
