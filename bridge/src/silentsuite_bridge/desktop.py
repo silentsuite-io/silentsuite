@@ -299,15 +299,78 @@ def _window_colours(dark: bool) -> tuple[str, str]:
         QMenu {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 4px; }}
         QMenu::item {{ padding: 6px 20px; border-radius: 4px; }}
         QMenu::item:selected {{ background: #047857; color: #ffffff; }}
-        QMessageBox {{ background: {surface}; border: 1px solid {border}; }}
+        QDialog {{ background: {surface}; border: 1px solid {border}; }}
         QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
-        QMessageBox QLabel {{ color: {text}; }}
-        QMessageBox QPushButton {{
+        QDialog QLabel {{ color: {text}; }}
+        QDialog QLineEdit, QDialog QComboBox {{
+            background: {background}; color: {text}; border: 1px solid {border}; border-radius: 6px; padding: 6px 8px;
+        }}
+        QDialog QPushButton {{
             background: {background}; color: {text}; border: 1px solid {border};
             border-radius: 6px; padding: 6px 16px; min-width: 60px;
         }}
-        QMessageBox QPushButton:default {{ background: #047857; color: #ffffff; border-color: #047857; }}
+        QDialog QPushButton:default {{ background: #047857; color: #ffffff; border-color: #047857; }}
     """
+
+
+def _new_dav_password(window) -> None:
+    """Give one signed-in account a new DAV password and show it once.
+
+    Only from the app's own menu, which only the person at this window can use;
+    the dashboard cannot tell which OS user is calling (see web/__init__.py).
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QLabel, QLineEdit, QMessageBox, QVBoxLayout
+
+    from .accounts import list_accounts, rotate_dav_password
+
+    users = list_accounts()
+    if not users:
+        QMessageBox.information(window, WINDOW_TITLE, "Sign in to an account first.")
+        return
+    user = users[0]
+    if len(users) > 1:
+        user, chosen = QInputDialog.getItem(window, WINDOW_TITLE, "New DAV password for:", users, 0, False)
+        if not chosen:
+            return
+    question = QMessageBox(QMessageBox.Icon.NoIcon, WINDOW_TITLE, "", parent=window)
+    question.setTextFormat(Qt.TextFormat.PlainText)
+    question.setText(f"Create a new DAV password for {user}?")
+    question.setInformativeText("Your calendar and contacts apps stop syncing until you enter it there.")
+    question.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+    question.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    confirmed = question.exec() == QMessageBox.StandardButton.Ok
+    question.deleteLater()
+    if not confirmed:
+        return
+    try:
+        password = rotate_dav_password(user)
+    except (OSError, ValueError) as exc:
+        log_bounded_failure(logger, logging.ERROR, "Could not save a new DAV password", exc)
+        password = None
+    if password is None:
+        QMessageBox.warning(window, WINDOW_TITLE, "The new DAV password could not be saved. The old one still works.")
+        return
+
+    dialog = QDialog(window)
+    dialog.setWindowTitle(WINDOW_TITLE)
+    layout = QVBoxLayout(dialog)
+    label = QLabel("Save this DAV password now and enter it in your calendar and contacts apps.")
+    field = QLineEdit(password)
+    field.setReadOnly(True)
+    field.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))  # tells l, I and 1 apart
+    buttons = QDialogButtonBox()
+    copy = buttons.addButton("Copy", QDialogButtonBox.ButtonRole.ActionRole)
+    buttons.addButton("Done", QDialogButtonBox.ButtonRole.AcceptRole)
+    copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(password))
+    buttons.accepted.connect(dialog.accept)
+    copy.setDefault(True)  # a second Enter must not close the only view of the password
+    for widget in (label, field, buttons):
+        layout.addWidget(widget)
+    copy.setFocus()
+    dialog.exec()
+    dialog.deleteLater()
 
 
 def run_desktop(*, build_configuration, start_workers, serve, ipc=None, background=False) -> int:
@@ -336,7 +399,7 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
         print(UNSAFE_ENVIRONMENT_MESSAGE, file=sys.stderr)
         return 1
     try:
-        from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, QUrl
+        from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl
         from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPixmap
         from PySide6.QtWebEngineCore import (
             QWebEnginePage,
@@ -447,7 +510,8 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
 
     window = _DashboardWindow()
     window.setWindowTitle(WINDOW_TITLE)
-    window.resize(1000, 760)
+    # Smaller on a small screen, so the status bar stays above the taskbar.
+    window.resize(QSize(1000, 760).boundedTo(window.screen().availableSize() - QSize(0, 40)))
     view = QWebEngineView(window)
     page = _DashboardPage(profile, view)
     view.setPage(page)
@@ -471,7 +535,12 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
     quit_action.setMenuRole(QAction.MenuRole.QuitRole)  # before it is added to the menu bar
     quit_action.setShortcuts(QKeySequence.StandardKey.Quit)
     quit_action.triggered.connect(lambda _checked=False: stop_bridge())
-    window.menuBar().addMenu("&File").addAction(quit_action)
+    password_action = QAction("New DAV password\u2026", window)
+    password_action.setMenuRole(QAction.MenuRole.NoRole)  # stays under File on macOS, where the dashboard points
+    password_action.triggered.connect(lambda _checked=False: _new_dav_password(window))
+    file_menu = window.menuBar().addMenu("&File")
+    file_menu.addAction(password_action)
+    file_menu.addAction(quit_action)
 
     # Plain native notice of what closing does, always visible in the status bar
     # (a permanent widget, so menu status tips never hide it). No prompt.

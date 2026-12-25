@@ -24,6 +24,8 @@ AppId={{40CB4181-4C08-4825-BDCA-A36988DB2A56}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName}
+; Windows wants numbers only, without "-beta".
+VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
 AppPublisher=SilentSuite
 AppPublisherURL=https://silentsuite.io
 AppSupportURL=https://docs.silentsuite.io
@@ -36,10 +38,12 @@ DisableWelcomePage=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
+DisableFinishedPage=yes
 ; The code below closes the app. The dialog Inno would show has nothing to choose.
 CloseApplications=no
 WizardStyle=modern dynamic
 WizardSmallImageFile=wizard.png
+WizardSmallImageFileDynamicDark=wizard.png
 SetupIconFile=silentsuite-bridge.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max
@@ -47,7 +51,12 @@ SolidCompression=yes
 
 [Tasks]
 ; Only on the first installation: later the app's own setting decides.
-Name: startup; Description: "Start automatically when I sign in to Windows"; GroupDescription: "Calendar and contacts apps can only sync while SilentSuite Bridge is running."; Check: IsFirstInstall
+Name: startup; Description: "Start automatically when I sign in to Windows"; Check: IsFirstInstall
+
+[Messages]
+WizardSelectTasks=Install {#AppName}
+SelectTasksDesc=
+SelectTasksLabel2=Your calendar and contacts apps can only sync while the Bridge is running.
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
@@ -70,7 +79,7 @@ Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#RunValue}"; Va
 Root: HKCU; Subkey: "{#RunKey}"; ValueType: none; ValueName: "{#RunValue}"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Flags: nowait skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
@@ -132,6 +141,12 @@ begin
       EndBridge('/F');
     Sleep(500);
   end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

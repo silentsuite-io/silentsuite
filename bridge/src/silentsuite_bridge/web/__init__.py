@@ -2342,6 +2342,14 @@ def _render_dashboard(start_at_login=None):
             '<a href="/.web/report">Report this problem</a></div>'
         )
 
+    # DAV password reset is not on this page: the dashboard admits any loopback connection,
+    # which does not prove which OS user is calling. The desktop app has it in its own menu.
+    # The text names no stored account, so nothing from it ends up in a pasted command.
+    new_dav_password_help = (
+        'start Bridge in a terminal with <code>--reset-dav-password</code> followed by this account\'s email.'
+        if start_at_login is None else 'choose File \u203a New DAV password.'
+    )
+
     # Build sync log HTML
     if _sync_log:
         log_html = ""
@@ -2476,11 +2484,7 @@ def _render_dashboard(start_at_login=None):
                 f'{dav_url_html}'
                 f'{ssl_note}'
                 f'{fingerprint_html}'
-                # DAV password reset stays on the command line: the dashboard admits any
-                # loopback connection, which does not prove which OS user is calling.
-                # The text names no stored account, so nothing from it ends up in a pasted command.
-                '<div class="fingerprint-help">To get a new DAV password, start Bridge in a terminal '
-                'with <code>--reset-dav-password</code> followed by this account\'s email.</div>'
+                f'<div class="fingerprint-help">To get a new DAV password, {new_dav_password_help}</div>'
                 '<div class="account-actions">'
                 f'{clear_history}'
                 f'<button class="account-action-btn" data-account="{account_attr}" '

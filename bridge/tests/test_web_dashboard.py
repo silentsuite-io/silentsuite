@@ -3007,6 +3007,16 @@ def _two_account_dashboard(tmp_path, monkeypatch, users=("alice@example.com", "b
     return _render_dashboard()
 
 
+def test_new_dav_password_help_names_the_way_that_works(tmp_path, monkeypatch):
+    from silentsuite_bridge.desktop_autostart import DesktopStartAtLogin
+
+    command_line = _two_account_dashboard(tmp_path, monkeypatch)
+    desktop = _render_dashboard(start_at_login=DesktopStartAtLogin(None))
+
+    assert "--reset-dav-password" in command_line and "New DAV password" not in command_line
+    assert "File \u203a New DAV password" in desktop and "--reset-dav-password" not in desktop
+
+
 def _birthdays_card(html):
     start = html.index('<div class="status-card" id="birthdaysSettings">')
     return html[start:html.index('<script>', start)]
