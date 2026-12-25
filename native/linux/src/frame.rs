@@ -222,6 +222,10 @@ impl Frame {
         self.is_filled.get() && (self.busy.get() || fields.is_some_and(|fields| fields.has_typed()))
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed.get()
+    }
+
     /// While it saves, or reads.
     pub fn is_busy(&self) -> bool {
         self.busy.get()

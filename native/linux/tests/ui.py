@@ -154,6 +154,7 @@ class AppTestCase(unittest.TestCase):
             entry = self.home / 'applications' / f'{self.app_id}.desktop'
             entry.parent.mkdir()
             entry.write_text('[Desktop Entry]\nType=Application\nName=SilentSuite\nExec=silentsuite\n')
+            self.allow_notifications(True)
         settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
         settings.parent.mkdir()
         settings.write_text('[Settings]\ngtk-enable-animations=false\n')
@@ -162,7 +163,7 @@ class AppTestCase(unittest.TestCase):
             'TZ': zone,
             'XDG_CONFIG_HOME': home,
             'XDG_DATA_HOME': home,
-            'GSETTINGS_BACKEND': 'memory',
+            'GSETTINGS_BACKEND': 'keyfile',
             'ADW_DISABLE_PORTAL': '1',
             # There is no graphics card on the runner.
             'GSK_RENDERER': 'cairo',
@@ -172,6 +173,14 @@ class AppTestCase(unittest.TestCase):
         self.arguments = arguments
         self.addCleanup(self.quit)
         self.start()
+
+    def allow_notifications(self, are_allowed):
+        """As the settings of GNOME do."""
+        settings = self.home / 'glib-2.0/settings/keyfile'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        name = self.app_id.lower().replace('.', '-')
+        settings.write_text(f'[org/gnome/desktop/notifications/application/{name}]\n'
+                            f'enable={str(are_allowed).lower()}\n')
 
     def start(self):
         self.app = subprocess.Popen([BINARY, *self.arguments], env=self.environment)
@@ -1344,6 +1353,32 @@ class ReminderTests(AppTestCase):
         self.assertRegex(event['title'], r'^Event at \d\d:\d\d$')
         self.assertEqual([task['title'], task['body']], ['Task due', 'Today, 15:00'])
         self.assertNotIn('Stand-up', str(event))
+        # Titles that are shown already go away as well.
+        self.set_switch('Show Titles', True)
+        self.assertEqual(len(NOTIFICATIONS.shown), 2)
+        self.set_switch('Show Titles', False)
+        self.wait(lambda: not NOTIFICATIONS.shown, 'they are still shown')
+
+    def test_while_gnome_blocks_them(self):
+        self.launch_demo(is_installed=True)
+        self.allow_notifications(False)
+        self.open_preferences()
+        self.see('Notifications are off for this app.')
+        self.set_switch('Reminders', True)
+        key('Escape')
+        self.see_no('Show Titles')
+        time.sleep(5)
+        self.assertEqual(NOTIFICATIONS.shown, {})
+        # What fell due meanwhile was not lost.
+        self.allow_notifications(True)
+        self.two_are_shown()
+
+        key('ctrl+w')
+        self.window_goes()
+        self.allow_notifications(False)
+        self.wait(self.has_window, 'the window does not come back')
+        key('ctrl+w')
+        self.assertEqual(self.app.wait(10), 0)
 
     def test_switches(self):
         # GNOME would show nothing for an app that is not installed.

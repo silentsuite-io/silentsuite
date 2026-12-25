@@ -250,6 +250,11 @@ impl MainWindow {
             }
             Changed::Reminders => watcher.show_reminders(),
         });
+        let watcher = main.clone();
+        main.reminders.connect_blocked(move || {
+            watcher.come_up();
+            watcher.show_reminders();
+        });
     }
 
     fn show_reminders(&self) {
@@ -264,7 +269,7 @@ impl MainWindow {
             Some(SessionState::Opening) => false,
             Some(SessionState::SignedOut | SessionState::Ended { .. }) => true,
             Some(SessionState::SignedIn { .. }) => {
-                self.model.is_locked() || !self.reminders.are_on()
+                self.model.is_locked() || !self.reminders.are_shown()
             }
         };
         if !self.needs_user.replace(needs_user) && needs_user {
@@ -329,7 +334,7 @@ impl MainWindow {
     /// While reminders are on the app keeps running without its window. Then only what was typed can
     /// be lost.
     fn close(self: &Rc<Self>) {
-        if !self.reminders.are_on() {
+        if !self.reminders.are_shown() {
             return self.quit();
         }
         let editor = self.editor.borrow().clone();
@@ -341,17 +346,22 @@ impl MainWindow {
         }
         let main = self.clone();
         glib::spawn_future_local(async move {
+            let needed_user = main.needs_user.get();
             let was_busy = editor.is_busy();
             while editor.is_busy() {
                 glib::timeout_future(Duration::from_millis(100)).await;
             }
-            let has_changes = editor.has_changes();
-            // If they could not be saved, the editor now says why.
-            let may_close = !has_changes
-                || !was_busy && main.may_delete("Discard changes?", "Discard", 0).await;
+            // It closes itself when all went well. Otherwise it now says why not.
+            let may_close = if was_busy {
+                editor.is_closed()
+            } else {
+                main.may_delete("Discard changes?", "Discard", 0).await
+            };
             if may_close {
                 editor.close();
-                main.window.set_visible(false);
+                // Meanwhile the session may have ended, and nobody has seen that.
+                let is_news = main.needs_user.get() && !needed_user;
+                main.window.set_visible(is_news);
             }
             main.leaving.set(false);
         });

@@ -54,6 +54,7 @@ jobs:
             libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
             xvfb xauth openbox dbus xdotool imagemagick \
             at-spi2-core gir1.2-atspi-2.0 python3-gi gnome-keyring \
+            gsettings-desktop-schemas \
             fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
       - name: Check out and patch etebase-rs
         run: ../core/scripts/prepare-etebase.sh

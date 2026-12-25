@@ -25,6 +25,7 @@ const GROUP: &str = "Reminders";
 const ACCOUNT: &str = "Account";
 const TITLES: &str = "Titles";
 const ENTRY: &str = "Desktop Entry";
+const ENABLE: &str = "enable";
 
 pub struct Reminders {
     app: adw::Application,
@@ -35,6 +36,8 @@ pub struct Reminders {
     /// The account there was before in this run.
     known: RefCell<Option<String>>,
     last_name: Cell<u32>,
+    /// What the user has chosen about this app in the settings of GNOME, where that is installed.
+    desktop: Option<gio::Settings>,
 }
 
 impl Reminders {
@@ -46,6 +49,7 @@ impl Reminders {
             titles: Cell::new(true),
             known: RefCell::default(),
             last_name: Cell::default(),
+            desktop: app.application_id().and_then(|id| desktop_settings(&id)),
         };
         let file = glib::KeyFile::new();
         let path = this.folder().join(SETTINGS);
@@ -72,12 +76,52 @@ impl Reminders {
         account.is_some() && *self.on_for.borrow() == account && self.are_offered()
     }
 
+    /// Whether GNOME drops them, which it does not say either.
+    pub fn are_blocked(&self) -> bool {
+        let desktop = self.desktop.as_ref();
+        desktop.is_some_and(|settings| !settings.boolean(ENABLE))
+    }
+
+    /// Only then the core is asked, and the app keeps running without its window.
+    pub fn are_shown(&self) -> bool {
+        self.are_on() && !self.are_blocked()
+    }
+
+    pub fn connect_blocked(&self, changed: impl Fn() + 'static) {
+        if let Some(settings) = &self.desktop {
+            settings.connect_changed(Some(ENABLE), move |_, _| changed());
+        }
+    }
+
+    /// Keeps a text about it up to date for as long as `row` is there.
+    pub fn describe(&self, row: &adw::SwitchRow) {
+        let text = |is_enabled| {
+            if is_enabled {
+                "Keeps running when the window is closed."
+            } else {
+                "Notifications are off for this app."
+            }
+        };
+        let Some(settings) = &self.desktop else {
+            return row.set_subtitle(text(true));
+        };
+        settings
+            .bind(ENABLE, row, "subtitle")
+            .mapping(move |value, _| Some(text(value.get().unwrap_or(true)).to_value()))
+            .get_only()
+            .no_sensitivity()
+            .build();
+    }
+
     pub fn have_titles(&self) -> bool {
         self.titles.get()
     }
 
     pub fn set_titles(&self, titles: bool) -> bool {
         self.titles.set(titles);
+        if !titles {
+            self.withdraw();
+        }
         self.save()
     }
 
@@ -96,11 +140,15 @@ impl Reminders {
 
     pub fn turn_off(&self) -> bool {
         self.on_for.take();
+        self.withdraw();
+        let is_saved = self.save();
+        self.set_start_at_login(false) && is_saved
+    }
+
+    fn withdraw(&self) {
         for number in 1..=NAMES {
             self.app.withdraw_notification(&name(number));
         }
-        let is_saved = self.save();
-        self.set_start_at_login(false) && is_saved
     }
 
     /// Turns them off when the user signs out, or somebody else signs in after the session ended.
@@ -115,7 +163,7 @@ impl Reminders {
     }
 
     pub async fn show_due(&self) {
-        if !self.are_on() {
+        if !self.are_shown() {
             return;
         }
         let due = self.model.client.take_due_reminders(device_zone()).await;
@@ -207,6 +255,31 @@ impl Reminders {
     }
 }
 
+fn desktop_settings(id: &str) -> Option<gio::Settings> {
+    const SCHEMA: &str = "org.gnome.desktop.notifications.application";
+    // GLib ends the app if it is told to open one that is not installed.
+    let schema = gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
+    let path = format!(
+        "/org/gnome/desktop/notifications/application/{}/",
+        desktop_name(id)
+    );
+    let backend = None::<&gio::SettingsBackend>;
+    Some(gio::Settings::new_full(&schema, backend, Some(&path)))
+}
+
+/// GNOME's own rule: small letters, digits and single dashes.
+fn desktop_name(id: &str) -> String {
+    let mut name = String::new();
+    for letter in id.to_lowercase().chars() {
+        if letter.is_ascii_alphanumeric() {
+            name.push(letter);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name
+}
+
 fn name(number: u32) -> String {
     format!("reminder-{number}")
 }
@@ -277,6 +350,12 @@ mod tests {
                 occurrence_id: "1".to_owned(),
             },
         }
+    }
+
+    #[test]
+    fn gnome_has_a_name_of_its_own_for_the_app() {
+        let name = desktop_name("io.silentsuite.SilentSuite.Test");
+        assert_eq!(name, "io-silentsuite-silentsuite-test");
     }
 
     #[test]

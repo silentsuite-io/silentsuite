@@ -21,7 +21,7 @@ pub fn open(
             .build()
     };
     let on = row("Reminders", reminders.are_on());
-    on.set_subtitle("Keeps running when the window is closed.");
+    reminders.describe(&on);
     let titles = row("Show Titles", reminders.have_titles());
     let login = row("Start at Login", reminders.start_at_login());
     let group = adw::PreferencesGroup::new();
