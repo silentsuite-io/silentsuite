@@ -442,6 +442,8 @@ fn danger_box(delete: &gtk::Button) -> gtk::Box {
     delete.set_child(Some(&line));
     delete.set_css_classes(&["sheet-delete"]);
     delete.set_valign(gtk::Align::Center);
+    // The label it had before still counts otherwise.
+    delete.reset_relation(gtk::AccessibleRelation::LabelledBy);
     delete.update_property(&[accessible::Property::Label("Delete event")]);
     let danger = gtk::Box::builder()
         .spacing(16)

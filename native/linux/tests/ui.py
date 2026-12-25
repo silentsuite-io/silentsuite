@@ -570,8 +570,12 @@ class DemoTests(AppTestCase):
 
     def drag(self, start, end, during=None):
         """From one place of the window to another, slowly enough to be seen."""
+        place = subprocess.run(['xdotool', 'getactivewindow', 'getwindowgeometry', '--shell'],
+                               check=True, stdout=subprocess.PIPE, text=True).stdout
+        corner = [int(re.search(rf'^{name}=(-?\d+)$', place, re.M)[1]) for name in 'XY']
+
         def move(place):
-            subprocess.run(['xdotool', 'mousemove', *(str(int(number)) for number in place)], check=True)
+            subprocess.run(['xdotool', 'mousemove', *(str(int(a + b)) for a, b in zip(corner, place))], check=True)
             time.sleep(0.1)
         move(start)
         subprocess.run(['xdotool', 'mousedown', '1'], check=True)
@@ -592,7 +596,7 @@ class DemoTests(AppTestCase):
         x, top = box.x + box.width / 2, box.y
 
         # A click on empty time makes an event of an hour there.
-        self.drag((x + day, top + 1), (x + day, top + 1))
+        self.drag((x + day, top + 4), (x + day, top + 4))
         self.wait(lambda: self.field('Title'), 'a click opens no editor')
         self.assertEqual(self.value('Start date'), '2026-12-23')
         self.assertEqual((self.value('Start time'), self.value('End time')), ('14:00', '15:00'))
@@ -600,7 +604,7 @@ class DemoTests(AppTestCase):
         self.editor_closes()
 
         # A drag makes one as long as it is.
-        self.drag((x + day, top + 1), (x + day, top + 2 * hour), lambda: self.screenshot('week-create'))
+        self.drag((x + day, top + 4), (x + day, top + 2 * hour - 4), lambda: self.screenshot('week-create'))
         self.wait(lambda: self.field('Title'), 'a drag opens no editor')
         self.assertEqual((self.value('Start time'), self.value('End time')), ('14:00', '16:00'))
         self.type('Picnic', 'Title')
@@ -609,7 +613,7 @@ class DemoTests(AppTestCase):
         self.see('Picnic, 14:00')
 
         # Longer, and to another day.
-        self.drag((x + day, top + 2 * hour - 1), (x + day, top + 3 * hour), lambda: self.screenshot('week-longer'))
+        self.drag((x + day, top + 2 * hour - 3), (x + day, top + 3 * hour - 3), lambda: self.screenshot('week-longer'))
         self.see('Event moved')
         self.wait(lambda: self.height('Picnic') > 2.8 * hour, 'the event does not get longer')
         self.drag((x + day, top + hour), (x + 2 * day, top + 2 * hour), lambda: self.screenshot('week-move'))
