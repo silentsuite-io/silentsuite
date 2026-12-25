@@ -212,7 +212,7 @@ describe('useTaskStore', () => {
       await deleting
 
       expect(useTaskStore.getState().tasks).toHaveLength(0)
-      expect(deleteItem).toHaveBeenCalledWith('tasks', 'remote-task')
+      expect(deleteItem).toHaveBeenCalledWith('tasks', 'remote-task', expect.anything())
     })
 
     /** Another account takes over this browser, as a sign-in reset does. */
@@ -328,7 +328,7 @@ describe('useTaskStore', () => {
       'END:VTODO',
       'END:VCALENDAR',
     ].join('\r\n'))
-    const updateItem = vi.fn(async (_type: string, _id: string, _content: string) => {})
+    const updateItem = vi.fn(async (_type: string, _id: string, _content: string) => 'remote' as const)
     useEtebaseStore.setState({
       account: {},
       itemCache: new Map([['synced-item', {}]]),
@@ -541,7 +541,7 @@ describe('useTaskStore', () => {
 
       await expect(useTaskStore.getState().deleteTask('remote-task')).resolves.toBe(false)
 
-      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task')
+      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task', expect.anything())
       expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['remote-task'])
     })
 
@@ -565,6 +565,7 @@ describe('useTaskStore', () => {
 type ChunkFault = { chunk: number; kind: 'offline-before-apply' | 'refused' | 'response-lost' }
 
 const isItemBatch = (method: string, path: string) => method === 'post' && /(^|\/)item\/batch$/.test(path)
+const isItemWrite = (method: string, path: string) => method === 'post' && /(^|\/)item\/transaction$/.test(path)
 const originalRequest = EtebaseRequest.default
 
 async function installReferenceAccount(collectionType: string, fault?: ChunkFault) {
@@ -647,15 +648,17 @@ describe('Android task saves with the real queue and SDK', () => {
   it.each(races)('does not undo a newer $newer when $action is refused late', async ({ action, newer }) => {
     const { server } = await installReferenceAccount('etebase.vtodo')
     const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
-    const first = server.holdNext(isItemBatch)
+    const first = server.holdNext(isItemWrite)
     const pending = action === 'edit'
       ? useTaskStore.getState().updateTask(task.id, { title: 'Refused' })
       : useTaskStore.getState().toggleComplete(task.id)
     let updated
+    let newerEdit
     try {
       await first.arrived
       if (newer === 'edit') {
-        await expect(useTaskStore.getState().updateTask(task.id, { title: 'Newer edit', completed: false })).resolves.toBe('remote')
+        // Sent once the first is settled: two writes at one revision would refuse each other.
+        newerEdit = useTaskStore.getState().updateTask(task.id, { title: 'Newer edit', completed: false })
       } else {
         useTaskStore.getState().syncFromRemote([{ ...task, title: 'Newer refresh' }])
       }
@@ -664,6 +667,7 @@ describe('Android task saves with the real queue and SDK', () => {
       first.release(true)
       await pending
     }
+    if (newerEdit) await expect(newerEdit).resolves.toBe('remote')
     expect(useTaskStore.getState().tasks[0]).toBe(updated)
     expect(updated).toMatchObject({ title: newer === 'edit' ? 'Newer edit' : 'Newer refresh', completed: false })
     expect(await getAll(queueGuard())).toEqual([])
@@ -672,14 +676,14 @@ describe('Android task saves with the real queue and SDK', () => {
   it('skips an earlier refused version when the edit based on it is also refused', async () => {
     const { server } = await installReferenceAccount('etebase.vtodo')
     const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
-    const first = server.holdNext(isItemBatch)
+    const first = server.holdNext(isItemWrite)
     const firstUpdate = useTaskStore.getState().updateTask(task.id, { title: 'First edit' })
     await first.arrived
-    const second = server.holdNext(isItemBatch)
     const secondUpdate = useTaskStore.getState().toggleComplete(task.id)
+    const second = server.holdNext(isItemWrite)
     try {
-      await second.arrived
       first.release(true)
+      await second.arrived
       await expect(firstUpdate).resolves.toBe(false)
       expect(useTaskStore.getState().tasks[0]?.completed).toBe(true)
     } finally {

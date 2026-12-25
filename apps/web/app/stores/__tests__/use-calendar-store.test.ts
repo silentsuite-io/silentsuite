@@ -62,6 +62,13 @@ function resetStore() {
   })
 }
 
+/** A signed-in account that saves every edit of the shown events. */
+function savingAccount() {
+  etebaseMock.state.account = {}
+  etebaseMock.state.itemCache = new Map(useCalendarStore.getState().events.map((event) => [event.id, {}]))
+  etebaseMock.state.updateItem.mockResolvedValue('remote')
+}
+
 function offlineAccount() {
   etebaseMock.state.account = {}
   etebaseMock.state.accountFingerprint = TEST_FINGERPRINT
@@ -256,6 +263,7 @@ describe('useCalendarStore anchor preservation (#886)', () => {
       '2026-03-30T18:00:00.000Z',
     ])
 
+    savingAccount()
     await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this', displayed[3]!.instanceDate)
 
     const reloaded = deserializeCalendarEvent(serializeCalendarEvent(useCalendarStore.getState().events[0]!))
@@ -722,6 +730,7 @@ describe('useCalendarStore.deleteRecurringEvent', () => {
     const master = makeRecurringEvent({ recurrenceRule: 'FREQ=DAILY' })
     const instanceDate = new Date('2026-06-03T09:00:00Z')
     useCalendarStore.setState({ events: [master] })
+    savingAccount()
 
     await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this', instanceDate)
 
@@ -2052,7 +2061,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
       onCommitted?.(item)
       return 'remote-event'
     })
-    etebaseMock.state.updateItem.mockResolvedValue(undefined)
+    etebaseMock.state.updateItem.mockResolvedValue('remote')
     etebaseMock.state.deleteItem.mockResolvedValue(undefined)
     mockScopedAcknowledgement()
     return finish
@@ -2073,6 +2082,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
       etebaseMock.state.itemCache = new Map([['first', {}], ['second', {}]])
       return ['first', 'second']
     })
+    etebaseMock.state.updateItem.mockResolvedValue('remote')
     const store = useCalendarStore.getState()
     const importing = store.importEvents([input, { ...input, title: 'Second' }])
     const [first, second] = useCalendarStore.getState().events
@@ -2080,7 +2090,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     const remove = store.deleteEvent(second!.id)
     await Promise.all([importing, edit, remove])
     expect(etebaseMock.state.updateItem.mock.calls[0]?.[1]).toBe('first')
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second', undefined)
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second', expect.not.objectContaining({ conditional: true }))
     expect(useCalendarStore.getState().events).toMatchObject([{ id: 'first', title: 'Edited' }])
   })
 
@@ -2113,7 +2123,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     await deleting
 
     expect(useCalendarStore.getState().events).toHaveLength(0)
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', undefined)
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', expect.not.objectContaining({ conditional: true }))
     expect(await getAll()).toHaveLength(0)
   })
 
@@ -2143,7 +2153,7 @@ describe('useCalendarStore edits while the create is still being saved', () => {
       expect(etebaseMock.state.updateItem).toHaveBeenCalledTimes(1)
       expect(etebaseMock.state.updateItem.mock.calls[0]![1]).toBe('remote-event')
     } else {
-      expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', undefined)
+      expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'remote-event', expect.not.objectContaining({ conditional: true }))
     }
     expect(await getAll()).toHaveLength(0)
     expect(toastMock.showErrorToast).not.toHaveBeenCalled()
@@ -2371,7 +2381,7 @@ describe('useCalendarStore shows an event again when its delete neither reached 
 
     await useCalendarStore.getState().deleteEvent(event.id)
 
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-event', undefined)
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-event', expect.not.objectContaining({ conditional: true }))
     expect(useCalendarStore.getState().events.map((e) => e.id)).toEqual(['remote-event'])
   })
 

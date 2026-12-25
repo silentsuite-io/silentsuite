@@ -1175,6 +1175,10 @@
   "SharedToasts": {
     "dismiss": "Chiudi",
     "taskSaveFailed": "Impossibile salvare l’attività. Riprova.",
+    "eventSaveChanged": "Non salvato: l’evento è stato modificato su un altro dispositivo.",
+    "taskSaveChanged": "Non salvata: l’attività è stata modificata su un altro dispositivo.",
+    "eventDeleteChanged": "Non eliminato: l’evento è stato modificato su un altro dispositivo.",
+    "taskDeleteChanged": "Non eliminata: l’attività è stata modificata su un altro dispositivo.",
     "taskDeleteFailed": "Impossibile eliminare l’attività. Riprova.",
     "favoritesOffline": "Connettiti a Internet per modificare i Preferiti.",
     "favoriteUpdateFailed": "Impossibile aggiornare il preferito. Riprova.",

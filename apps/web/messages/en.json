@@ -1175,6 +1175,10 @@
   "SharedToasts": {
     "dismiss": "Dismiss",
     "taskSaveFailed": "Failed to save task. Please try again.",
+    "eventSaveChanged": "Not saved: this event changed on another device.",
+    "taskSaveChanged": "Not saved: this task changed on another device.",
+    "eventDeleteChanged": "Not deleted: this event changed on another device.",
+    "taskDeleteChanged": "Not deleted: this task changed on another device.",
     "taskDeleteFailed": "Failed to delete task. Please try again.",
     "favoritesOffline": "Connect to the internet to change Favorites.",
     "favoriteUpdateFailed": "Failed to update favorite. Please try again.",

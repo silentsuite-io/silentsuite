@@ -126,7 +126,7 @@ async function openSignedInTab() {
 }
 
 const EVENT_TEXT = 'BEGIN:VCALENDAR\r\nUID:synthetic-event\r\nEND:VCALENDAR'
-const calendarItem = { uid: 'ev-1', isDeleted: false, getMeta: () => ({}), delete: () => {} }
+const calendarItem = { uid: 'ev-1', etag: 'r1', encryptedItem: { lastEtag: 'r1' }, isDeleted: false, getMeta: () => ({}), delete: () => {} }
 
 /** Account A's calendar with one event and a running engine, as a restored tab holds them. */
 function withCalendar() {
@@ -156,8 +156,8 @@ function withTwoCalendars() {
 type Sdk = 'createItem' | 'updateItem' | 'deleteItem'
 const DISPATCHES: [string, () => Promise<unknown>, Sdk][] = [
   ['a create', () => useEtebaseStore.getState().createItem('calendar', EVENT_TEXT, 'tmp-1', 'cal-1'), 'createItem'],
-  ['an update', () => useEtebaseStore.getState().updateItem('calendar', 'ev-1', EVENT_TEXT), 'updateItem'],
-  ['a delete', () => useEtebaseStore.getState().deleteItem('calendar', 'ev-1'), 'deleteItem'],
+  ['an update', () => useEtebaseStore.getState().updateItem('calendar', 'ev-1', EVENT_TEXT), 'updateItemIfUnchanged'],
+  ['a delete', () => useEtebaseStore.getState().deleteItem('calendar', 'ev-1'), 'deleteItemIfUnchanged'],
 ]
 const DISPATCHED: Record<string, unknown> = { 'a create': 'ev-new', 'an update': 'remote', 'a delete': 'remote' }
 const REFUSED: Record<string, unknown> = { 'a create': null, 'an update': false, 'a delete': false }

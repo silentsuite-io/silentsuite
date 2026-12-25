@@ -3803,6 +3803,10 @@ export interface ContactCreateAttempt {
 
 const CONTACT_CREATE_TIMEOUT_MS = 60_000
 
+function changedElsewhereMessage(type: 'calendar' | 'tasks'): string {
+  return `Not saved: this ${itemSaveNoun(type)} changed on another device.`
+}
+
 function itemSaveNoun(type: CollectionTypeKey): string {
   if (type === 'calendar') return 'event'
   if (type === 'tasks') return 'task'
@@ -3813,10 +3817,39 @@ function itemSaveNoun(type: CollectionTypeKey): string {
 
 // Preserve the revision that was displayed when the user requested a delete.
 // It may no longer be present in memory by the time the queue runs.
-function deleteProof(item: any) {
+function deleteProof(type: CollectionTypeKey, item: any) {
   const revision = item?.encryptedItem?.lastEtag
-  return useEtebaseStore.getState().offlineReplayBlocked !== undefined && knownRevision(revision) && revision === item.etag
+  return (writesAtRevision(type) || useEtebaseStore.getState().offlineReplayBlocked !== undefined)
+    && knownRevision(revision) && revision === item.etag
     ? { expectedEtag: revision } : {}
+}
+
+/**
+ * Events and tasks are written and deleted only while the server still holds the revision this page
+ * read: a plain write would undo what another device saved since, without a word on either.
+ * Notes and contacts prove their own editing base.
+ */
+function writesAtRevision(type: CollectionTypeKey): type is 'calendar' | 'tasks' {
+  return type === 'calendar' || type === 'tasks'
+}
+
+/**
+ * Whether `item` still holds the task an edit was made on. A poll can advance the SDK cache before
+ * the task list repaints. Compare the same model the list parsed: tasks without timestamps or a UID
+ * acquire local ones each time they are parsed.
+ */
+async function holdsTaskBase(core: typeof import('@silentsuite/core'), item: any, taskBase: string): Promise<boolean> {
+  const raw = await item.getContent()
+  const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+  // A just-saved body can be byte-identical even when parsing
+  // normalizes categories or completion before the next repaint.
+  if (source === taskBase) return true
+  const base = core.deserializeTask(taskBase)
+  const remote = core.deserializeTask(source)
+  if (!/^UID[:;]/mi.test(source)) remote.uid = base.uid
+  if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
+  if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
+  return core.serializeTask(remote) === taskBase
 }
 
 function isDomainLoadedForBulkMutation(domainLoadState: DomainLoadState, type: CollectionTypeKey): boolean {
@@ -4247,8 +4280,8 @@ interface EtebaseActions {
       /** A contact save's captured record base (#744 §8); contacts save only through it. */
       contactBase?: ContactEditingBase
       /**
-       * Calendar only: write only while the event is still at this revision, or, when null, at the
-       * one held here; offline it is queued at that revision. A changed event is refused with 'changed'.
+       * Calendar only: the revision the edit was made on; unset or null means the one held here.
+       * An event or task that changed since is never overwritten: it is refused with 'changed'.
        */
       expectedRevision?: string | null
     },
@@ -5712,7 +5745,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (alreadyDeleted.has(uid)) continue
             try {
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: uid, ...deleteProof(itemCache.get(uid)) }, offlineQueueGuard)
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: uid, ...deleteProof(type, itemCache.get(uid)) }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
               queuedUids.push(uid)
             } catch (queueErr) {
@@ -6341,10 +6374,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (entry.expectedEtag !== undefined) {
           // #744 §9: a conditional delete removes the item only at the revision it was authorized at.
           if (!entry.itemUid || !entry.collectionUid) throw new ReplayNotConfirmedError('Replay delete requires an item UID')
-          const restored = (child: any) => {
+          const restored = (child: any, content?: string) => {
             let title: string | undefined
             try {
               if (entry.collectionType === 'notes' && child) title = core.noteFromEtebaseItem(child.uid, '', child.getMeta()).title
+              if (content && entry.collectionType === 'calendar') title = core.deserializeCalendarEvent(content).title
+              if (content && entry.collectionType === 'tasks') title = core.deserializeTask(content).title
             } catch {
               title = undefined
             }
@@ -6425,7 +6460,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               assertOfflineQueueAccountGuard(guard, get())
               showErrorToast(`Couldn't delete "${name ?? itemSaveNoun(entry.collectionType)}" because it changed after you deleted it. It's been restored.`)
             } else {
-              restored(child)
+              const raw = child && writesAtRevision(entry.collectionType) ? await child.getContent() : undefined
+              assertOfflineQueueAccountGuard(guard, get())
+              restored(child, raw === undefined ? undefined : typeof raw === 'string' ? raw : new TextDecoder().decode(raw))
             }
           } else {
             // Deleted on the server at the revision it was authorized at, as a live delete
@@ -6910,20 +6947,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           return saved ? 'queued' : false
         }
         if (pending) return await queue()
-        if (options?.taskBase) {
-          // A poll can advance the SDK cache before the task list repaints.
-          // Compare the same model the list parsed. Imported tasks without
-          // timestamps acquire local dates each time they are parsed.
-          const raw = await item.getContent()
-          const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
-          const base = core.deserializeTask(options.taskBase)
-          const remote = core.deserializeTask(source)
-          if (!/^CREATED[:;]/mi.test(source)) remote.created_at = base.created_at
-          if (!/^LAST-MODIFIED[:;]/mi.test(source)) remote.updated_at = base.updated_at
-          // A just-saved body can be byte-identical even when parsing
-          // normalizes categories or completion before the next repaint.
-          if (source !== options.taskBase && core.serializeTask(remote) !== options.taskBase) return false
-        }
+        if (options?.taskBase && !await holdsTaskBase(core, item, options.taskBase)) return false
         beforeDispatch()
         try {
           const result = await core.updateItemIfUnchanged(account, collection, item, content, options?.meta, {
@@ -6942,31 +6966,29 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           return await queue()
         }
       }
-      if (type === 'calendar' && options?.expectedRevision !== undefined) {
-        const revision = core.savedRevisionOf(item)
-        // Offline, the item held here is what the edit is queued against, so it must be the expected one.
-        if (!revision || (options.expectedRevision ?? revision) !== revision) {
-          options.onRefused?.('changed')
+      if (writesAtRevision(type)) {
+        const refuse = (): false => {
+          options?.onRefused?.('changed')
+          if (!options?.suppressErrorToast) showErrorToast(changedElsewhereMessage(type))
           return false
         }
-        const result = await core.updateItemIfUnchanged(account, collection, item, content, options.meta, {
+        const revision = core.savedRevisionOf(item)
+        // Offline, the item held here is what the edit is queued against, so it must be the expected one.
+        if (!revision || (options?.expectedRevision ?? revision) !== revision) return refuse()
+        if (options?.taskBase && !await holdsTaskBase(core, item, options.taskBase)) return refuse()
+        const result = await core.updateItemIfUnchanged(account, collection, item, content, options?.meta, {
           etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()),
         })
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-        if (result.kind === 'conflict') {
-          options.onRefused?.('changed')
-          return false
-        }
+        if (result.kind === 'conflict') return refuse()
         set({ itemCache: new Map(get().itemCache).set(itemUid, result.item) })
-        options.onSaved?.(result.etag)
+        options?.onSaved?.(result.etag)
         return 'remote'
       }
       // The SDK changes its argument before dispatch. Keep the saved cache
-      // intact for a refused bundled task edit or a discarded calendar update.
+      // intact for a refused bundled note edit.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      const source = get().offlineReplayBlocked !== undefined || (type === 'calendar' && options?.persistEncryptedOfflineContent)
-        || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
-        ? item._clone() : item
+      const source = get().offlineReplayBlocked !== undefined || (isAndroidBundle && type === 'notes') ? item._clone() : item
       const updated = await core.updateItem(account, collection, source, content, options?.meta,
         ...(isAndroidBundle && type === 'notes' ? [() => assertOfflineQueueAccountGuard(offlineQueueGuard, get())] as const : []))
       assertCurrentAccountEpoch(accountEpoch)
@@ -6974,10 +6996,6 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       newCache.set(itemUid, updated)
       set({ itemCache: newCache })
       assertCurrentAccountEpoch(accountEpoch)
-      if (type === 'calendar' && options?.onSaved) {
-        const revision = core.savedRevisionOf(updated)
-        if (revision) options.onSaved(revision)
-      }
       if (type === 'notes') {
         // A confirmed online save supersedes queued offline edits of this note;
         // replaying them later would resurrect the older cached body.
@@ -7310,7 +7328,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
               if (!admitted) return offline && !options?.keepBothOnNetworkError ? await takeBackCopy() : keptBoth()
             } else if (offline) {
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item), movedCopy }, offlineQueueGuard)
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(type, item), movedCopy }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             } else {
               // After a server error the source can show again until this delete is sent, so it is
@@ -7487,7 +7505,28 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     try {
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      await core.deleteItem(account, collection, cloneForDelete(item))
+      const revision = writesAtRevision(type) ? core.savedRevisionOf(item) : null
+      if (revision) {
+        const result = await core.deleteItemIfUnchanged(account, collection, item, {
+          etagOverride: revision,
+          beforeDispatch: () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()),
+        })
+        assertCurrentAccountEpoch(accountEpoch)
+        if (result.kind === 'conflict') {
+          // Deleted elsewhere meanwhile is what was asked for; a changed item stays.
+          const fresh = await core.fetchItemFresh(account, collection, itemUid)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!fresh?.isDeleted) {
+            // The next delete is asked at the version the refresh shows.
+            if (fresh) set({ itemCache: new Map(get().itemCache).set(itemUid, fresh) })
+            options?.onRefused?.('changed')
+            showErrorToast(`Not deleted: this ${itemSaveNoun(type)} changed on another device.`)
+            return false
+          }
+        }
+      } else {
+        await core.deleteItem(account, collection, cloneForDelete(item))
+      }
       assertCurrentAccountEpoch(accountEpoch)
       const newCache = new Map(get().itemCache)
       const newTypeMap = new Map(get().itemTypeMap)
@@ -7512,7 +7551,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (isOfflineError(err)) {
         try {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
+          await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid, ...deleteProof(type, item) }, offlineQueueGuard)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           logger.warn(`[etebase-store] Offline — queued delete for ${type}/${itemUid}`)
           return 'queued'

@@ -1175,6 +1175,10 @@
   "SharedToasts": {
     "dismiss": "Schließen",
     "taskSaveFailed": "Die Aufgabe konnte nicht gespeichert werden. Bitte versuche es erneut.",
+    "eventSaveChanged": "Nicht gespeichert: Der Termin wurde auf einem anderen Gerät geändert.",
+    "taskSaveChanged": "Nicht gespeichert: Die Aufgabe wurde auf einem anderen Gerät geändert.",
+    "eventDeleteChanged": "Nicht gelöscht: Der Termin wurde auf einem anderen Gerät geändert.",
+    "taskDeleteChanged": "Nicht gelöscht: Die Aufgabe wurde auf einem anderen Gerät geändert.",
     "taskDeleteFailed": "Die Aufgabe konnte nicht gelöscht werden. Bitte versuche es erneut.",
     "favoritesOffline": "Verbinde dich mit dem Internet, um Favoriten zu ändern.",
     "favoriteUpdateFailed": "Der Favorit konnte nicht aktualisiert werden. Bitte versuche es erneut.",
