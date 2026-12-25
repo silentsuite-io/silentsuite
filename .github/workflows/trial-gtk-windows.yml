@@ -1,0 +1,166 @@
+name: Trial GTK on Windows
+
+on:
+  push:
+    branches: [trial/gtk-windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  GTK: C:\gtk-build\gtk\x64\release
+  RESULTS: ${{ github.workspace }}\results
+  SILENTSUITE_DEMO_NOW: 2026-12-24T10:05
+  SILENTSUITE_DEMO_ZONE: Europe/Berlin
+
+jobs:
+  trial:
+    name: GTK ${{ matrix.gtk }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        gtk: [prebuilt, accesskit]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Get GTK
+        run: |
+          function Get-Checked($Url, $Sha, $File) {
+            curl.exe -sSfL -o $File $Url
+            if ((Get-FileHash $File).Hash -ne $Sha) { throw "$File is not the expected one" }
+          }
+          New-Item -ItemType Directory -Force $env:RESULTS, $env:GTK | Out-Null
+          Get-Checked 'https://github.com/wingtk/gvsbuild/releases/download/2026.12.0/GTK4_Gvsbuild_2026.12.0_x64.zip' f79c14dd320d1afd62baf2652d62ee96a589a418b43ed4f3772c70fc9df92610 "$env:RUNNER_TEMP\gtk.zip"
+          7z x "$env:RUNNER_TEMP\gtk.zip" "-o$env:GTK" -y | Select-Object -Last 3
+          Get-Checked 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c "$env:RUNNER_TEMP\mesa.7z"
+          7z x "$env:RUNNER_TEMP\mesa.7z" "-o$env:RUNNER_TEMP\mesa" -y | Select-Object -Last 3
+          "$env:GTK\bin" >> $env:GITHUB_PATH
+          "PKG_CONFIG=$env:GTK\bin\pkgconf.exe" >> $env:GITHUB_ENV
+          "PKG_CONFIG_PATH=$env:GTK\lib\pkgconfig" >> $env:GITHUB_ENV
+      - name: Build GTK for screen readers
+        if: matrix.gtk == 'accesskit'
+        timeout-minutes: 40
+        run: |
+          $began = Get-Date
+          curl.exe -sSfL -o "$env:RUNNER_TEMP\accesskit.zip" https://github.com/AccessKit/accesskit-c/releases/download/0.18.0/accesskit-c-0.18.0.zip
+          if ((Get-FileHash "$env:RUNNER_TEMP\accesskit.zip").Hash -ne '92301c60522dcc454e2266450922202f08da8d1cb83e4311952c0df4fbfcf241') { throw 'AccessKit is not the expected one' }
+          curl.exe -sSfL -o "$env:RUNNER_TEMP\gtk.tar.xz" https://download.gnome.org/sources/gtk/4.24/gtk-4.24.2.tar.xz
+          if ((Get-FileHash "$env:RUNNER_TEMP\gtk.tar.xz").Hash -ne '05561abc25d1b1400136bf79ab68830cb4b053d1922ae97e551b3f19755bf3cb') { throw 'GTK is not the expected one' }
+          7z x "$env:RUNNER_TEMP\accesskit.zip" "-o$env:RUNNER_TEMP" -y | Select-Object -Last 1
+          7z x "$env:RUNNER_TEMP\gtk.tar.xz" "-o$env:RUNNER_TEMP" -y | Select-Object -Last 1
+          7z x "$env:RUNNER_TEMP\gtk.tar" "-o$env:RUNNER_TEMP\src" -y | Select-Object -Last 1
+          $from = "$env:RUNNER_TEMP\accesskit-c-0.18.0"
+          Copy-Item "$from\include\accesskit.h" "$env:GTK\include"
+          Copy-Item "$from\lib\windows\x86_64\msvc\shared\accesskit.dll" "$env:GTK\bin"
+          Copy-Item "$from\lib\windows\x86_64\msvc\shared\accesskit.lib" "$env:GTK\lib"
+          $prefix = $env:GTK -replace '\\', '/'
+          Set-Content "$env:GTK\lib\pkgconfig\accesskit-c-0.18.pc" "prefix=$prefix`n`nName: accesskit-c`nDescription: AccessKit`nVersion: 0.18.0`nLibs: -L`${prefix}/lib -laccesskit`nCflags: -I`${prefix}/include"
+          python -m pip install --quiet meson ninja packaging
+          cd "$env:RUNNER_TEMP\src\gtk-4.24.2"
+          meson setup build --vsenv --prefix $prefix --buildtype release --wrap-mode nodownload `
+            -Daccesskit=enabled -Dintrospection=disabled -Dbuild-tests=false -Dbuild-testsuite=false -Dbuild-demos=false `
+            -Dbuild-examples=false -Dmedia-gstreamer=disabled -Dvulkan=disabled 2>&1 | Tee-Object "$env:RESULTS\gtk-setup.txt" | Select-Object -Last 70
+          if ($LASTEXITCODE) { throw 'setup failed' }
+          meson install -C build > "$env:RESULTS\gtk-build.txt" 2>&1
+          $code = $LASTEXITCODE; Get-Content "$env:RESULTS\gtk-build.txt" -Tail 40; if ($code) { throw 'build failed' }
+          "GTK took {0:0.0} minutes" -f ((Get-Date) - $began).TotalMinutes | Tee-Object "$env:RESULTS\gtk-time.txt"
+      - name: Prepare the patched etebase-rs
+        shell: bash
+        run: native/core/scripts/prepare-etebase.sh
+      - name: Build the app
+        working-directory: native/linux
+        run: |
+          $began = Get-Date
+          foreach ($name in 'gtk4', 'libadwaita-1', 'pango', 'glib-2.0', 'cairo') { "$name $(& $env:PKG_CONFIG --modversion $name)" }
+          cargo build --locked --release 2>&1 | Tee-Object "$env:RESULTS\build-app.txt"
+          if ($LASTEXITCODE) { throw 'the app does not build' }
+          "The app took {0:0.0} minutes" -f ((Get-Date) - $began).TotalMinutes | Tee-Object "$env:RESULTS\app-time.txt"
+      - name: Prepare the desktop
+        run: |
+          $net = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+          & "$net\csc.exe" /nologo /platform:x64 /codepage:65001 "/out:$env:RUNNER_TEMP\probe.exe" "/lib:$net,$net\WPF" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll native\linux\trial\Probe.cs
+          if ($LASTEXITCODE) { throw 'the probe does not build' }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution
+          "APP=$env:GITHUB_WORKSPACE\native\linux\target\release\silentsuite.exe" >> $env:GITHUB_ENV
+          "PROBE=$env:RUNNER_TEMP\probe.exe" >> $env:GITHUB_ENV
+      - name: Everything, with the standard renderer
+        continue-on-error: true
+        timeout-minutes: 6
+        run: '& $env:PROBE look $env:APP "$env:RESULTS\look"'
+      - name: Times
+        if: matrix.gtk == 'prebuilt'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          & $env:PROBE time $env:APP "$env:RESULTS\standard"
+          $env:GSK_RENDERER = 'cairo'
+          & $env:PROBE time $env:APP "$env:RESULTS\cairo"
+          & $env:PROBE brief $env:APP "$env:RESULTS\cairo"
+      - name: OpenGL drawn by the processor
+        if: matrix.gtk == 'prebuilt'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\mesa-app"
+          Copy-Item $env:APP $folder
+          Copy-Item "$env:RUNNER_TEMP\mesa\x64\opengl32.dll", "$env:RUNNER_TEMP\mesa\x64\libgallium_wgl.dll" $folder
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          & $env:PROBE time "$folder\silentsuite.exe" "$env:RESULTS\mesa"
+          & $env:PROBE brief "$folder\silentsuite.exe" "$env:RESULTS\mesa"
+      - name: The other way to draw fonts
+        if: matrix.gtk == 'prebuilt'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          $env:PANGOCAIRO_BACKEND = 'fc'
+          & $env:PROBE brief $env:APP "$env:RESULTS\fontconfig"
+      - name: A folder of its own
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          $folder = "$env:RUNNER_TEMP\SilentSuite"
+          python native\linux\trial\pack.py $env:APP $env:GTK $folder | Tee-Object "$env:RESULTS\pack.txt"
+          Get-ChildItem "$env:GTK\share\doc" -Recurse -File | Where-Object Name -Match 'COPYING|LICEN' | ForEach-Object {
+            "{0}: {1}" -f $_.FullName.Substring("$env:GTK\share\doc\".Length), ((Get-Content $_ -TotalCount 12 | Where-Object { $_.Trim() } | Select-Object -First 3) -join ' / ')
+          } | Set-Content "$env:RESULTS\licences.txt"
+          7z a -tzip "$env:RUNNER_TEMP\SilentSuite.zip" $folder | Select-Object -Last 2
+          "zipped {0:N1} MB" -f ((Get-Item "$env:RUNNER_TEMP\SilentSuite.zip").Length / 1MB) | Tee-Object "$env:RESULTS\pack.txt" -Append
+          Rename-Item C:\gtk-build gtk-away
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          & $env:PROBE time "$folder\silentsuite.exe" "$env:RESULTS\folder"
+          & $env:PROBE brief "$folder\silentsuite.exe" "$env:RESULTS\folder"
+          Rename-Item C:\gtk-away gtk-build
+      - name: Twice the size
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          & $env:PROBE scale 200
+          & $env:PROBE brief $env:APP "$env:RESULTS\twice"
+          & $env:PROBE scale 100
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gtk-windows-${{ matrix.gtk }}
+          path: results
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: folder-${{ matrix.gtk }}
+          path: ${{ runner.temp }}/SilentSuite.zip
+          if-no-files-found: warn
+          retention-days: 7

@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_uint, c_void, CString};
 use std::fs::File;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::fd::{FromRawFd, IntoRawFd};
 use std::path::PathBuf;
 
@@ -148,6 +149,7 @@ pub fn load() {
 /// Only this app gets the font: it is not installed. GTK has no way to add one from memory in this
 /// version, so it is read from a file without a name, which stays open for as long as the app runs.
 /// Without it the text has the font of the system.
+#[cfg(unix)]
 fn load_font() {
     #[link(name = "fontconfig")]
     extern "C" {
@@ -172,6 +174,34 @@ fn load_font() {
     let path = path.expect("it has no zero byte");
     // SAFETY: without a configuration it takes the current one, and it copies the path.
     unsafe { FcConfigAppFontAddFile(std::ptr::null_mut(), path.as_ptr()) };
+}
+
+/// Pango takes a file only, so the font is written to one first.
+#[cfg(windows)]
+fn load_font() {
+    #[link(name = "pangocairo-1.0")]
+    extern "C" {
+        fn pango_cairo_font_map_get_default() -> *mut c_void;
+    }
+    #[link(name = "pango-1.0")]
+    extern "C" {
+        fn pango_font_map_add_font_file(
+            map: *mut c_void,
+            file: *const c_char,
+            error: *mut *mut c_void,
+        ) -> c_int;
+    }
+    let path = std::env::temp_dir().join(format!("silentsuite-inter-{}.ttf", std::process::id()));
+    if File::create(&path).and_then(|mut file| file.write_all(FONT)).is_err() {
+        return eprintln!("trial: the font could not be written");
+    }
+    let path = CString::new(path.to_string_lossy().as_bytes()).expect("it has no zero byte");
+    // SAFETY: the map lives as long as the thread, the path is a C string, errors are not wanted.
+    let is_taken = unsafe {
+        let map = pango_cairo_font_map_get_default();
+        pango_font_map_add_font_file(map, path.as_ptr(), std::ptr::null_mut())
+    };
+    eprintln!("trial: font taken {is_taken}");
 }
 
 /// The one loaded last wins.

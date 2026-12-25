@@ -23,6 +23,7 @@ mod preferences;
 mod question;
 mod reminders;
 mod search;
+#[cfg_attr(windows, path = "trial_secrets.rs")]
 mod secrets;
 mod series_question;
 mod shell;
@@ -30,10 +31,13 @@ mod sign_in;
 mod small_calendar;
 mod task_editor;
 mod tasks;
+#[cfg(windows)]
+mod trial;
 mod week;
 mod window;
 
 use std::fs::{DirBuilder, File, TryLockError};
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
@@ -47,6 +51,8 @@ const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
 const SERVICE: &str = "--gapplication-service";
 
 fn main() -> glib::ExitCode {
+    #[cfg(windows)]
+    trial::prepare();
     // A made-up account in memory, for the UI tests.
     let is_demo = is_given("--demo");
     if is_demo {
@@ -78,10 +84,14 @@ fn main() -> glib::ExitCode {
     // Starting the app a second time comes here too, in the copy that already runs.
     app.connect_activate(move |app| match app.active_window() {
         Some(window) => window.present(),
-        None => match open_core(is_demo) {
-            Ok(client) => MainWindow::open(app, client, !in_background),
-            Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
-        },
+        None => {
+            match open_core(is_demo) {
+                Ok(client) => MainWindow::open(app, client, !in_background),
+                Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
+            }
+            #[cfg(windows)]
+            trial::watch(app);
+        }
     });
     let mut arguments = vec!["silentsuite"];
     // The desktop starts it this way for a click on a notification, and then says what to open.
@@ -103,11 +113,11 @@ fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
         return CoreClient::fake(dates::today()).map_err(|_| FAILED);
     }
     let folder = glib::user_data_dir().join(app::ID);
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&folder)
-        .map_err(|_| FAILED)?;
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&folder).map_err(|_| FAILED)?;
     // Two cores in one folder could spend the same session. GTK already keeps to one copy of the
     // app for each desktop session; this is for a user who has two.
     let lock = File::create(folder.join("lock")).map_err(|_| FAILED)?;
