@@ -746,6 +746,7 @@ Check 'signing out with neither the session deleted nor the server there' {
     Assert-Disk
 }
 
+Remove-Item $lose -ErrorAction Ignore # The check before has left it.
 $asUser = $true
 $id = 'SilentSuite.Desktop.Test'
 Check 'a reminder of a real event, and the window comes back when the session ends' {

@@ -29,6 +29,15 @@ function Turn-On {
     Assert (Test-Key $id) 'the entry that notifications need'
 }
 
+# Each check begins with reminders off, also if the one before has failed.
+function Reset-Reminders {
+    Remove-Item "HKCU:/Software/Classes/AppUserModelId/$id" -Recurse -ErrorAction Ignore
+    Remove-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' $id -ErrorAction Ignore
+}
+
+Restart-Explorer
+Start-Sleep -Seconds 5
+
 Check 'closing the window quits while reminders are off' {
     Open-Settings
     Assert (-not (Test-On 'RemindersSwitch')) 'reminders are off at first'
@@ -63,9 +72,10 @@ Check 'reminders come while the window is closed, and a click opens one' {
     Assert (Test-Key $id) 'reminders are still on'
 }
 
+# Still on from the check before, if that one has worked.
 Check 'a start with Windows shows no window, and turning reminders off removes everything' {
-    # Still on from the check before.
     Open-Settings
+    if (-not (Test-On 'RemindersSwitch')) { Switch-To 'RemindersSwitch' $true }
     Switch-To 'StartSwitch' $true
     Switch-To 'TitlesSwitch' $false
     Save-Screenshot 'settings'
@@ -85,6 +95,8 @@ Check 'a start with Windows shows no window, and turning reminders off removes e
     Assert ($shown -match '<text>Event at \d' -and $shown.Contains('<text>Task due</text>')) "no titles, but: $shown"
     Assert (-not ($shown -match 'Stand-up|offer')) 'no titles'
     Assert (-not (Test-Shown)) 'still no window'
+    Restart-Explorer
+    Wait-Icon # The new taskbar has it, too.
     Send-IconClick
     Wait-Shown
     $script:window = $auto::FromHandle($handle)
@@ -101,6 +113,7 @@ Check 'a start with Windows shows no window, and turning reminders off removes e
     # Now closing the window quits again.
 }
 
+Reset-Reminders
 Check 'closing asks about typed text, and so does the end of Windows' {
     Turn-On
     Close-Settings
@@ -117,6 +130,12 @@ Check 'closing asks about typed text, and so does the end of Windows' {
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Hidden
     Assert ([Native]::AskToEnd($handle) -eq 1) 'Windows may end while the window is hidden'
+    # For the picture only: Windows puts a new icon behind an arrow.
+    $taskbar = $auto::RootElement.FindFirst($scope::Children, [Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'Shell_TrayWnd'))
+    $arrow = $taskbar.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Show Hidden Icons'))
+    if ($arrow) { Invoke-Element $arrow } else { '  (no arrow in the taskbar)' }
+    Save-Screenshot 'icon' -WholeScreen
+    Send '{ESC}'
     Assert (-not $process.HasExited) 'the question alone ends nothing'
     Send-IconClick
     Wait-Shown
@@ -132,8 +151,9 @@ Check 'closing asks about typed text, and so does the end of Windows' {
     Wait-Exit
 }
 
+Reset-Reminders
 Check 'signing out turns reminders off' {
-    Open-Settings
+    Turn-On
     Switch-To 'StartSwitch' $true
     Close-Settings
     (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
@@ -142,6 +162,19 @@ Check 'signing out turns reminders off' {
     Wait-Id 'NameField' | Out-Null
     Wait-For 'the registry to be empty' { -not (Test-Key $id) -and -not (Get-RunValue $id) } | Out-Null
     Assert (-not [Native]::HasIcon($handle)) 'no icon'
+}
+
+Reset-Reminders
+$zone = tzutil /g
+Check 'a new time zone shows at once' {
+    # 8:30 in Berlin is in the afternoon in Tokyo.
+    Wait-For 'the time before' { (Get-Events 'Stand-up')[0].Current.Name -match '\sAM\s' } | Out-Null
+    try {
+        tzutil /s 'Tokyo Standard Time'
+        Wait-For 'the time in Tokyo' { (Get-Events 'Stand-up')[0].Current.Name -match '\sPM\s' } | Out-Null
+    }
+    finally { tzutil /s $zone }
+    Wait-For 'the time as it was' { (Get-Events 'Stand-up')[0].Current.Name -match '\sAM\s' } | Out-Null
 }
 
 if ($script:failed) { throw "$($script:failed) checks failed" }

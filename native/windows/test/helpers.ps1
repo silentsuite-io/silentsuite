@@ -10,6 +10,7 @@ $types = [Windows.Automation.ControlType]
 $App = (Resolve-Path $App).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $failed = 0
+$stage = [IO.Path]::GetFileNameWithoutExtension($MyInvocation.ScriptName)
 $arguments = @()
 $ready = { }
 $asUser = $false # Whether the app starts with the rights of a normal user. The runner is an administrator.
@@ -121,7 +122,7 @@ function Check([string] $Name, [scriptblock] $Test) {
         "FAILED - $Name`n  $_`n  $($_.ScriptStackTrace -replace "`n", "`n  ")"
         if ($script:window -and -not $script:process.HasExited) {
             try {
-                Save-Screenshot "failed-$($script:failed)"
+                Save-Screenshot "failed-$stage-$($script:failed)" -WholeScreen
                 $seen = Search ([Windows.Automation.Condition]::TrueCondition) | Select-Object -First 80 |
                     ForEach-Object { "$($_.Current.AutomationId)|$($_.Current.Name)" }
                 "  On screen: $($seen -join '; ')"
@@ -252,7 +253,21 @@ function Test-Shown { [Native]::IsWindowVisible($script:handle) }
 function Wait-Hidden {
     Wait-For 'the window to hide' { -not (Test-Shown) } | Out-Null
     Assert (-not $script:process.HasExited) 'the app still runs'
-    Assert ([Native]::HasIcon($script:handle)) 'an icon in the notification area'
+    Wait-Icon
+}
+
+function Wait-Icon { Wait-For 'the icon in the notification area' { [Native]::HasIcon($script:handle) } | Out-Null }
+
+# On a CI machine Explorer runs as administrator, and Windows does not let a normal program talk to it.
+# On the computer of a user it is a normal program itself.
+function Restart-Explorer {
+    Set-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon' AutoRestartShell 0 -Type DWord
+    Get-Process explorer -ErrorAction Ignore | Stop-Process -Force
+    Wait-For 'the end of the taskbar' { -not [Native]::HasTaskbar() } | Out-Null
+    [void][Native]::StartNormal("$env:SystemRoot/explorer.exe", '')
+    Wait-For 'a new taskbar' { [Native]::HasTaskbar() } 60 | Out-Null
+    $levels = Get-Process explorer | ForEach-Object { try { '0x{0:X}' -f [Native]::Level($_.Id) } catch { 'gone' } }
+    "  Explorer has started again, level $($levels -join ', ')"
 }
 
 function Wait-Shown { Wait-For 'the window to come back' { Test-Shown } 70 | Out-Null }
@@ -262,7 +277,9 @@ function Send-IconClick { [Native]::ClickIcon($script:handle, 0x400) }
 
 function Send-Quit {
     [Native]::ClickIcon($script:handle, 0x7B)
-    Invoke-Element (Wait-Name 'Quit' $types::MenuItem)
+    Wait-For 'the menu of the icon' { [Native]::HasMenu() } | Out-Null
+    Start-Sleep -Milliseconds 300
+    [Native]::Click(345, 286) # "Quit" is the last entry of a menu that ends at 300, 300.
 }
 
 function Wait-Exit {

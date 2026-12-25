@@ -17,10 +17,10 @@ public static class Native
     }
     [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
     [StructLayout(LayoutKind.Sequential)] struct Label { public IntPtr Sid; public int Attributes; }
-    [StructLayout(LayoutKind.Sequential)] struct IconName { public int Size; public IntPtr Window; public int Id; public Guid Guid; }
-    [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
 
     [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int id);
+    [DllImport("advapi32", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int kind, byte[] data, int size, out int needed);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("advapi32", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
     [DllImport("advapi32", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, int access, IntPtr attributes, int level, int type, out IntPtr copy);
@@ -36,7 +36,8 @@ public static class Native
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32", SetLastError = true)] static extern bool PostMessageW(IntPtr window, int message, IntPtr w, IntPtr l);
     [DllImport("user32", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int time, out IntPtr result);
-    [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref IconName icon, out Box box);
+    [DllImport("shell32")] static extern bool Shell_NotifyIconW(int what, byte[] data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
     [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
 
@@ -78,12 +79,34 @@ public static class Native
         return found;
     }
 
+    // The taskbar takes a change to an icon only if it has that icon. This one changes nothing.
     public static bool HasIcon(IntPtr window)
     {
-        var icon = new IconName { Window = window, Id = 1 };
-        icon.Size = Marshal.SizeOf<IconName>();
-        Box box;
-        return Shell_NotifyIconGetRect(ref icon, out box) == 0;
+        var data = new byte[976]; // NOTIFYICONDATAW with its size, the window and the number of the icon.
+        BitConverter.GetBytes(data.Length).CopyTo(data, 0);
+        BitConverter.GetBytes((long)window).CopyTo(data, 8);
+        BitConverter.GetBytes(1).CopyTo(data, 16);
+        return Shell_NotifyIconW(1, data);
+    }
+
+    // The menu of the icon is one of Windows itself, which UI Automation does not show.
+    public static bool HasMenu() { return IsWindowVisible(FindWindowW("#32768", null)); }
+
+    public static bool HasTaskbar() { return FindWindowW("Shell_TrayWnd", null) != IntPtr.Zero; }
+
+    // 0x2000 is a normal program, 0x3000 one that runs as administrator.
+    public static int Level(int process)
+    {
+        var handle = OpenProcess(0x1000, false, process);
+        Check(handle != IntPtr.Zero);
+        IntPtr token;
+        Check(OpenProcessToken(handle, 8, out token));
+        var data = new byte[100];
+        int size;
+        Check(GetTokenInformation(token, 25, data, data.Length, out size)); // A pointer and a number, then the label itself.
+        CloseHandle(token);
+        CloseHandle(handle);
+        return BitConverter.ToInt32(data, size - 4);
     }
 
     public static void ClickIcon(IntPtr window, int what)
