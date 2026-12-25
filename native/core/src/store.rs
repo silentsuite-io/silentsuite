@@ -2,8 +2,9 @@
 //! were read, and the changes that wait. It opens only with the account's key, which is not in it.
 //!
 //! What can be read without the key: UIDs, revisions, access levels, the server's sync tokens, which
-//! collections are of the same type, the number and size of items and of waiting changes, and when the
-//! last sync was.
+//! collections are of the same type, the number and size of items and of waiting changes, when the
+//! last sync was, and when the app last looked for reminders or gave one, with what the clock of the
+//! device showed then.
 //!
 //! What the server sent and how far that goes are stored in one transaction. Otherwise the server
 //! would not send a change again that never reached the disk.
@@ -17,6 +18,8 @@ use std::time::Duration;
 
 use rusqlite::types::FromSql;
 use rusqlite::{params, Connection, Error, ErrorCode, OpenFlags, OptionalExtension, Transaction};
+
+use crate::reminders::Mark;
 
 pub(crate) const EXTENSION: &str = "db";
 /// Of a complete new file that is to replace a damaged one.
@@ -44,6 +47,8 @@ const LIST_AGAIN: &str = "
 const EMPTY_THE_LOG: &str = "PRAGMA wal_checkpoint(TRUNCATE);";
 const LIST_STOKEN: &str = "stoken";
 const LAST_SYNCED: &str = "synced";
+const LOOKED: &str = "looked";
+const LOOKED_CLOCK: &str = "looked clock";
 /// A virus scanner can hold a file for a moment. This is on the core's thread.
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
@@ -79,6 +84,8 @@ pub(crate) struct Contents {
     pub(crate) stoken: Option<String>,
     /// In milliseconds since 1970.
     pub(crate) last_synced: Option<i64>,
+    /// How far reminders were looked for.
+    pub(crate) looked: Option<Mark>,
     pub(crate) collections: BTreeMap<String, StoredCollection>,
     /// In the order they were made.
     pub(crate) changes: BTreeMap<u32, Vec<u8>>,
@@ -169,6 +176,7 @@ impl Store {
         let mut contents = Contents {
             stoken: self.info(LIST_STOKEN)?,
             last_synced: self.info(LAST_SYNCED)?,
+            looked: self.looked()?,
             ..Contents::default()
         };
         read_changes(&self.db, "ASC", &mut contents.changes)?;
@@ -196,6 +204,11 @@ impl Store {
             }
         }
         Ok(contents)
+    }
+
+    fn looked(&self) -> rusqlite::Result<Option<Mark>> {
+        let (at, clock) = (self.info(LOOKED)?, self.info(LOOKED_CLOCK)?);
+        Ok(at.zip(clock).map(|(at, clock)| Mark { at, clock }))
     }
 
     fn info<T: FromSql>(&self, name: &str) -> rusqlite::Result<Option<T>> {
@@ -264,6 +277,16 @@ impl Writer<'_> {
             "INSERT OR REPLACE INTO info (name, value) VALUES (?1, ?2)",
             params![LAST_SYNCED, at],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_looked(&self, mark: Mark) -> rusqlite::Result<()> {
+        for (name, value) in [(LOOKED, mark.at), (LOOKED_CLOCK, mark.clock)] {
+            self.0.execute(
+                "INSERT OR REPLACE INTO info (name, value) VALUES (?1, ?2)",
+                params![name, value],
+            )?;
+        }
         Ok(())
     }
 
@@ -467,10 +490,13 @@ pub(crate) mod tests {
     }
 
     /// Two collections with items, and two changes.
+    const LOOKED_AT: Mark = Mark { at: 8, clock: 9 };
+
     fn fill(store: &mut Store) {
         let filled = store.write(|copy| {
             copy.set_list_stoken(Some("list"))?;
             copy.set_last_synced(7)?;
+            copy.set_looked(LOOKED_AT)?;
             for uid in ["one", "two"] {
                 copy.put_collection(uid, &record(uid))?;
                 for item in ["a", "b"] {
@@ -514,6 +540,7 @@ pub(crate) mod tests {
         let (mut store, contents) = Store::open(&folder.db()).unwrap();
         assert_eq!(contents.stoken.as_deref(), Some("list"));
         assert_eq!(contents.last_synced, Some(7));
+        assert_eq!(contents.looked, Some(LOOKED_AT));
         assert_eq!(contents.changes, changes());
         let one = &contents.collections["one"];
         assert_eq!((one.stoken.as_deref(), one.behind), (Some("page"), false));

@@ -26,6 +26,8 @@ talk to a server: three versions of that code could each damage the same data in
   back as it was, so that what is not shown of that row stays.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
+- Show what `take_due_reminders` gives, once at the start and after each `CoreChange::Reminders`, while
+  the user wants reminders. The app has no timer and no rule for it.
 - Close the editor on `Saved` and `Waiting`. After any other answer keep it open with what the user
   typed.
 

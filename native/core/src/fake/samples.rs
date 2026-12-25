@@ -161,6 +161,25 @@ impl FakeAccount {
             contact.draft = numbered(&contact.draft);
         }
 
+        // A contact with a photo, in an address book that the user could still change then.
+        self.set_writable("team", true);
+        let number = self.titled("Front Desk")?;
+        if let Some(Item {
+            content: Content::Contact(contact),
+            ..
+        }) = self.items.get_mut(&number)
+        {
+            contact.photo = Some(PHOTO.to_vec());
+        }
+        let id = number.to_string();
+        let mut opened = self.contact_details(&id)?;
+        opened.draft.job_title = "Reception".to_owned();
+        let photo = PhotoEdit::Keep;
+        let kept = self.update_contact(&id, &opened.revision, opened.draft, photo, None)?;
+        let reason = RefusalReason::NotWritable;
+        self.fail_sample(&kept, WaitingState::Refused { reason });
+        self.set_writable("team", false);
+
         let draft = task("tasks", "Buy flowers", None);
         self.create_task(draft, None)?;
         self.keep_unreadable();
@@ -169,6 +188,13 @@ impl FakeAccount {
             change.was_sent = true;
         }
         Ok(())
+    }
+
+    fn set_writable(&mut self, book_id: &str, can_write: bool) {
+        let mut books = self.address_books.iter_mut();
+        if let Some(book) = books.find(|book| book.id == book_id) {
+            book.can_write = can_write;
+        }
     }
 
     fn fail_sample(&mut self, kept: &SaveResult, state: WaitingState) {

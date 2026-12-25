@@ -18,6 +18,7 @@ mod pins;
 mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
+mod reminders;
 mod server;
 mod sign_in;
 mod store;
@@ -131,6 +132,9 @@ impl CoreClient {
     /// - `full-disk`: `OfflineCopy::Failed`.
     ///
     /// Without `remember` it is `OfflineCopy::NotKept`.
+    ///
+    /// Three seconds after the first `take_due_reminders` two reminders are due, one for an event and
+    /// one for a task.
     ///
     /// Saving an event, a task or a contact with one of these titles gives that result. Deleting
     /// always works.
@@ -586,6 +590,22 @@ impl CoreClient {
         .await
     }
 
+    /// What is due now, the oldest first. Each is given once, so show them all. The core looks for the
+    /// next ones after the first call in a run, and says `CoreChange::Reminders` when there are some.
+    ///
+    /// Call it at the start and after that change, but only while the user wants reminders. When they
+    /// turn them on, call it once and drop what it gives. It gives what fell due while the app was
+    /// closed or the device slept, if that is less than an hour ago or still ahead. `Locked`: nothing
+    /// until the account is confirmed. If the time cannot be stored, some can come again after the
+    /// next start.
+    pub async fn take_due_reminders(&self, display_zone: String) -> Result<Vec<Reminder>> {
+        self.run(move |worker| match &mut worker.account {
+            Account::Fake(account) => account.take_due_reminders(&display_zone),
+            Account::Real(account) => account.take_due_reminders(&display_zone),
+        })
+        .await
+    }
+
     pub async fn sync_status(&self) -> Result<SyncStatus> {
         self.read(|fake| Ok(fake.sync_status()), |view| Ok(view.sync.clone()))
             .await
@@ -762,17 +782,22 @@ impl Worker {
             account.load();
         }
         loop {
-            let due = match &self.account {
-                Account::Fake(account) => account.due(),
-                Account::Real(account) => account.due(),
+            let (due, look) = match &self.account {
+                Account::Fake(account) => (account.due(), None),
+                Account::Real(account) => (account.due(), account.next_look()),
             };
-            let job = match due {
+            let job = match due.into_iter().chain(look).min() {
                 None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 // A job that waits already comes first, even when the time is over.
                 Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
             };
+            if let Account::Real(account) = &mut self.account {
+                account.look();
+            }
             match job {
                 Ok(job) => job(self),
+                // It was only time to look for reminders.
+                Err(RecvTimeoutError::Timeout) if due.is_none_or(|due| due > Instant::now()) => {}
                 Err(RecvTimeoutError::Timeout) => match &mut self.account {
                     Account::Fake(account) => {
                         account.step();
@@ -852,10 +877,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The IANA name of this device's time zone, or `UTC` if it has none.
+/// The IANA name of this device's time zone now, or `UTC` if it has none.
 #[uniffi::export]
 pub fn device_zone() -> String {
-    let zone = TimeZone::system();
+    let zone = reminders::device_zone_now();
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 

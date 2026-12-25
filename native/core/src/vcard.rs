@@ -2,7 +2,7 @@
 //! that a card another client wrote is read the same way here as in the web app. Unlike there, a card
 //! keeps its version, and each line that is not changed keeps every byte.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ical::{escape, fold, outside_quotes, split_unescaped, unescape};
 
@@ -288,7 +288,7 @@ impl Card {
     }
 
     /// The labels of phone numbers and addresses, by their groups.
-    pub(crate) fn labels(&self) -> Vec<(String, String)> {
+    pub(crate) fn labels(&self) -> BTreeMap<String, String> {
         let properties = || self.properties().map(|(_, property)| property);
         let labeled = properties().filter(|one| LABELED.contains(&one.name.as_str()));
         let labeled: BTreeSet<String> = labeled.map(|one| one.group).collect();
@@ -299,9 +299,9 @@ impl Card {
     }
 
     /// What kind of number or address it is.
-    pub(crate) fn kind(property: &Property, labels: &[(String, String)]) -> String {
-        let label = labels.iter().rfind(|(group, _)| *group == property.group);
-        if let Some((_, label)) = label.filter(|(_, label)| !label.is_empty()) {
+    pub(crate) fn kind(property: &Property, labels: &BTreeMap<String, String>) -> String {
+        let label = labels.get(&property.group);
+        if let Some(label) = label.filter(|label| !label.is_empty()) {
             return label.clone();
         }
         let kinds = property.parameter("TYPE");
