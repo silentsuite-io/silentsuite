@@ -65,7 +65,7 @@ public static class Native
         return process.ProcessId;
     }
 
-    // Also a hidden one. Zero if there is none.
+    // Also a hidden one. The name of a page can come before the title. Zero if there is none.
     public static IntPtr FindWindow(int process, string title)
     {
         var found = IntPtr.Zero;
@@ -75,7 +75,7 @@ public static class Native
             GetWindowThreadProcessId(window, out id);
             var text = new StringBuilder(200);
             if (id == process) GetWindowTextW(window, text, 200);
-            if (text.ToString() == title) found = window;
+            if (text.ToString().EndsWith(title)) found = window;
             return found == IntPtr.Zero;
         }, IntPtr.Zero);
         return found;
@@ -148,6 +148,48 @@ public static class Native
         IntPtr answer;
         Check(SendMessageTimeoutW(window, 0x11, IntPtr.Zero, IntPtr.Zero, 2, 10000, out answer) != IntPtr.Zero);
         return (int)answer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr window, out Box box);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Box box);
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr window, ref Box corner);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, int flags);
+    [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32")] static extern int GetDisplayConfigBufferSizes(int flags, out uint paths, out uint modes);
+    [DllImport("user32")] static extern int QueryDisplayConfig(int flags, ref uint paths, byte[] path, ref uint modes, byte[] mode, IntPtr topology);
+    [DllImport("user32")] static extern int DisplayConfigGetDeviceInfo(byte[] packet);
+    [DllImport("user32")] static extern int DisplayConfigSetDeviceInfo(byte[] packet);
+
+    // Gives the inside of the window this size, and says where it is.
+    public static Box Resize(IntPtr window, int width, int height)
+    {
+        Box outer, inner;
+        GetWindowRect(window, out outer); GetClientRect(window, out inner);
+        SetWindowPos(window, IntPtr.Zero, 100, 40, width + outer.Right - outer.Left - inner.Right, height + outer.Bottom - outer.Top - inner.Bottom, 4);
+        var corner = new Box(); // Only its first two numbers, a point, are read and written.
+        ClientToScreen(window, ref corner);
+        return corner;
+    }
+
+    public static void Point(int x, int y) { SetCursorPos(x - 1, y); System.Threading.Thread.Sleep(50); SetCursorPos(x, y); }
+
+    // Makes everything on the screen larger, as Windows' own settings do it. The two packets are not documented.
+    public static int Scale(int percent)
+    {
+        int[] steps = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
+        uint paths, modes;
+        GetDisplayConfigBufferSizes(2, out paths, out modes);
+        var path = new byte[72 * paths]; var mode = new byte[64 * modes];
+        QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero);
+        var get = new byte[32];
+        BitConverter.GetBytes(-3).CopyTo(get, 0); BitConverter.GetBytes(32).CopyTo(get, 4); Array.Copy(path, 0, get, 8, 12);
+        DisplayConfigGetDeviceInfo(get);
+        var set = new byte[24];
+        BitConverter.GetBytes(-4).CopyTo(set, 0); BitConverter.GetBytes(24).CopyTo(set, 4); Array.Copy(path, 0, set, 8, 12);
+        BitConverter.GetBytes(Array.IndexOf(steps, percent) + BitConverter.ToInt32(get, 20)).CopyTo(set, 20);
+        return DisplayConfigSetDeviceInfo(set);
     }
 
     public static void Click(int x, int y)

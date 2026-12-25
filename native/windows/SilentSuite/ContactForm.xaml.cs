@@ -150,7 +150,7 @@ public sealed partial class ContactForm : EditorForm
         var remove = new Button
         {
             Content = new FontIcon { FontSize = 12, Glyph = "" },
-            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+            Style = (Style)Application.Current.Resources["QuietButton"],
         };
         AutomationProperties.SetName(remove, $"Remove {what}");
         remove.Click += (_, _) =>
@@ -190,9 +190,9 @@ public sealed partial class ContactForm : EditorForm
     private void FillBorn(Birthday? born)
     {
         var date = born as Birthday.Date;
-        var year = date is null ? DateTime.Today.Year : date.Year ?? 2000; // It has a 29th of February.
+        var year = date is null ? Dates.Today.Year : date.Year ?? 2000; // It has a 29th of February.
         BornPicker.MinYear = MomentField.ToPicker(new DateOnly(Math.Clamp(year, FirstYear, 1900), 1, 1));
-        BornPicker.MaxYear = MomentField.ToPicker(new DateOnly(Math.Max(year, DateTime.Today.Year), 12, 31));
+        BornPicker.MaxYear = MomentField.ToPicker(new DateOnly(Math.Max(year, Dates.Today.Year), 12, 31));
         if (born is Birthday.Text text)
         {
             (fixedBorn, BornBox.Text) = (born, text.Words);

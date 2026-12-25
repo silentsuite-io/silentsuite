@@ -1,0 +1,34 @@
+<UserControl
+    x:Class="SilentSuite.NotYetView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
+  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+    <Border
+        Width="64"
+        Height="64"
+        HorizontalAlignment="Center"
+        Background="{ThemeResource primary-10}"
+        CornerRadius="{StaticResource radius-2xl}">
+      <local:Icon x:Name="Sign" FontSize="32" Foreground="{ThemeResource primary-text-60}" />
+    </Border>
+    <TextBlock
+        x:Name="Heading"
+        Margin="0,18,0,8"
+        HorizontalAlignment="Center"
+        AutomationProperties.HeadingLevel="Level1"
+        FontSize="16"
+        FontWeight="Medium" />
+    <TextBlock
+        x:Name="Text"
+        HorizontalAlignment="Center"
+        FontSize="14"
+        Foreground="{ThemeResource muted}" />
+    <Button
+        x:Name="RemindersButton"
+        Margin="0,20,0,0"
+        HorizontalAlignment="Center"
+        Content="Reminders"
+        Visibility="Collapsed" />
+  </StackPanel>
+</UserControl>

@@ -21,7 +21,7 @@ public abstract partial class Section : UserControl
     private protected CoreClient Core { get; }
     private protected MainPage Page { get; }
 
-    // What the check boxes in the pane are for.
+    // What the sidebar lists.
     internal Collection[] Collections { get; private set; } = [];
 
     private protected abstract Button New { get; }
@@ -31,6 +31,9 @@ public abstract partial class Section : UserControl
     private protected abstract Task<ItemList[]> ReadCollections();
     private protected abstract Task LoadItems();
     internal abstract void ShowItems();
+
+    // How many are in a list. Null if the sidebar does not say it.
+    internal virtual int? CountOf(string collection) => null;
 
     // Shows this one in the editor, unless another one is open.
     internal abstract Task Open(string id);

@@ -63,7 +63,7 @@ function Assert-Whole([string] $List, [string] $Uid, [string[]] $Lines) {
 
 # Nothing waits any more.
 function Wait-Synced {
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Get-Sync) -match '^Synced [^(]*$' } 70 | Out-Null
 }
 
 function Set-Server {
@@ -92,9 +92,7 @@ function Save-As([string] $Title, [string] $Which) {
 }
 
 function Send-SignOut {
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Log-Out
 }
 
 function Exit-Account {
@@ -268,7 +266,7 @@ Check 'the next start is signed in and can save' {
 
 Check 'the renewed session is stored too' {
     Invoke-Element (Wait-Id 'SyncButton')
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } | Out-Null
+    Wait-For 'the end of the sync' { (Get-Sync).StartsWith('Synced') } | Out-Null
     Assert (-not (Find-Id 'SignInButton')) 'no ended session'
 }
 
@@ -276,7 +274,7 @@ Check 'a save whose answer was lost settles by itself' {
     Set-Content $lose 'answers'
     New-Event 'Lost answer'
     Wait-Closed
-    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed' } | Out-Null
+    Wait-For 'the sync to say so' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'the event on the server'
     Remove-Item $lose
     # Without a word from the user: the core looks every 30 seconds.
@@ -293,7 +291,7 @@ $ready = {
     Wait-Event 'Kept' | Out-Null
 }
 Check 'a start without a connection shows the calendar and keeps changes' {
-    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline' } | Out-Null
+    Wait-For 'the sync to say so' { (Get-Sync) -match '^Offline( ·|$)' } | Out-Null
     Save-Screenshot 'real-offline'
     Open-Event 'Kept'
     Set-Text 'LocationBox' 'Room 5b'
@@ -307,13 +305,13 @@ Check 'a start without a connection shows the calendar and keeps changes' {
     Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
     Wait-Closed
     Wait-For 'the event to go' { -not (Get-Events 'Lost answer') } | Out-Null
-    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 3 not confirmed' } | Out-Null
+    Wait-For 'the count' { (Get-Sync) -match '^Offline \(3 queued\)' } | Out-Null
     Assert-Disk 'copy', 'session'
     # All three are stored, so the window closes without a question.
 }
 
 Check 'changes that wait outlast a restart and are sent once' {
-    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 3 not confirmed' } | Out-Null
+    Wait-For 'the count' { (Get-Sync) -match '^Offline \(3 queued\)' } | Out-Null
     Wait-Event 'Made offline' | Out-Null
     Assert (-not (Get-Events 'Lost answer')) 'the deleted event is still gone'
     Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
@@ -340,7 +338,7 @@ Check 'a new event that the server has after all is not made twice' {
     Set-Content $lose 'answers'
     New-Event 'Unclear'
     Wait-Closed
-    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed' } | Out-Null
+    Wait-For 'the sync to say so' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null
     Set-Content $lose 'unreadable'
     # After three answers that nobody can read the core gives up.
     Wait-For 'the note' {
@@ -383,7 +381,7 @@ Check 'tasks with a real account, which the other client reads whole' {
     $uids.Milk = New-TaskText 'Milk' | node $otherClient tasks add
     New-TaskText 'Old errand' | node $otherClient tasks add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
-    Wait-Name 'Fixture tasks' $types::CheckBox | Out-Null
+    Wait-Name 'Hide Fixture tasks' $types::Button | Out-Null
     Wait-Line 'Old errand' | Out-Null
 
     # Done and not done.
@@ -430,7 +428,7 @@ Check 'contacts with a real account, which the other client reads whole' {
     $uids.Ada = New-ContactText 'Ada' 'Lovelace' | node $otherClient contacts add
     New-ContactText 'Old' 'Card' | node $otherClient contacts add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
-    Wait-Name 'Fixture contacts' $types::CheckBox | Out-Null
+    Wait-Name 'Hide Fixture contacts' $types::Button | Out-Null
     Wait-Line 'Old Card' | Out-Null
 
     Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
@@ -464,7 +462,7 @@ Check 'contacts with a real account, which the other client reads whole' {
 }
 
 Set-Content $lose 'everything'
-$ready = { Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name.StartsWith('Offline') } | Out-Null }
+$ready = { Wait-For 'the sync to say so' { (Get-Sync).StartsWith('Offline') } | Out-Null }
 Check 'tasks and contacts without a connection' {
     Open-Section 'Tasks'
     Toggle-Element (Wait-Id 'CompletedButton')
@@ -497,7 +495,7 @@ Check 'tasks and contacts without a connection' {
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete contact' $types::MenuItem)
     Wait-NoLine 'Old Card'
-    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -match '^Offline, \d+ not confirmed$' } | Out-Null
+    Wait-For 'the count' { (Get-Sync) -match '^Offline \(\d+ queued\)' } | Out-Null
     Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
     Assert-Disk 'copy', 'session'
     # All of it is stored, so the window closes without a question.
@@ -555,7 +553,7 @@ Check 'a task and a contact that another client changed at the same time keep bo
     $task = "$(Quoted 'Oat milk') was changed elsewhere. Your changes are not saved."
     $contact = "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
     Wait-For 'both notes' { (Find-Name $task) -and (Find-Name $contact) } 70 | Out-Null
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Get-Sync).StartsWith('Synced') } 70 | Out-Null
 
     Invoke-Element (Get-NoteButton $task 'WaitingButton' 'Open')
     Wait-Id 'PlaceBox' | Out-Null
@@ -617,7 +615,7 @@ Check 'a change that was not saved survives signing in again and makes no second
     # Someone else cannot sign in over it.
     Set-Text 'NameField' $other
     Send-Password $env:SS_FIXTURE_PASSWORD
-    Wait-Name 'The other account still has unsaved changes. Sign out of it first.' | Out-Null
+    Wait-Name 'The other account still has unsaved changes. Log out of it first.' | Out-Null
     Save-Screenshot 'sign-in-other-account'
 
     # Signed in again, but the events are not there yet. That does not mean this one was deleted.
@@ -633,7 +631,7 @@ Check 'a change that was not saved survives signing in again and makes no second
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-For 'the events' { Get-Events 'Theirs again' } 70 | Out-Null
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Get-Sync).StartsWith('Synced') } 70 | Out-Null
     Invoke-Element (Wait-Id 'WaitingButton')
     Wait-Name 'Your changes are not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'Typed') 'the typed title'

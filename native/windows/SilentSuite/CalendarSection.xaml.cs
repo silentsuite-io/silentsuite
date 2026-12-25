@@ -3,14 +3,17 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
 
 public sealed partial class CalendarSection : Section
 {
+    // All of the month and of the weeks at its ends, as the sidebar shows it.
     private DayEvents[] days = [];
-    private DateOnly shownFrom; // The first of `days`.
+    private DateOnly shownDay; // The one that `days` were read for.
+    private SelectorBarItem shownView;
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
@@ -20,10 +23,17 @@ public sealed partial class CalendarSection : Section
         InitializeComponent();
         Month.NewRequested += date => NewEvent(date.ToDateTime(new TimeOnly(9, 0)));
         Week.NewRequested += NewEvent;
-        Views.SelectedItem = MonthItem;
+        Views.SelectedItem = shownView = MonthItem;
         Views.SelectionChanged += (_, _) => GoTo(day);
         ShowTitle();
     }
+
+    // Another day, other events or other calendars.
+    internal event Action? Shown;
+
+    internal DateOnly Day => day;
+
+    internal DateOnly FirstDay => Dates.StartOfWeek(FirstOfMonth(day));
 
     private protected override Button New => NewButton;
     private protected override CoreChange CollectionsChange => CoreChange.Calendars;
@@ -55,23 +65,33 @@ public sealed partial class CalendarSection : Section
 
     private protected override async Task LoadItems()
     {
-        var request = ++latestRequest;
-        var first = new DateOnly(day.Year, day.Month, 1);
-        var (from, count) = Views.SelectedItem == WeekItem ? (Dates.StartOfWeek(day), 7)
-            : Views.SelectedItem == AgendaItem ? (first, DateTime.DaysInMonth(day.Year, day.Month))
-            : (Dates.StartOfWeek(first), MonthView.DayCount);
-        var answer = await Core.Days(from.ToCivil(), count, SilentsuiteCoreMethods.DeviceZone());
+        var (request, wanted, view) = (++latestRequest, day, Views.SelectedItem);
+        var answer = await Core.Days(FirstDay.ToCivil(), MonthView.DayCount, Dates.Zone);
         // The user may have gone on meanwhile.
         if (request != latestRequest) return;
-        (days, shownFrom) = (answer, from);
+        (days, shownDay, shownView) = (answer, wanted, view);
         ShowItems();
     }
 
-    private void GoTo(DateOnly newDay)
+    internal void GoTo(DateOnly newDay)
     {
         day = newDay;
         ShowTitle();
+        Shown?.Invoke();
         Page.Try(LoadItems);
+    }
+
+    internal void GoToMonth(int direction) => GoTo(FirstOfMonth(day).AddMonths(direction));
+
+    private static DateOnly FirstOfMonth(DateOnly day) => new(day.Year, day.Month, 1);
+
+    // The colors of what is shown on a day, each once.
+    internal Brush[] BrushesOf(DateOnly date)
+    {
+        var at = date.DayNumber - Dates.StartOfWeek(FirstOfMonth(shownDay)).DayNumber;
+        if (at < 0 || at >= days.Length) return [];
+        var brushes = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id, c => (Brush)c.Brush);
+        return [.. days[at].Occurrences.Select(item => brushes.GetValueOrDefault(item.CalendarId)).OfType<Brush>().Distinct()];
     }
 
     private void ShowTitle()
@@ -94,23 +114,26 @@ public sealed partial class CalendarSection : Section
             Collections.Where(c => c.IsShown).ToDictionary(c => c.Id), OpenEvent, focused ?? lastOpened);
         if (!Page.IsEditing) lastOpened = null;
 
-        Month.Visibility = VisibleIf(days.Length == MonthView.DayCount);
-        Week.Visibility = VisibleIf(days.Length == 7);
-        Agenda.Visibility = VisibleIf(days.Length is not MonthView.DayCount and not 7);
-        if (Month.Visibility == Visibility.Visible)
+        var first = FirstOfMonth(shownDay);
+        var from = Dates.StartOfWeek(first);
+        Month.Visibility = VisibleIf(shownView == MonthItem);
+        Week.Visibility = VisibleIf(shownView == WeekItem);
+        Agenda.Visibility = VisibleIf(shownView == AgendaItem);
+        if (shownView == MonthItem)
         {
-            // The first whole week belongs to the month on screen.
-            var inMonth = shownFrom.AddDays(7);
-            Month.Show(new DateOnly(inMonth.Year, inMonth.Month, 1), days, buttons);
+            Month.Show(first, days, buttons);
         }
-        else if (Week.Visibility == Visibility.Visible)
+        else if (shownView == WeekItem)
         {
-            Week.Show(days, buttons);
+            var start = Dates.StartOfWeek(shownDay).DayNumber - from.DayNumber;
+            Week.Show(days[start..(start + 7)], buttons);
         }
         else
         {
-            Agenda.Show(day, days, buttons);
+            var start = first.DayNumber - from.DayNumber;
+            Agenda.Show(shownDay, days[start..(start + DateTime.DaysInMonth(first.Year, first.Month))], buttons);
         }
+        Shown?.Invoke();
     }
 
     internal override void OnEditorClosed()
@@ -137,7 +160,7 @@ public sealed partial class CalendarSection : Section
         Page.Edit(new EventForm(Core, Collections, null, new EventDraft(
             CalendarId: calendar.Id, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
-                start.ToCivilTime(), start.AddHours(1).ToCivilTime(), SilentsuiteCoreMethods.DeviceZone()),
+                start.ToCivilTime(), start.AddHours(1).ToCivilTime(), Dates.Zone),
             Repeat: new RepeatRule.Never())));
     }
 
@@ -149,7 +172,7 @@ public sealed partial class CalendarSection : Section
     private void OnToday(object sender, RoutedEventArgs e) => MainPage.Unless(Page.IsEditing, () => GoTo(Dates.Today));
 
     private void OnNew(object sender, RoutedEventArgs e) => NewEvent(
-        day == Dates.Today ? DateTime.Today.AddHours(DateTime.Now.Hour + 1) : day.ToDateTime(new TimeOnly(9, 0)));
+        day == Dates.Today ? Dates.Now.Date.AddHours(Dates.Now.Hour + 1) : day.ToDateTime(new TimeOnly(9, 0)));
 
     // Tab goes to the view that is shown, not to the one that had the focus last.
     private void OnViewsFocus(UIElement sender, GettingFocusEventArgs e)

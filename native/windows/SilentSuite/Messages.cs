@@ -7,9 +7,13 @@ namespace SilentSuite;
 
 internal static class Messages
 {
-    public const string OtherAccount = "The other account still has unsaved changes. Sign out of it first.";
+    public const string OtherAccount = "The other account still has unsaved changes. Log out of it first.";
 
     public const string NoNotifications = "Notifications are off for this app in Windows.";
+
+    public const string NotAvailable = "Not available yet";
+
+    public const string UseWeb = "Use the web app for this.";
 
     private static bool isAsking; // A window can show one dialog at a time.
 
@@ -54,20 +58,27 @@ internal static class Messages
 
     // True if the user chose `action`. Enter and Escape both choose the safe answer.
     public static Task<bool> Confirm(XamlRoot root, string title, string? text, string action, string cancel = "Cancel") =>
-        Ask(root, title, text, action, cancel);
+        Ask(root, title, text, action, cancel, "QuietButton");
 
-    public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close");
+    public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close", "QuietButton");
 
-    private static async Task<bool> Ask(XamlRoot root, string title, object? content, string action, string cancel)
+    public static Task NotYet(XamlRoot root) => Ask(root, NotAvailable, UseWeb, "", "OK", "MainButton");
+
+    private static async Task<bool> Ask(
+        XamlRoot root, string title, object? content, string action, string cancel, string cancelStyle)
     {
         if (isAsking) return false;
         isAsking = true;
         try
         {
+            var styles = Application.Current.Resources;
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
-                Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+                // It does not get this from the window.
+                RequestedTheme = ((FrameworkElement)root.Content).RequestedTheme,
+                Style = (Style)styles["Question"],
+                CloseButtonStyle = (Style)styles[cancelStyle],
                 Title = title,
                 Content = content,
                 PrimaryButtonText = action,

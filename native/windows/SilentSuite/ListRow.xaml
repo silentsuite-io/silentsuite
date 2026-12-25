@@ -1,0 +1,86 @@
+<UserControl
+    x:Class="SilentSuite.ListRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite"
+    Height="28">
+  <Grid
+      x:Name="Line"
+      Background="Transparent"
+      PointerEntered="OnEntered"
+      PointerExited="OnExited">
+    <Border x:Name="Hover" Background="{ThemeResource background}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
+    <Border x:Name="Open" Background="{ThemeResource border-50}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
+    <Grid Padding="4,0" ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="20" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="40" />
+      </Grid.ColumnDefinitions>
+      <Button
+          x:Name="ShowButton"
+          Width="20"
+          Height="20"
+          Click="OnToggled">
+        <Button.Template>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" />
+            </Grid>
+          </ControlTemplate>
+        </Button.Template>
+        <Border
+            x:Name="Square"
+            Width="12"
+            Height="12"
+            BorderThickness="2"
+            CornerRadius="{StaticResource radius-sm}" />
+      </Button>
+      <Grid Grid.Column="1" ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Border Background="Transparent" Tapped="OnToggled" />
+        <TextBlock
+            x:Name="NameText"
+            VerticalAlignment="Center"
+            FontSize="12"
+            IsHitTestVisible="False"
+            TextTrimming="CharacterEllipsis" />
+        <!-- Of a hidden list. -->
+        <TextBlock
+            x:Name="PaleName"
+            VerticalAlignment="Center"
+            FontSize="12"
+            Foreground="{ThemeResource muted}"
+            IsHitTestVisible="False"
+            TextTrimming="CharacterEllipsis"
+            Visibility="Collapsed" />
+        <TextBlock
+            x:Name="Count"
+            Grid.Column="1"
+            VerticalAlignment="Center"
+            FontSize="10"
+            Foreground="{ThemeResource muted}"
+            Typography.NumeralAlignment="Tabular"
+            Visibility="Collapsed" />
+      </Grid>
+      <local:Icon
+          x:Name="Star"
+          Grid.Column="2"
+          HorizontalAlignment="Left"
+          VerticalAlignment="Center"
+          FontSize="12"
+          Foreground="{ThemeResource default-star}"
+          IsFilled="True" />
+      <Button
+          x:Name="MenuButton"
+          Grid.Column="2"
+          HorizontalAlignment="Right"
+          Click="OnMenu"
+          Style="{StaticResource TinyButton}"
+          Tag="ellipsis" />
+    </Grid>
+  </Grid>
+</UserControl>

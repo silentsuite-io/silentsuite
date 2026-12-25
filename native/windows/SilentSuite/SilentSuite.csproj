@@ -46,6 +46,10 @@
   <ItemGroup>
     <Content Include="Assets\SilentSuite.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\SilentSuite.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The font and the icons of the web app, with their licences. -->
+    <Content Include="..\..\linux\fonts\InterVariable.ttf" Link="Assets\InterVariable.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\linux\fonts\OFL.txt" Link="Licenses\Inter.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\linux\icons\LICENSE" Link="Licenses\Lucide.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

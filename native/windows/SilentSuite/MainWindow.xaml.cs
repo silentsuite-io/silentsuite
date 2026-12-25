@@ -3,7 +3,9 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace SilentSuite;
@@ -14,6 +16,7 @@ public sealed partial class MainWindow : Window
     private readonly CoreClient core;
     private readonly SessionFile? stored; // Null for the made-up account.
     private readonly Reminders reminders;
+    private readonly WindowChoices choices;
     private readonly TrayIcon icon;
     private readonly nint handle;
     private readonly WindowProcedure procedure; // Windows calls it as long as the window is there.
@@ -26,15 +29,20 @@ public sealed partial class MainWindow : Window
     private bool isClosing;
     private bool isClosed;
 
-    internal MainWindow(CoreClient core, Reminders reminders, SessionFile? stored = null)
+    internal MainWindow(CoreClient core, Reminders reminders, WindowChoices choices, SessionFile? stored = null)
     {
         this.core = core;
         this.reminders = reminders;
+        this.choices = choices;
         this.stored = stored;
         InitializeComponent();
-        Title = AppTitleBar.Title = Product.Name;
+        ShowTitle();
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
+        SetTitleBar(Strip);
+        Root.RequestedTheme = choices.Theme;
+        choices.ThemeChanged += () => Root.RequestedTheme = choices.Theme;
+        Root.ActualThemeChanged += (_, _) => ColorButtons();
+        ColorButtons();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"));
 
         handle = WindowNative.GetWindowHandle(this);
@@ -61,6 +69,28 @@ public sealed partial class MainWindow : Window
             core.Dispose();
         };
         ShowSession();
+    }
+
+    private void ShowTitle() =>
+        Title = Body.Content is MainPage page ? $"{page.Title} | {Product.Name}" : Product.Name;
+
+    // Windows draws these itself, in the colors of its own theme.
+    private void ColorButtons()
+    {
+        var bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Color.FromArgb(0, 0, 0, 0);
+        bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = ColorOf("foreground");
+        bar.ButtonInactiveForegroundColor = ColorOf("muted");
+        bar.ButtonHoverBackgroundColor = ColorOf("surface");
+        bar.ButtonPressedBackgroundColor = ColorOf("border");
+    }
+
+    private Color ColorOf(string name)
+    {
+        var theme = Root.ActualTheme == ElementTheme.Dark ? "Default" : "Light";
+        var tokens = Application.Current.Resources.MergedDictionaries.First(d => d.ThemeDictionaries.ContainsKey(theme)
+            && ((ResourceDictionary)d.ThemeDictionaries[theme]).ContainsKey(name));
+        return ((SolidColorBrush)((ResourceDictionary)tokens.ThemeDictionaries[theme])[name]).Color;
     }
 
     internal bool StaysWithoutWindow => reminders.IsOn;
@@ -123,6 +153,7 @@ public sealed partial class MainWindow : Window
         {
             main = null;
             Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
+            ShowTitle();
             // The next account starts without them.
             if (reminders.IsOn) await reminders.Turn(false);
             ShowIfHidden();
@@ -138,13 +169,15 @@ public sealed partial class MainWindow : Window
         if (main is null || now != account)
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
-            main = new MainPage(core, reminders, SignInAgain);
+            main = new MainPage(core, reminders, choices, SignInAgain);
+            main.Renamed += ShowTitle;
             main.Locked += ShowIfHidden;
             if (main.IsLocked) ShowIfHidden();
         }
         account = now;
         main.SetSession(session, isNowStored: stored?.IsNotStored != true);
         Body.Content = main;
+        ShowTitle();
         if (session is SessionState.Ended && before is not SessionState.Ended) ShowIfHidden();
         await TellIfBlocked();
         await reminders.Look();

@@ -6,7 +6,18 @@ namespace SilentSuite;
 
 internal static class Dates
 {
-    public static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+    // For pictures of the made-up account, which must always be the same.
+    private static DateTime? stopped;
+    private static string? otherZone;
+
+    public static DateTime Now => stopped ?? DateTime.Now;
+
+    public static DateOnly Today => DateOnly.FromDateTime(Now);
+
+    public static string Zone => otherZone ?? SilentsuiteCoreMethods.DeviceZone();
+
+    public static void StopTheClock(string? time, string? zone) =>
+        (stopped, otherZone) = (time is null ? null : DateTime.Parse(time, CultureInfo.InvariantCulture), zone);
 
     public static CivilDate ToCivil(this DateOnly date) => new(date.Year, date.Month, date.Day);
 

@@ -20,24 +20,24 @@
           AutomationProperties.HeadingLevel="Level1"
           Style="{ThemeResource SubtitleTextBlockStyle}"
           Text="Contacts" />
-      <AutoSuggestBox
+      <TextBox
           x:Name="SearchBox"
           Grid.Column="1"
           MaxWidth="360"
           AutomationProperties.Name="Search contacts"
           PlaceholderText="Search contacts"
-          QueryIcon="Find"
+          Style="{StaticResource SearchField}"
           TextChanged="OnSearch">
-        <AutoSuggestBox.KeyboardAccelerators>
+        <TextBox.KeyboardAccelerators>
           <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
-        </AutoSuggestBox.KeyboardAccelerators>
-      </AutoSuggestBox>
+        </TextBox.KeyboardAccelerators>
+      </TextBox>
       <Button
           x:Name="NewButton"
           Grid.Column="2"
           Click="OnNew"
           Content="New contact"
-          Style="{ThemeResource AccentButtonStyle}">
+          Style="{StaticResource MainButton}">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="N" Modifiers="Control" />
         </Button.KeyboardAccelerators>
@@ -90,7 +90,7 @@
                 AutomationProperties.Name="{x:Bind FavoriteName}"
                 Click="OnFavorite"
                 IsEnabled="{x:Bind CanWrite}"
-                Style="{ThemeResource SubtleButtonStyle}"
+                Style="{StaticResource QuietButton}"
                 Tag="{x:Bind}"
                 ToolTipService.ToolTip="{x:Bind FavoriteName}">
               <FontIcon FontSize="16" Glyph="{x:Bind Star}" />

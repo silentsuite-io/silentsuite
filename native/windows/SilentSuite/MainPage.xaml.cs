@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.Globalization;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -12,11 +9,14 @@ namespace SilentSuite;
 // after the user's own edits, so there is one way in which the screen is brought up to date.
 public sealed partial class MainPage : UserControl
 {
+    private const double WideWindow = 1280;
+
     private readonly CoreClient core;
     private readonly Reminders reminders;
     private readonly Action signInAgain;
-    private readonly Section[] sections; // In the order of the pane.
-    private Section current;
+    private readonly WindowChoices choices;
+    private readonly Dictionary<Place, Section> sections;
+    private Place place = Place.Calendar;
     private WaitingChange[] waiting = [];
     private bool isOffline = true; // Until the server has answered.
     private SessionState session = new SessionState.Opening();
@@ -26,10 +26,11 @@ public sealed partial class MainPage : UserControl
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
 
-    internal MainPage(CoreClient core, Reminders reminders, Action signInAgain)
+    internal MainPage(CoreClient core, Reminders reminders, WindowChoices choices, Action signInAgain)
     {
         this.core = core;
         this.reminders = reminders;
+        this.choices = choices;
         this.signInAgain = signInAgain;
         InitializeComponent();
         Waiting.OpenRequested += OpenWaiting;
@@ -41,12 +42,47 @@ public sealed partial class MainPage : UserControl
             isAccessLate = true;
             ShowAccount();
         };
-        sections = [new CalendarSection(core, this), new TaskSection(core, this), new ContactSection(core, this)];
-        current = sections[0];
-        Sections.SelectedIndex = 0;
-        ShowSection();
+        var calendar = new CalendarSection(core, this);
+        sections = new()
+        {
+            [Place.Calendar] = calendar,
+            [Place.Tasks] = new TaskSection(core, this),
+            [Place.Contacts] = new ContactSection(core, this),
+        };
+        ShowSidebar(calendar);
+        Top.SyncRequested += () => Try(core.SyncNow);
+        Top.ThemeChosen += theme => choices.Theme = theme;
+        Top.SettingsRequested += () => Side.Choose(Place.Settings);
+        Top.SignOutRequested += SignOut;
+        choices.ThemeChanged += () => Top.SetTheme(choices.Theme);
+        Top.SetTheme(choices.Theme);
         LoadSync();
     }
+
+    private void ShowSidebar(CalendarSection calendar)
+    {
+        Side.PlaceChosen += Show;
+        Side.ListToggled += () => Current?.ShowItems();
+        Side.NotYetRequested += TellNotYet;
+        Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
+        // The web app starts without it in a window that is not wide.
+        Loaded += (_, _) => Side.SetCollapsed(choices.IsCollapsed ?? XamlRoot.Size.Width < WideWindow);
+        Side.Month.DayPicked += day =>
+        {
+            Side.Choose(Place.Calendar);
+            calendar.GoTo(day);
+        };
+        Side.Month.Stepped += calendar.GoToMonth;
+        calendar.Shown += () => Side.Month.Show(calendar.FirstDay, calendar.Day, calendar.BrushesOf);
+        Side.Choose(Place.Calendar);
+    }
+
+    // The page on screen has another name.
+    internal event Action? Renamed;
+
+    internal string Title => place.Title;
+
+    private Section? Current => sections.GetValueOrDefault(place);
 
     // The data cannot be read any more until the app has a connection.
     internal event Action? Locked;
@@ -98,9 +134,8 @@ public sealed partial class MainPage : UserControl
             SessionState.Ended s => (s.Username, "Your session ended. Sign in to sync and make changes."),
             _ => ("", (string?)null),
         };
-        AccountButton.Content = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis };
-        AutomationProperties.SetName(AccountButton, name);
-        ToolTipService.SetToolTip(AccountButton, name);
+        Top.SetAccount(name);
+        Side.SetAccount(session is SessionState.SignedIn { Hosted: true } or SessionState.Ended { Hosted: true });
         AccountNote.Message = note;
         AccountNote.IsClosable = session is SessionState.SignedIn { Access: AccountAccess.ReadWrite };
         var isWaiting = session is SessionState.SignedIn { Access: AccountAccess.Unconfirmed };
@@ -119,13 +154,13 @@ public sealed partial class MainPage : UserControl
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
         // The lists are empty then, and an empty calendar would look like lost data.
-        LockedText.Visibility = VisibleIf(isLocked);
-        SectionArea.Visibility = VisibleIf(!isLocked);
+        LockedText.Visibility = VisibleIf(isLocked && Current is not null);
+        SectionArea.Visibility = VisibleIf(!isLocked || Current is null);
     }
 
     internal void OnCoreChanged(CoreChange change)
     {
-        foreach (var section in sections) section.OnCoreChanged(change);
+        foreach (var section in sections.Values) section.OnCoreChanged(change);
         // After signing in again, what was open is only there again once it was read.
         if (change is not (CoreChange.Session or CoreChange.Sync)) Editor?.OnAccessChanged();
         if (change == CoreChange.Sync) LoadSync();
@@ -135,21 +170,6 @@ public sealed partial class MainPage : UserControl
     {
         var status = await core.SyncStatus();
         var syncing = status.Phase == SyncPhase.Syncing;
-        SyncRing.IsActive = syncing;
-        SyncIcon.Visibility = VisibleIf(!syncing);
-        SyncIcon.Glyph = status.Phase is SyncPhase.Offline or SyncPhase.Failed ? "" : "";
-        var text = status.Phase switch
-        {
-            SyncPhase.Syncing => "Syncing",
-            SyncPhase.Offline => "Offline",
-            SyncPhase.Failed => "Sync failed",
-            _ => status.LastSynced is { } last
-                ? $"Synced {last.ToLocalTime().ToString("t", CultureInfo.CurrentCulture)}" : "Sync",
-        };
-        if (status.WaitingChanges > 0) text += $", {status.WaitingChanges} not confirmed";
-        AutomationProperties.SetName(SyncButton, text);
-        ToolTipService.SetToolTip(SyncButton, $"{text} (F5)");
-
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
@@ -157,6 +177,7 @@ public sealed partial class MainPage : UserControl
             if (IsLocked) Locked?.Invoke();
         }
         waiting = await core.WaitingChanges();
+        Top.ShowSync(status, needsAnswer: waiting.Any(change => change.State is not WaitingState.Waiting));
         // Each try to sync without a connection begins as if there was one.
         if (!syncing) isOffline = status.Phase == SyncPhase.Offline;
         // Without a connection it is no news that changes wait. While locked, nothing can be done.
@@ -183,20 +204,16 @@ public sealed partial class MainPage : UserControl
         EditorArea.Content = null;
         ShowPane(true);
         UpdateLayout();
-        current.OnEditorClosed();
+        Current?.OnEditorClosed();
     }
 
-    // The editor has the whole width. Signing out from the pane would lose what it holds.
-    private void ShowPane(bool show)
-    {
-        ListArea.Visibility = Pane.Visibility = VisibleIf(show);
-        Grid.SetColumn(Main, show ? 1 : 0);
-        Grid.SetColumnSpan(Main, show ? 1 : 2);
-    }
+    // The editor has the whole window. Signing out from the top would lose what it holds.
+    private void ShowPane(bool show) =>
+        ListArea.Visibility = Side.Visibility = Top.Visibility = VisibleIf(show);
 
-    private void OnSignOut(object sender, RoutedEventArgs e) => Try(async () =>
+    private void SignOut() => Try(async () =>
     {
-        if (!await Messages.Confirm(XamlRoot, "Sign out?", "Your data is removed from this device.", "Sign out")) return;
+        if (!await Messages.Confirm(XamlRoot, "Log out?", "Your data is removed from this device.", "Log out")) return;
         try
         {
             await core.SignOut(discardWaitingChanges: false);
@@ -204,7 +221,7 @@ public sealed partial class MainPage : UserControl
         catch (CoreException.WaitingChanges waiting)
         {
             if (await Messages.Confirm(
-                XamlRoot, "Lose unsaved changes?", NotConfirmed(waiting.count), "Sign out anyway"))
+                XamlRoot, "Lose unsaved changes?", NotConfirmed(waiting.count), "Log out anyway"))
             {
                 await core.SignOut(discardWaitingChanges: true);
             }
@@ -243,7 +260,7 @@ public sealed partial class MainPage : UserControl
 
     internal void OnTimeChanged()
     {
-        foreach (var section in sections) section.OnTimeChanged();
+        foreach (var section in sections.Values) section.OnTimeChanged();
         LoadSync();
     }
 
@@ -251,20 +268,21 @@ public sealed partial class MainPage : UserControl
     internal void Open(ReminderTarget target) => Try(async () =>
     {
         if (IsEditing) return;
-        var (index, id) = target switch
+        var (page, id) = target switch
         {
-            ReminderTarget.ForTask task => (1, task.TaskId),
-            ReminderTarget.ForEvent item => (0, item.OccurrenceId),
+            ReminderTarget.ForTask task => (Place.Tasks, task.TaskId),
+            ReminderTarget.ForEvent item => (Place.Calendar, item.OccurrenceId),
             _ => throw new InvalidOperationException(),
         };
-        Sections.SelectedIndex = index;
+        Side.Choose(page);
         // After a start without a window they may not be there yet.
-        await sections[index].LoadCollections();
-        await sections[index].Open(id);
+        await sections[page].LoadCollections();
+        await sections[page].Open(id);
     });
 
-    private async void OnSettings(object sender, RoutedEventArgs e) =>
-        await Messages.Show(XamlRoot, "Settings", new SettingsView(reminders));
+    private async void OpenReminders() => await Messages.Show(XamlRoot, "Reminders", new SettingsView(reminders));
+
+    private async void TellNotYet() => await Messages.NotYet(XamlRoot);
 
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
@@ -274,13 +292,14 @@ public sealed partial class MainPage : UserControl
         waiting = await core.WaitingChanges();
         if (waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
             is not { State: not WaitingState.Waiting } entry) return;
-        Sections.SelectedIndex = entry.Content switch
+        var page = entry.Content switch
         {
-            WaitingContent.ForTask => 1,
-            WaitingContent.ForContact => 2,
-            _ => 0,
+            WaitingContent.ForTask => Place.Tasks,
+            WaitingContent.ForContact => Place.Contacts,
+            _ => Place.Calendar,
         };
-        var section = sections[Sections.SelectedIndex];
+        Side.Choose(page);
+        var section = sections[page];
         await section.LoadCollections();
         var form = await section.FormFor(entry);
         if (form is not null && !IsEditing) Edit(form, entry.ChangeId);
@@ -331,39 +350,28 @@ public sealed partial class MainPage : UserControl
         }
     });
 
-    private void OnSync(object sender, RoutedEventArgs e) => Try(core.SyncNow);
-
     private void OnSignInAgain(object sender, RoutedEventArgs e) => signInAgain();
 
-    private void OnSectionSelected(object sender, SelectionChangedEventArgs e)
+    private void Show(Place chosen)
     {
-        // Ctrl and a click would leave none selected.
-        if (Sections.SelectedIndex < 0) Sections.SelectedIndex = Array.IndexOf(sections, current);
-        else if (current != sections[Sections.SelectedIndex]) ShowSection();
-    }
-
-    private void ShowSection()
-    {
-        current = sections[Sections.SelectedIndex];
+        place = chosen;
         Problem.IsOpen = false;
-        SectionArea.Content = current;
-        ShowCollections(current);
-        current.Start();
+        SectionArea.Content = Current is { } section ? section
+            : new NotYetView(place, place == Place.Settings ? OpenReminders : null);
+        Top.Title = place.Title;
+        ShowLists();
+        ShowAccount();
+        Current?.Start();
+        Renamed?.Invoke();
     }
 
+    // The lists of this section, or how much is in them, may be others than before.
     internal void ShowCollections(Section section)
     {
-        if (section == current) CollectionList.ItemsSource = section.Collections;
+        if (section == Current) ShowLists();
     }
 
-    private void OnCollectionToggled(object sender, RoutedEventArgs e)
-    {
-        var box = (CheckBox)sender;
-        // The first Checked event comes from the binding, not from the user.
-        if (box.DataContext is not Collection item || item.IsShown == (box.IsChecked == true)) return;
-        item.IsShown = box.IsChecked == true;
-        current.ShowItems();
-    }
+    private void ShowLists() => Side.ShowLists(place, Current?.Collections ?? [], id => Current?.CountOf(id));
 
     internal static void Unless(bool condition, Action action)
     {

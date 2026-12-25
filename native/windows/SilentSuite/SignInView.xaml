@@ -52,7 +52,7 @@
             HorizontalAlignment="Stretch"
             Click="OnSignIn"
             Content="Sign in"
-            Style="{ThemeResource AccentButtonStyle}" />
+            Style="{StaticResource MainButton}" />
         <Button
             x:Name="CancelButton"
             HorizontalAlignment="Stretch"
@@ -73,7 +73,7 @@
             HorizontalAlignment="Stretch"
             Click="OnConfirm"
             Content="Confirm"
-            Style="{ThemeResource AccentButtonStyle}" />
+            Style="{StaticResource MainButton}" />
         <Button
             x:Name="BackButton"
             HorizontalAlignment="Stretch"

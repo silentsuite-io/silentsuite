@@ -35,7 +35,7 @@ public sealed partial class DayField : UserControl
         shown = Day;
         if (date is TaskDate.Timed at)
         {
-            var zone = at.Zone is null || at.Zone == SilentsuiteCoreMethods.DeviceZone() ? "" : $" ({at.Zone})";
+            var zone = at.Zone is null || at.Zone == Dates.Zone ? "" : $" ({at.Zone})";
             TimeText.Text = Dates.Time(at.At) + zone;
         }
         Picker.DateChanged += (_, change) =>

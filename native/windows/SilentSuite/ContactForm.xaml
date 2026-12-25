@@ -52,7 +52,7 @@
           VerticalAlignment="Bottom"
           AutomationProperties.Name="Remove birthday"
           Click="OnClearBorn"
-          Style="{ThemeResource SubtleButtonStyle}">
+          Style="{StaticResource QuietButton}">
         <FontIcon FontSize="12" Glyph="&#xE711;" />
       </Button>
     </StackPanel>

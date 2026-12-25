@@ -34,9 +34,7 @@ function Send-Name([string] $Name) {
 }
 
 function Switch-Account([string] $Name) {
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Log-Out
     Send-Name $Name
 }
 
@@ -57,8 +55,8 @@ Set-Theme $true
 Check 'the month shows the core''s events' {
     foreach ($name in 'Personal', 'Work', 'Familie', 'Team holidays') { Wait-Name $name | Out-Null }
     Wait-Event 'Lisbon' | Out-Null
-    Assert ((Wait-Name 'Team holidays' $types::CheckBox).Current.HelpText -eq 'Read-only') 'the sign for a read-only calendar'
-    Assert ((Wait-Name 'Work' $types::CheckBox).Current.HelpText -eq '') 'no sign for others'
+    Assert ((Wait-Name 'Hide Team holidays' $types::Button).Current.HelpText -eq 'Read-only') 'the sign for a read-only calendar'
+    Assert ((Wait-Name 'Hide Work' $types::Button).Current.HelpText -eq '') 'no sign for others'
     Save-Screenshot 'month-light'
 }
 
@@ -72,7 +70,7 @@ Check 'going to other months and back' {
 
 Check 'hiding a calendar' {
     Wait-Event 'Lisbon' | Out-Null
-    (Get-Pattern (Wait-Name 'Familie') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Hide-List 'Familie'
     Wait-For 'its events to go' { -not (Get-Events 'Lisbon') } | Out-Null
 }
 
@@ -385,13 +383,13 @@ Check 'changes made without a connection wait for one' {
     New-Event 'Made offline'
     Wait-Closed
     Wait-Marked 'Made offline'
-    Assert ((Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed') 'the state of the sync'
+    Assert ((Get-Sync) -match '^Offline \(1 queued\)') 'the state of the sync'
     Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
     Save-Screenshot 'agenda-offline'
     New-Event 'online' # Brings the connection back.
     Wait-Closed
     Wait-Unmarked 'Made offline'
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } | Out-Null
+    Wait-For 'the end of the sync' { (Get-Sync) -match '^Synced [^(]*$' } | Out-Null
 }
 
 Check 'data that is locked until there is a connection' {
@@ -428,9 +426,9 @@ Check 'the task list' {
     Assert ((Wait-Line 'Send the offer').Current.Name -match 'Today .*, Urgent, Work$') 'day, priority and list of a task'
     Assert (-not (Get-Lines 'Bake bread')) 'completed tasks are folded'
     Assert (-not (Wait-Name 'Order coffee' $types::CheckBox).Current.IsEnabled) 'no changes in a read-only list'
-    Assert ((Wait-Name 'Shared' $types::CheckBox).Current.HelpText -eq 'Read-only') 'the sign for a read-only list'
+    Assert ((Wait-Name 'Hide Shared' $types::Button).Current.HelpText -eq 'Read-only') 'the sign for a read-only list'
     Save-Screenshot 'tasks'
-    Toggle-Element (Wait-Name 'Work' $types::CheckBox)
+    Hide-List 'Work'
     Wait-NoLine 'Send the offer'
     Toggle-Element (Wait-Id 'CompletedButton')
     Show-End
@@ -463,8 +461,8 @@ Check 'searching tasks' {
 Check 'ticking a task and taking it back' {
     Open-Section 'Tasks'
     # Fewer lines, so that all of them are on screen.
-    Toggle-Element (Wait-Name 'Work' $types::CheckBox)
-    Toggle-Element (Wait-Name 'Shared' $types::CheckBox)
+    Hide-List 'Work'
+    Hide-List 'Shared'
     Toggle-Element (Wait-Name 'Tax return' $types::CheckBox)
     Wait-NoLine 'Tax return'
     Assert (-not (Find-Name 'Overdue')) 'no empty heading'
@@ -700,7 +698,7 @@ Check 'every kind of change that was kept' {
 
     Open-Kept "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
     Wait-Id 'GivenBox' | Out-Null
-    Assert ((Find-Name 'Contacts' $types::ListItem) -eq $null) 'the editor in place of the lists'
+    Assert ((Find-Name 'Contacts' $types::RadioButton) -eq $null) 'the editor in place of the lists'
     Save-Screenshot 'contact-kept'
     Save-Editor
     Wait-Line 'Ada Lovelace' | Out-Null
@@ -743,7 +741,7 @@ Check 'every kind of change that was kept' {
     Assert (-not (Find-Name 'This picture cannot be read.')) 'the picture'
     Assert ((Get-Choice 'Address book') -eq 'Personal') 'another address book'
     Save-Editor
-    Toggle-Element (Wait-Name 'Team' $types::CheckBox)
+    Hide-List 'Team'
     Open-Line 'Front Desk' 'JobBox'
     Wait-Name 'Change photo' $types::Button | Out-Null
     Assert ((Get-Text 'JobBox') -eq 'Reception') 'the saved job title'
@@ -787,10 +785,10 @@ Check 'signing out and in again' {
     $account = Wait-Id 'AccountButton'
     if (-not $account.Current.IsEnabled) { throw 'The account button is off' }
     (Get-Pattern $account ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Invoke-Element (Wait-Name 'Log out' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Log out' $types::Button)
     Wait-Name '1 change is not confirmed by the server.' | Out-Null
-    Invoke-Element (Wait-Name 'Sign out anyway' $types::Button)
+    Invoke-Element (Wait-Name 'Log out anyway' $types::Button)
     Wait-Id 'NameField' | Out-Null
     Assert (-not (Get-Events 'Stand-up')) 'no events after signing out'
     Save-Screenshot 'sign-in'
@@ -811,9 +809,7 @@ Check 'signing out and in again' {
 }
 
 Check 'signing in to an own server' {
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Log-Out
     Set-Text 'NameField' 'someone'
     (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
     Set-Text 'ServerField' 'http://sync.example.org'
@@ -903,7 +899,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
     $script:gaps = @()
     (Wait-Id 'NewButton').SetFocus()
     Test-View 'Month' 'CalendarItem', 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
-        'Personal', 'AccountButton'
+        'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
     Test-View 'Week' 'NewButton', 'WeekItem', 'Stand-up'
@@ -923,13 +919,13 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Tasks'
-    Test-View 'Tasks' 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
+    Test-View 'Tasks' 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Hide Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
     Test-View 'Task' 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Contacts'
-    Test-View 'Contacts' 'Search contacts', 'NewButton', 'Beispiel Sanitär GmbH', 'Personal', 'AccountButton'
+    Test-View 'Contacts' 'Search contacts', 'NewButton', 'Beispiel Sanitär GmbH', 'Hide Personal', 'AccountButton'
     Open-Line 'Ada Lovelace' 'GivenBox'
     Invoke-Element (Wait-Id 'AddAddressButton')
     Test-View 'Contact' 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
@@ -949,10 +945,8 @@ Check 'the same for notes, questions and signing in' {
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'the question to go' { -not (Find-Name 'Discard changes?') } | Out-Null
 
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
-    Invoke-Element (Wait-Name 'Sign out anyway' $types::Button)
+    Log-Out
+    Invoke-Element (Wait-Name 'Log out anyway' $types::Button)
     Toggle-Element (Wait-Id 'OwnServer')
     Wait-Id 'ServerField' | Out-Null
     Test-View 'Sign-in' 'NameField', 'PasswordField', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton'

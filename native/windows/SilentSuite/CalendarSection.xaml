@@ -28,7 +28,7 @@
           x:Name="PreviousButton"
           AutomationProperties.Name="Previous"
           Click="OnPrevious"
-          Style="{ThemeResource SubtleButtonStyle}">
+          Style="{StaticResource QuietButton}">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageUp" Modifiers="Control" />
         </Button.KeyboardAccelerators>
@@ -39,7 +39,7 @@
           Grid.Column="1"
           AutomationProperties.Name="Next"
           Click="OnNext"
-          Style="{ThemeResource SubtleButtonStyle}">
+          Style="{StaticResource QuietButton}">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageDown" Modifiers="Control" />
         </Button.KeyboardAccelerators>
@@ -70,7 +70,7 @@
           Grid.Column="5"
           Click="OnNew"
           Content="New event"
-          Style="{ThemeResource AccentButtonStyle}">
+          Style="{StaticResource MainButton}">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="N" Modifiers="Control" />
         </Button.KeyboardAccelerators>

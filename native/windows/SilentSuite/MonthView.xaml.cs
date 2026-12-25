@@ -137,7 +137,7 @@ public sealed partial class MonthView : UserControl
             Flyout = flyout,
             Height = EventHeight - 2,
             Padding = new Thickness(6, 0, 6, 0),
-            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+            Style = (Style)Application.Current.Resources["QuietButton"],
         };
         AutomationProperties.SetName(more, $"{hidden.Length} more");
         return more;

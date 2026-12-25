@@ -26,8 +26,11 @@ public partial class App : Application
 
     private static MainWindow OpenDemo()
     {
+        Dates.StopTheClock(
+            Environment.GetEnvironmentVariable("SILENTSUITE_DEMO_NOW"), Environment.GetEnvironmentVariable("SILENTSUITE_DEMO_ZONE"));
         var core = CoreClient.Fake(Dates.Today.ToCivil());
-        return new MainWindow(core, new Reminders(core, Product.Id + ".Demo", $"{Demo} {Background}"));
+        const string id = Product.Id + ".Demo";
+        return new MainWindow(core, new Reminders(core, id, $"{Demo} {Background}"), new WindowChoices(id));
     }
 
     private static MainWindow Open()
@@ -40,7 +43,7 @@ public partial class App : Application
             {
                 var stored = new SessionFile(folder);
                 var core = CoreClient.Open(folder, stored);
-                return new MainWindow(core, new Reminders(core, Product.Id, Background), stored);
+                return new MainWindow(core, new Reminders(core, Product.Id, Background), new WindowChoices(Product.Id), stored);
             }
             Environment.Exit(0);
         }

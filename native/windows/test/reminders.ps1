@@ -231,9 +231,7 @@ Check 'signing out turns reminders off' {
     Turn-On
     Switch-To 'StartSwitch' $true
     Close-Settings
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Log-Out
     Wait-Id 'NameField' | Out-Null
     Wait-For 'the registry to be empty' { -not (Test-Key $id) -and -not (Get-RunValue $id) } | Out-Null
     Assert (-not [Native]::HasIcon($handle)) 'no icon'

@@ -15,6 +15,12 @@ $arguments = @()
 $ready = { }
 $asUser = $false # Whether the app starts with the rights of a normal user. The runner is an administrator.
 
+# With the sidebar open. On a screen as small as that of the runner the app would start with it closed.
+foreach ($id in 'SilentSuite.Desktop.Test', 'SilentSuite.Desktop.Test.Demo') {
+    New-Item "HKCU:/Software/$id" -Force | Out-Null
+    Set-ItemProperty "HKCU:/Software/$id" SidebarCollapsed 0 -Type DWord
+}
+
 function Wait-For([string] $What, [scriptblock] $Test, [int] $Seconds = 15) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
     while ($true) {
@@ -176,10 +182,34 @@ function New-Event([string] $Title) {
 
 function Wait-Closed { Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } | Out-Null }
 
+function Choose-Page([string] $Name) {
+    (Get-Pattern (Wait-Name $Name $types::RadioButton) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+}
+
 function Open-Section([string] $Name) {
-    (Get-Pattern (Wait-Name $Name $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Choose-Page $Name
     Wait-For "the list '$Name'" { Find-Name $Name $types::List } | Out-Null
 }
+
+# In the menu of the account.
+function Choose-Account([string] $Item) {
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name $Item $types::MenuItem)
+}
+
+function Log-Out {
+    Choose-Account 'Log out'
+    Invoke-Element (Wait-Name 'Log out' $types::Button)
+}
+
+# A calendar, a list of tasks or an address book in the sidebar.
+function Hide-List([string] $Name) {
+    Invoke-Element (Wait-Name "Hide $Name" $types::Button)
+    Wait-Name "Show $Name" $types::Button | Out-Null
+}
+
+# What the button for the sync says about it.
+function Get-Sync { (Find-Id 'SyncButton').Current.HelpText }
 
 # As the notes name an event.
 function Quoted([string] $Title) { "$([char]0x201C)$Title$([char]0x201D)" }
@@ -228,14 +258,15 @@ function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
 # --- Reminders, and the app without a window
 
 function Open-Settings {
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Settings' $types::MenuItem)
+    Choose-Account 'Account settings'
+    Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
 }
 
 function Close-Settings {
     Send '{ESC}'
     Wait-For 'the settings to close' { -not (Find-Id 'RemindersSwitch') } | Out-Null
+    Choose-Page 'Calendar'
 }
 
 function Test-On([string] $Switch) {

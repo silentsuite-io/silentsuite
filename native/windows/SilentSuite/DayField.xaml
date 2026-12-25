@@ -9,7 +9,7 @@
         x:Name="ClearButton"
         VerticalAlignment="Bottom"
         Click="OnClear"
-        Style="{ThemeResource SubtleButtonStyle}">
+        Style="{StaticResource QuietButton}">
       <FontIcon FontSize="12" Glyph="&#xE711;" />
     </Button>
   </StackPanel>

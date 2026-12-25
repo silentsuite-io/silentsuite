@@ -33,7 +33,7 @@ public sealed partial class TaskSection : Section
     private protected override async Task LoadItems()
     {
         var (request, typed, saved) = (++latestRequest, SearchBox.Text, SavedChanges());
-        var answer = await Core.Tasks(typed, Dates.Today.ToCivil(), SilentsuiteCoreMethods.DeviceZone());
+        var answer = await Core.Tasks(typed, Dates.Today.ToCivil(), Dates.Zone);
         if (request != latestRequest) return;
         (tasks, search) = (answer, typed);
         OnRead(saved);
@@ -144,7 +144,7 @@ public sealed partial class TaskSection : Section
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
         SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e) => Page.Try(LoadItems);
+    private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(LoadItems);
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {

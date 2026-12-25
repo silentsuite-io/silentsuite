@@ -24,7 +24,7 @@
           x:Name="CloseButton"
           AutomationProperties.Name="Close"
           Click="OnClose"
-          Style="{ThemeResource SubtleButtonStyle}"
+          Style="{StaticResource QuietButton}"
           ToolTipService.ToolTip="Close (Esc)">
         <FontIcon FontSize="14" Glyph="&#xE72B;" />
       </Button>
@@ -40,7 +40,7 @@
           Grid.Column="3"
           Click="OnSave"
           Content="Save"
-          Style="{ThemeResource AccentButtonStyle}">
+          Style="{StaticResource MainButton}">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="S" Modifiers="Control" />
         </Button.KeyboardAccelerators>

@@ -59,7 +59,7 @@ public sealed partial class EventForm : EditorForm
             end = new MomentField(EndDate, EndTime, days.LastDay.ToDate().ToDateTime(new(10, 0)).ToCivilTime());
             AllDayBox.IsChecked = true;
         }
-        if (zone is not null && zone != SilentsuiteCoreMethods.DeviceZone())
+        if (zone is not null && zone != Dates.Zone)
         {
             ZoneText.Text = zone;
             ZoneText.Visibility = Visibility.Visible;
@@ -192,7 +192,7 @@ public sealed partial class EventForm : EditorForm
     {
         if (IsAllDay) return new EventSpan.AllDay(start.Value.Date, end.Value.Date);
         // A new event and one that was all-day get the zone of this device. No zone is a choice too.
-        var zone = shown.Span is EventSpan.Timed timed ? timed.Zone : SilentsuiteCoreMethods.DeviceZone();
+        var zone = shown.Span is EventSpan.Timed timed ? timed.Zone : Dates.Zone;
         return new EventSpan.Timed(start.Value, end.Value, zone);
     }
 

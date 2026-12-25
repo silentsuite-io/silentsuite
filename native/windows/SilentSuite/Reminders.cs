@@ -176,7 +176,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         isLooking = true;
         try
         {
-            foreach (var reminder in await core.TakeDueReminders(SilentsuiteCoreMethods.DeviceZone()))
+            foreach (var reminder in await core.TakeDueReminders(Dates.Zone))
             {
                 if (show && IsOn) Show(reminder);
             }

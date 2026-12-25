@@ -15,6 +15,7 @@ public sealed partial class ContactSection : Section
     private ContactEntry[]? contacts;
     private string search = ""; // What `contacts` was found with.
     private string? lastOpened;
+    private Dictionary<string, int>? counts; // Of all contacts, by address book.
     private int latestRequest;
 
     internal ContactSection(CoreClient core, MainPage page) : base(core, page)
@@ -40,7 +41,12 @@ public sealed partial class ContactSection : Section
         if (typed != search) List.ItemsSource = lines = [];
         search = typed;
         ShowItems();
+        if (typed != "") return;
+        counts = contacts.CountBy(contact => contact.BookId).ToDictionary();
+        Page.ShowCollections(this);
     }
+
+    internal override int? CountOf(string collection) => counts?.GetValueOrDefault(collection);
 
     internal override void ShowItems()
     {
@@ -114,7 +120,7 @@ public sealed partial class ContactSection : Section
             new PhotoEdit.Keep()));
     }
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e) => Page.Try(LoadItems);
+    private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(LoadItems);
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {

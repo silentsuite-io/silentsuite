@@ -5,6 +5,9 @@ on:
     paths:
       - native/windows/**
       - native/core/**
+      - native/parity/**
+      - native/linux/fonts/**
+      - native/linux/icons/LICENSE
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - android/scripts/build-etebase-client-16kb.sh
@@ -15,6 +18,9 @@ on:
     paths:
       - native/windows/**
       - native/core/**
+      - native/parity/**
+      - native/linux/fonts/**
+      - native/linux/icons/LICENSE
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - android/scripts/build-etebase-client-16kb.sh
@@ -39,6 +45,7 @@ env:
 jobs:
   app:
     name: Build and open the app (x64)
+    if: ${{ !startsWith(github.ref, 'refs/heads/feature/native-parity') }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -61,6 +68,8 @@ jobs:
       - name: Build the C# bindings generator
         if: steps.bindgen.outputs.cache-hit != 'true'
         run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $env:BINDGEN_REVISION --root "$env:RUNNER_TEMP/bindgen"
+      - name: Check that the colours and icons are those of tokens.json
+        run: python ../parity/winui.py --check
       - name: Prepare the patched etebase-rs
         shell: bash
         run: ../core/scripts/prepare-etebase.sh
@@ -130,5 +139,68 @@ jobs:
         with:
           name: native-windows-screenshots
           path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Pictures of the app that can be laid beside those of the web app, with native/parity/compare.py.
+  pictures:
+    name: Take pictures
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the colours and icons are those of tokens.json
+        run: python ../parity/winui.py --check
+      - name: Reuse the core and its bindings
+        id: core
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/core/target/release/silentsuite_core.dll
+            native/windows/Core/Generated
+          key: native-windows-core-${{ hashFiles('native/core/**', 'native/windows/make-core.ps1', 'android/scripts/*etebase*') }}
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        if: steps.core.outputs.cache-hit != 'true'
+        with:
+          toolchain: '1.98.0'
+      - name: Reuse the C# bindings generator
+        id: bindgen
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bindgen
+          key: uniffi-bindgen-cs-${{ runner.os }}-${{ env.BINDGEN_REVISION }}
+      - name: Build the core and its bindings
+        if: steps.core.outputs.cache-hit != 'true'
+        run: |
+          if (-not (Test-Path "$env:RUNNER_TEMP/bindgen/bin")) {
+            cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $env:BINDGEN_REVISION --root "$env:RUNNER_TEMP/bindgen"
+          }
+          bash ../core/scripts/prepare-etebase.sh
+          $env:PATH = "$env:RUNNER_TEMP/bindgen/bin;$env:PATH"
+          ./make-core.ps1
+      - name: Build
+        run: |
+          dotnet restore SilentSuite --locked-mode
+          dotnet publish SilentSuite -c Release --no-restore -o "$env:RUNNER_TEMP/app"
+      - name: Take the pictures
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          ./test/pictures.ps1 -App "$env:RUNNER_TEMP/app/SilentSuite.exe" -Out "$env:RUNNER_TEMP/pictures" -ProcessList "$env:RUNNER_TEMP/processes.txt"
+      - name: Show crash records
+        if: failure()
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error' } -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: native-windows-pictures
+          path: ${{ runner.temp }}/pictures/*.png
           if-no-files-found: warn
           retention-days: 14
