@@ -19,7 +19,7 @@ You can create multiple calendars. Each calendar is a separate encrypted collect
 
 To block time for a task in the week view, see [Plan Time for a Task](./tasks.md#plan-time-for-a-task-experimental) (experimental).
 
-Each event can be all-day or have a start and end time. New events use your preferred time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
+Each event can be all-day or have a start and end time. New events use your calendar's time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
 
 ## Edit an Event
 
@@ -55,6 +55,8 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 Both are built from the data already decrypted on your device, so they work offline once your data is loaded. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection.
 
 ## Time Zones
+
+The calendar shows times in your device's time zone. To always use another one, such as UTC, choose it in **Settings → Account → Default timezone**; **System default** follows the device again.
 
 All-day events use dates. Timed events can use UTC, a named time zone (`TZID`), or a floating time that follows local time. If an imported event has different start and end zones, SilentSuite keeps the start zone and drops the separate end-zone label.
 

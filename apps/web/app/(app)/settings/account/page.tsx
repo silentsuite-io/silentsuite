@@ -9,13 +9,13 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate } from '@/app/lib/date'
-import { timezoneOptions } from '@/app/lib/tz'
+import { deviceTimezone, timezoneOptions } from '@/app/lib/tz'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
-import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
+import { SYSTEM_TIMEZONE, type DayBoundaryHour, type DefaultReminder } from '@silentsuite/core'
 import { ChangeLoginEmail } from '@/app/(app)/settings/account/change-login-email'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { ContactsMapSetting } from './contacts-map-setting'
@@ -57,7 +57,7 @@ export default function AccountPage() {
 
   const hourOptions = useMemo(() => Array.from({ length: 25 }, (_, hour) => hour as DayBoundaryHour), [])
 
-  const allTimezones = useMemo(() => timezoneOptions(defaultTimezone), [defaultTimezone])
+  const allTimezones = useMemo(() => timezoneOptions(defaultTimezone === SYSTEM_TIMEZONE ? undefined : defaultTimezone), [defaultTimezone])
 
   useEffect(() => {
     if (ownServer) {
@@ -270,10 +270,12 @@ export default function AccountPage() {
               <div className="space-y-2">
                 <p className="text-xs text-[rgb(var(--muted))]">Default timezone</p>
                 <select
+                  aria-label="Default timezone"
                   value={defaultTimezone}
                   onChange={(e) => setDefaultTimezone(e.target.value)}
                   className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
+                  <option value={SYSTEM_TIMEZONE}>System default ({deviceTimezone().replace(/_/g, ' ')})</option>
                   {allTimezones.map((tz) => (
                     <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>
                   ))}

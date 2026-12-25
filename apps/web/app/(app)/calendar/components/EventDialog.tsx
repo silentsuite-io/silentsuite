@@ -368,7 +368,8 @@ export function EventDialog({
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
-  const userTz = resolveUserTimezone(defaultTimezonePref)
+  // Kept while the dialog is open: a device zone change must not reinterpret the times typed so far.
+  const userTz = useMemo(() => resolveUserTimezone(defaultTimezonePref), [defaultTimezonePref])
   const defaultTimezone = userTz
 
   // ---------------------------------------------------------------------------
