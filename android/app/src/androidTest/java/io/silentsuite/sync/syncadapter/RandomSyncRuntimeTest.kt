@@ -179,6 +179,9 @@ class RandomSyncRuntimeTest {
             "an edit during the listing that returns an earlier upload" to editedWhileListed,
             "a deletion during the listing that returns an earlier upload" to deletedWhileListed,
             "one item is unreadable" to oneBroken,
+            // Both must keep this edit.
+            "an edit during the upload of that item" to listOf(round(), round(Op(Do.P_NEW, 1, 1), Op(Do.S_NEW, 2, 2),
+                faults = listOf(Fault(Trouble.EDIT_AFTER, Where.UPLOAD, 0, listOf(Op(Do.P_EDIT, 1, 3))))), round()),
         )
         val forContacts = mapOf(
             "a contact joins a group while another contact is unreadable" to
@@ -330,13 +333,18 @@ class RandomSyncRuntimeTest {
             }
         }
 
-        fun fault(): Fault {
+        fun fault(before: List<Op>): Fault {
             val what = Trouble.entries.random(random)
+            val sent = before.filter { it.what in setOf(Do.P_NEW, Do.P_EDIT, Do.P_TICK, Do.P_OCCURRENCE) && it.item !in broken }
+            // Half of the changes made during a sync are to what it uploads.
+            fun during(): Op = if (sent.isEmpty() || random.nextBoolean()) op() else sent.random(random).let {
+                Op(if (random.nextInt(4) == 0) Do.P_DELETE else Do.P_EDIT, it.item, ++version, random.nextInt(64), it.group)
+            }
             val edits = what == Trouble.EDIT || what == Trouble.EDIT_AFTER
             val atWrite = (edits || what == Trouble.CANCEL) && random.nextInt(4) == 0
             val where = if (atWrite) Where.WRITE else listOf(Where.ANY, Where.UPLOAD, Where.LIST).random(random)
             return Fault(if (atWrite && edits) Trouble.EDIT else what, where, random.nextInt(if (where == Where.UPLOAD) 2 else 4),
-                if (edits) List(1 + random.nextInt(3)) { op() } else emptyList())
+                if (edits) List(1 + random.nextInt(3)) { during() } else emptyList())
         }
 
         return List(4 + random.nextInt(6)) { index ->
@@ -353,7 +361,7 @@ class RandomSyncRuntimeTest {
                 val count = listOf(5, 29, 30, 31, 35).random(random).coerceAtMost(lastItem)
                 ops += Op(if (random.nextBoolean()) Do.P_MANY_EDIT else Do.P_MANY_DELETE, lastItem - count + 1, ++version, count)
             }
-            Round(ops, if (calm) emptyList() else List(listOf(0, 0, 1, 1, 1, 2).random(random)) { fault() },
+            Round(ops, if (calm) emptyList() else List(listOf(0, 0, 1, 1, 1, 2).random(random)) { fault(ops) },
                 pages.random(random), refresh = random.nextInt(12) > 0,
                 stall = if (!calm && random.nextInt(20) == 0) FakeEtebaseServer.Stall.entries.random(random) else null)
         }
