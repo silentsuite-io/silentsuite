@@ -71,6 +71,10 @@ impl RealAccount {
         if is_new {
             open.copy.set_looked(mark, true);
         }
+        // After a new sign-in nothing is here yet. The mark stays, so what is due rings later.
+        if !open.is_read {
+            return None;
+        }
         Some(lock(&self.view).due_reminders(mark, now, host, display))
     }
 

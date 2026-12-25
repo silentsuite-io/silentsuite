@@ -163,26 +163,23 @@ impl Event {
             event.start = end;
         }
         // A zone next to a date or a time in UTC means nothing.
-        let mut is_known = true;
-        for when in [Some(&mut event.start), event.end.as_mut()]
-            .into_iter()
-            .flatten()
-        {
-            if when.is_date() || when.is_utc() {
-                when.zone = None;
-            } else if is_unknown(when) {
-                is_known = false;
+        let is_known = |when: &mut When| {
+            let is_known = when.is_date() || when.is_utc() || !is_unknown(when);
+            if when.is_date() || when.is_utc() || !is_known {
                 when.zone = None;
             }
-        }
+            is_known
+        };
+        let is_start_known = is_known(&mut event.start);
+        let is_end_known = event.end.as_mut().is_none_or(is_known) && is_start_known;
         let has_length = event.duration.as_deref();
         let has_length =
             has_length.is_some_and(|text| Duration::read(text, event.all_day).is_some());
         let has_end = event.end.is_some() || has_length;
         alarms.retain(|alarm| match alarm {
             Alarm::At(_) => true,
-            Alarm::From { is_end: true, .. } => is_known && has_end,
-            Alarm::From { is_end: false, .. } => is_known && has_start,
+            Alarm::From { is_end: true, .. } => is_end_known && has_end,
+            Alarm::From { is_end: false, .. } => is_start_known && has_start,
         });
         if event.rule.is_some() {
             let changed = item.overrides.iter().filter_map(|component| {
@@ -247,14 +244,10 @@ pub(crate) fn rings<'a>(
         if range.is_empty() || range.start < -MAX_MS || range.end > MAX_MS {
             continue;
         }
-        // An occurrence that starts or ends in the range is a part of what it shows.
-        for occurrence in event.shown_in(&range, host) {
-            let from = if is_end {
-                occurrence.end
-            } else {
-                occurrence.start
-            };
-            let at = from + offset;
+        let anchor = |start: i64, end: i64| if is_end { end } else { start };
+        let is_wanted = |start: i64, end: i64| range.contains(&anchor(start, end));
+        for occurrence in event.occurrences(&range, host, is_wanted) {
+            let at = anchor(occurrence.start, occurrence.end) + offset;
             let after = if occurrence.event.is_by_the_clock(is_end) {
                 by_the_clock
             } else {

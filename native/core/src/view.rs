@@ -306,8 +306,10 @@ impl View {
                     (None, Some(task)) => task.title(),
                     (None, None) => continue,
                 };
+                // Two occurrences can have been moved to the same time.
+                let key = own.and_then(|own| own.key).unwrap_or_default();
                 let reminder = Reminder {
-                    id: format!("{}/{}/{}", one.uid, ring.index, ring.at),
+                    id: format!("{}/{}/{key}/{}", one.uid, ring.index, ring.at),
                     title: title.to_owned(),
                     when: own.map(|own| own.when(is_task, host, zone, zone_name)),
                     target: if is_task {

@@ -877,10 +877,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The IANA name of this device's time zone, or `UTC` if it has none.
+/// The IANA name of this device's time zone now, or `UTC` if it has none.
 #[uniffi::export]
 pub fn device_zone() -> String {
-    let zone = TimeZone::system();
+    let zone = reminders::device_zone_now();
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 

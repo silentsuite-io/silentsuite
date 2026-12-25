@@ -54,9 +54,14 @@ fn the_same_alarms_ring_as_in_the_web_app() {
         let expected = case["expected"].as_array().unwrap().iter();
         let expected: Vec<i64> = expected.map(|one| at(&one[1])).collect();
         assert_eq!(times(ics, now, until, &host), expected, "{}", case["name"]);
+        // The app looks at each minute on its own.
+        for at in expected {
+            let found = times(ics, at - 60_000, at + 1, &host);
+            assert_eq!(found, [at], "{}", case["name"]);
+        }
         read_cases += 1;
     }
-    assert_eq!(read_cases, 10);
+    assert_eq!(read_cases, 13);
 }
 
 #[test]
@@ -141,6 +146,14 @@ fn a_zone_nobody_knows_leaves_only_alarms_at_a_fixed_time() {
             [fixed]
         );
     }
+    // Without the zone of its end a task still has its start.
+    let dates = "DTSTART:20260307T090000Z\r\nDUE;TZID=Nowhere:20260307T100000";
+    let alarms = alarm("TRIGGER:PT0S") + &alarm("TRIGGER;RELATED=END:PT0S");
+    let text = format!("BEGIN:VTODO\r\nUID:1\r\n{dates}\r\n{alarms}END:VTODO");
+    let start = 1_772_874_000_000;
+    let day = 24 * 60 * 60 * 1000;
+    let found = times(&text, start - day, start + day, &TimeZone::UTC);
+    assert_eq!(found, [start]);
 }
 
 #[test]

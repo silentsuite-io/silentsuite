@@ -151,7 +151,7 @@ fn what_a_sync_brings_too_late_can_ring_only_after_a_restart() {
 }
 
 #[test]
-fn a_clock_that_was_wrong_loses_nothing() {
+fn after_the_clock_was_set_back_it_rings_on() {
     let device = device(&[lunch()]);
     let mut account = device.start_offline();
     assert_eq!(take(&mut account, at(48, 0)), nothing());
@@ -162,7 +162,7 @@ fn a_clock_that_was_wrong_loses_nothing() {
 }
 
 #[test]
-fn a_clock_that_was_set_right_while_the_app_was_closed_loses_nothing() {
+fn after_the_clock_was_set_back_while_the_app_was_closed_it_rings_on() {
     let device = device(&[lunch()]);
     let mut account = device.start_offline();
     assert_eq!(take(&mut account, at(48, 0)), nothing());
@@ -237,6 +237,17 @@ fn a_late_one_rings_for_an_hour_or_while_it_is_ahead() {
             at(47, 59),
             at(48, 0),
         ),
+        // It is due on the day it starts, which begins before the start.
+        (
+            task_with(&format!("{start}\r\nDUE;VALUE=DATE:20260602"), before),
+            at(23, 59),
+            at(24, 0),
+        ),
+        (
+            task_with(&format!("{start}\r\nDUE;VALUE=DATE:20260602"), end),
+            at(23, 59),
+            at(24, 0),
+        ),
     ];
     for (content, last, over) in cases {
         let early = at(-3, 0);
@@ -294,6 +305,23 @@ fn a_reminder_says_when_its_event_is() {
         assert_eq!(due.len(), 1, "{content}");
         assert_eq!(due[0].when, when, "{content}");
     }
+}
+
+#[test]
+fn two_occurrences_at_the_same_time_have_two_reminders() {
+    let series = event_with(
+        "DTSTART:20260601T080000Z\r\nRRULE:FREQ=DAILY;COUNT=3",
+        "TRIGGER:-PT15M",
+    );
+    let moved = |day: &str| {
+        let lines = format!("RECURRENCE-ID:{day}T080000Z\r\nDTSTART:20260602T120000Z");
+        format!("BEGIN:VEVENT\r\nUID:1\r\n{lines}\r\nEND:VEVENT")
+    };
+    let (first, last) = (moved("20260601"), moved("20260603"));
+    let content = format!("BEGIN:VCALENDAR\r\n{series}\r\n{first}\r\n{last}\r\nEND:VCALENDAR");
+    let due = due(&content, at(13, 44), at(13, 45));
+    assert_eq!(due.len(), 2);
+    assert_ne!(due[0].id, due[1].id);
 }
 
 #[test]
@@ -411,6 +439,10 @@ fn after_the_session_ended_it_rings_on_and_a_sign_in_loses_nothing() {
 
     device.server.has_ended.set(false);
     assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
+    account.step();
+    assert!(!lock(&account.view).collections.is_empty());
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
     drop(account);
