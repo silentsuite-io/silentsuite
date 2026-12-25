@@ -77,8 +77,9 @@
         </StackPanel>
         <Border
             Height="23"
+            Margin="0,11,0,0"
             Padding="8,0"
-            VerticalAlignment="Center"
+            VerticalAlignment="Top"
             Background="{ThemeResource success-500-10}"
             CornerRadius="11.5">
           <StackPanel Orientation="Horizontal" Spacing="4">

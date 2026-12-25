@@ -485,7 +485,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="MenuFlyoutItem">
           <TextBlock
-              Margin="12,2,12,0"
+              Margin="12,3,12,-1"
               FontFamily="{StaticResource Inter}"
               FontSize="10"
               Foreground="{ThemeResource muted}"

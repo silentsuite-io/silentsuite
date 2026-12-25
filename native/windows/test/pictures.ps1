@@ -49,7 +49,12 @@ function Click-On([string] $Name, $Type = $types::Button) {
 }
 
 function Take([string] $Name, [switch] $KeepsPointer) {
-    if (-not $KeepsPointer) { [Native]::Point(1900, 1000) }
+    if (-not $KeepsPointer) {
+        # First to an empty place in the window, or what was under the pointer looks as if it still was.
+        [Native]::Point($corner.Left + $width * $scale - 5, $corner.Top + 5)
+        Start-Sleep -Milliseconds 200
+        [Native]::Point(1900, 1000)
+    }
     Start-Sleep -Milliseconds 700
     $image = [Drawing.Bitmap]::new([int]($width * $scale), [int]($height * $scale), [Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $graphics = [Drawing.Graphics]::FromImage($image)
@@ -110,6 +115,7 @@ foreach ($theme in 'light', 'dark') {
 
         Click-On 'Collapse sidebar'
         Wait-Name 'Expand sidebar' | Out-Null
+        Start-Sleep -Milliseconds 500 # The buttons still say that they are where they were.
         Point-At 'Contacts' $types::RadioButton
         Take 'shell-collapsed-hover' -KeepsPointer
         foreach ($page in $pages) {

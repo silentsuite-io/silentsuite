@@ -28,7 +28,7 @@ public sealed partial class TopBar : UserControl
             item.Click += (_, _) => ThemeChosen?.Invoke(theme);
             ThemeMenu.Items.Add(item);
         }
-        Hint.Add(SyncButton, PlacementMode.Bottom, 0, "SyncHint", StatusText);
+        Hint.Add(SyncButton, PlacementMode.Bottom, 4, "SyncHint", StatusText);
     }
 
     internal event Action? SyncRequested;

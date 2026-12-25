@@ -73,7 +73,8 @@ public sealed partial class ListRow : UserControl
             star.IconForeground = Star.Foreground;
         }
         Add(menu, "palette", "Change color", "SmallMenuItem");
-        Add(menu, "trash-2", $"Delete {place.List}", "DangerMenuItem").IsEnabled = list.CanWrite && !isOnly;
+        var mayDelete = list.CanWrite && !isOnly;
+        Add(menu, "trash-2", $"Delete {place.List}", mayDelete ? "DangerMenuItem" : "SmallMenuItem").IsEnabled = mayDelete;
         // Why it cannot be deleted.
         var reason = !list.CanWrite ? $"Only an admin of this shared {place.List} can delete it."
             : isOnly ? $"Create another {place.List} before deleting." : null;
