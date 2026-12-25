@@ -460,6 +460,24 @@ describe('Task due time and reminder', () => {
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
+  it('keeps the reminder in place while a time or date is half typed, and forgets the time with its date', () => {
+    seedTask(['DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const due = within(dialog).getByLabelText('Due date')
+    type(dialog, '18')
+    expect(within(dialog).queryByLabelText('Reminder')).toBeNull()
+    type(dialog, '18:00')
+    type(dialog, '18:0')
+    expect(within(dialog).getByLabelText('Reminder')).toHaveValue('0')
+    fireEvent.change(due, { target: { value: '2026-06-0' } })
+    expect(within(dialog).getByLabelText('Due time')).toHaveValue('18:0')
+    fireEvent.change(due, { target: { value: '' } })
+    expect(within(dialog).queryByLabelText('Due time')).toBeNull()
+    fireEvent.change(due, { target: { value: '2026-06-05' } })
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
   it('keeps a start day synced while the editor is open', async () => {
     const task = seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
     renderWithIntl(<TasksPage />)

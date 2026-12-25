@@ -570,10 +570,10 @@ function TaskDialog({
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
   const repeating = isRepeatingTask(task)
-  const showTime = Boolean(dueDate) && (!repeating || dueTime !== '')
+  const showTime = dueDate !== '' && (!repeating || dueTime !== '')
   // Minutes before the due time, '' for none, null for reminders set in another app.
   const [reminder, setReminder] = useState(() => taskReminder(task))
-  const reminderChosen = useRef(dueTime !== '')
+  const [reminderChosen, setReminderChosen] = useState(dueTime !== '')
   const [priority, setPriority] = useState<Priority | undefined>(task ? task.priority : 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? (task?.completed ? 'completed' : 'needs-action'))
   const [percentComplete, setPercentComplete] = useState(task?.percent_complete ?? (task?.completed ? 100 : 0))
@@ -831,7 +831,11 @@ function TaskDialog({
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
                     value={dueDate}
-                    onChange={setDueDate}
+                    onChange={(day) => {
+                      setDueDate(day)
+                      // The time field goes with the date, and unreadable text in it must not block Save.
+                      if (day === '') setDueTime((time) => time ?? '')
+                    }}
                     aria-label={tp('dueDate')}
                     containerClassName="flex-1"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -842,8 +846,8 @@ function TaskDialog({
                       onChange={(time) => {
                         setDueTime(time)
                         // The first time given to a task comes with a reminder.
-                        if (time && !reminderChosen.current) {
-                          reminderChosen.current = true
+                        if (time && !reminderChosen) {
+                          setReminderChosen(true)
                           if (reminder === '') setReminder('0')
                         }
                       }}
@@ -857,7 +861,7 @@ function TaskDialog({
               </div>
             </div>
 
-            {showTime && dueTime && (reminder === null ? (
+            {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null ? (
               <div className="flex items-center gap-3 text-sm text-[rgb(var(--muted))]">
                 <Bell className="h-4 w-4 shrink-0" />
                 {tp('reminderKept')}
@@ -868,7 +872,7 @@ function TaskDialog({
                   <Bell className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                   <select
                     value={reminder}
-                    onChange={(e) => { reminderChosen.current = true; setReminder(e.target.value) }}
+                    onChange={(e) => { setReminderChosen(true); setReminder(e.target.value) }}
                     aria-label={tp('reminder')}
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
