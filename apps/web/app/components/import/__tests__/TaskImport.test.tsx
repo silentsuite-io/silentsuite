@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import TaskImport from '../TaskImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { taskICalDateFromProperty } from '@silentsuite/core'
+import { serializeTask, taskICalDateFromProperty } from '@silentsuite/core'
+import type { Task } from '@silentsuite/core'
+import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import type { NewTask } from '@/app/stores/use-task-store'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
 
@@ -462,6 +464,28 @@ describe('TaskImport importing the same file again', () => {
     await importFile(file(), 3)
     await screen.findByText('3 already imported tasks were skipped.')
     expect(mocks.importTasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('never doubles lone changed dates, and never takes one for its whole series', async () => {
+    const change = (day: string, ...lines: string[]) => ['BEGIN:VTODO', 'UID:s', `RECURRENCE-ID:202606${day}T090000Z`, `SUMMARY:Changed ${day}`, ...lines, 'END:VTODO']
+    const changes = () => new File([[...change('08', 'DUE:20260609T090000Z'), ...change('15', 'DUE:20260616T090000Z'), ...change('22'), ...change('29')].join('\n')], 'changes.ics')
+    const unmount = await importFile(changes(), 4)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const stored = () => new Set(sent().map((task) => storedItemKey(serializeTask({ created_at: new Date(0), updated_at: new Date(0), ...task } as Task), 'VTODO')!))
+    const keys = stored()
+    expect(keys.size).toBe(4)
+    unmount()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(keys)
+    const unmountSecond = await importFile(changes(), 4)
+    await screen.findByText('4 already imported tasks were skipped.')
+    expect(mocks.importTasks).toHaveBeenCalledTimes(1)
+    unmountSecond()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(keys)
+    await importFile(new File(['BEGIN:VTODO\nUID:s\nSUMMARY:Series\nDUE:20260601T090000Z\nRRULE:FREQ=WEEKLY\nEND:VTODO'], 'series.ics'), 1)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    expect(sent().map((task) => task.title)).toEqual(['Series'])
   })
 
   it('gives the rows of a Todoist file the same UIDs every time', async () => {

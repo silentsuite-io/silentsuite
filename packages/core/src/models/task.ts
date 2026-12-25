@@ -1,4 +1,4 @@
-import { parseProperty, parseVTodo, generateVTodo, splitCalendarItem, splitTaskFile, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
+import { parseProperty, parseVTodo, generateVTodo, splitCalendarItem, splitTaskFile, itemKey, storedItemKey, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
 import type { VTodo } from '../utils/ical-parser.js';
 import { resolveTimeZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import type { Priority } from './types.js';
@@ -385,6 +385,9 @@ export function tasksFromFile(ical: string): FileTask[] {
 
   return splitTaskFile(ical).flatMap(({ uid, content, changes }) => {
     const task = { ...read(content), uid };
+    // Stored without RECURRENCE-ID, a lone changed date would be taken for its series by the next import.
+    const replaces = task.unknownProperties?.some((line) => parseProperty(line).name === 'RECURRENCE-ID');
+    if (replaces && storedItemKey(serializeTask(task), 'VTODO') !== itemKey(task)) return [separate(task, content)];
     if (changes.length === 0) return [fileTask(task, content, false)];
     const overrides = splitCalendarItem(serializeTask(task), 'VTODO')?.overrides ?? [];
     const kept = new Set(overrides.map((block) => block.join('\r\n')));

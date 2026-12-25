@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { itemKey, storedItemKey } from '../utils/ical-parser.js';
 import { serializeTask, tasksFromFile } from './task.js';
 
 const todo = (...lines: string[]) => ['BEGIN:VTODO', ...lines, 'END:VTODO'];
@@ -44,5 +45,39 @@ describe('changed dates of repeating tasks in a file', () => {
   it('does not call an ordinary task incomplete', () => {
     const [found] = read(todo('UID:a', 'DTSTAMP:20260601T090000Z', 'SEQUENCE:2', 'SUMMARY:Plain', 'CLASS:PRIVATE'));
     expect(found).toMatchObject({ separated: false, incomplete: false });
+  });
+});
+
+describe('task keys', () => {
+  const change = (slot: string, ...lines: string[]) => todo('UID:s', `RECURRENCE-ID${slot}`, 'SUMMARY:Changed', ...lines);
+  const key = (block: string[]) => {
+    const [found] = read(block);
+    expect(storedItemKey(serializeTask(found!.task), 'VTODO') ?? '').toBe(itemKey(found!.task));
+    return itemKey(found!.task);
+  };
+
+  it.each([
+    ['only DUE', change(':20260608T090000Z', 'DUE:20260609T090000Z')],
+    ['DTSTART', change(':20260608T090000Z', 'DTSTART:20260609T090000Z')],
+    ['an all-day DUE', change(';VALUE=DATE:20260608', 'DUE;VALUE=DATE:20260609')],
+    ['a floating DUE', change(':20260608T090000', 'DUE:20260609T090000')],
+    ['a DUE in a time zone', change(';TZID=Europe/Berlin:20260608T090000', 'DUE;TZID=Europe/Berlin:20260609T090000')],
+  ])('are the same in the file and when stored for a lone changed date with %s', (_label, block) => {
+    expect(key(block)).toMatch(/^s\n20260608/);
+    expect(read(block)[0]!.separated).toBe(false);
+  });
+
+  it.each([
+    ['no date', change(':20260608T090000Z')],
+    ['a DUE of another form', change(':20260608T090000Z', 'DUE;VALUE=DATE:20260609')],
+    ['an unreadable DUE', change(':20260608T090000Z', 'DUE:unreadable')],
+  ])('never stand for the series when a lone changed date has %s', (_label, block) => {
+    expect(key(block)).toBe('');
+    expect(read(block)[0]!.separated).toBe(true);
+  });
+
+  it('are the same for a series and for a task without a UID', () => {
+    expect(key(todo('UID:s', 'DUE:20260601T090000Z', 'RRULE:FREQ=WEEKLY'))).toBe('s');
+    expect(key(todo('SUMMARY:No UID'))).toBe('');
   });
 });
