@@ -1,0 +1,27 @@
+<UserControl
+    x:Class="SilentSuite.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel MinWidth="320" Spacing="16">
+    <StackPanel Spacing="4">
+      <ToggleSwitch x:Name="RemindersSwitch" Header="Reminders" Toggled="OnReminders" />
+      <TextBlock
+          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+          Style="{ThemeResource CaptionTextBlockStyle}"
+          Text="Keeps running when the window is closed."
+          TextWrapping="Wrap" />
+    </StackPanel>
+    <InfoBar
+        x:Name="Problem"
+        IsClosable="False"
+        IsOpen="True"
+        Severity="Warning"
+        Visibility="Collapsed">
+      <InfoBar.ActionButton>
+        <HyperlinkButton x:Name="WindowsSettings" Content="Windows settings" NavigateUri="ms-settings:notifications" />
+      </InfoBar.ActionButton>
+    </InfoBar>
+    <ToggleSwitch x:Name="TitlesSwitch" Header="Show titles" Toggled="OnTitles" />
+    <ToggleSwitch x:Name="StartSwitch" Header="Start with Windows" Toggled="OnStart" />
+  </StackPanel>
+</UserControl>

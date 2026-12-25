@@ -19,6 +19,9 @@ internal sealed partial class Collection(ItemList item, bool isShown, bool isLoc
     public bool IsLocked => isLocked;
     public string Hint => isLocked ? "Read-only" : "";
 
+    // Its name for a screen reader where it is an entry of a box.
+    public override string ToString() => Name;
+
     // The core always gives #RRGGBB. One brush for each color, so that lines with it can be equal.
     private static SolidColorBrush BrushFor(string hex)
     {

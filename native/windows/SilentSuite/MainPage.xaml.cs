@@ -13,6 +13,7 @@ namespace SilentSuite;
 public sealed partial class MainPage : UserControl
 {
     private readonly CoreClient core;
+    private readonly Reminders reminders;
     private readonly Action signInAgain;
     private readonly Section[] sections; // In the order of the pane.
     private Section current;
@@ -25,9 +26,10 @@ public sealed partial class MainPage : UserControl
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
 
-    internal MainPage(CoreClient core, Action signInAgain)
+    internal MainPage(CoreClient core, Reminders reminders, Action signInAgain)
     {
         this.core = core;
+        this.reminders = reminders;
         this.signInAgain = signInAgain;
         InitializeComponent();
         Waiting.OpenRequested += OpenWaiting;
@@ -46,10 +48,16 @@ public sealed partial class MainPage : UserControl
         LoadSync();
     }
 
+    // The data cannot be read any more until the app has a connection.
+    internal event Action? Locked;
+
     private ItemEditor? Editor => EditorArea.Content as ItemEditor;
     internal bool IsEditing => Editor is not null;
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
+    internal bool IsSaving => Editor?.IsSaving == true;
+
+    internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
 
     // What would be lost if the app ended now. Null if nothing.
     internal string? WhatIsLost()
@@ -57,8 +65,7 @@ public sealed partial class MainPage : UserControl
         var count = waiting.Count(change => !change.Stored);
         var lost = new[]
         {
-            Editor?.IsSaving == true ? "A change is still being saved."
-                : HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null,
+            IsSaving ? "A change is still being saved." : TextIsLost(),
             count > 0 ? NotConfirmed(count) : null,
         };
         return lost.Any(text => text is not null) ? string.Join(' ', lost.OfType<string>()) : null;
@@ -145,6 +152,7 @@ public sealed partial class MainPage : UserControl
         {
             copyState = status.CopyState;
             ShowAccount();
+            if (copyState == OfflineCopy.Locked) Locked?.Invoke();
         }
         waiting = await core.WaitingChanges();
         // Each try to sync without a connection begins as if there was one.
@@ -167,8 +175,9 @@ public sealed partial class MainPage : UserControl
         ShowPane(false);
     }
 
-    private void CloseEditor()
+    internal void CloseEditor()
     {
+        if (!IsEditing) return;
         EditorArea.Content = null;
         ShowPane(true);
         UpdateLayout();
@@ -215,10 +224,40 @@ public sealed partial class MainPage : UserControl
         }
         catch (CoreException error)
         {
-            Problem.Message = Messages.For(error);
-            Problem.IsOpen = true;
+            Tell(Messages.For(error));
         }
     }
+
+    internal void Tell(string problem)
+    {
+        Problem.Message = problem;
+        Problem.IsOpen = true;
+    }
+
+    internal void OnTimeChanged()
+    {
+        foreach (var section in sections) section.OnTimeChanged();
+        LoadSync();
+    }
+
+    // Unless an editor is open: what was typed there comes first.
+    internal void Open(ReminderTarget target) => Try(async () =>
+    {
+        if (IsEditing) return;
+        var (index, id) = target switch
+        {
+            ReminderTarget.ForTask task => (1, task.TaskId),
+            ReminderTarget.ForEvent item => (0, item.OccurrenceId),
+            _ => throw new InvalidOperationException(),
+        };
+        Sections.SelectedIndex = index;
+        // After a start without a window they may not be there yet.
+        await sections[index].LoadCollections();
+        await sections[index].Open(id);
+    });
+
+    private async void OnSettings(object sender, RoutedEventArgs e) =>
+        await Messages.Show(XamlRoot, "Settings", new SettingsView(reminders));
 
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
@@ -250,10 +289,9 @@ public sealed partial class MainPage : UserControl
             var result = await call();
             isSaved = result is SaveResult.Saved or SaveResult.Waiting;
             if (isSaved) return;
-            Problem.Message = result is SaveResult.Refused refused
+            Tell(result is SaveResult.Refused refused
                 ? Messages.NotSaved(Messages.Quoted(title), refused.Reason)
-                : $"{Messages.Quoted(title)} was changed elsewhere. Try again.";
-            Problem.IsOpen = true;
+                : $"{Messages.Quoted(title)} was changed elsewhere. Try again.");
         });
         return isSaved;
     }
@@ -264,8 +302,7 @@ public sealed partial class MainPage : UserControl
         try
         {
             if (await core.RetryChange(change.ChangeId) is not SaveResult.Waiting) return;
-            Problem.Message = "The server did not answer.";
-            Problem.IsOpen = true;
+            Tell("The server did not answer.");
         }
         catch (CoreException.NotFound)
         {

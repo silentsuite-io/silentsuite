@@ -83,7 +83,7 @@ public sealed partial class ContactSection : Section
             var copy = await Photos.Copy(stored);
             return new ContactForm(
                 Core, Collections, null, draft, copy is null ? kept.Photo : new PhotoEdit.Replace(copy),
-                isPhotoLost: stored is not null && copy is null);
+                isPhotoLost: copy is null && (kept.PhotoLost || stored is not null));
         }
         // The rows of the draft fit this version. Without one the next save is a conflict.
         if (kept.Draft is not null) details = details! with { Revision = kept.Revision ?? "" };
@@ -91,15 +91,19 @@ public sealed partial class ContactSection : Section
             Core, Collections, details, kept.Draft ?? details!.Draft, kept.Photo, await Core.ContactPhoto(details!.ContactId));
     }
 
-    private void OnOpen(object sender, ItemClickEventArgs e) => Page.Try(async () =>
+    private void OnOpen(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not ContactLine line) return;
-        var details = await Core.ContactDetails(line.Id);
-        var photo = await Core.ContactPhoto(line.Id);
+        if (e.ClickedItem is ContactLine line) Page.Try(() => Open(line.Id));
+    }
+
+    internal override async Task Open(string id)
+    {
+        var details = await Core.ContactDetails(id);
+        var photo = await Core.ContactPhoto(id);
         if (Page.IsEditing) return;
-        lastOpened = line.Id;
+        lastOpened = id;
         Page.Edit(new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo));
-    });
+    }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {

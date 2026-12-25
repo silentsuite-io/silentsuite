@@ -1,8 +1,7 @@
 <Window
     x:Class="SilentSuite.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="SilentSuite">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Window.SystemBackdrop>
     <MicaBackdrop />
   </Window.SystemBackdrop>
@@ -11,7 +10,7 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <TitleBar x:Name="AppTitleBar" Title="SilentSuite" IsTabStop="False">
+    <TitleBar x:Name="AppTitleBar" IsTabStop="False">
       <TitleBar.IconSource>
         <ImageIconSource ImageSource="ms-appx:///Assets/SilentSuite.png" />
       </TitleBar.IconSource>

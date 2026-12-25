@@ -3,6 +3,7 @@
 # app and $ready, which waits until the app can be used.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Path "$PSScriptRoot/Native.cs"
 $auto = [Windows.Automation.AutomationElement]
 $scope = [Windows.Automation.TreeScope]
 $types = [Windows.Automation.ControlType]
@@ -11,6 +12,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $failed = 0
 $arguments = @()
 $ready = { }
+$asUser = $false # Whether the app starts with the rights of a normal user. The runner is an administrator.
 
 function Wait-For([string] $What, [scriptblock] $Test, [int] $Seconds = 15) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
@@ -71,9 +73,11 @@ function Get-FocusedField { Get-Pattern $auto::FocusedElement ([Windows.Automati
 
 function Assert([bool] $Value, [string] $What) { if (-not $Value) { throw "Expected: $What" } }
 
-function Save-Screenshot([string] $Name) {
+function Get-Frame { Get-Pattern $script:window ([Windows.Automation.WindowPattern]::Pattern) }
+
+function Save-Screenshot([string] $Name, [switch] $WholeScreen) {
     Start-Sleep -Milliseconds 1200 # Let animations finish.
-    $box = $script:window.Current.BoundingRectangle
+    $box = if ($WholeScreen) { [Windows.Forms.SystemInformation]::VirtualScreen } else { $script:window.Current.BoundingRectangle }
     $image = [Drawing.Bitmap]::new([int]$box.Width, [int]$box.Height)
     $graphics = [Drawing.Graphics]::FromImage($image)
     $graphics.CopyFromScreen([int]$box.X, [int]$box.Y, 0, 0, $image.Size)
@@ -81,10 +85,20 @@ function Save-Screenshot([string] $Name) {
     $graphics.Dispose(); $image.Dispose()
 }
 
-function Check([string] $Name, [scriptblock] $Test) {
-    $options = if ($script:arguments) { @{ ArgumentList = $script:arguments } } else { @{} }
-    $script:process = Start-Process $App -PassThru @options
+function Start-App([string] $Words) {
+    if ($script:asUser) {
+        $script:process = Get-Process -Id ([Native]::StartNormal($App, $Words))
+        [void]$script:process.Handle # Without it there is no exit code later.
+    }
+    else {
+        $options = if ($Words) { @{ ArgumentList = $Words } } else { @{} }
+        $script:process = Start-Process $App -PassThru @options
+    }
     Add-Content $ProcessList $script:process.Id
+}
+
+function Check([string] $Name, [scriptblock] $Test) {
+    Start-App "$script:arguments"
     $script:window = $null
     try {
         Wait-For 'the main window' {
@@ -93,11 +107,11 @@ function Check([string] $Name, [scriptblock] $Test) {
         } 30 | Out-Null
         if ($script:process.HasExited) { throw "The app exited with code $($script:process.ExitCode)" }
         $script:window = $auto::FromHandle($script:process.MainWindowHandle)
-        $frame = Get-Pattern $script:window ([Windows.Automation.WindowPattern]::Pattern)
-        $frame.SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
+        $script:handle = $script:process.MainWindowHandle
+        (Get-Frame).SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
         & $script:ready
         & $Test
-        if (-not $script:process.HasExited) { $frame.Close() }
+        if (-not $script:process.HasExited) { (Get-Frame).Close() }
         Assert $script:process.WaitForExit(15000) 'the app exits after its window closed'
         Assert ($script:process.ExitCode -eq 0) "exit code 0, not $($script:process.ExitCode)"
         "ok - $Name"
@@ -208,3 +222,67 @@ function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
     while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isButton))) { $bar = $walker.GetParent($bar) }
     $button
 }
+
+# --- Reminders, and the app without a window
+
+function Open-Settings {
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name 'Settings' $types::MenuItem)
+    Wait-Id 'RemindersSwitch' | Out-Null
+}
+
+function Close-Settings {
+    Send '{ESC}'
+    Wait-For 'the settings to close' { -not (Find-Id 'RemindersSwitch') } | Out-Null
+}
+
+function Test-On([string] $Switch) {
+    (Get-Pattern (Wait-Id $Switch) ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On'
+}
+
+function Switch-To([string] $Switch, [bool] $On) {
+    Wait-For "$Switch to be enabled" { (Find-Id $Switch).Current.IsEnabled } | Out-Null
+    Assert ((Test-On $Switch) -ne $On) "$Switch to be $(if ($On) { 'off' } else { 'on' }) before"
+    Toggle-Element (Wait-Id $Switch)
+    Wait-For "$Switch to change" { (Test-On $Switch) -eq $On } | Out-Null
+}
+
+function Test-Shown { [Native]::IsWindowVisible($script:handle) }
+
+function Wait-Hidden {
+    Wait-For 'the window to hide' { -not (Test-Shown) } | Out-Null
+    Assert (-not $script:process.HasExited) 'the app still runs'
+    Assert ([Native]::HasIcon($script:handle)) 'an icon in the notification area'
+}
+
+function Wait-Shown { Wait-For 'the window to come back' { Test-Shown } 70 | Out-Null }
+
+# What the icon tells the app when the user clicks on it. It can be in a part of the taskbar that is closed.
+function Send-IconClick { [Native]::ClickIcon($script:handle, 0x400) }
+
+function Send-Quit {
+    [Native]::ClickIcon($script:handle, 0x7B)
+    Invoke-Element (Wait-Name 'Quit' $types::MenuItem)
+}
+
+function Wait-Exit {
+    Wait-For 'the app to end' { $script:process.HasExited } | Out-Null
+    Assert (-not [Native]::HasIcon($script:handle)) 'no icon'
+}
+
+# What Windows shows for the app now, each as XML. Only Windows PowerShell can ask for it.
+function Get-Notifications([string] $AppId) {
+    powershell.exe -NoProfile -Command {
+        param($id)
+        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
+        try { [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id) | ForEach-Object { $_.Content.GetXml() } }
+        catch { if ($_.Exception.Message -notmatch 'Element not found') { "error: $($_.Exception.Message)" } } # It never had one.
+    } -args $AppId
+}
+
+function Get-RunValue([string] $AppId) {
+    (Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' -ErrorAction Ignore).$AppId
+}
+
+function Test-Key([string] $AppId) { Test-Path "HKCU:/Software/Classes/AppUserModelId/$AppId" }

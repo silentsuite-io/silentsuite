@@ -119,13 +119,15 @@ public sealed partial class CalendarSection : Section
         ShowItems();
     }
 
-    private void OpenEvent(Occurrence item) => Page.Try(async () =>
+    private void OpenEvent(Occurrence item) => Page.Try(() => Open(item.Id));
+
+    internal override async Task Open(string id)
     {
-        var details = await Core.EventDetails(item.Id);
+        var details = await Core.EventDetails(id);
         if (Page.IsEditing) return;
-        lastOpened = (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
+        lastOpened = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
         Page.Edit(new EventForm(Core, Collections, details, details.Draft));
-    });
+    }
 
     private void NewEvent(DateTime start)
     {

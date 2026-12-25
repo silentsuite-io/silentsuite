@@ -104,14 +104,18 @@ public sealed partial class TaskSection : Section
         return new TaskForm(Core, Collections, details, kept.Draft ?? details!.Draft);
     }
 
-    private void OnOpen(object sender, ItemClickEventArgs e) => Page.Try(async () =>
+    private void OnOpen(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not TaskLine line) return;
-        var details = await Core.TaskDetails(line.Id);
+        if (e.ClickedItem is TaskLine line) Page.Try(() => Open(line.Id));
+    }
+
+    internal override async Task Open(string id)
+    {
+        var details = await Core.TaskDetails(id);
         if (Page.IsEditing) return;
-        lastOpened = line.Id;
+        lastOpened = id;
         Page.Edit(new TaskForm(Core, Collections, details, details.Draft));
-    });
+    }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
@@ -175,12 +179,7 @@ internal sealed partial record TaskLine(
         task.Revision,
         string.IsNullOrWhiteSpace(task.Title) ? "Untitled task" : task.Title,
         string.Join(", ", task.Labels),
-        task.Due switch
-        {
-            TaskDate.Day day => Dates.Name(day.On.ToDate()),
-            TaskDate.Timed timed => $"{Dates.Name(timed.At.Date.ToDate())} {Dates.Time(timed.At)}",
-            _ => "",
-        },
+        Dates.Text(task.Due),
         task.Priority?.ToString() ?? "",
         list.Name,
         list.Brush,

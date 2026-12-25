@@ -32,6 +32,9 @@ public abstract partial class Section : UserControl
     private protected abstract Task LoadItems();
     internal abstract void ShowItems();
 
+    // Shows this one in the editor, unless another one is open.
+    internal abstract Task Open(string id);
+
     // An editor with what was typed, on top of what is there now.
     internal abstract Task<EditorForm?> FormFor(WaitingChange change);
 
@@ -50,6 +53,12 @@ public abstract partial class Section : UserControl
         if (change == CollectionsChange) Page.Try(LoadCollections);
         // The day also changes while the app is open.
         if (change == ItemsChange || (change == CoreChange.Sync && loadedOn != Dates.Today)) Load();
+    }
+
+    // All times on screen are in the zone of the device.
+    internal void OnTimeChanged()
+    {
+        if (isStarted) Load();
     }
 
     internal async Task LoadCollections()

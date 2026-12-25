@@ -72,6 +72,7 @@
             HorizontalContentAlignment="Stretch">
           <DropDownButton.Flyout>
             <MenuFlyout>
+              <MenuFlyoutItem Click="OnSettings" Text="Settings" />
               <MenuFlyoutItem Click="OnSignOut" Text="Sign out" />
             </MenuFlyout>
           </DropDownButton.Flyout>

@@ -737,6 +737,19 @@ Check 'every kind of change that was kept' {
     Wait-For 'the notes of what was saved to go' {
         -not (Find-Name "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved.")
     } | Out-Null
+
+    # Its address book became read-only, so it moves to another one, with its photo.
+    Open-Kept "$(Quoted 'Front Desk') was not saved. It is read-only now."
+    Wait-Name 'Change photo' $types::Button | Out-Null
+    Assert ((Get-Text 'JobBox') -eq 'Reception') 'the typed job title'
+    Assert (-not (Find-Name 'This picture cannot be read.')) 'the picture'
+    Assert ((Get-Choice 'Address book') -eq 'Personal') 'another address book'
+    Save-Editor
+    Toggle-Element (Wait-Name 'Team' $types::CheckBox)
+    Open-Line 'Front Desk' 'JobBox'
+    Wait-Name 'Change photo' $types::Button | Out-Null
+    Assert ((Get-Text 'JobBox') -eq 'Reception') 'the saved job title'
+    Send '{ESC}'
 }
 
 Check 'a read-only calendar cannot be changed' {
@@ -896,6 +909,9 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
     Test-View 'Week' 'NewButton', 'WeekItem', 'Stand-up'
+    Open-Settings
+    Test-View 'Settings' 'RemindersSwitch' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
+    Close-Settings
     Open-Agenda
     Test-View 'Agenda' 'NewButton', 'AgendaItem', 'Stand-up'
     Open-Event 'Lisbon'

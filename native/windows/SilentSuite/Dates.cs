@@ -34,6 +34,14 @@ internal static class Dates
         };
     }
 
+    // Empty without a date.
+    public static string Text(TaskDate? date) => date switch
+    {
+        TaskDate.Day day => Name(day.On.ToDate()),
+        TaskDate.Timed timed => $"{Name(timed.At.Date.ToDate())} {Time(timed.At)}",
+        _ => "",
+    };
+
     public static string Time(CivilDateTime time) => time.ToDateTime().ToString("t", CultureInfo.CurrentCulture);
 
     // The first day, in the user's week, of the week that holds `day`.

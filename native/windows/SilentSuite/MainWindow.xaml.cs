@@ -1,61 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using SilentSuite.Core;
+using WinRT.Interop;
 
 namespace SilentSuite;
 
+// With reminders on, closing the window hides it and the app goes on. "Quit" at the icon ends it.
 public sealed partial class MainWindow : Window
 {
     private readonly CoreClient core;
     private readonly SessionFile? stored; // Null for the made-up account.
+    private readonly Reminders reminders;
+    private readonly TrayIcon icon;
+    private readonly nint handle;
+    private readonly WindowProcedure procedure; // Windows calls it as long as the window is there.
+    private readonly nint nextProcedure;
     private MainPage? main;
     private (string Name, string Server) account; // The one `main` shows.
     private SessionState? session;
     private bool mayClose;
+    private bool isClosing;
     private bool isClosed;
 
-    internal MainWindow(CoreClient core, SessionFile? stored = null)
+    internal MainWindow(CoreClient core, Reminders reminders, SessionFile? stored = null)
     {
         this.core = core;
+        this.reminders = reminders;
         this.stored = stored;
         InitializeComponent();
+        Title = AppTitleBar.Title = Product.Name;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"));
+
+        handle = WindowNative.GetWindowHandle(this);
+        icon = new TrayIcon(handle, BringForward, () => DispatcherQueue.TryEnqueue(Quit));
+        procedure = OnMessage;
+        nextProcedure = SetWindowLongPtrW(handle, -4, Marshal.GetFunctionPointerForDelegate(procedure)); // GWLP_WNDPROC
+        reminders.Changed += () => icon.Show(reminders.IsOn);
+        reminders.Opened += OpenReminder;
+        reminders.Resume();
+        icon.Show(reminders.IsOn);
 
         core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
             isClosed = true;
+            icon.Show(false);
+            // A click on them would do nothing.
+            if (reminders.IsOn) reminders.Clear();
             core.ClearListener();
             core.Dispose();
         };
         ShowSession();
     }
 
+    internal bool StaysWithoutWindow => reminders.IsOn;
+
     internal void BringForward()
     {
         if (isClosed) return;
+        AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } window)
         {
             window.Restore();
         }
         Activate();
-        SingleInstance.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        SingleInstance.SetForegroundWindow(handle);
     }
 
-    private void OnCoreChanged(CoreChange change)
+    // For what the user has to know, because without it there are no reminders any more.
+    private void ShowIfHidden()
+    {
+        if (!AppWindow.IsVisible) BringForward();
+    }
+
+    private async void OnCoreChanged(CoreChange change)
     {
         if (isClosed) return;
         if (change == CoreChange.Session) ShowSession();
+        else if (change == CoreChange.Reminders) await reminders.ShowDue();
         else main?.OnCoreChanged(change);
+        if (change == CoreChange.Sync && main is not null) await reminders.Look();
     }
 
     private async void ShowSession()
     {
+        var before = session;
         session = await core.SessionState();
         if (isClosed) return;
         if (session is SessionState.Opening) return; // The window stays empty for this moment.
@@ -63,6 +98,9 @@ public sealed partial class MainWindow : Window
         {
             main = null;
             Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
+            // The next account starts without them.
+            if (reminders.IsOn) await reminders.Turn(false);
+            ShowIfHidden();
             return;
         }
         var now = session switch
@@ -72,25 +110,114 @@ public sealed partial class MainWindow : Window
             _ => default,
         };
         // After a session ended, someone else may sign in.
-        if (main is null || now != account) main = new MainPage(core, SignInAgain);
+        if (main is null || now != account)
+        {
+            if (main is not null && reminders.IsOn) await reminders.Turn(false);
+            main = new MainPage(core, reminders, SignInAgain);
+            main.Locked += ShowIfHidden;
+            if (reminders.IsOn && reminders.IsBlocked)
+            {
+                main.Tell(Messages.NoNotifications);
+                ShowIfHidden();
+            }
+        }
         account = now;
         main.SetSession(session, isNowStored: stored?.IsNotStored != true);
         Body.Content = main;
+        if (session is SessionState.Ended && before is not SessionState.Ended) ShowIfHidden();
+        await reminders.Look();
     }
 
     private void SignInAgain() => Body.Content = new SignInView(
         core, session as SessionState.Ended, () => Body.Content = main, () => main?.HasUnsavedText == true);
 
-    // What the core could not store is gone when it ends, and so is what was typed in an editor.
-    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    private void OpenReminder(ReminderTarget target)
     {
-        if (mayClose || main?.WhatIsLost() is not { } lost) return;
-        e.Cancel = true;
         BringForward();
-        if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
+        if (Body.Content == main) main?.Open(target);
+    }
+
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (mayClose) return;
+        if (reminders.IsOn)
+        {
+            e.Cancel = true;
+            HideWindow();
+        }
+        else if (main?.WhatIsLost() is not null)
+        {
+            e.Cancel = true;
+            Quit();
+        }
+    }
+
+    // Everything but the text in an open editor is as safe as with the window open.
+    private async void HideWindow()
+    {
+        if (isClosing) return;
+        isClosing = true;
+        while (main?.IsSaving == true) await Task.Delay(100);
+        var isFree = main?.TextIsLost() is not { } lost
+            || await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Discard");
+        isClosing = false;
+        if (!isFree || isClosed) return;
+        main?.CloseEditor();
+        AppWindow.Hide();
+    }
+
+    // What the core could not store is gone when it ends, and so is what was typed in an editor.
+    private async void Quit()
+    {
+        if (isClosed) return;
+        if (main?.WhatIsLost() is { } lost)
+        {
+            BringForward();
+            if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
+        }
         mayClose = true;
         Close();
     }
+
+    // What WinUI does not tell the app. When Windows shuts down, `Closing` is not raised.
+    private nint OnMessage(nint window, uint message, nint w, nint l)
+    {
+        const uint queryEnd = 0x11, end = 0x16, timeChange = 0x1E;
+        switch (message)
+        {
+            case queryEnd when main?.WhatIsLost() is { } lost:
+                // Windows shows this and lets the user decide.
+                ShutdownBlockReasonCreate(handle, lost);
+                DispatcherQueue.TryEnqueue(BringForward);
+                return 0;
+            case end when w == 0:
+                ShutdownBlockReasonDestroy(handle);
+                break;
+            case end when reminders.IsOn:
+                reminders.Clear();
+                break;
+            case timeChange:
+                // .NET remembers the time zone, and this comes with a new one, too.
+                TimeZoneInfo.ClearCachedData();
+                DispatcherQueue.TryEnqueue(() => main?.OnTimeChanged());
+                break;
+        }
+        return icon.OnMessage(message, w, l) ? 0 : CallWindowProcW(nextProcedure, window, message, w, l);
+    }
+
+    private delegate nint WindowProcedure(nint window, uint message, nint w, nint l);
+
+    [DllImport("user32.dll")]
+    private static extern nint SetWindowLongPtrW(nint window, int index, nint value);
+
+    [DllImport("user32.dll")]
+    private static extern nint CallWindowProcW(nint procedure, nint window, uint message, nint w, nint l);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool ShutdownBlockReasonCreate(nint window, string reason);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShutdownBlockReasonDestroy(nint window);
 }
 
 // The core calls this on a thread of its own.

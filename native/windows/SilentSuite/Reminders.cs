@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Security;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.UI.Dispatching;
+using Microsoft.Win32;
+using SilentSuite.Core;
+using Windows.Data.Xml.Dom;
+using Windows.UI.Notifications;
+
+namespace SilentSuite;
+
+// Shows what the core says is due. The core has the clock, and nothing is queued with Windows, which
+// would keep the titles outside the encrypted copy for days.
+//
+// This is the notification API of Windows and not the one of the Windows App SDK, which records its use
+// and does nothing in an app that runs as administrator.
+internal sealed class Reminders(CoreClient core, string id, string arguments)
+{
+    private const string HidesTitles = "HidesTitles"; // Not there while titles are shown.
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    private readonly string key = $@"Software\Classes\AppUserModelId\{id}";
+    private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
+    private readonly Dictionary<string, ToastNotification> shown = []; // A click is only heard while they are kept.
+    private bool isLooking; // The core looks for reminders once it was asked.
+
+    // The user clicked on one.
+    public event Action<ReminderTarget>? Opened;
+
+    // Turned on or off.
+    public event Action? Changed;
+
+    // Windows shows notifications only for an app that has this key, so it also says whether they are on.
+    public bool IsOn
+    {
+        get
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey(key);
+            return entry is not null;
+        }
+    }
+
+    public bool StartsWithWindows
+    {
+        get
+        {
+            using var run = Registry.CurrentUser.OpenSubKey(RunKey);
+            return run?.GetValue(id) is not null;
+        }
+    }
+
+    // On a locked screen and in the files of Windows a title can be read.
+    public bool ShowsTitles
+    {
+        get
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey(key);
+            return entry?.GetValue(HidesTitles) is null;
+        }
+    }
+
+    // The user has turned them off in the settings of Windows.
+    public bool IsBlocked
+    {
+        get
+        {
+            try
+            {
+                return ToastNotificationManager.CreateToastNotifier(id).Setting != NotificationSetting.Enabled;
+            }
+            catch (Exception)
+            {
+                return false; // Windows does not know the app before its first notification.
+            }
+        }
+    }
+
+    // These three are false if it could not be stored.
+    public async Task<bool> Turn(bool on)
+    {
+        var isStored = Store(on ? Register : () =>
+        {
+            SetStart(false);
+            Clear();
+            Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+            isLooking = false;
+        });
+        Changed?.Invoke();
+        if (!isStored) return false;
+        // What fell due before is of no interest.
+        if (on) await Take(show: false);
+        return true;
+    }
+
+    public bool TurnStart(bool on) => Store(() => SetStart(on));
+
+    public bool TurnTitles(bool on) => Store(() =>
+    {
+        using var entry = Registry.CurrentUser.CreateSubKey(key);
+        if (on) entry.DeleteValue(HidesTitles, throwOnMissingValue: false);
+        else entry.SetValue(HidesTitles, 1);
+    });
+
+    // At the start of the app. Its folder may have moved, and a click on a notification of an earlier run
+    // would do nothing.
+    public void Resume()
+    {
+        if (!IsOn) return;
+        Store(() =>
+        {
+            Register();
+            if (StartsWithWindows) SetStart(true);
+        });
+        Clear();
+    }
+
+    // Once an account is there, and whenever something can have changed: the user can also allow
+    // notifications again while the app runs.
+    public Task Look() => isLooking ? Task.CompletedTask : Take(show: true);
+
+    public Task ShowDue() => Take(show: true);
+
+    // Removes what is shown.
+    public void Clear()
+    {
+        shown.Clear();
+        try
+        {
+            ToastNotificationManager.History.Clear(id);
+        }
+        catch (Exception)
+        {
+            // There was none yet.
+        }
+    }
+
+    private async Task Take(bool show)
+    {
+        if (!IsOn || IsBlocked) return;
+        isLooking = true;
+        try
+        {
+            foreach (var reminder in await core.TakeDueReminders(SilentsuiteCoreMethods.DeviceZone()))
+            {
+                if (show && IsOn) Show(reminder);
+            }
+        }
+        catch (CoreException)
+        {
+            isLooking = false; // Signed out meanwhile, or the data is not there yet.
+        }
+    }
+
+    private void Show(Reminder reminder)
+    {
+        var isTask = reminder.Target is ReminderTarget.ForTask;
+        var (title, when) = (reminder.Title, Dates.Text(reminder.When));
+        if (!ShowsTitles)
+        {
+            title = isTask ? "Task due" : "Event";
+            if (!isTask && reminder.When is TaskDate.Timed timed)
+            {
+                (title, when) = ($"Event at {Dates.Time(timed.At)}", Dates.Name(timed.At.Date.ToDate()));
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(title))
+        {
+            title = isTask ? "Untitled task" : "(No title)";
+        }
+        // With a button of its own it stays until the user dismisses it, and not for a few seconds only.
+        var content = new XmlDocument();
+        content.LoadXml(
+            $"""
+            <toast scenario="reminder" launch="open">
+              <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(when)}</text></binding></visual>
+              <actions><action activationType="system" arguments="dismiss" content=""/></actions>
+            </toast>
+            """);
+        // The ID can be longer than a tag, and says more than Windows has to know.
+        var tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reminder.Id)));
+        var toast = new ToastNotification(content) { Tag = tag };
+        toast.Activated += (_, e) =>
+        {
+            // The Dismiss button of Windows comes as a click, too.
+            var isClick = (e as ToastActivatedEventArgs)?.Arguments != "dismiss";
+            queue.TryEnqueue(() =>
+            {
+                shown.Remove(tag);
+                if (isClick) Opened?.Invoke(reminder.Target);
+            });
+        };
+        shown[tag] = toast;
+        try
+        {
+            ToastNotificationManager.CreateToastNotifier(id).Show(toast);
+        }
+        catch (Exception)
+        {
+            shown.Remove(tag); // Without this one the app still goes on.
+        }
+    }
+
+    // XML has no place for control characters.
+    private static string Escape(string text) => SecurityElement.Escape(string.Concat(
+        text.EnumerateRunes().Where(rune => !Rune.IsControl(rune) && rune.Value is not (0xFFFE or 0xFFFF))));
+
+    // False if Windows does not let the app write there.
+    private static bool Store(Action write)
+    {
+        try
+        {
+            write();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return false;
+        }
+    }
+
+    private void Register()
+    {
+        using var entry = Registry.CurrentUser.CreateSubKey(key);
+        entry.SetValue("DisplayName", Product.Name);
+        entry.SetValue("IconUri", Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.png"));
+    }
+
+    private void SetStart(bool on)
+    {
+        using var run = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (on) run.SetValue(id, $"\"{Environment.ProcessPath}\" {arguments}");
+        else run.DeleteValue(id, throwOnMissingValue: false);
+    }
+}

@@ -19,6 +19,10 @@
           AutomationProperties.HeadingLevel="Level1"
           Style="{ThemeResource SubtitleTextBlockStyle}"
           Text="Sign in" />
+      <TextBlock
+          HorizontalAlignment="Center"
+          Style="{ThemeResource CaptionTextBlockStyle}"
+          Text="Test build. Use a test account." />
       <InfoBar x:Name="Problem" IsClosable="False" Severity="Error" />
 
       <StackPanel x:Name="PasswordStep" Spacing="12">

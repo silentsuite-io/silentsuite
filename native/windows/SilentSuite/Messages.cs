@@ -9,6 +9,8 @@ internal static class Messages
 {
     public const string OtherAccount = "The other account still has unsaved changes. Sign out of it first.";
 
+    public const string NoNotifications = "Notifications are off for this app in Windows.";
+
     private static bool isAsking; // A window can show one dialog at a time.
 
     // The `detail` some errors carry is for bug reports and is not shown.
@@ -51,8 +53,12 @@ internal static class Messages
     }
 
     // True if the user chose `action`. Enter and Escape both choose the safe answer.
-    public static async Task<bool> Confirm(
-        XamlRoot root, string title, string? text, string action, string cancel = "Cancel")
+    public static Task<bool> Confirm(XamlRoot root, string title, string? text, string action, string cancel = "Cancel") =>
+        Ask(root, title, text, action, cancel);
+
+    public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close");
+
+    private static async Task<bool> Ask(XamlRoot root, string title, object? content, string action, string cancel)
     {
         if (isAsking) return false;
         isAsking = true;
@@ -63,7 +69,7 @@ internal static class Messages
                 XamlRoot = root,
                 Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
                 Title = title,
-                Content = text,
+                Content = content,
                 PrimaryButtonText = action,
                 CloseButtonText = cancel,
                 DefaultButton = ContentDialogButton.Close,

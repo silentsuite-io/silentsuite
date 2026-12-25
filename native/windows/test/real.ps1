@@ -10,7 +10,7 @@ param(
 $PSNativeCommandUseErrorActionPreference = $true
 $ready = { Wait-Id 'NameField' | Out-Null }
 $otherClient = Resolve-Path "$PSScriptRoot/../../core/tests/second-client.mjs"
-$folder = "$env:LOCALAPPDATA/SilentSuite Desktop"
+$folder = "$env:LOCALAPPDATA/SilentSuite Desktop Test"
 $lose = "$env:SS_FIXTURE_WORK/lose" # What does not come through to the app, see real.mjs.
 
 # An event of the other client, at ten in the morning in Berlin.
@@ -743,6 +743,44 @@ Check 'signing out with neither the session deleted nor the server there' {
     }
     finally { $held.Dispose() }
     Exit-Account
+    Assert-Disk
+}
+
+$asUser = $true
+$id = 'SilentSuite.Desktop.Test'
+Check 'a reminder of a real event, and the window comes back when the session ends' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[7]
+    Wait-Event 'Kept' | Out-Null
+    Open-Settings
+    Switch-To 'RemindersSwitch' $true
+    Close-Settings
+    $at = [DateTime]::UtcNow.AddSeconds(60).ToString("yyyyMMdd'T'HHmmss'Z'")
+    New-Text 'Rings soon' ([DateTime]::Today) 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Rings', "TRIGGER;VALUE=DATE-TIME:$at", 'END:VALARM' |
+        node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Event 'Rings soon' | Out-Null
+    (Get-Frame).Close()
+    Wait-Hidden
+    Assert (-not (Get-Notifications $id)) 'nothing before its time'
+    # The core looks at every full minute.
+    Wait-For 'the notification' { "$(Get-Notifications $id)".Contains('<text>Rings soon</text>') } 150 | Out-Null
+    Assert (-not (Test-Shown)) 'no window'
+
+    node "$PSScriptRoot/end-sessions.mjs"
+    Wait-Shown
+    Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
+    Save-Screenshot 'real-session-ended-hidden'
+    Send-Quit
+    Wait-Exit
+    Assert (Test-Key $id) 'reminders are still on'
+}
+
+$arguments = '--background'
+Check 'a start without a window shows it if nobody is signed in' {
+    # Check itself has waited for the window.
+    Wait-For 'reminders to be off' { -not (Test-Key $id) } | Out-Null
     Assert-Disk
 }
 

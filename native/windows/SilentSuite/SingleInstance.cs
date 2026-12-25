@@ -7,7 +7,7 @@ namespace SilentSuite;
 // the window of the first to the front.
 internal static class SingleInstance
 {
-    private const string ShowEvent = @"Local\SilentSuite.Desktop.Show";
+    private const string ShowEvent = $@"Local\{Product.Id}.Show";
     private const int SharingViolation = unchecked((int)0x80070020);
 
     // Both are kept until the process ends. Windows then gives them back, also after a crash.
@@ -41,7 +41,7 @@ internal static class SingleInstance
             Thread.Sleep(250);
         }
         // It runs in another Windows session of this user, where this one cannot reach it.
-        Tell("SilentSuite is already open.");
+        Tell($"{Product.Name} is already open.");
         return false;
     }
 
@@ -52,7 +52,7 @@ internal static class SingleInstance
     }
 
     // For when there is no window yet.
-    public static void Tell(string text) => MessageBoxW(0, text, "SilentSuite", 0);
+    public static void Tell(string text) => MessageBoxW(0, text, Product.Name, 0);
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(nint window);

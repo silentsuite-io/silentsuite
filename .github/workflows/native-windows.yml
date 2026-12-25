@@ -106,6 +106,9 @@ jobs:
         run: ./test/network.ps1 -Start
       - name: Use the app and take screenshots
         run: ./test/ui.ps1 -App "$env:RUNNER_TEMP/app/SilentSuite.exe" -Out "$env:RUNNER_TEMP/screenshots" -ProcessList "$env:RUNNER_TEMP/processes.txt"
+      - name: Use reminders and the app without a window
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: ./test/reminders.ps1 -App "$env:RUNNER_TEMP/app/SilentSuite.exe" -Out "$env:RUNNER_TEMP/screenshots" -ProcessList "$env:RUNNER_TEMP/processes.txt"
       - name: Check that the app used no network
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: ./test/network.ps1 -Report -ProcessList "$env:RUNNER_TEMP/processes.txt"
