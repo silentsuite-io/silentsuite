@@ -263,4 +263,20 @@ describe('an event edit made offline', () => {
 
     expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed' }])
   })
+
+  it('is done when it had arrived and only the answer was lost', async () => {
+    const event = await bothDevicesShow('event')
+    const handle = server.handle.bind(server)
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await handle(url, options)
+      if (String(options?.method).toLowerCase() === 'post' && url.includes('/item/transaction')) throw new TypeError('Failed to fetch')
+      return response
+    }
+    expect(await event.save({ title: 'Arrived' })).toBe('queued')
+    EtebaseRequest.default = handle
+    expect(await event.read()).toMatchObject({ title: 'Arrived' })
+
+    expect(await event.replay()).toMatchObject([{ success: true }])
+    expect(await getAll(queueGuard())).toEqual([])
+  })
 })

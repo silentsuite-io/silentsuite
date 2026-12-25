@@ -6064,6 +6064,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
       if (result.kind === 'conflict') {
+        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+          // This edit itself, saved before the connection dropped its answer, is no competing edit.
+          const fresh = await core.fetchItemFresh(account, collection, item.uid)
+          assertOfflineQueueAccountGuard(guard, get())
+          if (fresh && !fresh.isDeleted) {
+            const raw = await fresh.getContent()
+            assertOfflineQueueAccountGuard(guard, get())
+            if ((typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) === content) {
+              publishConfirmedReplayItem(fresh, item.uid, collection.uid)
+              return
+            }
+          }
+        }
         // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
         if (offersDiscard) {
