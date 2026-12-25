@@ -64,23 +64,27 @@ pub fn watch(app: &adw::Application) {
         return eprintln!("trial: no window");
     };
     let start = *START.get_or_init(Instant::now);
-    window.add_tick_callback(move |window, clock| {
-        if clock.frame_counter() < 2 {
+    if std::env::var_os("TRIAL_TICK").is_some() {
+        // Something else that wakes the loop, to see whether frames wait for that.
+        let interval = std::time::Duration::from_millis(16);
+        glib::timeout_add_local(interval, || glib::ControlFlow::Continue);
+    }
+    let style = adw::StyleManager::default();
+    style.connect_dark_notify(|style| eprintln!("trial: dark {}", style.is_dark()));
+    let count = std::cell::Cell::new(0);
+    let times = std::cell::RefCell::new(Vec::new());
+    window.add_tick_callback(move |window, _| {
+        count.set(count.get() + 1);
+        times.borrow_mut().push(start.elapsed().as_millis());
+        if count.get() == 2 {
+            eprintln!("trial: second frame after {} ms", start.elapsed().as_millis());
+            let renderer = window.renderer().map(|renderer| renderer.type_());
+            eprintln!("trial: renderer {renderer:?}, scale {}", window.scale_factor());
+        }
+        if count.get() < 60 {
             return glib::ControlFlow::Continue;
         }
-        eprintln!("trial: second frame after {} ms", start.elapsed().as_millis());
-        let renderer = window.renderer().map(|renderer| renderer.type_());
-        eprintln!("trial: renderer {renderer:?}, scale {}", window.scale_factor());
-        let families = window.pango_context().list_families();
-        let inter: Vec<_> = families
-            .iter()
-            .filter(|family| family.name().contains("Inter"))
-            .map(|family| family.name())
-            .collect();
-        eprintln!("trial: {} font families, Inter: {inter:?}", families.len());
-        let settings = gtk::Settings::default();
-        let font = settings.and_then(|settings| settings.gtk_font_name());
-        eprintln!("trial: font of the system {font:?}");
+        eprintln!("trial: frames at {:?} ms", times.borrow());
         glib::ControlFlow::Break
     });
 }

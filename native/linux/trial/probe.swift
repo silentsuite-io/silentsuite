@@ -3,6 +3,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import CoreVideo
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
@@ -45,7 +46,7 @@ let codes: [String: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
     "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "o": 31, "u": 32, "i": 34, "p": 35,
     "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, ",": 43, ".": 47, "return": 36, "tab": 48, "space": 49,
-    "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+    "escape": 53, "delete": 51, "left": 123, "right": 124, "down": 125, "up": 126,
 ]
 
 func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -107,7 +108,6 @@ case "start":
         let app = Process()
         app.executableURL = URL(filePath: args[1])
         app.arguments = Array(args.dropFirst(2))
-        app.standardError = FileHandle.nullDevice
         app.standardOutput = FileHandle.nullDevice
         let begin = Date()
         try app.run()
@@ -186,6 +186,30 @@ case "modes", "mode":
     print("\(mode.width)x\(mode.height) scale \(scale): \(result == .success)")
     // It lasts as long as this process.
     Thread.sleep(forTimeInterval: Double(args[2])!)
+case "link":
+    // GTK starts one for each frame and stops it again after the first call.
+    var link: CVDisplayLink?
+    print("create", CVDisplayLinkCreateWithCGDisplay(CGMainDisplayID(), &link))
+    guard let link else { break }
+    let period = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link)
+    print("nominal period \(period.timeValue)/\(period.timeScale), mode says",
+          CGDisplayCopyDisplayMode(CGMainDisplayID())?.refreshRate ?? -1, "Hz")
+    let called = DispatchSemaphore(value: 0)
+    CVDisplayLinkSetOutputHandler(link) { _, _, _, _, _ in called.signal(); return kCVReturnSuccess }
+    for _ in 0..<12 {
+        let begin = Date()
+        CVDisplayLinkStart(link)
+        let isCalled = called.wait(timeout: .now() + 5) == .success
+        CVDisplayLinkStop(link)
+        print("first call after \(Int(Date().timeIntervalSince(begin) * 1000)) ms", isCalled ? "" : "NONE IN 5 S")
+        while called.wait(timeout: .now()) == .success {}
+    }
+    CVDisplayLinkStart(link)
+    var calls = 0
+    let end = Date(timeIntervalSinceNow: 2)
+    while Date() < end { if called.wait(timeout: .now() + 0.1) == .success { calls += 1 } }
+    CVDisplayLinkStop(link)
+    print("calls in two seconds: \(calls)")
 default:
     print("unknown")
 }

@@ -68,6 +68,10 @@ fn main() -> glib::ExitCode {
         app.add_action_entries([quit]);
         app.add_action_entries(opens);
         for (action, keys) in window::KEYS {
+            #[cfg(target_os = "macos")]
+            let keys: Vec<String> = keys.iter().map(|k| k.replace("<Ctrl>", "<Meta>")).collect();
+            #[cfg(target_os = "macos")]
+            let keys = &keys.iter().map(String::as_str).collect::<Vec<_>>()[..];
             app.set_accels_for_action(action, keys);
         }
     });
