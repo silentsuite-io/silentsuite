@@ -302,8 +302,13 @@ pub enum WaitingContent {
         draft: Option<EventDraft>,
         schedule_replaced: bool,
     },
+    /// `revision` is the version that the draft fits, with what the user did not change taken from there.
+    /// Pass this one to `update_task` or `delete_task`, not the one from `task_details`, and read
+    /// `waiting_changes` again after a `Conflict`. `None` if the task is new, gone or not read yet;
+    /// `task_details` says which.
     ForTask {
         task_id: Option<String>,
+        revision: Option<String>,
         draft: Option<TaskDraft>,
     },
     /// `revision` is the version that the rows of the draft fit. Pass this one to `update_contact` or

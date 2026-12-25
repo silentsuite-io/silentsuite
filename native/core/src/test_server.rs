@@ -12,13 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use crate::admission::tests::{proof, summary, whoami};
+use crate::kind::Kind;
 use crate::server::{Hosted, Server};
 use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
 use crate::sign_in::{SignIn, SignedIn};
 use crate::transport::script::{answer, refused, Script};
 use crate::transport::{decode, Http, NoAnswer, Request};
-
-const CALENDAR: &str = "etebase.vevent";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Revision {
@@ -449,21 +448,27 @@ impl Other {
     }
 
     pub(crate) fn add_calendar(&self, name: &str) -> String {
+        self.add_collection(Kind::Event, name)
+    }
+
+    pub(crate) fn add_collection(&self, kind: Kind, name: &str) -> String {
         let manager = self.0.collection_manager().unwrap();
         let mut meta = ItemMetadata::new();
         meta.set_name(Some(name));
-        let calendar = manager.create(CALENDAR, &meta, b"").unwrap();
-        manager.upload(&calendar, None).unwrap();
-        calendar.uid().to_owned()
+        let collection = manager.create(kind.collection_type(), &meta, b"");
+        let collection = collection.unwrap();
+        manager.upload(&collection, None).unwrap();
+        collection.uid().to_owned()
     }
 
     fn items(&self, calendar: &str) -> ItemManager {
         let manager = self.0.collection_manager().unwrap();
-        let list = manager.list(CALENDAR, None).unwrap();
-        let mut calendars = list.data().iter();
+        let types = Kind::ALL.map(Kind::collection_type).into_iter();
+        let list = manager.list_multi(types, None).unwrap();
+        let mut collections = list.data().iter();
         let is_it = |one: &&Collection| one.uid() == calendar;
         manager
-            .item_manager(calendars.find(is_it).unwrap())
+            .item_manager(collections.find(is_it).unwrap())
             .unwrap()
     }
 
@@ -499,8 +504,8 @@ impl Other {
         self.change(calendar, uid, |item| item.delete().unwrap());
     }
 
-    /// What is in the calendar, by UID.
-    pub(crate) fn events(&self, calendar: &str) -> BTreeMap<String, String> {
+    /// What is in the collection, by UID.
+    pub(crate) fn contents(&self, calendar: &str) -> BTreeMap<String, String> {
         let list = self.items(calendar).list(None).unwrap();
         let live = list.data().iter().filter(|item| !item.is_deleted());
         live.map(|item| {

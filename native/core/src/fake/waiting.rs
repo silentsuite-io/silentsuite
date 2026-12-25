@@ -3,9 +3,10 @@
 
 use std::time::{Instant, SystemTime};
 
-use super::contacts::{fit, trace};
+use super::contacts::trace;
 use super::{Content, FakeAccount, Item, Later};
 use super::{CHANGED_AFTER, FOUND_AFTER, ONLINE_AFTER};
+use crate::contact::rows::forget;
 use crate::days::invalid;
 use crate::types::*;
 use crate::Result;
@@ -135,6 +136,32 @@ impl FakeAccount {
             return Err(invalid("this change is still waiting"));
         }
         Ok(Some(id.to_owned()))
+    }
+
+    /// Whether the whole event, the task or the contact that this entry is about can still be
+    /// changed. Then it must not be made a second time.
+    pub(super) fn is_still_there(&self, change_id: Option<&str>) -> Result<bool> {
+        let mut kept = self.waiting_changes()?.into_iter();
+        let kept = kept.find(|change| Some(change.change_id.as_str()) == change_id);
+        let can_write = match kept.map(|kept| kept.content) {
+            Some(WaitingContent::ForEvent {
+                occurrence_id: Some(id),
+                scope: EditScope::AllOccurrences,
+                ..
+            }) => self.event_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForTask {
+                task_id: Some(id), ..
+            }) => self.task_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForContact {
+                contact_id: Some(id),
+                ..
+            }) => self.contact_details(&id).map(|now| now.can_write),
+            _ => Ok(false),
+        };
+        match can_write {
+            Err(CoreError::NotFound) => Ok(false),
+            can_write => can_write,
+        }
     }
 
     pub(super) fn write(&mut self, edit: Edit, replaces: Option<String>) -> Result<SaveResult> {
@@ -474,6 +501,26 @@ impl FakeAccount {
         let now = self.current(change.item).map(|(item, _)| item);
         match typed {
             WaitingContent::ForEvent { .. } => self.fit_event(change, typed)?,
+            WaitingContent::ForTask {
+                task_id: Some(_),
+                revision,
+                draft,
+            } => {
+                let version = change
+                    .after
+                    .as_ref()
+                    .filter(|_| change.is_waiting())
+                    .or(now);
+                let Some(Content::Task(task)) = version.map(|item| &item.content) else {
+                    return Ok(());
+                };
+                *revision = version.map(|item| item.revision.to_string());
+                if let (Some(typed), Some(Content::Task(base))) = (draft, &change.base) {
+                    if !change.is_waiting() {
+                        crate::task::fit(typed, &base.draft, &task.draft);
+                    }
+                }
+            }
             WaitingContent::ForContact {
                 contact_id: Some(_),
                 revision,
@@ -496,7 +543,7 @@ impl FakeAccount {
                 if change.is_waiting() {
                     *draft = contact.draft.clone();
                 } else if let Some(Content::Contact(base)) = &change.base {
-                    fit(draft, &base.draft, &contact.draft);
+                    crate::contact::fit(draft, &base.draft, &contact.draft);
                 }
             }
             _ => {}
@@ -570,6 +617,7 @@ fn folded(
         (WaitingContent::ForTask { task_id, .. }, WaitingContent::ForTask { draft, .. }) => {
             Some(WaitingContent::ForTask {
                 task_id: task_id.clone(),
+                revision: None,
                 draft: draft.clone(),
             })
         }
@@ -609,11 +657,7 @@ fn forget_places(content: &mut WaitingContent) {
         draft: Some(draft), ..
     } = content
     {
-        let rows = draft.phones.iter_mut().chain(&mut draft.emails);
-        rows.for_each(|row| row.stored_row = None);
-        for row in &mut draft.addresses {
-            row.stored_row = None;
-        }
+        forget(draft);
     }
 }
 

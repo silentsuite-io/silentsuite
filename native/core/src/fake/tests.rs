@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use futures_executor::block_on;
 
-use super::contacts::{fit, numbered};
+use crate::contact::fit;
+use crate::contact::rows::numbered;
 use crate::types::*;
 use crate::CoreClient;
 
@@ -93,7 +94,7 @@ impl App {
     }
 
     fn tasks(&self) -> Vec<TaskEntry> {
-        block_on(self.0.tasks(june(17), BERLIN.to_owned())).unwrap()
+        block_on(self.0.tasks(String::new(), june(17), BERLIN.to_owned())).unwrap()
     }
 
     fn task(&self, title: &str) -> TaskEntry {
@@ -408,7 +409,7 @@ fn a_kept_contact_follows_its_rows() {
     let values: Vec<&str> = now.iter().map(|row| row.value.as_str()).collect();
     assert_eq!(
         values,
-        ["+49 30 23125 199", "+49 30 23125 102", "+49 30 23125 107"]
+        ["+49 30 23125 107", "+49 30 23125 102", "+49 30 23125 199"]
     );
 }
 
@@ -589,6 +590,14 @@ fn tasks_are_under_headings_and_can_be_done() {
         (TaskGroup::Cancelled, "Sell the old bike"),
     ];
     assert_eq!(shown, expected);
+    let found = |search: &str| -> Vec<String> {
+        let tasks = app.0.tasks(search.to_owned(), june(17), BERLIN.to_owned());
+        let tasks = block_on(tasks).unwrap().into_iter();
+        tasks.map(|task| task.title).collect()
+    };
+    assert_eq!(found(" PASS verlangern"), ["Pass verlängern"]);
+    assert_eq!(found("money"), ["Tax return"]);
+    assert!(found("nowhere").is_empty());
     // Read-only list, and one that cannot be changed safely.
     assert!(!app.task("Order coffee").can_write);
     assert!(!app.task("From another app").can_write);

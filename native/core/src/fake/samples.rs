@@ -5,11 +5,12 @@ use std::time::SystemTime;
 
 use jiff::civil::Date;
 
-use super::contacts::{numbered, FakeContact};
+use super::contacts::FakeContact;
 use super::events::{move_span, occurrence_id, FakeEvent};
 use super::tasks::FakeTask;
 use super::waiting::Change;
 use super::{Content, FakeAccount, Item};
+use crate::contact::rows::numbered;
 use crate::days::*;
 use crate::types::*;
 use crate::Result;

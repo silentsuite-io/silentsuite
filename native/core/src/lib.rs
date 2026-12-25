@@ -5,12 +5,14 @@
 
 mod account;
 mod admission;
+mod contact;
 mod copy;
 mod days;
 mod event;
 mod fake;
 mod files;
 mod ical;
+mod kind;
 mod lists;
 mod pins;
 mod queue;
@@ -19,8 +21,10 @@ mod recurrence;
 mod server;
 mod sign_in;
 mod store;
+mod task;
 mod transport;
 mod types;
+mod vcard;
 mod view;
 mod wipe;
 mod zones;
@@ -37,6 +41,7 @@ use account::RealAccount;
 use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;
+use kind::Kind;
 use server::Hosted;
 use transport::HttpClient;
 pub use types::*;
@@ -261,7 +266,8 @@ impl CoreClient {
     /// If the entry is about a whole event that still exists and can be changed, the answer is
     /// `Conflict`. Read `waiting_changes` again. The same if the server turns out to have saved the
     /// entry; then it is gone, and the event is shown. While it is not known whether the server has
-    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays.
+    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays. `create_task` and
+    /// `create_contact` do the same.
     pub async fn create_event(
         &self,
         draft: EventDraft,
@@ -326,25 +332,40 @@ impl CoreClient {
         .await
     }
 
-    /// By name. The real core answers `Unsupported` to everything about tasks and contacts for now.
+    /// By name.
     pub async fn task_lists(&self) -> Result<Vec<ItemList>> {
-        self.read(|fake| fake.task_lists(), |_| Err(not_yet()))
-            .await
+        self.read(
+            |fake| fake.task_lists(),
+            |view| view.lists(Kind::Task, "Tasks"),
+        )
+        .await
     }
 
     /// By group, then by due date and priority. `today` and `display_zone` decide which group a task
-    /// is in.
-    pub async fn tasks(&self, today: CivilDate, display_zone: String) -> Result<Vec<TaskEntry>> {
+    /// is in. `search` looks in titles, notes, places and labels; an empty one finds all.
+    pub async fn tasks(
+        &self,
+        search: String,
+        today: CivilDate,
+        display_zone: String,
+    ) -> Result<Vec<TaskEntry>> {
         self.read(
-            move |fake| fake.tasks(today, &display_zone),
-            |_| Err(not_yet()),
+            {
+                let (search, display_zone) = (search.clone(), display_zone.clone());
+                move |fake| fake.tasks(&search, today, &display_zone)
+            },
+            move |view| view.tasks(&search, today, &display_zone),
         )
         .await
     }
 
     pub async fn task_details(&self, task_id: String) -> Result<TaskDetails> {
-        self.read(move |fake| fake.task_details(&task_id), |_| Err(not_yet()))
-            .await
+        let id = task_id.clone();
+        self.read(
+            move |fake| fake.task_details(&id),
+            move |view| view.task_details(&task_id),
+        )
+        .await
     }
 
     pub async fn create_task(
@@ -352,8 +373,11 @@ impl CoreClient {
         draft: TaskDraft,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| fake.create_task(draft, replaces.as_deref()))
-            .await
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_task(draft, replaces.as_deref()),
+            Account::Real(account) => account.create_task(draft, replaces.as_deref()),
+        })
+        .await
     }
 
     /// A date the user did not change keeps its time and zone. `Unsupported` for moving a task to
@@ -365,8 +389,14 @@ impl CoreClient {
         draft: TaskDraft,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.update_task(&task_id, &revision, draft, replaces.as_deref())
+        let id = task_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_task(&id, &revision, draft, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_task(&id, &revision, draft, replaces.as_deref())
+            }
         })
         .await
     }
@@ -378,8 +408,11 @@ impl CoreClient {
         revision: String,
         done: bool,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| fake.set_task_done(&task_id, &revision, done))
-            .await
+        self.save(move |account| match account {
+            Account::Fake(account) => account.set_task_done(&task_id, &revision, done),
+            Account::Real(account) => account.set_task_done(&task_id, &revision, done),
+        })
+        .await
     }
 
     pub async fn delete_task(
@@ -388,36 +421,49 @@ impl CoreClient {
         revision: String,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| fake.delete_task(&task_id, &revision, replaces.as_deref()))
-            .await
+        let id = task_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.delete_task(&id, &revision, replaces.as_deref()),
+            Account::Real(account) => account.delete_task(&id, &revision, replaces.as_deref()),
+        })
+        .await
     }
 
     /// By name.
     pub async fn address_books(&self) -> Result<Vec<ItemList>> {
-        self.read(|fake| fake.address_books(), |_| Err(not_yet()))
-            .await
+        self.read(
+            |fake| fake.address_books(),
+            |view| view.lists(Kind::Contact, "Contacts"),
+        )
+        .await
     }
 
     /// By family name, then by given name. `search` looks in names, companies, phone numbers, email
     /// addresses and labels; an empty one finds all.
     pub async fn contacts(&self, search: String) -> Result<Vec<ContactEntry>> {
-        self.read(move |fake| fake.contacts(&search), |_| Err(not_yet()))
-            .await
+        let typed = search.clone();
+        self.read(
+            move |fake| fake.contacts(&typed),
+            move |view| view.contacts(&search),
+        )
+        .await
     }
 
     pub async fn contact_details(&self, contact_id: String) -> Result<ContactDetails> {
+        let id = contact_id.clone();
         self.read(
-            move |fake| fake.contact_details(&contact_id),
-            |_| Err(not_yet()),
+            move |fake| fake.contact_details(&id),
+            move |view| view.contact_details(&contact_id),
         )
         .await
     }
 
     /// `None` without a photo, and for one that is only linked.
     pub async fn contact_photo(&self, contact_id: String) -> Result<Option<Vec<u8>>> {
+        let id = contact_id.clone();
         self.read(
-            move |fake| fake.contact_photo(&contact_id),
-            |_| Err(not_yet()),
+            move |fake| fake.contact_photo(&id),
+            move |view| view.contact_photo(&contact_id),
         )
         .await
     }
@@ -429,8 +475,11 @@ impl CoreClient {
         photo: PhotoEdit,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| fake.create_contact(draft, photo, replaces.as_deref()))
-            .await
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_contact(draft, photo, replaces.as_deref()),
+            Account::Real(account) => account.create_contact(draft, &photo, replaces.as_deref()),
+        })
+        .await
     }
 
     /// What the draft does not show stays in the card. `Unsupported` for moving a contact to another
@@ -443,8 +492,14 @@ impl CoreClient {
         photo: PhotoEdit,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.update_contact(&contact_id, &revision, draft, photo, replaces.as_deref())
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_contact(&id, &revision, draft, photo, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_contact(&id, &revision, draft, &photo, replaces.as_deref())
+            }
         })
         .await
     }
@@ -455,8 +510,12 @@ impl CoreClient {
         revision: String,
         favorite: bool,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| fake.set_contact_favorite(&contact_id, &revision, favorite))
-            .await
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.set_contact_favorite(&id, &revision, favorite),
+            Account::Real(account) => account.set_contact_favorite(&id, &revision, favorite),
+        })
+        .await
     }
 
     pub async fn delete_contact(
@@ -465,8 +524,10 @@ impl CoreClient {
         revision: String,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.delete_contact(&contact_id, &revision, replaces.as_deref())
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.delete_contact(&id, &revision, replaces.as_deref()),
+            Account::Real(account) => account.delete_contact(&id, &revision, replaces.as_deref()),
         })
         .await
     }
@@ -475,8 +536,8 @@ impl CoreClient {
     /// nothing is left to do for it, see `WaitingChange::change_id`.
     ///
     /// Each sync sends those that wait. They are stored, see `WaitingChange::stored`, so closing the app
-    /// or signing in again loses none of them. A kept draft fits the event as it is shown now; read
-    /// them again after every `CoreChange::Events`.
+    /// or signing in again loses none of them. A kept draft fits the event, task or contact as it
+    /// is shown now; read them again after every `CoreChange::Events`, `Tasks` and `Contacts`.
     pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
         self.read(
             |fake| fake.waiting_changes(),
@@ -517,10 +578,7 @@ impl CoreClient {
         self.run(move |worker| {
             match &mut worker.account {
                 Account::Fake(account) => account.discard_change(&change_id)?,
-                Account::Real(account) => {
-                    account.discard_change(&change_id)?;
-                    worker.changed(EVENT_CHANGES);
-                }
+                Account::Real(account) => account.discard_change(&change_id)?,
             }
             worker.tell_fake_changes();
             Ok(())
@@ -684,26 +742,12 @@ impl CoreClient {
         answer.await.map_err(|_| stopped())?
     }
 
-    async fn save_in_fake(
-        &self,
-        change: impl FnOnce(&mut FakeAccount) -> Result<SaveResult> + Send + 'static,
-    ) -> Result<SaveResult> {
-        self.save(move |account| match account {
-            Account::Fake(account) => change(account),
-            Account::Real(_) => Err(not_yet()),
-        })
-        .await
-    }
-
     async fn save(
         &self,
         change: impl FnOnce(&mut Account) -> Result<SaveResult> + Send + 'static,
     ) -> Result<SaveResult> {
         self.run(move |worker| {
             let result = change(&mut worker.account);
-            if result.is_ok() && matches!(worker.account, Account::Real(_)) {
-                worker.changed(EVENT_CHANGES);
-            }
             worker.tell_fake_changes();
             result
         })
@@ -796,12 +840,6 @@ fn tell(listener: &Listener, changes: &Receiver<CoreChange>) {
 /// the standard error output and has only lengths and places in the code.
 fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
-}
-
-fn not_yet() -> CoreError {
-    CoreError::Unsupported {
-        detail: "tasks and contacts are not there yet".to_owned(),
-    }
 }
 
 fn stopped() -> CoreError {

@@ -93,20 +93,8 @@ impl FakeAccount {
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
-        let mut kept = self.waiting_changes()?.into_iter();
-        let kept = kept.find(|change| replaces.as_ref() == Some(&change.change_id));
-        if let Some(WaitingContent::ForEvent {
-            occurrence_id: Some(id),
-            scope: EditScope::AllOccurrences,
-            ..
-        }) = kept.map(|kept| kept.content)
-        {
-            // If the whole event is still there, another one would be a second series.
-            match self.event_details(&id) {
-                Ok(now) if now.can_write => return Ok(SaveResult::Conflict),
-                Ok(_) | Err(CoreError::NotFound) => {}
-                Err(error) => return Err(error),
-            }
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(SaveResult::Conflict);
         }
         let event = FakeEvent {
             draft: draft.clone(),

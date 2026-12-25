@@ -12,7 +12,7 @@ use crate::test_server::{Loses, Other};
 
 pub(super) const ALL: EditScope = EditScope::AllOccurrences;
 const ONE: EditScope = EditScope::ThisOccurrence;
-const SAVED: Result<SaveResult> = Ok(SaveResult::Saved);
+pub(super) const SAVED: Result<SaveResult> = Ok(SaveResult::Saved);
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Everything in June.
@@ -84,7 +84,7 @@ impl Kept {
     }
 }
 
-fn states(account: &RealAccount) -> Vec<WaitingState> {
+pub(super) fn states(account: &RealAccount) -> Vec<WaitingState> {
     entries(account).iter().map(|entry| entry.state).collect()
 }
 
@@ -136,7 +136,7 @@ pub(super) fn rename(account: &mut RealAccount, title: &str, new: &str) -> Resul
     })
 }
 
-fn waits(result: Result<SaveResult>) -> String {
+pub(super) fn waits(result: Result<SaveResult>) -> String {
     match result {
         Ok(SaveResult::Waiting { change_id }) => change_id,
         other => panic!("{other:?}"),
@@ -144,7 +144,7 @@ fn waits(result: Result<SaveResult>) -> String {
 }
 
 pub(super) fn on_server(device: &Device) -> Vec<String> {
-    let events = device.other.events(&device.calendar);
+    let events = device.other.contents(&device.calendar);
     let title = |content: &String| {
         let mut lines = content.lines();
         let line = lines.find_map(|line| line.strip_prefix("SUMMARY:"));
@@ -156,7 +156,7 @@ pub(super) fn on_server(device: &Device) -> Vec<String> {
 }
 
 /// Signed in and up to date.
-fn started(device: &Device) -> RealAccount {
+pub(super) fn started(device: &Device) -> RealAccount {
     device.line.loses.set(Loses::Nothing);
     let mut account = device.start();
     assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -470,7 +470,7 @@ fn what_was_typed_for_a_lost_calendar_can_be_saved_in_another() {
             ..kept.draft
         };
         // As long as it is not known whether the event is still there, nothing is made.
-        let home = lock(&account.view).calendars.remove(&device.calendar);
+        let home = lock(&account.view).collections.remove(&device.calendar);
         let behind = |account: &RealAccount| lock(&account.view).behind.clone().unwrap();
         let known = behind(&account);
         lock(&account.view).behind = Some([device.calendar.clone()].into());
@@ -479,13 +479,13 @@ fn what_was_typed_for_a_lost_calendar_can_be_saved_in_another() {
         assert_eq!(entries(&account).len(), 1);
         let mut view = lock(&account.view);
         view.behind = Some(known);
-        view.calendars
+        view.collections
             .extend(home.map(|home| (device.calendar.clone(), home)));
         drop(view);
 
         assert_eq!(account.create_event(&draft, Some(&kept.change)), SAVED);
         assert!(entries(&account).is_empty());
-        assert_eq!(device.other.events(&work).len(), 1);
+        assert_eq!(device.other.contents(&work).len(), 1);
     }
 }
 
@@ -520,16 +520,20 @@ fn a_proxy_that_finds_no_event_does_not_settle_a_change() {
         } else {
             rename(&mut account, "Lunch", "Mine")
         });
+        device.line.loses.set(Loses::Everything);
+        waits(create(&mut account, &device.calendar, "Swim"));
         device.line.loses.set(Loses::Nothing);
         device.server.has_no_route.set(true);
         assert_eq!(waits(account.retry_change(&id)), id);
-        assert_eq!(sync(&mut account), SyncPhase::Offline);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
         assert_eq!(states(&account), [WaitingState::Waiting]);
+        // The others are not held up.
+        assert_eq!(on_server(&device), ["Lunch", "Swim"]);
         drop(account);
         // The event is still in the file.
         let mut account = device.start_offline();
         account.discard_change(&id).unwrap();
-        assert_eq!(titles(&account), ["Lunch"]);
+        assert_eq!(titles(&account), ["Lunch", "Swim"]);
     }
 }
 
@@ -549,11 +553,12 @@ fn an_event_that_may_be_saved_is_not_made_twice() {
     assert_eq!(kept.state, WaitingState::Refused { reason });
     // As long as nobody knows, nothing is made.
     let again = |account: &mut RealAccount| account.create_event(&kept.draft, Some(&id));
+    device.line.loses.set(Loses::Everything);
     let unknown = again(&mut account);
     assert!(matches!(unknown, Err(CoreError::ServerUnreachable { .. })));
     assert_eq!(entry(&account).change, id);
-    device.server.is_broken.set(false);
-    // It was saved. The app shows it now and can keep what is in the editor.
+    device.line.loses.set(Loses::Nothing);
+    // It was saved, as the calendar says, although the event alone still cannot be read. The app shows it now and can keep what is in the editor.
     assert_eq!(again(&mut account), Ok(SaveResult::Conflict));
     assert!(entries(&account).is_empty());
     assert_eq!(titles(&account), ["Swim"]);
@@ -571,11 +576,51 @@ fn an_event_that_was_not_saved_is_made_from_its_entry() {
     for _ in 0..3 {
         assert_eq!(sync(&mut account), SyncPhase::Idle);
     }
-    device.server.is_broken.set(false);
+    // The calendar does not have it.
     let draft = entry(&account).draft;
     assert_eq!(account.create_event(&draft, Some(&id)), SAVED);
     assert!(entries(&account).is_empty());
     assert_eq!(on_server(&device), ["Swim"]);
+}
+
+#[test]
+fn an_edit_of_a_new_event_that_may_be_saved_is_not_made_twice() {
+    let device = Device::new(false);
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Answers);
+    waits(create(&mut account, &device.calendar, "Swim"));
+    let edited = waits(rename(&mut account, "Swim", "Dive"));
+    let kept = entries(&account).remove(1);
+    let WaitingContent::ForEvent {
+        draft: Some(draft), ..
+    } = kept.content
+    else {
+        panic!("{kept:?}");
+    };
+    // The server gives an answer that cannot be used, also for the calendar.
+    device.line.loses.set(Loses::Nothing);
+    device.server.is_broken.set(true);
+    let id = account.open.as_ref().unwrap().queue.waiting().next();
+    let id = id.unwrap().id;
+    for _ in 0..3 {
+        account.open.as_mut().unwrap().count_try(id);
+    }
+    account.show_waiting();
+    assert_eq!(states(&account).len(), 2);
+    assert_eq!(titles(&account), nothing());
+    let again = account.create_event(&draft, Some(&edited));
+    assert_eq!(again, Ok(SaveResult::Conflict));
+    // The edit is still there, and the event to save it over.
+    let kept = entry(&account);
+    assert_eq!(
+        (kept.change.as_str(), kept.draft.title.as_str()),
+        (edited.as_str(), "Dive")
+    );
+    // Until the next sync the app does not count on the server.
+    waits(kept.save(&mut account));
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert!(entries(&account).is_empty());
+    assert_eq!(on_server(&device), ["Dive"]);
 }
 
 #[test]

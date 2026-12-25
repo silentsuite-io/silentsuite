@@ -268,8 +268,8 @@ fn a_saved_event_is_there_without_another_sync() {
     device.other.add(&device.calendar, &event("Lunch"));
     let mut account = device.start();
     sync(&mut account);
-    let id = lock(&account.view).calendars[&device.calendar]
-        .events
+    let id = lock(&account.view).collections[&device.calendar]
+        .items
         .keys()
         .next()
         .map(|item| format!("{}/{item}", device.calendar))
@@ -718,6 +718,15 @@ fn the_app_starts_fast_with_many_events() {
         event.replace("T110000", &format!("T110000{rule}"))
     });
     device.other.add_all(&device.calendar, events);
+    let book = device.other.add_collection(Kind::Contact, "Friends");
+    let contacts = (0..2_000).map(|at| {
+        format!(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{at}\r\nFN:Contact {at}\r\nN:{at};Contact;;;\r\n\
+             TEL;TYPE=CELL:+49 30 {at}\r\nEMAIL;TYPE=HOME:{at}@example.com\r\nNOTE:Synthetic\r\n\
+             END:VCARD\r\n"
+        )
+    });
+    device.other.add_all(&book, contacts);
     device.sync_once();
     let start = Instant::now();
     let account = device.start_offline();
@@ -726,5 +735,9 @@ fn the_app_starts_fast_with_many_events() {
     let all = start.elapsed();
     assert!(shown.len() > 500);
     println!("10,000 events: open after {opened:?}, a week shown after {all:?}");
+    let contacts = lock(&account.view).contacts("").unwrap();
+    assert_eq!(contacts.len(), 2_000);
+    let all = start.elapsed();
+    println!("and 2,000 contacts shown after {all:?}");
     assert!(all < Duration::from_secs(3));
 }

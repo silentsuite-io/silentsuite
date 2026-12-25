@@ -19,9 +19,13 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+# Photos in contacts. reqwest brings it already.
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 # Written by scripts/prepare-etebase.sh. Without its own network client, see src/transport.rs.
 etebase = { path = "vendor/etebase-rs", default-features = false }
 futures-channel = "=0.3.34"
+# The search finds names without their accents, as in the web app. url brings it already.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 # The bundled zones are for older names that some systems leave out.
 jiff = { version = "=1.1.1", features = ["tzdb-bundle-always"] }
 # Trusts what the system trusts, and uses its proxy settings.
