@@ -15,9 +15,11 @@ $trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
 # A provider joins a group by its traits: total size, name, then size, type 1 (group) and the group.
 $source = @'
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 public static class Telemetry
@@ -28,6 +30,9 @@ public static class Telemetry
     [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern int ControlTraceW(ulong handle, string name, byte[] properties, int what);
     [DllImport("advapi32")]
     static extern int EnableTraceEx2(ulong session, in Guid id, int what, byte level, ulong any, ulong all, int wait, in Parameters parameters);
+
+    // Microsoft's keywords for what may be sent: critical, measures and telemetry.
+    const ulong Sent = 0xE00000000000;
 
     // Add-EtwTraceProvider takes the ID of a group for one of a provider.
     public static void Record(string session, string group)
@@ -40,7 +45,7 @@ public static class Telemetry
         Check((uint)ControlTraceW(0, session, properties, 0));
         var handle = BitConverter.ToUInt64(properties, 8);
         var isGroup = new Parameters { Version = 2, Property = 0x20 };
-        Check((uint)EnableTraceEx2(handle, new Guid(group), 1, 5, 0, 0, 0, isGroup));
+        Check((uint)EnableTraceEx2(handle, new Guid(group), 1, 5, Sent, 0, 0, isGroup));
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -66,10 +71,31 @@ public static class Telemetry
         Check(EventRegister(new Guid(id), IntPtr.Zero, IntPtr.Zero, out var handle));
         Check(EventSetInformation(handle, 2, traits.ToArray(), (int)traits.Length));
         Thread.Sleep(500);
-        var enabled = EventProviderEnabled(handle, 4, 1) != 0;
-        Check(EventWrite(handle, new Descriptor { Id = 1, Level = 4, Keyword = 1 }, 0, IntPtr.Zero));
+        var enabled = EventProviderEnabled(handle, 4, Sent) != 0;
+        Check(EventWrite(handle, new Descriptor { Id = 1, Level = 4, Keyword = Sent }, 0, IntPtr.Zero));
         EventUnregister(handle);
         return enabled;
+    }
+
+    public static int All, Controls;
+
+    // The events of these processes. The file has those of the whole machine and is too large for the memory.
+    public static List<string> Read(string file, HashSet<int> processes, string control)
+    {
+        var found = new List<string>();
+        var text = new StringBuilder();
+        foreach (var line in File.ReadLines(file))
+        {
+            text.AppendLine(line);
+            if (!line.Contains("</Event>")) continue;
+            var one = text.ToString();
+            text.Clear();
+            All++;
+            if (one.Contains(control, StringComparison.OrdinalIgnoreCase)) Controls++;
+            var process = Regex.Match(one, "ProcessID=\"(\\d+)\"");
+            if (process.Success && processes.Contains(int.Parse(process.Groups[1].Value))) found.Add(one);
+        }
+        return found;
     }
 
     static void Check(uint error)
@@ -147,14 +173,14 @@ if ($Report) {
     "Windows says the control is enabled: $([Telemetry]::Write($controlId, $telemetry))"
     Stop-EtwTraceSession -Name ss-telemetry
     tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
-    $recorded = @([IO.File]::ReadAllText("$trace.xml") -split '</Event>')
-    $ownEvents = @($recorded | Where-Object { $_ -match $controlId })
-    "Recorded telemetry events: $($recorded.Count), of the control: $($ownEvents.Count)"
-    $events = $recorded | Where-Object {
-        $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]($number = $Matches[1])) -and
-            $_ -match 'SystemTime="([^"]+)"' -and (Get-Program $number ([DateTimeOffset]$Matches[1]).LocalDateTime) -eq 'SilentSuite.exe'
+    "Size of the recording: {0:N0} MB" -f ((Get-Item "$trace.xml").Length / 1MB)
+    $events = [Telemetry]::Read("$trace.xml", $ids, $controlId) | Where-Object {
+        $_ -match 'ProcessID="(\d+)"' | Out-Null
+        $number = $Matches[1]
+        $_ -match 'SystemTime="([^"]+)"' -and (Get-Program $number ([DateTimeOffset]$Matches[1]).LocalDateTime) -eq 'SilentSuite.exe'
     }
-    if (-not $ownEvents) { 'The control is missing, so the next number proves nothing.' }
+    "Recorded telemetry events: $([Telemetry]::All), of the control: $([Telemetry]::Controls)"
+    if (-not [Telemetry]::Controls) { 'The control is missing, so the next number proves nothing.' }
     "Telemetry events of the app: $(@($events).Count)"
     $events | ForEach-Object {
         $provider = if ($_ -match '<Provider Name="([^"]*)"') { $Matches[1] } else { '?' }
