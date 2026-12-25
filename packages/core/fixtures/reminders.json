@@ -89,6 +89,31 @@
       "expected": [["task:U_absolute_0_20260307T100000Z", "2026-03-07T10:00:00Z"]]
     },
     {
+      "name": "A task series due on the day it starts rings before each start",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nDTSTART;TZID=America/New_York:20260307T100000\r\nDUE;VALUE=DATE:20260307\r\nRRULE:FREQ=DAILY;COUNT=3\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [
+        ["task:T_1772895600000_-PT15M", "2026-03-07T14:45:00Z"],
+        ["task:T_1772978400000_-PT15M", "2026-03-08T13:45:00Z"],
+        ["task:T_1773064800000_-PT15M", "2026-03-09T13:45:00Z"]
+      ]
+    },
+    {
+      "name": "A task series due on the day it starts rings before each due day",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nDTSTART;TZID=America/New_York:20260307T100000\r\nDUE;VALUE=DATE:20260307\r\nRRULE:FREQ=DAILY;COUNT=3\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [
+        ["task:T_1772895600000_-PT15M_end_0", "2026-03-07T04:45:00Z"],
+        ["task:T_1772978400000_-PT15M_end_0", "2026-03-08T03:45:00Z"],
+        ["task:T_1773064800000_-PT15M_end_0", "2026-03-09T03:45:00Z"]
+      ]
+    },
+    {
+      "name": "A task due on the day it starts rings before the due day",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nDTSTART;TZID=America/New_York:20260307T100000\r\nDUE;VALUE=DATE:20260307\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [
+        ["task:T_1772895600000_-PT15M_end_0", "2026-03-07T04:45:00Z"]
+      ]
+    },
+    {
       "name": "Deletion removes all pending IDs",
       "ics": null,
       "previous": [["D_1773028800000_PT0S", "2026-03-09T04:00:00Z"]],

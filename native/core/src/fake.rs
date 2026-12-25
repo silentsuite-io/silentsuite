@@ -3,6 +3,7 @@
 
 mod contacts;
 mod events;
+mod reminders;
 mod samples;
 mod tasks;
 mod waiting;
@@ -43,6 +44,10 @@ pub(crate) struct FakeAccount {
     /// Oldest first.
     changes: Vec<Change>,
     later: Vec<(Instant, Later)>,
+    /// Whether the app has asked for reminders in this run.
+    gives_reminders: bool,
+    /// The made-up reminders are due.
+    has_rung: bool,
     next_number: u32,
 }
 
@@ -54,6 +59,7 @@ enum Later {
     /// Someone else has changed it.
     Changed(u32),
     Online,
+    Rings,
 }
 
 #[derive(Clone)]
@@ -86,6 +92,8 @@ impl FakeAccount {
             items: BTreeMap::new(),
             changes: Vec::new(),
             later: Vec::new(),
+            gives_reminders: false,
+            has_rung: false,
             next_number: 1,
         };
         account.fill()?;
@@ -158,6 +166,7 @@ impl FakeAccount {
         self.items.clear();
         self.changes.clear();
         self.later.clear();
+        self.has_rung = false;
         self.is_online = true;
         self.phase = SyncPhase::Idle;
         self.copy_state = OfflineCopy::NotKept;
@@ -223,6 +232,10 @@ impl FakeAccount {
                 }
             }
             Later::Online => self.connect(),
+            Later::Rings => {
+                self.has_rung = true;
+                self.changed = &[CoreChange::Reminders];
+            }
         }
     }
 
@@ -409,6 +422,9 @@ impl FakeAccount {
             self.copy_state = OfflineCopy::Kept;
         }
         self.fill()?;
+        if self.gives_reminders {
+            self.ring_later();
+        }
         match kind.as_str() {
             "offline" => {
                 self.is_online = false;

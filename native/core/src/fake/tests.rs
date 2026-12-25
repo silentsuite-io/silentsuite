@@ -313,9 +313,9 @@ fn a_late_conflict_keeps_nobody_waiting() {
 fn a_kept_draft_fits_what_is_there_now() {
     let app = App::new("kept", true);
     let entries = app.waiting();
-    assert_eq!(entries.len(), 8);
+    assert_eq!(entries.len(), 9);
     let sync = block_on(app.0.sync_status()).unwrap();
-    assert_eq!(sync.waiting_changes, 8);
+    assert_eq!(sync.waiting_changes, 9);
     assert!(entries.iter().all(|entry| entry.stored));
     let event = |title: &str| match app.entry(title) {
         WaitingChange {
@@ -383,6 +383,7 @@ fn a_kept_contact_follows_its_rows() {
         revision: Some(revision),
         draft: Some(draft),
         photo: PhotoEdit::Keep,
+        photo_lost: false,
     } = entry.content
     else {
         panic!("not a contact with a revision");
@@ -404,7 +405,7 @@ fn a_kept_contact_follows_its_rows() {
         .0
         .update_contact(id, revision, draft, PhotoEdit::Keep, replaces);
     assert_eq!(block_on(saved), SAVED);
-    assert_eq!(app.waiting().len(), 7);
+    assert_eq!(app.waiting().len(), 8);
     let now = app.contact("Ada Lovelace").draft.phones;
     let values: Vec<&str> = now.iter().map(|row| row.value.as_str()).collect();
     assert_eq!(
@@ -491,6 +492,35 @@ fn an_edit_of_a_waiting_contact_keeps_its_photo_and_rows() {
         (phones[0].stored_row, phones[0].kind.as_str()),
         (Some(1), "home")
     );
+}
+
+#[test]
+fn a_photo_moves_along_to_another_address_book() {
+    let app = App::new("kept", true);
+    let entry = app.entry("Front Desk");
+    let WaitingContent::ForContact {
+        contact_id: Some(id),
+        revision: None,
+        draft: Some(mut draft),
+        photo,
+        photo_lost: false,
+    } = entry.content
+    else {
+        panic!("not a contact without a revision");
+    };
+    let shown = block_on(app.0.contact_photo(id)).unwrap();
+    let jpeg = shown.clone().unwrap();
+    assert_eq!(photo, PhotoEdit::Replace { jpeg });
+    assert_eq!(draft.phones[0].stored_row, None);
+    let books = block_on(app.0.address_books()).unwrap();
+    let is_writable = |id: &str| books.iter().any(|book| book.id == id && book.can_write);
+    assert!(!is_writable(&draft.book_id) && is_writable("contacts"));
+    draft.book_id = "contacts".to_owned();
+    let saved = app.0.create_contact(draft, photo, Some(entry.change_id));
+    assert_eq!(block_on(saved), SAVED);
+    let found = block_on(app.0.contacts("front desk".to_owned())).unwrap();
+    let moved = found.iter().find(|one| one.book_id == "contacts").unwrap();
+    assert_eq!(block_on(app.0.contact_photo(moved.id.clone())), Ok(shown));
 }
 
 #[test]

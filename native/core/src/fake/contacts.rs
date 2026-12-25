@@ -79,7 +79,7 @@ impl FakeAccount {
         }
     }
 
-    fn can_change(&self, contact: &FakeContact) -> bool {
+    pub(super) fn can_change(&self, contact: &FakeContact) -> bool {
         !contact.is_group && contact.can_change && self.can_write(&contact.draft.book_id)
     }
 
@@ -194,6 +194,7 @@ impl FakeAccount {
                 revision: None,
                 draft: None,
                 photo: PhotoEdit::Keep,
+                photo_lost: false,
             },
         };
         self.write(edit, replaces)
@@ -216,6 +217,7 @@ pub(super) fn edit(
             revision: None,
             draft: Some(typed),
             photo,
+            photo_lost: false,
         },
         after: Some(Content::Contact(contact)),
     }

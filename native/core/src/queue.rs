@@ -433,7 +433,9 @@ impl Queue {
         let older = older.map(|older| older.origins.clone());
         if let Some(change) = self.edit(id) {
             if change.items.first().is_some_and(|item| item.base.is_some()) {
-                // It failed with the older one, so this is the base of that.
+                // It failed with the older one, so this is the base of that. One step is enough: only
+                // contacts have origins, and their edits go into one that was not sent, so that at
+                // most two follow each other.
                 change.origins.go_back(&older.unwrap_or_default());
             }
             change.after = None;
