@@ -8,7 +8,7 @@ leaves the job.
 
 L is the platform integration the frozen startup path loads under the existing
 checks: libQt6XcbQpa.so.6 on linux-x86_64 (xcb under Xvfb), qwindows.dll on
-windows-x86_64. The source change is a load-time constructor that, when
+windows-x86_64, libqcocoa.dylib on macos-arm64. The source change is a load-time constructor that, when
 SILENTSUITE_RELINK_WITNESS names a file, appends "<platform> <nonce>" to it; the
 nonce is generated per run and compiled into L.
 
@@ -20,9 +20,10 @@ Subcommands (each exits 0 on success, 1 on a failed check, 2 on unusable input):
   patch     append the witness constructor to L's source file
   configdiff compare the build's generated Qt config headers with the publisher SDK's
   swap      replace L in a copied bundle; record original, modified and wheel hashes
+            (macOS: point L at the bundled Qt and sign L and the app ad hoc)
   witness   launch the bundle with the witness file set; record the witness lines and
             the OS loaded-module record for L (Linux /proc/<pid>/maps, Windows the
-            process module list), then terminate the launched process
+            process module list, macOS lsof), then terminate the launched process
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -49,6 +51,8 @@ LIBRARIES = {
                      "src/plugins/platforms/xcb/qxcbintegration.cpp", "XcbQpaPrivate"),
     "windows-x86_64": ("_internal/PySide6/plugins/platforms/qwindows.dll",
                        "src/plugins/platforms/windows/qwindowsintegration.cpp", "QWindowsIntegrationPlugin"),
+    "macos-arm64": ("Contents/Frameworks/PySide6/Qt/plugins/platforms/libqcocoa.dylib",
+                    "src/plugins/platforms/cocoa/qcocoaintegration.mm", "QCocoaIntegrationPlugin"),
 }
 CONFIG_HEADERS = ("QtCore/qtcore-config.h", "QtCore/6.12.0/QtCore/private/qtcore-config_p.h",
                   "QtGui/qtgui-config.h", "QtGui/6.12.0/QtGui/private/qtgui-config_p.h")
@@ -73,6 +77,13 @@ def _sha(path: Path) -> str:
 def _write(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _run(argv: list[str]) -> str:
+    done = subprocess.run(argv, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise InputError(f"{argv[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    return done.stdout
 
 
 def _platform(value: str) -> tuple[str, str, str]:
@@ -153,8 +164,15 @@ def _extract_archive(archive: Path, dest: Path) -> None:
                 if os.path.isabs(name) or ".." in Path(name).parts or ":" in name or not _inside(dest, name):
                     raise InputError(f"unsafe zip member {name!r}")
             bundle.extractall(dest)
+    elif archive.name.endswith(".dmg"):
+        with tempfile.TemporaryDirectory() as mount:
+            _run(["hdiutil", "attach", str(archive), "-readonly", "-nobrowse", "-mountpoint", mount])
+            try:
+                _run(["ditto", mount, str(dest)])
+            finally:
+                _run(["hdiutil", "detach", "-force", mount])
     else:
-        raise InputError("the package archive must be .tar.gz or .zip")
+        raise InputError("the package archive must be .tar.gz, .zip or .dmg")
 
 
 def package(archive: Path, frozen_out: Path, dest: Path) -> dict:
@@ -166,7 +184,8 @@ def package(archive: Path, frozen_out: Path, dest: Path) -> dict:
     original, staged = dest / "original", dest / "staged"
     _extract_archive(archive, original)
     _extract_archive(archive, staged)
-    folders = [d for d in sorted(original.iterdir()) if d.is_dir() and d.name != "NOTICES"]
+    folders = [d for d in sorted(original.iterdir()) if d.is_dir() and not d.is_symlink()
+               and d.name != "NOTICES" and not d.name.startswith(".")]
     if len(folders) != 1:
         raise InputError(f"the archive must hold exactly one program folder; found {len(folders)}")
     bundle = folders[0].name
@@ -185,6 +204,7 @@ def package(archive: Path, frozen_out: Path, dest: Path) -> dict:
 # (sccache, SBOM generation, install prefix, debug info, headersclean). Linux adds
 # -no-feature-xcb-sm: the publisher had no libSM (config_qtbase.summary: xcb-sm no).
 # Windows runners have no Vulkan headers, so QT_FEATURE_vulkan differs (configdiff records it).
+# macOS builds only the Apple silicon half that PyInstaller keeps of the publisher's universal library.
 CONFIGURE = {
     "linux-x86_64": ["-release", "-nomake", "examples", "-nomake", "tests", "-qt-libjpeg", "-qt-libpng",
                      "-qt-pcre", "-qt-harfbuzz", "-qt-doubleconversion", "-no-libudev", "-no-feature-liburing",
@@ -192,6 +212,9 @@ CONFIGURE = {
                      "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++", "-DQT_BUILD_TESTS=OFF"],
     "windows-x86_64": ["-release", "-nomake", "examples", "-nomake", "tests", "-qt-zlib", "--",
                        "-DQT_BUILD_TESTS=OFF"],
+    "macos-arm64": ["-release", "-nomake", "examples", "-nomake", "tests", "-framework", "--",
+                    "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+                    "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DQT_BUILD_TESTS=OFF"],
 }
 # Ubuntu 22.04 build inputs for the publisher's Linux feature set. Installed only after the
 # package archive exists, so they can never change what PyInstaller bundles.
@@ -202,7 +225,8 @@ LINUX_BUILD_PACKAGES = (
     "libxcb1-dev libxcb-cursor-dev libxcb-glx0-dev libxcb-icccm4-dev libxcb-image0-dev "
     "libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-render0-dev "
     "libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev libxcb-xkb-dev").split()
-OUTPUT = {"linux-x86_64": "lib/libQt6XcbQpa.so.6.12.0", "windows-x86_64": "plugins/platforms/qwindows.dll"}
+OUTPUT = {"linux-x86_64": "lib/libQt6XcbQpa.so.6.12.0", "windows-x86_64": "plugins/platforms/qwindows.dll",
+          "macos-arm64": "plugins/platforms/libqcocoa.dylib"}
 
 
 def _msvc_environment() -> dict:
@@ -231,7 +255,8 @@ def build(qtbase: Path, build_dir: Path, platform: str, prefix: Path, log: Path)
                 ["cmake", "--build", ".", "--target", target, "--parallel"]]
     versions = {}
     for name, argv in (("cmake", ["cmake", "--version"]), ("ninja", ["ninja", "--version"]),
-                       ("compiler", ["cl"] if sys.platform == "win32" else ["gcc", "--version"])):
+                       ("compiler", ["cl"] if sys.platform == "win32" else
+                        ["clang" if sys.platform == "darwin" else "gcc", "--version"])):
         done = subprocess.run(argv, capture_output=True, text=True, env=env, shell=sys.platform == "win32")
         versions[name] = ((done.stdout or "") + (done.stderr or "")).strip().splitlines()[:1]
     with open(log, "w", encoding="utf-8") as handle:
@@ -297,10 +322,16 @@ def patch(qtbase: Path, platform: str, nonce: str) -> dict:
 # --- configdiff --------------------------------------------------------------
 
 
+def _config_header(include: Path, header: str) -> Path:
+    module, _, name = header.partition("/")  # on macOS include/ only points to the framework
+    framework = include.parent / "lib" / f"{module}.framework" / "Versions" / "A" / "Headers" / name
+    return framework if framework.is_file() else include / header
+
+
 def configdiff(sdk_include: Path, build_include: Path) -> dict:
     rows = []
     for header in CONFIG_HEADERS:
-        sdk, ours = sdk_include / header, build_include / header
+        sdk, ours = _config_header(sdk_include, header), _config_header(build_include, header)
         if not sdk.is_file() or not ours.is_file():
             rows.append({"header": header, "sdk_present": sdk.is_file(), "build_present": ours.is_file()})
             continue
@@ -308,7 +339,7 @@ def configdiff(sdk_include: Path, build_include: Path) -> dict:
         text = ours.read_text(encoding="utf-8")
         forward = re.fullmatch(r'\s*#include "([^"]+)"[^\n]*\s*', text)
         if forward:  # the build tree's include/ holds a one-line forwarding header
-            ours = Path(forward.group(1))
+            ours = ours.parent / forward.group(1)
             text = ours.read_text(encoding="utf-8")
         right = set(text.splitlines())
         rows.append({"header": header, "identical": left == right, "sdk_sha256": _sha(sdk),
@@ -319,6 +350,15 @@ def configdiff(sdk_include: Path, build_include: Path) -> dict:
 # --- swap --------------------------------------------------------------------
 
 
+def _fit_macos(modified: Path) -> None:
+    """The build tree's load path would bring in a second Qt: use the bundled one, as the
+    publisher's plugins do. install_name_tool breaks the signature arm64 needs, so sign again."""
+    paths = re.findall(r"cmd LC_RPATH\n.*\n\s+path (.+) \(offset", _run(["otool", "-l", str(modified)]))
+    edits = [arg for path in paths for arg in ("-delete_rpath", path)]
+    _run(["install_name_tool", *edits, "-add_rpath", "@loader_path/../../lib", str(modified)])
+    _run(["codesign", "--force", "--sign", "-", str(modified)])
+
+
 def swap(bundle: Path, platform: str, modified: Path, wheel_member: Path) -> dict:
     relative, _, _ = _platform(platform)
     target = bundle / relative
@@ -326,6 +366,8 @@ def swap(bundle: Path, platform: str, modified: Path, wheel_member: Path) -> dic
         raise InputError(f"{relative} is not a regular file in the bundle")
     if not modified.is_file() or not wheel_member.is_file():
         raise InputError("the modified library or the wheel member is missing")
+    if bundle.suffix == ".app":
+        _fit_macos(modified)
     record = {"library": relative, "original_sha256": _sha(target), "modified_sha256": _sha(modified),
               "wheel_member_sha256": _sha(wheel_member), "modified_bytes": modified.stat().st_size}
     links = [p.relative_to(bundle).as_posix() for p in (bundle / "_internal").glob("*")
@@ -338,6 +380,9 @@ def swap(bundle: Path, platform: str, modified: Path, wheel_member: Path) -> dic
     mode = target.stat().st_mode
     shutil.copyfile(modified, target)
     os.chmod(target, mode)
+    if bundle.suffix == ".app":  # renew the app's seal; only this one library changes
+        _run(["codesign", "--force", "--sign", "-", str(bundle)])
+        _run(["codesign", "--verify", "--deep", "--strict", str(bundle)])
     record["swapped_sha256"] = _sha(target)
     record["ok"] = record["swapped_sha256"] == record["modified_sha256"]
     return record
@@ -402,6 +447,11 @@ def _windows_modules(pid: int) -> list[str]:
         kernel32.CloseHandle(handle)
 
 
+def _macos_modules(pid: int) -> list[str]:
+    listing = _run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"])
+    return sorted({line[1:] for line in listing.splitlines() if line.startswith("n/")})
+
+
 def _descendants(pid: int) -> list[int]:
     """pid and every live descendant (a bootloader or helper may run code in a child)."""
     parents = {}
@@ -413,6 +463,10 @@ def _descendants(pid: int) -> list[int]:
             parts = line.split()
             if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
                 parents[int(parts[0])] = int(parts[1])
+    elif sys.platform == "darwin":
+        for line in _run(["ps", "-axo", "pid=,ppid="]).splitlines():
+            child, parent = line.split()
+            parents[int(child)] = int(parent)
     else:
         for stat in Path("/proc").glob("[0-9]*/stat"):
             try:
@@ -430,11 +484,12 @@ def _descendants(pid: int) -> list[int]:
 
 
 def _modules(pid: int) -> dict[int, list[str]]:
+    listed = {"win32": _windows_modules, "darwin": _macos_modules}.get(sys.platform, _linux_modules)
     result = {}
     for process in _descendants(pid):
         try:
-            result[process] = _windows_modules(process) if sys.platform == "win32" else _linux_modules(process)
-        except OSError:
+            result[process] = listed(process)
+        except (OSError, InputError):
             continue  # exited meanwhile or not readable
     return result
 
@@ -451,6 +506,8 @@ def witness(bundle: Path, platform: str, root: Path, expect_sha: str, nonce: str
     relative, _, _ = _platform(platform)
     library = bundle / relative
     exe = bundle / (bundle.name + (".exe" if sys.platform == "win32" else ""))
+    if bundle.suffix == ".app":
+        exe = bundle / "Contents" / "MacOS" / bundle.stem
     if not exe.is_file() or not library.is_file():
         raise InputError("the bundle executable or L is missing")
     root.mkdir(parents=True, exist_ok=True)
@@ -494,7 +551,8 @@ def witness(bundle: Path, platform: str, root: Path, expect_sha: str, nonce: str
         record["loaded_module_paths"] = sorted({Path(os.path.realpath(p)).relative_to(bundle.resolve()).as_posix()
                                                 for p in loaded})
         record["loaded_sha256"] = sorted({_sha(Path(p)) for p in loaded})
-        record["module_record"] = "/proc/<pid>/maps" if sys.platform != "win32" else "EnumProcessModulesEx"
+        record["module_record"] = {"win32": "EnumProcessModulesEx", "darwin": "lsof"}.get(
+            sys.platform, "/proc/<pid>/maps")
         time.sleep(2)  # a constructor that ran has long since written its line
     finally:
         if app.poll() is None:

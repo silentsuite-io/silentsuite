@@ -11,7 +11,8 @@ name: Test Bridge desktop relinking control (receipts only)
 # with the modified SHA256), with the unmodified extraction as the negative
 # control. This is the pre-admission compatibility evidence; the caller's package
 # job runs the same control on its exact archive before any upload.
-# L: libQt6XcbQpa.so.6 (linux-x86_64), qwindows.dll (windows-x86_64).
+# L: libQt6XcbQpa.so.6 (linux-x86_64), qwindows.dll (windows-x86_64),
+# libqcocoa.dylib (macos-arm64).
 # Only text receipts are uploaded. No bundle, library, binary or source archive
 # leaves the job; nothing is signed, released or published. No secrets.
 
@@ -68,6 +69,11 @@ jobs:
             label: windows-x86_64
             sdk_url: https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6120/qt6_6120_msvc2022_64/qt.qt6.6120.win64_msvc2022_64/6.12.0-0-202609280346qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z
             sdk_sha256: 219d1b86def3be418e31d704572bc4acc91b2ec373c65595c9fb12b42bf098dc
+          - runner: macos-15
+            python: "3.12.10"
+            label: macos-arm64
+            sdk_url: https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.clang_64/6.12.0-0-202609280346qtbase-MacOS-MacOS_26-Clang-MacOS-MacOS_26-X86_64-ARM64.7z
+            sdk_sha256: 1e0df66ed17ae97997971ff481983c5c0b7497a52ef52f699725701401fd80ee
     env:
       QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
       PYTHONDONTWRITEBYTECODE: '1'
@@ -154,7 +160,8 @@ jobs:
             --distpath "$out/dist" --workpath "$out/build") > "$out/canonical-build.log" 2>&1
           echo $? > "$out/canonical-build.rc"
           name=$(cd "$out/dist" && ls)
-          [ "$(echo "$name" | wc -l)" = "1" ] || { echo "expected one bundle in dist"; exit 1; }
+          if [ "$RUNNER_OS" = "macOS" ]; then name=$(cd "$out/dist" && ls -d ./*.app); name=${name#./}; fi
+          [ "$(echo "$name" | wc -l)" -eq 1 ] || { echo "expected one bundle in dist"; exit 1; }
           echo "bundle=$name" >> "$GITHUB_OUTPUT"
           site=$(python -c "import os, PySide6; print(os.path.dirname(PySide6.__file__))")
           echo "pyside=$site" >> "$GITHUB_OUTPUT"
@@ -204,7 +211,7 @@ jobs:
             --build-include "$RUNNER_TEMP/qb/include" --receipt "$q7/configdiff.json"
 
       # A package-shaped archive (program folder beside a NOTICES folder, tar.gz on Linux,
-      # zip on Windows, as the caller's archive step writes) goes through the same
+      # zip on Windows, disk image on macOS, as the caller's archive step writes) goes through the same
       # extraction the caller's package job uses on its exact archive.
       - name: Swap L into an extraction of a package-shaped archive
         shell: bash
@@ -220,6 +227,9 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             archive="$RUNNER_TEMP/pkg-out/q7-package.tar.gz"
             tar -czf "$archive" -C "$root" .
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            archive="$RUNNER_TEMP/pkg-out/q7-package.dmg"
+            bridge/packaging/macos/build-dmg.sh "$root" "$archive"
           else
             python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" \
               "$RUNNER_TEMP/pkg-out/q7-package" "$root"
@@ -229,6 +239,8 @@ jobs:
             --dest "$RUNNER_TEMP/relink" --receipt "$q7/package.json"
           if [ "$RUNNER_OS" = "Linux" ]; then
             member="${{ steps.build.outputs.pyside }}/Qt/lib/libQt6XcbQpa.so.6"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            member="${{ steps.build.outputs.pyside }}/Qt/plugins/platforms/libqcocoa.dylib"
           else
             member="${{ steps.build.outputs.pyside }}/plugins/platforms/qwindows.dll"
           fi
@@ -265,7 +277,7 @@ jobs:
           set -euo pipefail
           q7="$RUNNER_TEMP/q7"
           bundle="${{ steps.build.outputs.bundle }}"
-          wrap=()
+          wrap=(env)
           if [ "$RUNNER_OS" = "Linux" ]; then wrap=(xvfb-run -a -s "-screen 0 1280x800x24"); fi
           modified_sha=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['modified_sha256'])" "$q7/swap.json")
           original_sha=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['original_sha256'])" "$q7/swap.json")
