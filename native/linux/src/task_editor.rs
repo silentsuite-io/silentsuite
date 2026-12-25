@@ -322,6 +322,7 @@ impl TaskEditor {
     async fn reopen(&self, change: WaitingChange) -> Result<(), CoreError> {
         let WaitingContent::ForTask {
             task_id,
+            revision,
             draft: Some(mut draft),
         } = change.content
         else {
@@ -334,7 +335,12 @@ impl TaskEditor {
         };
         match details {
             Ok(details) if details.can_write || self.writable("").is_empty() => {
+                let can_write = details.can_write;
                 self.set_details(details);
+                // The draft belongs to this version, which can be older.
+                if let Some(revision) = revision {
+                    self.frame.set_stored(&revision, can_write);
+                }
             }
             Ok(_) | Err(CoreError::NotFound) => draft.list_id = self.writable(&draft.list_id),
             Err(error) => return Err(error),
@@ -349,7 +355,7 @@ impl TaskEditor {
             return;
         };
         let client = &self.frame.client;
-        let tasks = client.tasks(today(), device_zone()).await;
+        let tasks = client.tasks(String::new(), today(), device_zone()).await;
         for task in tasks.unwrap_or_default() {
             if task.list_id != saved.list_id || task.title != saved.title {
                 continue;
@@ -375,6 +381,7 @@ impl TaskEditor {
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
         let details = self.details.borrow().clone();
+        let revision = self.frame.revision().unwrap_or_default();
         let is_unchanged = details
             .as_ref()
             .is_some_and(|details| details.draft == draft);
@@ -384,9 +391,9 @@ impl TaskEditor {
         self.frame
             .run(async move {
                 match details {
-                    Some(TaskDetails {
-                        task_id, revision, ..
-                    }) => client.update_task(task_id, revision, draft, replaces).await,
+                    Some(TaskDetails { task_id, .. }) => {
+                        client.update_task(task_id, revision, draft, replaces).await
+                    }
                     None => client.create_task(draft, replaces).await,
                 }
             })
@@ -406,10 +413,11 @@ impl TaskEditor {
         }
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
+        let revision = self.frame.revision().unwrap_or_default();
         self.frame
             .run(async move {
                 client
-                    .delete_task(details.task_id, details.revision, replaces)
+                    .delete_task(details.task_id, revision, replaces)
                     .await
             })
             .await;

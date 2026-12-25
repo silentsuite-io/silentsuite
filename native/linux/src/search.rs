@@ -57,10 +57,6 @@ impl Search {
         self.entry.text().trim().to_owned()
     }
 
-    pub fn fits(&self, text: &str) -> bool {
-        text.to_lowercase().contains(&self.text().to_lowercase())
-    }
-
     pub fn draw_empty(&self) {
         let (title, icon) = if self.text().is_empty() {
             (self.nothing, self.icon)

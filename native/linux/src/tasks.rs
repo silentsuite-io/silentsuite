@@ -76,19 +76,12 @@ impl TasksView {
 
     /// `tasks` is without those of a list that is hidden.
     pub fn draw(self: &Rc<Self>, tasks: &[TaskEntry], lists: &[ItemList], today: CivilDate) {
-        let tasks: Vec<_> = tasks
-            .iter()
-            .filter(|task| {
-                self.search.fits(&task.title)
-                    || task.labels.iter().any(|label| self.search.fits(label))
-            })
-            .collect();
         let has_heading = |group| matches!(group, TaskGroup::Completed | TaskGroup::Cancelled);
         // The list asks for the headers while it is filled.
         self.rows.borrow_mut().clear();
         self.list.remove_all();
         let mut last = None;
-        for task in &tasks {
+        for task in tasks {
             let is_first = last.replace(task.group) != Some(task.group);
             let mut is_shown = true;
             if has_heading(task.group) {

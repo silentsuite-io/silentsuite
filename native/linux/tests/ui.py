@@ -11,6 +11,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import signal
 import socket
 import subprocess
@@ -255,6 +256,38 @@ class AppTestCase(unittest.TestCase):
 
     def editor_closes(self):
         self.wait(lambda: self.field('Title') is None, 'the editor does not close')
+
+    def open_task(self, title):
+        self.press(f'{title},', with_key='Return')
+        self.wait(lambda: self.field('Title') and self.value('Title') == title, 'the task is not read')
+
+    def contact_closes(self):
+        self.wait(lambda: self.field('Given Name') is None, 'the editor does not close')
+
+    def select(self, name, detail):
+        """`detail` is something that only the card says. The arrow keys go through the list, and
+        the Tab key goes on to the card."""
+        def rows():
+            return self.controls(name) + self.controls(f'{name},')
+
+        def is_in_list(node):
+            return has(node, Atspi.StateType.FOCUSABLE) and node.get_parent().get_name() == 'Contacts'
+        self.focus(lambda: [node for node in walk(self.root()) if is_in_list(node)], 'the list')
+        key('Home')
+        for _ in range(12):
+            if any(has(row, Atspi.StateType.FOCUSED) for row in rows()):
+                break
+            key('Down')
+            time.sleep(0.1)
+        self.wait(lambda: any(has(row, Atspi.StateType.FOCUSED) for row in rows()), f'{name} is not selected', 0)
+        if detail:
+            self.see(detail)
+
+    def edit_contact(self, name, detail, given):
+        self.select(name, detail)
+        self.press('Edit')
+        self.wait(lambda: self.field('Given Name') and self.value('Given Name') == given,
+                  'the contact is not read')
 
     def sign_out(self):
         def items():
@@ -743,10 +776,6 @@ class TaskTests(AppTestCase):
         key('alt+2')
         self.see('Tax return,')
 
-    def open(self, title):
-        self.press(f'{title},', with_key='Return')
-        self.wait(lambda: self.field('Title') and self.value('Title') == title, 'the task is not read')
-
     def pick(self, field, *keys):
         self.press(field)
         time.sleep(0.5)
@@ -797,7 +826,7 @@ class TaskTests(AppTestCase):
         self.assertRegex(self.see('Paint the fence,').get_name(), 'Today, High')
         self.see('Garden')
 
-        self.open('Paint the fence')
+        self.open_task('Paint the fence')
         self.pick('Status', 'Down')
         self.type('Paint the shed', 'Title')
         self.press('Save')
@@ -805,7 +834,7 @@ class TaskTests(AppTestCase):
         self.see('Paint the shed,')
         self.see_no('Paint the fence')
 
-        self.open('Paint the shed')
+        self.open_task('Paint the shed')
         self.press('Delete')
         self.press('Delete Task')
         self.editor_closes()
@@ -813,12 +842,12 @@ class TaskTests(AppTestCase):
 
     def test_editor(self):
         self.launch_tasks()
-        self.open('Tax return')
+        self.open_task('Tax return')
         self.screenshot('task-editor')
         key('Escape')
         self.editor_closes()
         for title in ['Order coffee', 'From another app']:
-            self.open(title)
+            self.open_task(title)
             self.assertFalse(self.is_on(self.field('Title')), title)
             self.assertFalse(self.controls('Save'), title)
             key('Escape')
@@ -826,7 +855,7 @@ class TaskTests(AppTestCase):
 
     def test_conflict(self):
         self.launch_tasks()
-        self.open('Tax return')
+        self.open_task('Tax return')
         self.type('conflict', 'Title')
         self.press('Save')
         self.see_text('changed elsewhere')
@@ -866,37 +895,9 @@ class ContactTests(AppTestCase):
         key('alt+3')
         self.see('Ada Lovelace')
 
-    def select(self, name, detail):
-        """`detail` is something that only the card says. The arrow keys go through the list, and
-        the Tab key goes on to the card."""
-        def rows():
-            return self.controls(name) + self.controls(f'{name},')
-
-        def is_in_list(node):
-            return has(node, Atspi.StateType.FOCUSABLE) and node.get_parent().get_name() == 'Contacts'
-        self.focus(lambda: [node for node in walk(self.root()) if is_in_list(node)], 'the list')
-        key('Home')
-        for _ in range(12):
-            if any(has(row, Atspi.StateType.FOCUSED) for row in rows()):
-                break
-            key('Down')
-            time.sleep(0.1)
-        self.wait(lambda: any(has(row, Atspi.StateType.FOCUSED) for row in rows()), f'{name} is not selected', 0)
-        if detail:
-            self.see(detail)
-
-    def edit(self, name, detail, given):
-        self.select(name, detail)
-        self.press('Edit')
-        self.wait(lambda: self.field('Given Name') and self.value('Given Name') == given,
-                  'the contact is not read')
-
     def save(self):
         self.press('Save')
         self.contact_closes()
-
-    def contact_closes(self):
-        self.wait(lambda: self.field('Given Name') is None, 'the editor does not close')
 
     def test_list_and_card(self):
         self.launch_contacts()
@@ -968,7 +969,7 @@ class ContactTests(AppTestCase):
         self.screenshot('contact-new')
         self.save()
 
-        self.edit('Emmy Noether', 'Call +49 30 23125 106', 'Emmy')
+        self.edit_contact('Emmy Noether', 'Call +49 30 23125 106', 'Emmy')
         self.type('Amalie', 'Given Name')
         self.press('Add Address')
         self.type('Erlangen', 'City')
@@ -980,7 +981,7 @@ class ContactTests(AppTestCase):
         self.see('Birthday')
         self.see_no('Emmy Noether')
 
-        self.edit('Amalie Noether', 'Erlangen', 'Amalie')
+        self.edit_contact('Amalie Noether', 'Erlangen', 'Amalie')
         self.press('Delete')
         self.press('Delete Contact')
         self.contact_closes()
@@ -989,7 +990,7 @@ class ContactTests(AppTestCase):
     def test_editor_keeps_the_rest(self):
         """What the card says and the editor does not show stays as it is."""
         self.launch_contacts()
-        self.edit('Dr. Grace Hopper', 'in winter', 'Grace')
+        self.edit_contact('Dr. Grace Hopper', 'in winter', 'Grace')
         self.press('Add Email')
         self.type('grace@example.org', 'Email')
         self.save()
@@ -997,12 +998,12 @@ class ContactTests(AppTestCase):
         self.select('Dr. Grace Hopper', 'Write grace@example.org')
         self.see('in winter')
 
-        self.edit('Ada Lovelace', 'Write ada@example.org', 'Ada')
+        self.edit_contact('Ada Lovelace', 'Write ada@example.org', 'Ada')
         self.screenshot('contact-editor')
 
     def test_conflict(self):
         self.launch_contacts()
-        self.edit('Ada Lovelace', 'Write ada@example.org', 'Ada')
+        self.edit_contact('Ada Lovelace', 'Write ada@example.org', 'Ada')
         self.type('conflict', 'Given Name')
         self.type('', 'Family Name')
         self.press('Save')
@@ -1054,7 +1055,7 @@ class RealTests(AppTestCase):
         """Another client, with the web app's library, uses the same account."""
         password = os.environ['SS_FIXTURE_PASSWORD']
         self.other_client('signup')
-        self.other_client('add', self.event('First', 10))
+        self.other_client('add', text=self.event('First', 10))
 
         self.launch()
         self.sign_in('not-the-password')
@@ -1065,7 +1066,7 @@ class RealTests(AppTestCase):
         self.assertTrue(self.controls('Fixture calendar'))
 
         # Nobody asks for this sync. The core looks for changes every 30 seconds.
-        self.other_client('add', self.event('Second', 12))
+        self.other_client('add', text=self.event('Second', 12))
         self.see('Second,', timeout=90)
 
         self.create('Third')
@@ -1114,6 +1115,132 @@ class RealTests(AppTestCase):
         self.assertFalse(self.nodes('Third,'))
         self.start_again()
         self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_server_with_tasks_and_contacts(self):
+        """The other client reads what the app has changed. What the app does not know stays."""
+        password = self.new_account('linux-items@example.test')
+        for kind in ['tasks', 'contacts']:
+            self.other_client(kind, 'make')
+        for title in ['Water the plants', 'Pay the rent']:
+            self.other_client('tasks', 'add', text=self.task(title))
+        self.other_client('contacts', 'add', text=self.contact('Ada', 'Lovelace', 102))
+        self.other_client('contacts', 'add', text=self.contact('Mary', 'Somerville', 103))
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+
+        key('alt+2')
+        self.see('Water the plants,', timeout=30)
+        self.assertTrue(self.controls('Fixture tasks'))
+        self.open_task('Water the plants')
+        self.type('Water the garden', 'Title')
+        self.save_item()
+        self.see('Water the garden,')
+        self.create('Buy soil')
+        self.save_item()
+        self.see('Buy soil,')
+        self.open_task('Pay the rent')
+        self.press('Delete')
+        self.press('Delete Task')
+        self.editor_closes()
+        self.see_no('Pay the rent')
+        # The notes are not in the list, but the search finds them.
+        key('ctrl+f')
+        subprocess.run(['xdotool', 'type', 'can is in the shed'], check=True)
+        self.see_no('Buy soil')
+        self.see('Water the garden,')
+        self.screenshot('server-tasks')
+        key('Escape')
+        self.see('Buy soil,')
+
+        key('alt+3')
+        self.see('New Contact')
+        self.assertTrue(self.controls('Fixture contacts'))
+        self.edit_contact('Ada Lovelace', 'Call +49 30 23125 102', 'Ada')
+        self.type('Augusta', 'Given Name')
+        self.press('Save')
+        self.contact_closes()
+        key('ctrl+n')
+        self.wait(lambda: self.field('Given Name'), 'the editor does not open')
+        self.type('Emmy', 'Given Name')
+        self.type('Noether', 'Family Name')
+        self.type('+49 30 23125 106', 'Phone')
+        self.press('Save')
+        self.contact_closes()
+        self.edit_contact('Mary Somerville', 'Call +49 30 23125 103', 'Mary')
+        self.press('Delete')
+        self.press('Delete Contact')
+        self.contact_closes()
+        self.see_no('Mary Somerville')
+        self.select('Augusta Lovelace', 'Call +49 30 23125 102')
+        self.screenshot('server-contacts')
+        self.check_items(['Water the garden', 'Buy soil'], ['Augusta Lovelace', 'Emmy Noether'])
+
+        # Nothing listens there, so no request gets through.
+        self.environment['HTTPS_PROXY'] = 'http://127.0.0.1:9'
+        self.start_again()
+        self.see('First,', timeout=30)
+        key('alt+2')
+        self.press('Buy soil')
+        self.see_no('Buy soil')
+        self.create('Mow the lawn')
+        self.save_without_answer()
+        self.open_task('Water the garden')
+        self.type('Water the trees', 'Title')
+        self.save_without_answer()
+        key('alt+3')
+        self.edit_contact('Augusta Lovelace', 'Call +49 30 23125 102', 'Augusta')
+        self.type('Ada', 'Given Name')
+        self.press('Save')
+        self.contact_closes()
+        self.edit_contact('Emmy Noether', 'Call +49 30 23125 106', 'Emmy')
+        self.press('Delete')
+        self.press('Delete Contact')
+        self.contact_closes()
+        self.see_no('Emmy Noether')
+        self.start_again()
+        self.see('First,', timeout=30)
+        self.see_text('Not confirmed by the server')
+        key('alt+2')
+        for title in ['Mow the lawn,', 'Water the trees,']:
+            self.assertIn('Not synced yet', self.see(title).get_name())
+        self.screenshot('server-tasks-offline')
+        key('alt+3')
+        self.see('Ada Lovelace')
+        self.assertFalse(self.nodes('Emmy Noether'))
+
+        # All of it is sent without being asked for, and once.
+        del self.environment['HTTPS_PROXY']
+        self.start_again()
+        self.see('First,', timeout=30)
+        self.wait(lambda: not self.nodes('Not confirmed by the server'), 'the changes are not sent', 60)
+        tasks = self.check_items(['Water the trees', 'Buy soil', 'Mow the lawn'], ['Ada Lovelace'])
+        self.assertIn('STATUS:COMPLETED', tasks['Buy soil'])
+        self.assertNotIn('STATUS:COMPLETED', tasks['Water the trees'])
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+    def save_item(self):
+        self.press('Save')
+        self.editor_closes()
+
+    def check_items(self, titles, names):
+        """The server has these tasks and contacts, each once. The first ones came from the other client."""
+        found = []
+        for kind, field, expected in [('tasks', 'SUMMARY', titles), ('contacts', 'FN', names)]:
+            items = json.loads(self.other_client(kind, 'show'))
+            texts = [item['content'].replace('\r\n ', '') for item in items]
+            by_name = {re.search(rf'^{field}:(.*?)\r?$', text, re.M)[1]: text for text in texts}
+            self.assertEqual(len(items), len(expected), texts)
+            self.assertEqual(sorted(by_name), sorted(expected))
+            self.assertIn('X-KEPT;X-HOW=well:yes', by_name[expected[0]])
+            item = next(item for item in items if 'X-KEPT' in item['content'])
+            self.assertEqual(item['meta']['other'], {'kept': True})
+            found.append(by_name)
+        self.assertIn('can is in the shed', found[0][titles[0]])
+        self.assertIn('23125 102', found[1][names[0]])
+        return found[0]
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_start_without_a_connection(self):
@@ -1229,7 +1356,7 @@ class RealTests(AppTestCase):
         change.start()
         self.addCleanup(change.stop)
         self.other_client('signup')
-        self.other_client('add', self.event('First', 10))
+        self.other_client('add', text=self.event('First', 10))
         return os.environ['SS_FIXTURE_PASSWORD']
 
     def sign_in(self, password):
@@ -1259,9 +1386,22 @@ class RealTests(AppTestCase):
                               stdout=subprocess.PIPE, check=False).stdout
 
     @staticmethod
-    def other_client(command, text=''):
-        return subprocess.run(['node', SECOND_CLIENT, command], input=text, text=True, check=True,
+    def other_client(*words, text=''):
+        return subprocess.run(['node', SECOND_CLIENT, *words], input=text, text=True, check=True,
                               stdout=subprocess.PIPE).stdout.strip()
+
+    @staticmethod
+    def task(title):
+        return '\r\n'.join([
+            'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other//App//EN', 'BEGIN:VTODO', f'UID:{title}',
+            'DTSTAMP:20261201T080000Z', f'SUMMARY:{title}', 'DESCRIPTION:The can is in the shed',
+            'X-KEPT;X-HOW=well:yes', 'END:VTODO', 'END:VCALENDAR', ''])
+
+    @staticmethod
+    def contact(given, family, phone):
+        return '\r\n'.join([
+            'BEGIN:VCARD', 'VERSION:3.0', f'UID:{given}', f'FN:{given} {family}', f'N:{family};{given};;;',
+            f'TEL;TYPE=WORK:+49 30 23125 {phone}', 'X-KEPT;X-HOW=well:yes', 'END:VCARD', ''])
 
     @staticmethod
     def event(title, hour):

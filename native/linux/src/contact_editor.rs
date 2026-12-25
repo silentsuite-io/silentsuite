@@ -864,24 +864,13 @@ fn small_photo(path: &Path) -> Option<Vec<u8>> {
     picture.save_to_bufferv("jpeg", &[("quality", "85")]).ok()
 }
 
-/// The card is gone, so its rows are new ones. For those the core takes only the kinds it knows.
+/// The card is gone, so its rows are new ones.
 fn make_new(draft: &mut ContactDraft) {
-    fn known(kind: &mut String, kinds: &[&str]) {
-        if !kinds.contains(&kind.as_str()) {
-            "other".clone_into(kind);
-        }
-    }
-    for row in &mut draft.phones {
+    for row in draft.phones.iter_mut().chain(&mut draft.emails) {
         row.stored_row = None;
-        known(&mut row.kind, &PHONES);
-    }
-    for row in &mut draft.emails {
-        row.stored_row = None;
-        known(&mut row.kind, &PLACES);
     }
     for row in &mut draft.addresses {
         row.stored_row = None;
-        known(&mut row.kind, &PLACES);
     }
 }
 
@@ -930,10 +919,10 @@ mod tests {
         let mut new = card("", "Ada", "");
         new.phones = vec![row(Some(4), "Boat"), row(None, "home,fax")];
         make_new(&mut new);
-        assert_eq!(new.phones, [row(None, "other"), row(None, "home,fax")]);
+        assert_eq!(new.phones, [row(None, "Boat"), row(None, "home,fax")]);
 
         let mut stored = card("Ada", "Ada", "");
-        stored.phones = vec![row(Some(0), "other"), row(Some(1), "home,fax")];
+        stored.phones = vec![row(Some(0), "Boat"), row(Some(1), "home,fax")];
         assert!(is_saved(&stored, &new));
         stored.phones.pop();
         assert!(!is_saved(&stored, &new));

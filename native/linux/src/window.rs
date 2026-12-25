@@ -567,7 +567,10 @@ impl MainWindow {
         self.tasks.search.connect_changed(glib::clone!(
             #[weak(rename_to = main)]
             self,
-            move || main.draw()
+            move || {
+                let search = main.tasks.search.text();
+                glib::spawn_future_local(async move { main.model.find_tasks(search).await });
+            }
         ));
         self.contacts.search.connect_changed(glib::clone!(
             #[weak(rename_to = main)]

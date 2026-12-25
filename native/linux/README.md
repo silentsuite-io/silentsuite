@@ -2,8 +2,7 @@
 
 A GTK 4 and libadwaita app on the [desktop core](../core/README.md). It signs in to a server and
 shows and changes its events, tasks and contacts. The session is kept in the desktop's keyring,
-through the Secret Service. On a server only events work so far: the core cannot read tasks and
-contacts there yet. It needs GTK 4.14 and libadwaita 1.5 or newer.
+through the Secret Service. It needs GTK 4.14 and libadwaita 1.5 or newer.
 
 ```sh
 sudo apt install libgtk-4-dev libadwaita-1-dev libsecret-1-dev

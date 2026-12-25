@@ -42,6 +42,7 @@ pub struct Model {
     /// Those the search finds, which are all without one.
     contacts: RefCell<Vec<ContactEntry>>,
     contacts_failed: Cell<bool>,
+    task_search: RefCell<String>,
     contact_search: RefCell<String>,
     latest_tasks: Cell<u32>,
     latest_contacts: Cell<u32>,
@@ -66,6 +67,7 @@ impl Model {
             address_books: RefCell::default(),
             contacts: RefCell::default(),
             contacts_failed: Cell::default(),
+            task_search: RefCell::default(),
             contact_search: RefCell::default(),
             latest_tasks: Cell::default(),
             latest_contacts: Cell::default(),
@@ -216,14 +218,20 @@ impl Model {
     }
 
     /// Also when a new day begins, because the headings depend on it.
+    pub async fn find_tasks(&self, search: String) {
+        self.task_search.replace(search);
+        self.read_tasks().await;
+    }
+
     pub async fn read_tasks(&self) {
         let request = self.latest_tasks.get() + 1;
         self.latest_tasks.set(request);
+        let search = self.task_search.borrow().clone();
         let read = match self.username() {
             None => Ok((Vec::new(), Vec::new())),
-            Some(_) => self.read_task_lists().await,
+            Some(_) => self.read_task_lists(search).await,
         };
-        // Another account may have signed in meanwhile.
+        // The user may have typed on, or another account may have signed in meanwhile.
         if request != self.latest_tasks.get() {
             return;
         }
@@ -235,9 +243,12 @@ impl Model {
         self.tell(Changed::Tasks);
     }
 
-    async fn read_task_lists(&self) -> Result<(Vec<ItemList>, Vec<TaskEntry>), CoreError> {
+    async fn read_task_lists(
+        &self,
+        search: String,
+    ) -> Result<(Vec<ItemList>, Vec<TaskEntry>), CoreError> {
         let lists = self.client.task_lists().await?;
-        let tasks = self.client.tasks(today(), device_zone()).await?;
+        let tasks = self.client.tasks(search, today(), device_zone()).await?;
         Ok((lists, tasks))
     }
 
