@@ -35,6 +35,7 @@ impl TasksView {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["agenda"])
             .build();
+        list.update_property(&[accessible::Property::Label("Tasks")]);
         let clamp = adw::Clamp::builder().maximum_size(800).child(&list).build();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)

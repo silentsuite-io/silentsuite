@@ -25,6 +25,7 @@ impl AgendaView {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["agenda"])
             .build();
+        list.update_property(&[accessible::Property::Label("Agenda")]);
         let clamp = adw::Clamp::builder().maximum_size(800).child(&list).build();
         let view = Rc::new(Self {
             root: gtk::Stack::new(),

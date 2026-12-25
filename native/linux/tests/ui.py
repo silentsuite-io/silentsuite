@@ -31,6 +31,7 @@ BINARY = os.path.abspath(sys.argv[1])
 SCREENSHOTS = pathlib.Path(sys.argv[2])
 SECOND_CLIENT = pathlib.Path(__file__).parents[2] / 'core/tests/second-client.mjs'
 TEXT_ROLES = {Atspi.Role.TEXT, Atspi.Role.ENTRY, Atspi.Role.PASSWORD_TEXT}
+BUTTON_ROLES = {Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.LINK}
 
 
 def key(*keys):
@@ -289,6 +290,14 @@ class AppTestCase(unittest.TestCase):
         self.wait(lambda: self.field('Given Name') and self.value('Given Name') == given,
                   'the contact is not read')
 
+    def place(self, node):
+        """Where it is in the window."""
+        return Atspi.Component.get_extents(node, Atspi.CoordType.WINDOW)
+
+    def is_below(self, node, other):
+        above = self.place(other)
+        return self.place(node).y >= above.y + above.height
+
     def sign_out(self):
         def items():
             return [node for node in walk(self.root()) if node.get_role() == Atspi.Role.MENU_ITEM]
@@ -470,8 +479,12 @@ class DemoTests(AppTestCase):
         self.launch_demo()
         self.fail_to_save('Zahnarzt Müller')
         self.edit_again()
-        self.assertTrue(self.controls('Discard and Reload'))
         self.screenshot('edit-again')
+        # The banner has two lines and does not lie over the first field.
+        row = self.field('Title')
+        while row.get_role() != Atspi.Role.LIST_ITEM:
+            row = row.get_parent()
+        self.assertTrue(self.is_below(row, self.controls('Discard and Reload')[0]))
         self.type('Rescued', 'Title')
         self.press('Save')
         self.editor_closes()
@@ -1030,6 +1043,127 @@ class ContactTests(AppTestCase):
         self.save()
         self.see('Rescued')
         self.see_no('Not confirmed by the server')
+
+
+class KeyboardTests(AppTestCase):
+    """Everything that takes the focus has a name for the screen reader, and the Tab key gets to it."""
+
+    def test_main_window(self):
+        self.launch_demo()
+        problems = []
+        for keys, sign in [('ctrl+1', 'Stand-up,'), ('ctrl+2', 'Stand-up,'), ('ctrl+3', 'Stand-up,'),
+                           ('alt+2', 'Tax return,'), ('alt+3', 'Ada Lovelace')]:
+            key(keys)
+            time.sleep(0.5)
+            self.see(sign)
+            if keys == 'alt+3':
+                self.select('Ada Lovelace', None)
+                self.wait(lambda: self.controls('Edit'), 'no card')
+            problems += self.look_through(keys)
+        self.assertEqual(problems, [])
+
+    def test_editors(self):
+        self.launch_demo()
+        problems = []
+        for area, name, editor in [('alt+1', 'Title', 'event'), ('alt+2', 'Title', 'task'),
+                                   ('alt+3', 'Given Name', 'contact')]:
+            key(area)
+            time.sleep(0.5)
+            key('ctrl+n')
+            self.wait(lambda: self.field(name), 'the editor does not open')
+            problems += self.look_through(editor)
+            key('Escape')
+            self.wait(lambda: self.field(name) is None, 'the editor does not close')
+        self.assertEqual(problems, [])
+
+    def test_sign_in(self):
+        self.launch_demo()
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.assertEqual(self.look_through('sign-in'), [])
+
+    def test_banner_moves_the_content(self):
+        """Also one that needs a second line."""
+        self.launch_demo()
+        self.change_account('offline')
+        for title in ['Bring the big ladder back to the neighbours', 'Collect the parcel at the post office',
+                      'Ask the landlord about the broken window']:
+            self.create(title)
+            self.save_without_answer()
+        key('alt+2')
+        self.wait(lambda: self.field('Search'), 'no tasks')
+        self.screenshot('banner-two-lines')
+        self.assertTrue(self.is_below(self.field('Search'), self.controls('Check Again')[0]))
+
+    def look_through(self, where):
+        """Goes round with the Tab key, in the dialog that is open or else in the window, and gives what
+        has no name or was not reached."""
+        controls = self.wait(self.find_controls, f'{where} has no controls')
+        reached, without_name, first = set(), {}, None
+        for _ in range(2 * len(controls) + 20):
+            key('Tab')
+            time.sleep(0.05)
+            try:
+                here = self.focused(controls)
+            except GLib.Error:
+                # Something was drawn anew.
+                controls = self.wait(self.find_controls, f'{where} has no controls')
+                here = self.focused(controls)
+            # A row takes the focus itself only when nothing in it does.
+            without_name |= {path: self.describe(node) for path, node in here.items() if not node.get_name()}
+            if here and here.keys() == first and len(reached) > len(here):
+                break
+            first = first or here.keys()
+            reached |= here.keys()
+        for path, node in controls.items():
+            if node.get_role() != Atspi.Role.LIST_ITEM and not node.get_name():
+                without_name[path] = self.describe(node)
+        missed = [node for path, node in controls.items() if not self.is_reached(path, node, reached)]
+        return [f'{where}: no name: {text}' for text in without_name.values()] + [
+            f'{where}: not reached: {self.describe(node)}' for node in missed]
+
+    @staticmethod
+    def focused(controls):
+        return {path: node for path, node in controls.items() if has(node, Atspi.StateType.FOCUSED)}
+
+    @staticmethod
+    def is_reached(path, node, reached):
+        role = node.get_role()
+        for other in reached:
+            # Itself, or the field in a row.
+            if other[:len(path)] == path:
+                return True
+            # The arrow keys go from row to row.
+            if role == Atspi.Role.LIST_ITEM and other[:len(path) - 1] == path[:-1]:
+                return True
+            # The space key turns the switch of a row on.
+            if role not in BUTTON_ROLES and path[:len(other)] == other:
+                return True
+        return False
+
+    @staticmethod
+    def describe(node):
+        parent = node.get_parent()
+        return f'{node.get_role_name()} “{node.get_name()}” in {parent.get_role_name()} “{parent.get_name()}”'
+
+    def find_controls(self):
+        """All that are on and take the focus, by their path in the tree. GTK says that of lists and
+        of what scrolls as well, but there the focus goes to what is inside."""
+        roles = TEXT_ROLES | BUTTON_ROLES | {
+            Atspi.Role.CHECK_BOX, Atspi.Role.COMBO_BOX, Atspi.Role.LIST_ITEM, Atspi.Role.SPIN_BUTTON}
+        controls = {}
+
+        def look(node, path):
+            for index in range(node.get_child_count()):
+                child = node.get_child_at_index(index)
+                if child is None or not has(child, Atspi.StateType.SHOWING) or not has(child, Atspi.StateType.SENSITIVE):
+                    continue
+                if child.get_role() in roles and has(child, Atspi.StateType.FOCUSABLE):
+                    controls[*path, index] = child
+                look(child, (*path, index))
+        dialogs = [node for node in walk(self.root()) if node.get_role() == Atspi.Role.DIALOG]
+        look(dialogs[-1] if dialogs else self.root(), ())
+        return controls
 
 
 class RealTests(AppTestCase):

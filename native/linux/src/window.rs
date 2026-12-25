@@ -19,6 +19,7 @@ use crate::editor::Editor;
 use crate::event::{arrange, color_styles, dot};
 use crate::frame::{Frame, Problem, Target};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
+use crate::moment_row::name_menu_button;
 use crate::month::MonthView;
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
@@ -431,6 +432,7 @@ impl MainWindow {
             .menu_model(&menu)
             .primary(true)
             .build();
+        name_menu_button(&menu, "Main Menu");
 
         let side_header = adw::HeaderBar::builder()
             .title_widget(&adw::WindowTitle::new("SilentSuite", ""))
@@ -486,10 +488,13 @@ impl MainWindow {
             .child(&again)
             .build();
         self.views.add_named(&locked, Some("locked"));
-        let content = adw::ToolbarView::builder().content(&self.views).build();
+        // Not as top bars: those get the height of one line, and a longer banner covers more.
+        let below = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        below.append(&self.access);
+        below.append(&self.waiting);
+        below.append(&self.views);
+        let content = adw::ToolbarView::builder().content(&below).build();
         content.add_top_bar(&self.header());
-        content.add_top_bar(&self.access);
-        content.add_top_bar(&self.waiting);
         self.access.connect_button_clicked(glib::clone!(
             #[weak(rename_to = main)]
             self,
@@ -976,8 +981,10 @@ impl MainWindow {
         let text = if !is_shown {
             // Screen readers find the text of a banner that is not shown.
             String::new()
-        } else if titles.is_empty() {
-            format!("Changes not confirmed by the server: {}", waiting.len())
+        } else if titles.is_empty() || waiting.len() > 3 {
+            let count = waiting.len();
+            let changes = if count == 1 { "change" } else { "changes" };
+            format!("Not confirmed by the server: {count} {changes}")
         } else {
             format!("Not confirmed by the server: {}", titles.join(", "))
         };
@@ -1067,9 +1074,21 @@ impl MainWindow {
                         problem = Some(Problem::Refused(reason));
                     }
                     Ok(SaveResult::Waiting { .. }) => {
+                        // It waits again, also if it was refused before, and what waits cannot be
+                        // edited.
+                        problem = None;
                         unanswered = Some("The server did not answer.".to_owned());
                     }
-                    Err(error) => unanswered = Some(message(&error)),
+                    Err(error) => {
+                        unanswered = Some(message(&error));
+                        // The error may have come after it was made to wait again.
+                        let now = self.model.client.waiting_changes().await;
+                        if now.iter().flatten().any(|now| {
+                            now.change_id == change.change_id && now.state == WaitingState::Waiting
+                        }) {
+                            problem = None;
+                        }
+                    }
                 }
             }
             // While the account is locked the core does not say what they are about.

@@ -84,7 +84,7 @@ impl MomentRow {
         let title = self.row.title();
         let show = |button: &gtk::MenuButton, text: &str| {
             button.set_label(text);
-            button.update_property(&[accessible::Property::Label(&format!("{title}, {text}"))]);
+            name_menu_button(button, &format!("{title}, {text}"));
         };
         let format = if self.has_year.get() {
             "%-d %b %Y"
@@ -192,6 +192,14 @@ impl DayRow {
             .day
             .set_visible(self.is_set() && words.is_none());
         self.row().set_subtitle(words.as_deref().unwrap_or(""));
+    }
+}
+
+/// Screen readers say the name of what has the focus, which is a button inside of it.
+pub fn name_menu_button(button: &gtk::MenuButton, name: &str) {
+    button.update_property(&[accessible::Property::Label(name)]);
+    if let Some(inner) = button.first_child() {
+        inner.update_property(&[accessible::Property::Label(name)]);
     }
 }
 

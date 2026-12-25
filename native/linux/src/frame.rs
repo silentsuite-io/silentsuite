@@ -112,7 +112,7 @@ impl Frame {
                 .build(),
             banner: adw::Banner::builder().use_markup(false).build(),
             session: adw::Banner::builder().button_label("Sign In").build(),
-            page: adw::PreferencesPage::new(),
+            page: adw::PreferencesPage::builder().vexpand(true).build(),
             groups: RefCell::default(),
             delete_group: adw::PreferencesGroup::new(),
             delete: gtk::Button::builder()
@@ -135,10 +135,13 @@ impl Frame {
         self.page.add(&self.delete_group);
         self.header.pack_start(&self.cancel);
         self.header.pack_end(&self.save);
-        let content = adw::ToolbarView::builder().content(&self.page).build();
+        // Not as top bars: those get the height of one line, and a longer banner covers the fields.
+        let below = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        below.append(&self.session);
+        below.append(&self.banner);
+        below.append(&self.page);
+        let content = adw::ToolbarView::builder().content(&below).build();
         content.add_top_bar(&self.header);
-        content.add_top_bar(&self.session);
-        content.add_top_bar(&self.banner);
         self.dialog.set_child(Some(&content));
         self.dialog.set_default_widget(Some(&self.save));
         self.connect(&content);
