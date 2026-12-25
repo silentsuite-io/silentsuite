@@ -1049,7 +1049,8 @@ popover.panel > contents {
   color: $primary-text;
 }
 
-.menu-item.small .default-star {
+.menu-item.small .default-star,
+.menu-item.small:disabled image.default-star {
   color: light-dark($amber-800, $amber-400);
 }
 

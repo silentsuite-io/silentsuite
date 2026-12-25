@@ -630,7 +630,9 @@ impl MainWindow {
             }
         });
         self.on(&action("about", None), |main, _| {
-            look::at_once(|| about().present(Some(&main.window)));
+            let dialog = about();
+            look::at_once(|| dialog.present(Some(&main.window)));
+            look::use_icons(&dialog);
         });
     }
 

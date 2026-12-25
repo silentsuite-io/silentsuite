@@ -1030,7 +1030,8 @@ popover.panel > contents {
   color: #34d399;
 }
 
-.menu-item.small .default-star {
+.menu-item.small .default-star,
+.menu-item.small:disabled image.default-star {
   color: #fbbf24;
 }
 
