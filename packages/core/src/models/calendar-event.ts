@@ -541,17 +541,24 @@ export function recurrenceMovedWith(
   if (!before.recurrenceRule || !after.recurrenceRule) return undefined;
   const until = (rule: string) => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
   const civil = (event: CalendarEvent) => (date: Date) => occurrenceCivil(event, date, recurrenceTimeZone(event), event.allDay);
-  const cancelled = (before.overrides ?? [])
-    .filter((block) => topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED')
-    .map((block) => overrideInstant(block, overrideZone(before)))
+  const isCancelled = (block: readonly string[]) => topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED';
+  /** The slots of the changed dates of `event` that pass `keep`. */
+  const slots = (event: CalendarEvent, keep: (block: readonly string[]) => boolean) => (event.overrides ?? [])
+    .filter(keep)
+    .map((block) => overrideInstant(block, overrideZone(event)))
     .filter((at): at is number => at !== null);
+  const cancelled = slots(before, isCancelled);
+  // A move back can only meet dates between the new and the old day. A slot whose own date was
+  // cancelled or shows at another time is free.
+  const shownDates = (event: CalendarEvent) => {
+    const free = new Set(slots(event, (block) => isCancelled(block)
+      || overrideInstant(block, overrideZone(event), 'DTSTART') !== overrideInstant(block, overrideZone(event))));
+    return expandEventRecurrence(event, { start: after.startDate, end: before.startDate }).filter((date) => !free.has(date.getTime()));
+  };
   return moveRecurrence(after.recurrenceRule, startCivil(before), startCivil(after), civil(before)(instance), recurrenceTimeZone(after), {
     keepUntil: until(before.recurrenceRule) !== until(after.recurrenceRule),
     removed: [...before.exceptions, ...cancelled.map((at) => new Date(at))].map(civil(before)),
-    // A move back can only meet dates between the new and the old day.
-    taken: earlier && after.startDate < before.startDate
-      ? expandEventRecurrence(earlier, { start: after.startDate, end: before.startDate }).map(civil(after))
-      : [],
+    taken: earlier && after.startDate < before.startDate ? shownDates(earlier).map(civil(after)) : [],
   });
 }
 
@@ -675,11 +682,11 @@ function propertyIndex(block: readonly string[], name: string): number {
 }
 
 /**
- * The instant an override's RECURRENCE-ID names: with its own TZID, else in `zone` for a
+ * The instant an override's RECURRENCE-ID (or its own DTSTART) names: with its own TZID, else in `zone` for a
  * floating value (host-local when undefined); a DATE is host-local midnight. Null if unreadable.
  */
-function overrideInstant(block: readonly string[], zone: string | undefined): number | null {
-  const rid = topLevelProperty(block, 'RECURRENCE-ID');
+function overrideInstant(block: readonly string[], zone: string | undefined, name = 'RECURRENCE-ID'): number | null {
+  const rid = topLevelProperty(block, name);
   if (!rid) return null;
   const isDate = (rid.params['VALUE'] ?? '').toUpperCase() === 'DATE' || /^\d{8}$/.test(rid.value);
   const tzid = unquote(rid.params['TZID']) ?? (isDate ? undefined : zone);
