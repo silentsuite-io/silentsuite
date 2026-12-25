@@ -64,15 +64,18 @@ internal object NewSync {
         // Stored before the run, so it is still there when the app dies.
         if (!setUnfinished(manager, account, collection, unfinished + 1)) return null
         Logger.log.info("Using the new calendar sync")
-        try {
-            return engine(sync())
-        } catch (e: RustSyncException) {
-            Logger.log.log(Level.SEVERE, "The new calendar sync failed", e)
-            pause(manager, account)
+        val retry = try {
+            engine(sync())
+        } catch (e: Exception) {
+            // An Error is not caught: it ends the app, so its run has to stay unfinished.
+            if (e is RustSyncException) {
+                Logger.log.log(Level.SEVERE, "The new calendar sync failed", e)
+                pause(manager, account)
+            } else setUnfinished(manager, account, collection, 0)
             throw e
-        } finally {
-            setUnfinished(manager, account, collection, 0)
         }
+        setUnfinished(manager, account, collection, 0)
+        return retry
     }
 
     private fun pause(manager: AccountManager, account: Account) {

@@ -492,6 +492,12 @@ class RustSyncRuntimeTest {
         assertNull(run("a"))
         assertTrue(NewSync.set(manager, account, true))
         assertNotNull("turning it on again starts afresh", run("b"))
+
+        repeat(3) {
+            runCatching { NewSync.run(context, account, CollectionInfo.Type.CALENDAR, "b") { throw UnsatisfiedLinkError("test") } }
+        }
+        assertNull("an Error ends the app as well", run("b"))
+        assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
     }
 
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
