@@ -14,8 +14,10 @@ struct SettingsView: View {
             Section {
                 Toggle(isOn: Binding(get: { reminders.isOn },
                                      set: { if $0 { reminders.turnOn() } else { reminders.turnOff() } })) {
-                    Text("Reminders")
-                    Text("Keeps running when the window is closed.")
+                    VStack(alignment: .leading) {
+                        Text("Reminders")
+                        Text("Keeps running when the window is closed.").foregroundStyle(Look.muted)
+                    }
                 }
                 .accessibilityIdentifier("reminders")
                 .disabled(!reminders.canBeOn)
@@ -34,7 +36,9 @@ struct SettingsView: View {
             }
             .disabled(!reminders.isOn)
         }
+        .toggleStyle(WebCheckbox(box: 20))
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .frame(width: 420)
         .fixedSize()
         .onAppear { reminders.readLoginItem() }

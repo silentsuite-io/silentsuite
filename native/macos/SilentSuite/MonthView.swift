@@ -12,7 +12,7 @@ struct MonthView: View {
             HStack(spacing: 0) {
                 ForEach(days.prefix(7), id: \.self) { day in
                     Text(day, format: .dateTime.weekday(.abbreviated))
-                        .font(.callout)
+                        .inter(.xs)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.trailing, 8)
@@ -64,7 +64,7 @@ private struct MonthCell: View {
                     state.mode = .week
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
+                .inter(.xs)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .frame(height: EventLine.height)
@@ -72,8 +72,8 @@ private struct MonthCell: View {
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .frame(height: height, alignment: .top)
-        .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 1) }
-        .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(Look.border).frame(height: 1) }
+        .overlay(alignment: .leading) { Rectangle().fill(Look.border).frame(width: 1) }
         .contentShape(.rect)
         .onTapGesture(count: 2) {
             if model.canCreate { state.editor = .new(day) }

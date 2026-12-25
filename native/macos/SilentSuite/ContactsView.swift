@@ -4,14 +4,14 @@ import SwiftUI
 /// The contacts of all address books that are shown, and the card of the selected one.
 struct ContactsView: View {
     let model: AppModel
-    @Bindable var state: WindowState
+    let state: WindowState
     @State private var selection: String?
-    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         let shown = model.contacts.filter { !state.hidden.contains($0.bookId) }
         HSplitView {
             List(shown, id: \.id, selection: $selection) { row($0) }
+                .scrollContentBackground(.hidden)
                 .accessibilityLabel("Contacts")
                 .contextMenu(forSelectionType: String.self) { ids in
                     let contact = shown.first { $0.id == ids.first }
@@ -42,15 +42,12 @@ struct ContactsView: View {
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .searchable(text: $state.search)
-        .searchFocused($isSearchFocused)
-        .onChange(of: state.searchRequests) { isSearchFocused = true }
         .overlay {
             if shown.isEmpty {
                 if state.search.isEmpty {
-                    ContentUnavailableView("No Contacts", systemImage: "person.2")
+                    EmptyPage(.users, "No Contacts")
                 } else {
-                    ContentUnavailableView.search(text: state.search)
+                    EmptyPage(.search, "No Results")
                 }
             }
         }
@@ -78,7 +75,7 @@ struct ContactsView: View {
                 let detail = contact.email.isEmpty ? contact.phone : contact.email
                 if !detail.isEmpty {
                     Text(detail)
-                        .font(.caption)
+                        .inter(.xs)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -111,9 +108,10 @@ private struct ContactCard: View {
             if let draft {
                 Form { sections(draft) }
                     .formStyle(.grouped)
+                    .scrollContentBackground(.hidden)
                     .textSelection(.enabled)
             } else if hasFailed {
-                ContentUnavailableView("Could Not Load Your Data", systemImage: "exclamationmark.triangle")
+                EmptyPage(.triangleAlert, "Could Not Load Your Data")
             } else {
                 Spacer()
             }
@@ -134,7 +132,7 @@ private struct ContactCard: View {
             StoredAvatar(client: client, contact: contact, size: 56)
             VStack(alignment: .leading) {
                 Text(contact.name)
-                    .font(.title2)
+                    .inter(.lg, .semibold)
                     .accessibilityIdentifier("card")
                 let work = [draft?.jobTitle ?? "", contact.company].filter { !$0.isEmpty && $0 != contact.name }
                 if !work.isEmpty {
@@ -226,7 +224,7 @@ struct ContactAvatar: View {
             if let photo, let image = NSImage(data: photo) {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
-                Circle().fill(.quaternary).overlay {
+                Circle().fill(Look.surface).overlay {
                     if isGroup || initials.isEmpty {
                         Image(systemName: isGroup ? "person.2.fill" : "person.fill")
                     } else {

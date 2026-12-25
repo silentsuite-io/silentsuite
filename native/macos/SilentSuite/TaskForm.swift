@@ -14,7 +14,7 @@ struct TaskForm {
         init(_ stored: TaskDate?) {
             self.stored = stored
             isSet = stored != nil
-            day = (stored?.day ?? CivilDate(.now)).gmtDate()
+            day = (stored?.day ?? CivilDate(Clock.now)).gmtDate()
         }
 
         var date: TaskDate? {
@@ -85,7 +85,7 @@ extension TaskDate {
     var text: String {
         // At noon, which exists on every day in every zone.
         let noon = SystemCalendar(identifier: .gregorian).date(from: DateComponents(
-            year: Int(day.year), month: Int(day.month), day: Int(day.day), hour: 12)) ?? .now
+            year: Int(day.year), month: Int(day.month), day: Int(day.day), hour: 12)) ?? Clock.now
         let days = DateFormatter()
         days.dateStyle = .medium
         days.timeStyle = .none

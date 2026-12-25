@@ -32,6 +32,8 @@
 	<string>$(SILENTSUITE_DATE)</string>
 	<key>SilentSuiteHint</key>
 	<string>$(SILENTSUITE_HINT)</string>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 </dict>

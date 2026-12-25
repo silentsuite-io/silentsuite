@@ -27,13 +27,27 @@ final class KeyboardTests: AppTestCase {
         let personal = app.checkBoxes["Personal"]
         XCTAssertTrue(personal.waitForExistence(timeout: 5), app.debugDescription)
         var tries = 0
-        while !controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Shown Calendars'") }), tries < 60 {
+        while !controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Personal'") }), tries < 60 {
             app.typeKey(.tab, modifierFlags: [])
             tries += 1
         }
-        app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.space, modifierFlags: [])
         wait(for: [expectation(for: NSPredicate(format: "value == 0"), evaluatedWith: personal)], timeout: 5)
+    }
+
+    /// The arrows go from day to day, and Return opens the calendar there.
+    func testSmallCalendar() {
+        let app = launchDemo()
+        let title = pageTitle(app)
+        app.buttons["Next month"].click()
+        XCTAssertNotEqual(pageTitle(app), title)
+        // From the first of that month to the last week of the one before.
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertEqual(pageTitle(app), title)
     }
 
     func testEditors() throws {
@@ -147,7 +161,8 @@ final class KeyboardTests: AppTestCase {
                 found = []
             }
             let outside = around.dropLast()
-            guard kinds.contains(kind), !match.3.hasSuffix(", Disabled"), !match.3.contains("'_XCUI:"),
+            // The days of the small calendar are one stop. testSmallCalendar goes through them.
+            guard kinds.contains(kind), !match.3.contains("identifier: 'day'"), !match.3.hasSuffix(", Disabled"), !match.3.contains("'_XCUI:"),
                   around[0] == "Window", !isInSheet || outside.contains("Sheet"),
                   outside.allSatisfy({ !["Toolbar", "Outline", "Table"].contains($0) }) else { continue }
             found.append(Control(path: path, kind: kind, text: kind + match.3,

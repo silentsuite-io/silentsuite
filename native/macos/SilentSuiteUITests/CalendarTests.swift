@@ -6,7 +6,7 @@ import XCTest
 final class CalendarTests: AppTestCase {
     func testMonth() {
         let app = launchDemo()
-        let title = app.windows.firstMatch.title
+        let title = pageTitle(app)
         for name in ["Personal", "Work", "Familie", "Team holidays"] {
             XCTAssertTrue(app.checkBoxes[name].exists, app.debugDescription)
         }
@@ -19,9 +19,9 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Zahnarzt Müller", in: app).waitForExistence(timeout: 5))
 
         app.typeKey(.rightArrow, modifierFlags: .command)
-        XCTAssertNotEqual(app.windows.firstMatch.title, title)
+        XCTAssertNotEqual(pageTitle(app), title)
         app.typeKey("t", modifierFlags: .command)
-        XCTAssertEqual(app.windows.firstMatch.title, title)
+        XCTAssertEqual(pageTitle(app), title)
     }
 
     func testDark() {
@@ -538,7 +538,7 @@ final class CalendarTests: AppTestCase {
             XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
             let bar = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text))
             XCTAssertTrue(bar.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertFalse(app.toolbars.buttons["New Event"].firstMatch.isEnabled, app.debugDescription)
+            XCTAssertFalse(app.windows.buttons["New Event"].firstMatch.isEnabled, app.debugDescription)
             screenshot(app, "account-\(name)")
             signOut(app)
             XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)

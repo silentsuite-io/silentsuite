@@ -142,7 +142,7 @@ struct BirthdayForm {
         didSet { if !hasYear { setDay(month: month, day: day) } }
     }
     /// As a date in GMT, see `SystemCalendar.gmt`. Without a year it is in 2000, which has all days.
-    var date = CivilDate(.now).gmtDate()
+    var date = CivilDate(Clock.now).gmtDate()
 
     init(_ stored: Birthday?) {
         isSet = stored != nil

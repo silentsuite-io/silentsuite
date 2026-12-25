@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+// The controls of the web app. The numbers are in native/parity/tokens.json under "components"; borders
+// count inside the size.
+
+/// The mark of the focus, for use with the keys only: a line of 2 around the control. While it is there the
+/// corners are those of `Look.Radius.base`, as in the web app.
+private struct FocusMark: ViewModifier {
+    @Environment(\.isFocused) private var isFocused
+    var gap: CGFloat = 0
+    var color = Look.accentLine500
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isFocused && KeyUse.shared.isOn {
+                RoundedRectangle(cornerRadius: Look.Radius.base + gap + 2, style: .circular)
+                    .strokeBorder(color, lineWidth: 2)
+                    .padding(-gap - 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+extension View {
+    func focusMark(gap: CGFloat = 0, color: Color = Look.accentLine500) -> some View {
+        modifier(FocusMark(gap: gap, color: color))
+    }
+}
+
+/// What a button looks like while the pointer is on it, or it has the focus.
+private struct Face<Content: View>: View {
+    @Environment(\.isFocused) private var isFocused
+    @State private var isHovered = false
+    @ViewBuilder let content: (_ isHovered: Bool, _ isMarked: Bool) -> Content
+
+    var body: some View {
+        content(isHovered, isFocused && KeyUse.shared.isOn)
+            .contentShape(.rect)
+            .onHover { isHovered = $0 }
+            .animation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.15), value: isHovered)
+    }
+}
+
+struct WebButton: ButtonStyle {
+    enum Kind { case main, outline, quiet, danger }
+    var kind = Kind.outline
+    /// As at the head of a page.
+    var isSmall = false
+    var radius = Look.Radius.lg
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face { isHovered, isMarked in
+            configuration.label
+                .line(.sm, .medium)
+                .foregroundStyle(isFilled ? .white : Look.foreground)
+                .padding(.horizontal, isSmall ? 12 : 16)
+                .padding(.vertical, padding)
+                .panel(fill(isHovered && isEnabled), line: kind == .outline ? Look.border : .clear,
+                       radius: isMarked ? Look.Radius.base : radius)
+        }
+        .focusMark(gap: 2, color: Look.focusRing)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private var isFilled: Bool { kind == .main || kind == .danger }
+
+    /// The line around it is one more on each side.
+    private var padding: CGFloat { (isSmall ? 6 : 8) + (kind == .outline ? 1 : 0) }
+
+    private func fill(_ isHovered: Bool) -> Color {
+        switch kind {
+        case .main: isHovered ? Look.primaryStrongHover : Look.primaryStrong
+        case .danger: isHovered ? Look.Shade.red500 : Look.Shade.red600
+        case .outline, .quiet: isHovered ? Look.surface : .clear
+        }
+    }
+}
+
+/// Only an icon. In the bar the pointer fills its square, on the sidebar it makes the icon darker.
+struct IconButton: View {
+    enum Kind { case bar, quiet, tiny }
+    let icon: Lucide
+    let name: LocalizedStringResource
+    var kind = Kind.bar
+    var size: CGFloat = 16
+    var box: CGFloat = 32
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Icon(icon, size).frame(width: box, height: box)
+        }
+        .buttonStyle(IconFace(kind: kind))
+        .accessibilityLabel(Text(name))
+    }
+}
+
+/// `quiet` and `tiny` are paler until the pointer is on them.
+struct IconFace: ButtonStyle {
+    let kind: IconButton.Kind
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face { isHovered, isMarked in
+            configuration.label
+                .foregroundStyle(kind == .bar || isHovered ? Look.foreground : Look.muted)
+                .background(kind != .tiny && isHovered ? Look.surface : .clear,
+                            in: .rect(cornerRadius: isMarked || kind == .tiny ? Look.Radius.base : Look.Radius.md))
+        }
+        .focusMark()
+    }
+}
+
+/// What `Segments` and `Select` offer.
+struct Choice<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: LocalizedStringResource
+    var id: Value { value }
+}
+
+/// Week, Month and so on.
+struct Segments<Value: Hashable>: View {
+    let choices: [Choice<Value>]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(choices) { choice in
+                let isActive = choice.value == selection
+                Button { selection = choice.value } label: { Text(choice.title) }
+                    .buttonStyle(SegmentFace(isActive: isActive))
+                    .accessibilityAddTraits(isActive ? .isSelected : [])
+            }
+        }
+        .padding(1)
+        .clipShape(.rect(cornerRadius: Look.Radius.lg, style: .circular))
+        .overlay {
+            RoundedRectangle(cornerRadius: Look.Radius.lg, style: .circular).strokeBorder(Look.border, lineWidth: 1)
+        }
+    }
+}
+
+private struct SegmentFace: ButtonStyle {
+    let isActive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face { isHovered, _ in
+            configuration.label
+                .line(.sm, .medium)
+                .foregroundStyle(isActive ? .white : isHovered ? Look.foreground : Look.muted)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(isActive ? Look.primaryStrong : configuration.isPressed ? Look.border : Look.surface)
+        }
+        .focusMark(gap: -4, color: isActive ? .white : Look.accentLine500)
+    }
+}
+
+/// A field for text around SwiftUI's own, which must have the plain style. It shows the focus always.
+private struct FieldFace: ViewModifier {
+    let isFocused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .inter(.sm)
+            .foregroundStyle(Look.foreground)
+            .frame(height: 20)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .panel(Look.surface, line: isFocused ? .clear : Look.border,
+                   radius: isFocused ? Look.Radius.base : Look.Radius.lg)
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: Look.Radius.base, style: .circular)
+                        .stroke(Look.accentLine500, lineWidth: 2)
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+extension View {
+    func field(isFocused: Bool) -> some View { modifier(FieldFace(isFocused: isFocused)) }
+}
+
+struct SearchField: View {
+    @Binding var text: String
+    /// Goes up when the user asks for the field.
+    let requests: Int
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Icon(.search, 16).foregroundStyle(Look.muted)
+            TextField("Search", text: $text, prompt: Text("Search").foregroundStyle(Look.muted))
+                .focused($isFocused)
+                .accessibilityIdentifier("search")
+        }
+        .field(isFocused: isFocused)
+        .onChange(of: requests) { isFocused = true }
+        .onExitCommand { text = "" }
+    }
+}
+
+/// The box that the web app's browser draws, with the accent as the fill. A switch is only larger.
+struct WebCheckbox: ToggleStyle {
+    var box: CGFloat = 16
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 3, style: .circular)
+                    .fill(configuration.isOn ? Look.Shade.accent600 : Look.background)
+                    .overlay {
+                        if configuration.isOn {
+                            Icon(.check, box - 4).foregroundStyle(.white)
+                        } else {
+                            RoundedRectangle(cornerRadius: 3, style: .circular).strokeBorder(Look.muted, lineWidth: 1)
+                        }
+                    }
+                    .frame(width: box, height: box)
+                configuration.label.inter(.sm)
+            }
+            .contentShape(.rect)
+            .focusMark(gap: 2, color: Look.focusRing)
+        }
+        .buttonStyle(Bare())
+        // For screen readers it is what it is on every Mac.
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
+        }
+    }
+}
+
+/// Nothing of its own, also not while it is pressed or off.
+struct Bare: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(isEnabled ? 1 : 0.5) }
+}
+
+/// One of a few. It opens a menu of the window, not one of macOS.
+struct Select<Value: Hashable>: View {
+    let name: LocalizedStringResource
+    let choices: [Choice<Value>]
+    @Binding var selection: Value
+
+    var body: some View {
+        MenuButton(width: 200) {
+            choices.map { choice in
+                WebMenu.Item(title: choice.title, isChecked: choice.value == selection) { selection = choice.value }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if let chosen = choices.first(where: { $0.value == selection }) { Text(chosen.title).line(.sm) }
+                Spacer()
+                Icon(.chevronDown, 16).foregroundStyle(Look.muted)
+            }
+            .foregroundStyle(Look.foreground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .panel(Look.surface, radius: Look.Radius.md)
+            .focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text(choices.first { $0.value == selection }?.title ?? ""))
+    }
+}
+
+struct Badge: View {
+    let icon: Lucide
+    let text: LocalizedStringResource
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Icon(icon, 12)
+            Text(text).line(.px10, .medium)
+        }
+        .foregroundStyle(Look.successText)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Look.Shade.success500.opacity(0.1), in: .capsule)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Under the bar, in amber. It pushes the page down.
+struct Banner<Content: View>: View {
+    let icon: Lucide
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Icon(icon, 16).foregroundStyle(Color(light: 0xD97706, dark: 0xFBBF24))
+            content
+        }
+        .line(.sm)
+        .foregroundStyle(Color(light: 0x92400E, dark: 0xFDE68A))
+        .buttonStyle(BannerButton())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .panel(Look.Shade.amber500.opacity(0.1), line: Look.Shade.amber500.opacity(0.3), radius: Look.Radius.lg)
+        .padding(.top, Look.Layout.bannerMarginTop)
+        .padding(.horizontal, Look.Layout.bannerMarginX)
+    }
+}
+
+private struct BannerButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face { isHovered, isMarked in
+            configuration.label
+                .line(.xs, .medium)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 2)
+                .panel(isHovered ? Look.Shade.amber500.opacity(0.2) : .clear, line: Look.Shade.amber600.opacity(0.4),
+                       radius: isMarked ? Look.Radius.base : Look.Radius.md)
+        }
+        .focusMark(gap: 2, color: Look.focusRing)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// A page, or a part of one, that has nothing to show.
+struct EmptyPage<Actions: View>: View {
+    let icon: Lucide
+    let title: LocalizedStringResource
+    let text: LocalizedStringResource?
+    @ViewBuilder let actions: Actions
+
+    init(_ icon: Lucide, _ title: LocalizedStringResource, _ text: LocalizedStringResource? = nil,
+         @ViewBuilder actions: () -> Actions) {
+        self.icon = icon
+        self.title = title
+        self.text = text
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Icon(icon, 32)
+                .foregroundStyle(Look.primaryText.opacity(0.6))
+                .frame(width: 64, height: 64)
+                .background(Look.primary.opacity(0.1), in: .rect(cornerRadius: Look.Radius.xxl, style: .circular))
+                .padding(.bottom, 16)
+            Text(title).line(.base, .medium).foregroundStyle(Look.foreground)
+            if let text {
+                Text(text)
+                    .paragraph(.sm, height: 22.75)
+                    .foregroundStyle(Look.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+                    .padding(.top, 6)
+            }
+            actions.padding(.top, 20)
+        }
+        .padding(.vertical, 64)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Look.background)
+    }
+}
+
+extension EmptyPage where Actions == EmptyView {
+    init(_ icon: Lucide, _ title: LocalizedStringResource, _ text: LocalizedStringResource? = nil) {
+        self.init(icon, title, text) { EmptyView() }
+    }
+}
+
+/// Gives every scroll bar in the window the thin one of the web app. SwiftUI has no way to draw them.
+struct ScrollBars: NSViewRepresentable {
+    /// Another page has others.
+    let page: WindowArea
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { if let content = view.window?.contentView { Self.replace(in: content) } }
+    }
+
+    private static func replace(in view: NSView) {
+        if let scroll = view as? NSScrollView, scroll.hasVerticalScroller, !(scroll.verticalScroller is WebScroller) {
+            scroll.verticalScroller = WebScroller()
+        }
+        view.subviews.forEach(replace)
+    }
+}
+
+private final class WebScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
+    override func drawKnob() {
+        let knob = rect(for: .knob)
+        let shown = NSRect(x: bounds.maxX - 8, y: knob.minY, width: 6, height: knob.height)
+        NSColor(Look.muted).withAlphaComponent(0.2).setFill()
+        NSBezierPath(roundedRect: shown, xRadius: 3, yRadius: 3).fill()
+    }
+}

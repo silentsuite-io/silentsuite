@@ -180,7 +180,7 @@ struct TaskEditor: View {
     /// See `EditorFrame.adopt`. It is the task that says what the kept change said.
     private func findSaved() async {
         guard let saved = filled else { return }
-        let tasks = try? await client.tasks(search: "", today: CivilDate(.now), displayZone: deviceZone())
+        let tasks = try? await client.tasks(search: "", today: CivilDate(Clock.now), displayZone: deviceZone())
         for task in tasks ?? [] where task.listId == saved.listId && task.title == saved.title {
             guard let now = try? await client.taskDetails(taskId: task.id), now.canWrite, now.draft == saved
             else { continue }

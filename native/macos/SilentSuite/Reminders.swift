@@ -133,7 +133,7 @@ final class Reminders {
         switch (reminder.target, reminder.when) {
         case (.forTask, _): return (String(localized: "Task due"), when)
         case (.forEvent, .timed(let at, _)?):
-            let day = at.date == CivilDate(.now) ? "" : TaskDate.day(on: at.date).text
+            let day = at.date == CivilDate(Clock.now) ? "" : TaskDate.day(on: at.date).text
             return (String(localized: "Event at \(at.timeText)"), day)
         case (.forEvent, _): return (String(localized: "Event"), when)
         }

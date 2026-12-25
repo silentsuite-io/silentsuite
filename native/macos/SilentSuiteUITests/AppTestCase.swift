@@ -37,6 +37,12 @@ class AppTestCase: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
     }
 
+    /// The month, or the days of the week, that the page shows.
+    func pageTitle(_ app: XCUIApplication) -> String {
+        let title = app.staticTexts["page-title"]
+        return title.value as? String ?? title.label
+    }
+
     func titleField(_ app: XCUIApplication) -> XCUIElement { app.textFields["title"] }
 
     func problem(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["problem"] }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import AppKit
-import Observation
+import SwiftUI
 
 enum CalendarMode: CaseIterable {
-    case month, week, agenda
+    case week, month, agenda
 
     var title: LocalizedStringResource {
         switch self {
@@ -16,38 +15,40 @@ enum CalendarMode: CaseIterable {
 
 /// What the window is about, as the sidebar offers it.
 enum WindowArea: CaseIterable {
-    case calendar, tasks, contacts
+    case calendar, tasks, notes, contacts
+    /// Of an own server.
+    case admin
+    case settings
 
     var title: LocalizedStringResource {
         switch self {
         case .calendar: "Calendar"
         case .tasks: "Tasks"
+        case .notes: "Notes"
         case .contacts: "Contacts"
+        case .admin: "Admin"
+        case .settings: "Settings"
         }
     }
 
-    var symbol: String {
+    var icon: Lucide {
         switch self {
-        case .calendar: "calendar"
-        case .tasks: "checklist"
-        case .contacts: "person.2"
+        case .calendar: .calendarDays
+        case .tasks: .squareCheckBig
+        case .notes: .stickyNote
+        case .contacts: .users
+        case .admin: .shield
+        case .settings: .settings
         }
     }
 
-    /// For screen readers: the calendars, task lists or address books in the sidebar.
-    var collectionsTitle: LocalizedStringResource {
-        switch self {
-        case .calendar: "Shown Calendars"
-        case .tasks: "Shown Tasks"
-        case .contacts: "Shown Contacts"
-        }
-    }
-
-    var newTitle: LocalizedStringResource {
+    /// Nothing where the app cannot make anything yet.
+    var newTitle: LocalizedStringResource? {
         switch self {
         case .calendar: "New Event"
         case .tasks: "New Task"
         case .contacts: "New Contact"
+        case .notes, .admin, .settings: nil
         }
     }
 }
@@ -80,16 +81,14 @@ final class WindowState {
     }
     var search = ""
     var mode = CalendarMode.month
-    var date = Date.now
-    var today = Date.now
+    var date = Clock.now
+    var today = Clock.now
     var hidden: Set<String> = []
     var editor: EditorTarget?
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
     var isAskingToQuit = false
     var isSigningInAgain = false
-    /// Set while the user is asked about changes that signing out would delete.
-    var changesLostBySignOut: Int32?
     /// Goes up when the user asks for the search field.
     var searchRequests = 0
     /// The tasks and contacts that are being changed without an editor.
@@ -97,7 +96,37 @@ final class WindowState {
     /// While the changes that wait are sent again.
     private(set) var isChecking = false
 
+    private(set) var theme = Theme.system
+    private(set) var isCollapsed = false
+    private static let themeKey = "theme"
+    private static let collapsedKey = "sidebarIsCollapsed"
+
+    /// What the user chose before. Without a choice the sidebar is open where there is room for it.
+    func readChoices(_ settings: UserDefaults, width: CGFloat) {
+        theme = settings.string(forKey: Self.themeKey).flatMap(Theme.init(rawValue:)) ?? .system
+        theme.apply()
+        isCollapsed = settings.object(forKey: Self.collapsedKey) as? Bool ?? (width < 1280)
+    }
+
+    func choose(_ theme: Theme, _ settings: UserDefaults) {
+        self.theme = theme
+        theme.apply()
+        settings.set(theme.rawValue, forKey: Self.themeKey)
+    }
+
+    func toggleSidebar(_ settings: UserDefaults) {
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.2)) { isCollapsed.toggle() }
+        settings.set(isCollapsed, forKey: Self.collapsedKey)
+    }
+
     private var calendar: SystemCalendar { .current }
+
+    /// The six weeks of the small calendar. Every view shows days of these.
+    var sixWeeks: [Date] {
+        let month = calendar.dateInterval(of: .month, for: date)!.start
+        let first = calendar.dateInterval(of: .weekOfYear, for: month)!.start
+        return (0..<42).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+    }
 
     /// The days the current view covers.
     var days: [Date] {
@@ -118,7 +147,7 @@ final class WindowState {
         guard mode == .week, let first = days.first, let last = days.last else {
             return date.formatted(.dateTime.month(.wide).year())
         }
-        return (first..<last).formatted(.interval.day().month(.abbreviated).year())
+        return (first..<last).formatted(.interval.day().month(.wide).year())
     }
 
     /// Today if it is on screen, otherwise the first day that belongs to the view.
@@ -134,13 +163,19 @@ final class WindowState {
         date = calendar.date(byAdding: unit, value: step, to: calendar.dateInterval(of: unit, for: date)!.start)!
     }
 
+    /// In the small calendar, which shows the month that the page is about.
+    func moveMonth(by step: Int) {
+        date = calendar.date(byAdding: .month, value: step, to: calendar.dateInterval(of: .month, for: date)!.start)!
+    }
+
     func isToday(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: today) }
 
     func createNew() {
-        editor = switch area {
-        case .calendar: .new(dayForNewEvent)
-        case .tasks: .newTask
-        case .contacts: .newContact
+        switch area {
+        case .calendar: editor = .new(dayForNewEvent)
+        case .tasks: editor = .newTask
+        case .contacts: editor = .newContact
+        case .notes, .admin, .settings: break
         }
     }
 
@@ -149,6 +184,7 @@ final class WindowState {
         case .calendar: model.canCreate
         case .tasks: model.taskLists.contains(where: \.canWrite)
         case .contacts: model.addressBooks.contains(where: \.canWrite)
+        case .notes, .admin, .settings: false
         }
     }
 
@@ -273,9 +309,16 @@ final class WindowState {
             try await client.signOut(discardWaitingChanges: discardingChanges)
             hidden = []
             search = ""
-            date = .now
+            date = Clock.now
         } catch CoreError.WaitingChanges(let count) {
-            changesLostBySignOut = count
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Sign out and delete changes?")
+            alert.informativeText = String(localized: "Changes the server has not confirmed: \(count)")
+            let signOut = alert.addButton(withTitle: String(localized: "Sign Out"))
+            signOut.hasDestructiveAction = true
+            signOut.keyEquivalent = ""
+            alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+            if await alert.ask() == signOut { await self.signOut(client, discardingChanges: true) }
         } catch CoreError.SessionStillStored {
             await NSAlert.say(
                 String(localized: "You are still signed in"),

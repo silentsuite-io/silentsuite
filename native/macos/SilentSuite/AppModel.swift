@@ -25,7 +25,12 @@ final class AppModel {
     private(set) var contacts: [ContactEntry] = []
     private(set) var contactsFailed = false
 
+    /// How many there are in each address book.
+    private(set) var contactCounts: [String: Int] = [:]
+
     let reminders: Reminders
+    /// What the user chose for this Mac, such as the theme.
+    @ObservationIgnored let settings: UserDefaults
     /// The app shows a hidden window with it.
     @ObservationIgnored var showWindow: () -> Void = {}
     /// What a hidden window would keep from the user. There can be more than one, and each is news.
@@ -42,10 +47,11 @@ final class AppModel {
     init() throws {
         // A made-up account in memory, for the UI tests.
         if CommandLine.arguments.contains("--demo") {
-            client = try CoreClient.fake(today: CivilDate(.now))
+            Clock.setDemoZone()
+            client = try CoreClient.fake(today: CivilDate(Clock.now))
             // Its choices last as long as the account does, unless a test starts it once more.
             let name = Bundle.main.bundleIdentifier! + ".demo"
-            let settings = UserDefaults(suiteName: name)!
+            settings = UserDefaults(suiteName: name)!
             if !CommandLine.arguments.contains("--again") { settings.removePersistentDomain(forName: name) }
             reminders = Reminders(client, settings)
         } else {
@@ -59,7 +65,8 @@ final class AppModel {
                 }
             client = try CoreClient.open(
                 dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: secrets)
-            reminders = Reminders(client, .standard)
+            settings = .standard
+            reminders = Reminders(client, settings)
         }
     }
 
@@ -67,6 +74,14 @@ final class AppModel {
         switch session {
         case .signedIn(let username, _, _, _, _), .ended(let username, _, _): username
         case .opening, .signedOut, nil: nil
+        }
+    }
+
+    /// Whether it is an account of SilentSuite's own server.
+    var isHosted: Bool {
+        switch session {
+        case .signedIn(_, _, let hosted, _, _), .ended(_, _, let hosted): hosted
+        case .opening, .signedOut, nil: false
         }
     }
 
@@ -166,7 +181,7 @@ final class AppModel {
         let search = taskSearch
         do {
             let lists = try await client.taskLists()
-            let found = try await client.tasks(search: search, today: CivilDate(.now), displayZone: deviceZone())
+            let found = try await client.tasks(search: search, today: CivilDate(Clock.now), displayZone: deviceZone())
             // The user may have typed on meanwhile.
             guard search == taskSearch else { return }
             taskLists = lists
@@ -197,6 +212,7 @@ final class AppModel {
             guard search == contactSearch else { return }
             addressBooks = books
             contacts = found
+            if search.isEmpty { contactCounts = Dictionary(grouping: found, by: \.bookId).mapValues(\.count) }
             contactsFailed = false
         } catch {
             if search == contactSearch { contactsFailed = true }

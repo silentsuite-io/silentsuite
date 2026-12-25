@@ -10,6 +10,10 @@ on:
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
+      - native/parity/**
+      - native/linux/fonts/**
+      - native/linux/icons/LICENSE
       - .github/workflows/native-macos.yml
   workflow_dispatch:
   push:
@@ -22,6 +26,10 @@ on:
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - apps/web/public/icon-512.png
+      - apps/web/public/logo-shield.svg
+      - native/parity/**
+      - native/linux/fonts/**
+      - native/linux/icons/LICENSE
       - .github/workflows/native-macos.yml
 
 permissions:
@@ -35,6 +43,8 @@ concurrency:
 
 jobs:
   app:
+    # Off while the look is made. The pictures need only a part of the time.
+    if: false
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -73,9 +83,11 @@ jobs:
           xcodebuild -version
           # "Keyboard navigation" of System Settings, for KeyboardTests.
           defaults write -g AppleKeyboardUIMode -int 3
+          swift native/macos/test/screen.swift & trap 'kill %1' EXIT
           node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
             xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
             -destination 'platform=macOS,arch=arm64' -skip-testing:SilentSuiteUITests/ReminderTests \
+            -skip-testing:SilentSuiteUITests/PictureTests \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
       # On their own, because notifications lie over the window of the other tests.
       - name: Test the reminders
@@ -127,4 +139,55 @@ jobs:
           name: macos-screenshots
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: error
+          retention-days: 7
+
+  # The app next to the web app: native/parity/compare.py lays these beside the pictures of the web.
+  pictures:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check that the look and the icons are made from the web's values
+        run: python3 native/parity/swift.py --check
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - name: Build the shared core
+        run: native/macos/build-core.sh
+      - name: Take the pictures
+        run: |
+          # Keyboard navigation, weeks that start on Monday, and an accent that must not be seen.
+          defaults write -g AppleKeyboardUIMode -int 3
+          defaults write -g AppleFirstWeekday -dict gregorian 2
+          defaults write -g AppleAccentColor -int 5
+          swift native/macos/test/screen.swift & trap 'kill %1' EXIT
+          xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' -only-testing:SilentSuiteUITests/PictureTests \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/pictures.xcresult"
+      - name: Cut off the bar of the window
+        if: ${{ !cancelled() }}
+        run: |
+          raw="$RUNNER_TEMP/attachments"
+          mkdir "$RUNNER_TEMP/pictures"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/pictures.xcresult" --output-path "$raw"
+          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
+            while IFS=$'\t' read -r file name; do
+              picture="$RUNNER_TEMP/pictures/${name%%_*}.png"
+              cp "$raw/$file" "$picture"
+              height=$(sips -g pixelHeight "$picture" | awk '/pixelHeight/ {print $2}')
+              case $name in *-1280_*) sips -m '/System/Library/ColorSync/Profiles/sRGB Profile.icc' \
+                --cropOffset $((height - 800)) 0 -c 800 1280 "$picture" >/dev/null ;; esac
+            done
+          sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP"/pictures/*.png | tail -6
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/pictures.xcresult" |
+            jq -r '.. | objects | select(.nodeType == "Failure Message") | .name' > "$RUNNER_TEMP/pictures/failures.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
           retention-days: 7

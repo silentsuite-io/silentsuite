@@ -149,10 +149,11 @@ struct EditorFrame<Fields: View>: View {
             if let problem = editor.problem {
                 problemBar(problem)
             }
-            Divider()
+            Look.border.frame(height: 1)
             buttons
         }
         .frame(width: 460, height: 540)
+        .background(Look.background)
         .sheet(isPresented: $isSigningIn) {
             SignInView(client: editor.model.client, session: editor.model.session,
                        isCovered: editor.window.isAskingToQuit) {
@@ -185,19 +186,23 @@ struct EditorFrame<Fields: View>: View {
         HStack {
             if isStored && editor.canWrite {
                 Button("Delete", role: .destructive, action: delete)
+                    .buttonStyle(WebButton(kind: .danger))
                     .disabled(!canSend)
             }
             Spacer()
             if editor.isBusy { ProgressView().controlSize(.small) }
             if editor.canWrite {
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(WebButton(kind: .quiet))
                     .keyboardShortcut(.cancelAction)
                     .disabled(editor.isBusy || isCovered)
                 Button("Save", action: save)
+                    .buttonStyle(WebButton(kind: .main))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isFilled || !canSave || !canSend)
             } else {
                 Button("Done") { dismiss() }
+                    .buttonStyle(WebButton(kind: .main))
                     .keyboardShortcut(.defaultAction)
                     .disabled(isCovered)
             }
@@ -207,7 +212,7 @@ struct EditorFrame<Fields: View>: View {
 
     private func problemBar(_ problem: SaveProblem) -> some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Icon(.triangleAlert, 16).foregroundStyle(Look.Shade.amber500)
             Group {
                 switch problem {
                 case .conflict: Text("This was changed elsewhere. Your change is not saved.")

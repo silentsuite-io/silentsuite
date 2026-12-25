@@ -32,7 +32,7 @@ struct EventForm {
     init(newOn day: Date, calendarID: String) {
         let calendar = SystemCalendar.current
         // The next full hour today, nine o'clock on another day.
-        let hour = calendar.isDateInToday(day) ? min(calendar.component(.hour, from: .now) + 1, 23) : 9
+        let hour = calendar.isDate(day, inSameDayAs: Clock.now) ? min(calendar.component(.hour, from: Clock.now) + 1, 23) : 9
         title = ""
         location = ""
         notes = ""

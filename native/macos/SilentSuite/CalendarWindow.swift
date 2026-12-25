@@ -1,80 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
+/// The window of an account: the sidebar, the bar, and the page under it.
 struct CalendarWindow: View {
     let model: AppModel
     @Bindable var state: WindowState
-    @State private var selectedCollection: String?
+    @State private var layers = Layers()
 
     var body: some View {
-        NavigationSplitView {
-            // Two lists: the arrow keys change the area in the first, and would do so on their way to the
-            // checkboxes. Without a list here the Tab key does not get out of the sidebar.
+        HStack(spacing: 0) {
+            Sidebar(model: model, state: state)
             VStack(spacing: 0) {
-                List(selection: Binding<WindowArea?>(get: { state.area },
-                                                     set: { if let area = $0 { state.area = area } })) {
-                    ForEach(WindowArea.allCases, id: \.self) { area in
-                        Label { Text(area.title) } icon: { Image(systemName: area.symbol) }
-                            .tag(area)
-                    }
-                }
-                .scrollDisabled(true)
-                // Three rows of the largest size that System Settings offers.
-                .frame(height: 116)
-                List(collections, selection: $selectedCollection, rowContent: collectionToggle)
-                    .accessibilityLabel(Text(state.area.collectionsTitle))
-                    .onKeyPress(.space) {
-                        guard let id = selectedCollection, collections.contains(where: { $0.id == id }) else {
-                            return .ignored
-                        }
-                        isShown(id).wrappedValue.toggle()
-                        return .handled
-                    }
-            }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 200)
-        } detail: {
-            Group {
-                switch state.area {
-                case .calendar:
-                    Group {
-                        switch state.mode {
-                        case .month: MonthView(model: model, state: state)
-                        case .week: WeekView(model: model, state: state)
-                        case .agenda: AgendaView(model: model, state: state)
-                        }
-                    }
-                    .navigationTitle(state.title)
-                case .tasks:
-                    TasksView(model: model, state: state)
-                        .navigationTitle(Text(WindowArea.tasks.title))
-                case .contacts:
-                    ContactsView(model: model, state: state)
-                        .navigationTitle(Text(WindowArea.contacts.title))
-                }
-            }
-            .overlay {
-                if model.isLocked {
-                    ContentUnavailableView {
-                        Label("No Connection", systemImage: "wifi.slash")
-                    } description: {
-                        Text("Connect to the internet to see your data.")
-                    } actions: {
-                        Button("Try Again") { Task { try? await model.client.syncNow() } }
-                    }
+                PageBar(model: model, state: state)
+                AccessBar(model: model, state: state)
+                PageTools(model: model, state: state)
+                page
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background()
-                } else if hasFailed {
-                    ContentUnavailableView("Could Not Load Your Data", systemImage: "exclamationmark.triangle")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background()
-                }
+                    .overlay {
+                        if model.isLocked {
+                            EmptyPage(.wifiOff, "No Connection", "Connect to the internet to see your data.") {
+                                Button("Try Again") { Task { try? await model.client.syncNow() } }
+                            }
+                        } else if hasFailed {
+                            EmptyPage(.triangleAlert, "Could Not Load Your Data")
+                        }
+                    }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { AccessBar(model: model, state: state) }
-            .toolbar { toolbar }
         }
-        .task(id: state.days) { await model.show(state.days) }
+        .background(ScrollBars(page: state.area))
+        .layered(layers)
+        .navigationTitle("\(String(localized: state.area.title)) | \(AppInfo.name)")
+        .task(id: state.sixWeeks) { await model.show(state.sixWeeks) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
-            state.today = .now
+            state.today = Clock.now
         }
         .sheet(item: $state.editor) { target in editor(target) }
         .sheet(isPresented: $state.isSigningInAgain) {
@@ -82,18 +40,23 @@ struct CalendarWindow: View {
                 state.isSigningInAgain = false
             }
         }
-        .alert(
-            "Sign out and delete changes?",
-            isPresented: Binding(get: { state.changesLostBySignOut != nil },
-                                 set: { if !$0 { state.changesLostBySignOut = nil } }),
-            presenting: state.changesLostBySignOut
-        ) { _ in
-            Button("Sign Out", role: .destructive) {
-                Task { await state.signOut(model.client, discardingChanges: true) }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch state.area {
+        case .calendar:
+            switch state.mode {
+            case .month: MonthView(model: model, state: state)
+            case .week: WeekView(model: model, state: state)
+            case .agenda: AgendaView(model: model, state: state)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { count in
-            Text("Changes the server has not confirmed: \(count)")
+        case .tasks: TasksView(model: model, state: state)
+        case .contacts: ContactsView(model: model, state: state)
+        case .notes, .admin: EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.")
+        case .settings:
+            EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.") {
+                SettingsLink { Text("Reminders") }
+            }
         }
     }
 
@@ -102,6 +65,7 @@ struct CalendarWindow: View {
         case .calendar: model.failed
         case .tasks: model.tasksFailed
         case .contacts: model.contactsFailed
+        case .notes, .admin, .settings: false
         }
     }
 
@@ -118,116 +82,52 @@ struct CalendarWindow: View {
             }
         }
     }
-
-    /// A calendar, a task list or an address book.
-    private struct Collection: Identifiable {
-        let id: String
-        let name: String
-        let color: String
-        let canWrite: Bool
-    }
-
-    private var collections: [Collection] {
-        switch state.area {
-        case .calendar:
-            model.calendars.map { Collection(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite) }
-        case .tasks:
-            model.taskLists.map { Collection(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite) }
-        case .contacts:
-            model.addressBooks.map { Collection(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite) }
-        }
-    }
-
-    private func collectionToggle(_ collection: Collection) -> some View {
-        Toggle(isOn: isShown(collection.id)) {
-            HStack {
-                Label {
-                    Text(collection.name)
-                } icon: {
-                    Image(systemName: "circle.fill").foregroundStyle(Color(hex: collection.color))
-                }
-                if !collection.canWrite {
-                    Spacer()
-                    Image(systemName: "lock")
-                        .foregroundStyle(.secondary)
-                        .help("Read-only")
-                }
-            }
-        }
-        .toggleStyle(.checkbox)
-        .accessibilityLabel(collection.name)
-        .accessibilityHint(collection.canWrite ? "" : String(localized: "Read-only"))
-    }
-
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        if state.area == .calendar {
-            ToolbarItem(placement: .principal) {
-                Picker("View", selection: $state.mode) {
-                    ForEach(CalendarMode.allCases, id: \.self) { Text($0.title) }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
-        ToolbarItemGroup {
-            SyncButton(model: model)
-            Button { state.createNew() } label: {
-                Label { Text(state.area.newTitle) } icon: { Image(systemName: "plus") }
-            }
-            .help(Text(state.area.newTitle))
-            .disabled(!state.canCreateNew(model))
-        }
-        if state.area == .calendar {
-            ToolbarItemGroup {
-                Button("Previous", systemImage: "chevron.backward") { state.move(by: -1) }
-                    .help("Previous")
-                Button("Today") { state.date = .now }
-                Button("Next", systemImage: "chevron.forward") { state.move(by: 1) }
-                    .help("Next")
-            }
-        }
-    }
-
-    private func isShown(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { !state.hidden.contains(id) },
-            set: { shown in
-                if shown { state.hidden.remove(id) } else { state.hidden.insert(id) }
-            }
-        )
-    }
 }
 
-private struct SyncButton: View {
+/// Over the pages with something in them: what is shown, the way to other days, and the button for something new.
+private struct PageTools: View {
     let model: AppModel
+    @Bindable var state: WindowState
 
     var body: some View {
-        Button { Task { try? await model.client.syncNow() } } label: {
-            Label("Sync", systemImage: symbol)
-        }
-        .help(help)
-        .accessibilityValue(help)
-        .disabled(model.sync?.phase == .syncing)
-    }
-
-    private var symbol: String {
-        switch model.sync?.phase {
-        case .offline: "wifi.slash"
-        case .failed: "exclamationmark.arrow.triangle.2.circlepath"
-        case .idle, .syncing, nil: "arrow.triangle.2.circlepath"
-        }
-    }
-
-    private var help: String {
-        switch model.sync?.phase {
-        case .syncing: String(localized: "Syncing")
-        case .offline: String(localized: "Offline")
-        case .failed: String(localized: "Sync failed")
-        case .idle, nil:
-            if let last = model.sync?.lastSynced {
-                String(localized: "Synced \(last.formatted(date: .abbreviated, time: .shortened))")
-            } else {
-                String(localized: "Not synced yet")
+        if let new = state.area.newTitle {
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    if state.area == .calendar { steps }
+                    Text(state.area == .calendar ? state.title : String(localized: state.area.title))
+                        .line(.lg, .semibold)
+                        .foregroundStyle(Look.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("page-title")
+                    Spacer(minLength: 8)
+                    if state.area == .calendar {
+                        Segments(choices: CalendarMode.allCases.map { Choice(value: $0, title: $0.title) },
+                                 selection: $state.mode)
+                    }
+                    Button { state.createNew() } label: {
+                        HStack(spacing: 6) {
+                            Icon(.plus, 16)
+                            Text(new)
+                        }
+                    }
+                    .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .accessibilityLabel(Text(new))
+                    .disabled(!state.canCreateNew(model))
+                }
+                if state.area != .calendar { SearchField(text: $state.search, requests: state.searchRequests) }
             }
+            .padding(.horizontal, Look.Layout.contentPadding)
+            .padding(.top, Look.Layout.contentPadding)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private var steps: some View {
+        HStack(spacing: 8) {
+            Button("Today") { state.date = Clock.now }
+                .buttonStyle(WebButton(isSmall: true, radius: Look.Radius.md))
+            IconButton(icon: .chevronLeft, name: "Previous", kind: .quiet, size: 20) { state.move(by: -1) }
+            IconButton(icon: .chevronRight, name: "Next", kind: .quiet, size: 20) { state.move(by: 1) }
         }
     }
 }
@@ -241,7 +141,7 @@ private struct AccessBar: View {
         VStack(spacing: 0) {
             access
             if !model.waiting.isEmpty && !model.isLocked {
-                bar {
+                bar(.cloudOff) {
                     let titles = model.waiting.map(\.title).filter { !$0.isEmpty }
                     Group {
                         if titles.isEmpty {
@@ -250,7 +150,7 @@ private struct AccessBar: View {
                             Text("Not confirmed by the server: \(titles.formatted())")
                         }
                     }
-                    .lineLimit(1)
+                    Spacer()
                     Button("Check Again") { Task { await state.checkAgain(model) } }
                         .disabled(state.isChecking)
                 }
@@ -261,7 +161,7 @@ private struct AccessBar: View {
     @ViewBuilder private var access: some View {
         switch model.session {
         case .signedIn(_, _, _, .readOnly, _):
-            bar { Text("This account is read-only.") }
+            bar(.lock) { Text("This account is read-only.") }
         // The core asks the hosted service before it syncs, so the answer is there when it is done.
         case .signedIn(_, _, _, .unconfirmed, _)
             where !model.isLocked && model.sync.map({ $0.phase != .syncing }) ?? false:
@@ -269,6 +169,7 @@ private struct AccessBar: View {
         case .ended:
             bar {
                 Text("Your session has ended.")
+                Spacer()
                 Button("Sign In") { state.isSigningInAgain = true }
             }
         default:
@@ -276,10 +177,7 @@ private struct AccessBar: View {
         }
     }
 
-    private func bar(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack(content: content)
-            .frame(maxWidth: .infinity)
-            .padding(8)
-            .background(.bar)
+    private func bar(_ icon: Lucide = .triangleAlert, @ViewBuilder _ content: () -> some View) -> some View {
+        Banner(icon: icon, content: content)
     }
 }

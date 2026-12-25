@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+/// Takes the pictures that native/parity/compare.py lays beside those of the web app. Both show the made-up
+/// account on Thursday, 24 December 2026, at 10:05 in Berlin. native-macos.yml has a job for them; the
+/// week starts on Monday there, and the screen is large enough.
+final class PictureTests: AppTestCase {
+    func testLight() { takeAll("light") }
+
+    func testDark() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        takeAll("dark")
+    }
+
+    private func takeAll(_ theme: String) {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Berlin"
+        app.launchArguments = ["--demo"]
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        let window = app.windows.firstMatch
+        func take(_ name: String, keepsPointer: Bool = false) {
+            if !keepsPointer { window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover() }
+            Thread.sleep(forTimeInterval: 0.6)
+            screenshot(app, "\(name)-\(theme)-1280")
+        }
+        func menu(_ name: String, _ button: String, _ item: String) {
+            app.buttons[button].click()
+            XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5), app.debugDescription)
+            take(name)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons[item].waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+
+        take("calendar-month")
+        app.typeKey("2", modifierFlags: .command)
+        take("calendar-week")
+        menu("calendar-menu-default", "Open Personal actions", "Change color")
+        menu("calendar-menu", "Open Work actions", "Change color")
+        menu("calendar-menu-shared", "Open Team holidays actions", "Change color")
+        app.checkBoxes["Work"].click()
+        take("calendar-hidden")
+        app.checkBoxes["Work"].click()
+        menu("shell-theme-menu", "Toggle theme", "System")
+        menu("shell-account-menu", "User menu", "Log out")
+        app.buttons["Sync now"].hover()
+        take("shell-sync", keepsPointer: true)
+        app.buttons["Contacts"].hover()
+        take("shell-hover-navigation", keepsPointer: true)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
+        for _ in 0..<40 where !app.buttons["Contacts"].debugDescription.contains("Keyboard Focused") {
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        take("shell-focus-navigation")
+
+        let pages = [("tasks", "Tasks"), ("notes", "Notes"), ("contacts", "Contacts"), ("calendar", "Calendar")]
+        for (name, page) in pages.dropLast() {
+            app.buttons[page].click()
+            take("\(name)-list")
+        }
+        app.buttons["Settings"].firstMatch.click()
+        take("app-settings")
+        app.buttons["Calendar"].click()
+        app.buttons["Add calendar"].click()
+        XCTAssertTrue(app.buttons["OK"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        take("app-not-yet")
+        app.typeKey(.return, modifierFlags: [])
+
+        app.buttons["Collapse sidebar"].click()
+        app.buttons["Contacts"].hover()
+        take("shell-collapsed-hover", keepsPointer: true)
+        for (name, page) in pages {
+            app.buttons[page].click()
+            take("shell-collapsed-\(name)")
+        }
+        app.buttons["Expand sidebar"].click()
+
+        // These have no picture of the web app beside them. They are for looking at.
+        create("refused", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5), app.debugDescription)
+        take("app-editor")
+        replaceTitle("unconfirmed conflict", in: app)
+        saveWithoutAnswer(in: app)
+        take("app-banner")
+        app.buttons["Check Again"].click()
+        XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        take("app-question")
+        choose("Discard", in: app)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5), app.debugDescription)
+        take("app-sign-in")
+    }
+}

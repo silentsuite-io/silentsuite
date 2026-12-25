@@ -62,7 +62,7 @@ struct WeekView: View {
         VStack(spacing: 0) {
             ForEach(0..<24) { hour in
                 Text(CivilDateTime(gmt: Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)).timeText)
-                    .font(.caption)
+                    .inter(.xs)
                     .foregroundStyle(.secondary)
                     .frame(width: Self.gutter - 6, height: Self.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
@@ -78,7 +78,7 @@ struct WeekView: View {
                 ForEach(0..<24) { _ in
                     Color.clear
                         .frame(height: Self.hourHeight)
-                        .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 1) }
+                        .overlay(alignment: .top) { Rectangle().fill(Look.border).frame(height: 1) }
                 }
             }
             GeometryReader { proxy in
@@ -93,7 +93,7 @@ struct WeekView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 24 * Self.hourHeight)
-        .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1) }
+        .overlay(alignment: .leading) { Rectangle().fill(Look.border).frame(width: 1) }
         .contentShape(.rect)
         .onTapGesture(count: 2) {
             if model.canCreate { state.editor = .new(day) }
@@ -113,7 +113,7 @@ struct WeekView: View {
                     Text(time).foregroundStyle(.secondary)
                 }
             }
-            .font(.caption)
+            .inter(.xs)
             .lineLimit(1)
             .padding(.leading, 7)
             .padding(.vertical, 1)

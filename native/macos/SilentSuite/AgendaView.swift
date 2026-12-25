@@ -32,11 +32,12 @@ struct AgendaView: View {
                         }
                     } header: {
                         Text(day.id, format: .dateTime.weekday(.wide).day().month(.wide))
-                            .foregroundStyle(state.isToday(day.id) ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(state.isToday(day.id) ? AnyShapeStyle(Look.primaryText) : AnyShapeStyle(.secondary))
                     }
                     .id(day.id)
                 }
             }
+            .scrollContentBackground(.hidden)
             .accessibilityLabel("Agenda")
             .contextMenu(forSelectionType: Row.self) { rows in
                 Button("Open") { open(rows.first) }
@@ -56,7 +57,7 @@ struct AgendaView: View {
         }
         .overlay {
             if days.isEmpty && !model.failed {
-                ContentUnavailableView("No Events", systemImage: "calendar")
+                EmptyPage(.calendarDays, "No Events")
             }
         }
     }

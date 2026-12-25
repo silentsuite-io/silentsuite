@@ -19,6 +19,7 @@ struct SignInView: View {
     @State private var isBusy = false
     @State private var problem: String?
     @FocusState private var focus: Field?
+    @State private var layers = Layers()
 
     private enum Field { case username, password, code }
 
@@ -35,10 +36,7 @@ struct SignInView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable()
-                .frame(width: 72, height: 72)
-                .accessibilityHidden(true)
+            Logo(size: 72)
             if !AppInfo.hint.isEmpty { Text(AppInfo.hint) }
 
             Form {
@@ -48,7 +46,7 @@ struct SignInView: View {
 
             if let problem {
                 Text(problem)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Look.dangerText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("problem")
             }
@@ -64,6 +62,7 @@ struct SignInView: View {
                         .accessibilityIdentifier("cancel-sign-in")
                 }
                 Button("Sign In") { Task { await submit() } }
+                    .buttonStyle(WebButton(kind: .main))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isComplete)
                     .accessibilityIdentifier("submit")
@@ -73,6 +72,8 @@ struct SignInView: View {
         .frame(width: 340)
         .padding(24)
         .frame(maxWidth: close == nil ? .infinity : nil, maxHeight: close == nil ? .infinity : nil)
+        .background(Look.background)
+        .layered(layers)
         .navigationTitle(AppInfo.name)
         .onAppear { focus = username.isEmpty ? .username : .password }
     }
@@ -94,12 +95,15 @@ struct SignInView: View {
             .focused($focus, equals: .password)
             .accessibilityIdentifier("password")
         Toggle("Keep me signed in", isOn: $keepsSession)
+            .toggleStyle(WebCheckbox())
     }
 
     @ViewBuilder private var codeFields: some View {
-        Picker("Code from", selection: $method) {
-            Text("Authenticator").tag(TwoFactorMethod.authenticatorCode)
-            Text("Recovery codes").tag(TwoFactorMethod.recoveryCode)
+        LabeledContent("Code from") {
+            Select(name: "Code from", choices: [
+                Choice(value: TwoFactorMethod.authenticatorCode, title: "Authenticator"),
+                Choice(value: .recoveryCode, title: "Recovery codes"),
+            ], selection: $method)
         }
         TextField("Code", text: $code)
             // Otherwise macOS offers saved passwords here, and Return opens them.

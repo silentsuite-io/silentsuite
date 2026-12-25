@@ -19,7 +19,7 @@
 		A00000000000000000000002 = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = D00000000000000000000002;
-			buildPhases = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003);
+			buildPhases = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003, C00000000000000000000005);
 			buildRules = ();
 			dependencies = ();
 			fileSystemSynchronizedGroups = (B00000000000000000000001);
@@ -68,6 +68,28 @@
 			shellPath = /bin/sh;
 			shellScript = "sips -s format icns \"$SCRIPT_INPUT_FILE_0\" --out \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
+		// Shared with the web app and the Linux app, with the licences of the font and the icons.
+		C00000000000000000000005 = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/../../apps/web/public/logo-shield.svg",
+				"$(SRCROOT)/../linux/fonts/InterVariable.ttf",
+				"$(SRCROOT)/../linux/fonts/OFL.txt",
+				"$(SRCROOT)/../linux/icons/LICENSE",
+			);
+			name = "Font, logo and licences";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/logo-shield.svg",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/InterVariable.ttf",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Inter-OFL.txt",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Lucide-LICENSE.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "cp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\ncp \"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_OUTPUT_FILE_1\"\ncp \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_2\"\ncp \"$SCRIPT_INPUT_FILE_3\" \"$SCRIPT_OUTPUT_FILE_3\"\n";
+		};
 		C00000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 
 		D00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
@@ -98,6 +120,7 @@
 				// What Xcode generates has the name of the target in place of ours.
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				// The shared core, from build-core.sh.
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core";
 				OTHER_LDFLAGS = "-lsilentsuite_core -framework CoreFoundation -framework Security -framework SystemConfiguration";

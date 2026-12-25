@@ -43,7 +43,7 @@ final class TaskTests: AppTestCase {
         XCTAssertTrue(text("Order coffee", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
 
         // Labels are found as well.
-        app.searchFields.firstMatch.click()
+        app.textFields["search"].click()
         app.typeText("zuhause")
         XCTAssertTrue(plants.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(text("Tax return", in: app).exists)

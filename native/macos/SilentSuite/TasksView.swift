@@ -4,10 +4,9 @@ import SwiftUI
 /// The tasks of all lists that are shown, under the headings the core puts them in.
 struct TasksView: View {
     let model: AppModel
-    @Bindable var state: WindowState
+    let state: WindowState
     @State private var selection: String?
     @State private var opened: Set<TaskGroup> = []
-    @FocusState private var isSearchFocused: Bool
 
     private struct Heading: Identifiable {
         let id: TaskGroup
@@ -29,6 +28,7 @@ struct TasksView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
         .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Open") { open(ids.first) }
@@ -45,15 +45,12 @@ struct TasksView: View {
             setDone(task, task.progress != .completed)
             return .handled
         }
-        .searchable(text: $state.search)
-        .searchFocused($isSearchFocused)
-        .onChange(of: state.searchRequests) { isSearchFocused = true }
         .overlay {
             if groups.isEmpty {
                 if state.search.isEmpty {
-                    ContentUnavailableView("No Tasks", systemImage: "checklist")
+                    EmptyPage(.squareCheckBig, "No Tasks")
                 } else {
-                    ContentUnavailableView.search(text: state.search)
+                    EmptyPage(.search, "No Results")
                 }
             }
         }
@@ -115,13 +112,13 @@ struct TasksView: View {
             Spacer()
             ForEach(task.labels, id: \.self) { label in
                 Text(label)
-                    .font(.caption)
+                    .inter(.xs)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(.quaternary, in: .capsule)
+                    .background(Look.primary.opacity(0.1), in: .capsule)
             }
             if let due = task.due {
-                Text(due.text).foregroundStyle(task.group == .overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                Text(due.text).foregroundStyle(task.group == .overdue ? AnyShapeStyle(Look.dangerText) : AnyShapeStyle(.secondary))
             }
             if let priority = task.priority {
                 Image(systemName: "flag.fill")

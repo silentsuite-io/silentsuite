@@ -7,6 +7,12 @@ struct SilentSuiteApp: App {
     @State private var model = try? AppModel()
     @State private var state = WindowState()
 
+    init() {
+        // What macOS draws itself in the app has the accent of the asset catalogue, and not the colour
+        // that the user chose for the system.
+        UserDefaults.standard.set(-2, forKey: "AppleAccentColor")
+    }
+
     var body: some Scene {
         Window(AppInfo.name, id: "main") {
             Group {
@@ -19,19 +25,20 @@ struct SilentSuiteApp: App {
                             delegate.watch(window)
                         })
                 } else {
-                    ContentUnavailableView("\(AppInfo.name) Could Not Start", systemImage: "exclamationmark.triangle")
+                    EmptyPage(.triangleAlert, "\(AppInfo.name) Could Not Start")
                 }
             }
-            .frame(minWidth: 720, minHeight: 480)
+            .looksLikeTheWeb()
+            .frame(minWidth: 768, minHeight: 480)
         }
-        .defaultSize(width: 1100, height: 720)
+        .defaultSize(width: 1280, height: 800)
         .commands {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)
             }
         }
         Settings {
-            if let model { SettingsView(reminders: model.reminders) }
+            if let model { SettingsView(reminders: model.reminders).looksLikeTheWeb() }
         }
     }
 }
@@ -45,12 +52,12 @@ private struct RootView: View {
             switch model.session {
             case nil:
                 if model.failed {
-                    ContentUnavailableView("\(AppInfo.name) Could Not Start", systemImage: "exclamationmark.triangle")
+                    EmptyPage(.triangleAlert, "\(AppInfo.name) Could Not Start")
                 } else {
-                    ProgressView()
+                    StartView()
                 }
             case .opening:
-                ProgressView()
+                StartView()
             case .signedOut:
                 SignInView(client: model.client)
             case .signedIn, .ended:
@@ -58,6 +65,43 @@ private struct RootView: View {
             }
         }
         .onAppear { model.start() }
+        .background {
+            // It is as wide as the window when it appears.
+            GeometryReader { window in
+                Color.clear.onAppear { state.readChoices(model.settings, width: window.size.width) }
+            }
+        }
+    }
+}
+
+/// Until the stored session is read.
+private struct StartView: View {
+    @State private var isPale = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Logo(size: 44).frame(width: 48, height: 48).padding(.bottom, 16)
+            BrandName(isHosted: false).padding(.bottom, 8)
+            HStack(spacing: 8) {
+                Circle().fill(Look.primary).frame(width: 6, height: 6).opacity(isPale ? 0.5 : 1)
+                    .animation(.easeInOut(duration: 1).repeatForever(), value: isPale)
+                Text("Decrypting your workspace...").line(.xs).foregroundStyle(Look.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { isPale = true }
+    }
+}
+
+private extension View {
+    /// The font, the colours and the buttons for whatever does not choose its own.
+    func looksLikeTheWeb() -> some View {
+        inter(.sm)
+            .foregroundStyle(Look.foreground, Look.muted, Look.muted)
+            .tint(Look.primaryStrong)
+            .buttonStyle(WebButton())
+            .focusEffectDisabled()
+            .background(Look.background)
     }
 }
 
@@ -80,16 +124,19 @@ private struct MenuCommands: Commands {
                 .keyboardShortcut("q")
         }
         CommandGroup(replacing: .newItem) {
-            Button { state.createNew() } label: { Text(state.area.newTitle) }
+            Button { state.createNew() } label: { Text(state.area.newTitle ?? "New Event") }
                 .keyboardShortcut("n")
                 .disabled(isOff || !state.canCreateNew(model))
         }
         CommandGroup(after: .textEditing) {
             Button("Find") { state.searchRequests += 1 }
                 .keyboardShortcut("f")
-                .disabled(isOff || state.area == .calendar)
+                .disabled(isOff || (state.area != .tasks && state.area != .contacts))
         }
         CommandGroup(after: .toolbar) {
+            Button(state.isCollapsed ? "Show Sidebar" : "Hide Sidebar") { state.toggleSidebar(model.settings) }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(isOff)
             Group {
                 areaItem(.calendar, "1")
                 areaItem(.tasks, "2")
@@ -102,7 +149,7 @@ private struct MenuCommands: Commands {
                 modeItem(.week, "2")
                 modeItem(.agenda, "3")
                 Divider()
-                Button("Today") { state.date = .now }
+                Button("Today") { state.date = Clock.now }
                     .keyboardShortcut("t")
                 Button("Previous") { state.move(by: -1) }
                     .keyboardShortcut(.leftArrow)

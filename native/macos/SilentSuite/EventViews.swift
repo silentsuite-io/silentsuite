@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-extension Color {
-    static let today = Color(hex: "#047857")
-
-    /// `hex` is `#RRGGBB`, as the core writes every colour.
-    init(hex: String) {
-        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0x808080
-        self.init(.sRGB, red: Double(rgb >> 16 & 0xFF) / 255, green: Double(rgb >> 8 & 0xFF) / 255,
-                  blue: Double(rgb & 0xFF) / 255)
-    }
-}
-
 /// An occurrence as one day shows it.
 struct DayEvent: Identifiable {
     let occurrence: Occurrence
@@ -73,7 +62,7 @@ struct DayNumber: View {
             .fontWeight(isToday ? .semibold : .regular)
             .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(isDimmed ? .tertiary : .primary))
             .frame(minWidth: 24, minHeight: 24)
-            .background(isToday ? Color.today : .clear, in: .circle)
+            .background(isToday ? Look.primaryStrong : .clear, in: .circle)
     }
 }
 
@@ -101,7 +90,7 @@ struct EventLine: View {
                 }
                 .lineLimit(1)
             }
-            .font(.caption)
+            .inter(.xs)
             .padding(.horizontal, 4)
             .frame(height: Self.height - 2)
             .background(event.isAllDay ? event.color.opacity(0.2) : .clear, in: .rect(cornerRadius: 4))
