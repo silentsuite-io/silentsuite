@@ -135,6 +135,19 @@ def test_address_book_child_persists_only_hashed_parent_generation_on_creation_a
     assert "LocalAddressBook.initialUserData(target.account, SyncStatusStore(target.context).identity(target.account)," in runtime
 
 
+def test_address_book_child_without_a_current_owner_is_repaired_or_reported_by_the_parent():
+    source = (ROOT / "android/app/src/main/java/io/silentsuite/sync/resource/LocalAddressBook.kt").read_text(encoding="utf-8")
+    parent = ADDRESS_BOOKS.read_text(encoding="utf-8")
+
+    # Rows from before 0.5 store no owner generation; the parent run's update records it.
+    update = source.split("fun update(cachedCollection: CachedCollection) {", 1)[1].split("fun delete()", 1)[0]
+    assert update.index("recordCurrentOwner()") < update.index("renameAccount(")
+    assert parent.index("updateLocalAddressBooks(contactsProvider") < parent.index("LocalAddressBook.find(context, null, account)")
+    # A child that would still refuse the run is reported before it could be dispatched.
+    dispatch = parent.split("for ((addressBookAccount, childIdentity) in childTargets) {", 1)[1]
+    assert dispatch.index("failRefusedContactsChild(") < dispatch.index("ContentResolver.requestSync(")
+
+
 def test_address_book_child_identity_missing_or_malformed_fails_closed_and_replacement_cannot_fallback():
     store = STORE.read_text(encoding="utf-8")
     source = (ROOT / "android/app/src/main/java/io/silentsuite/sync/resource/LocalAddressBook.kt").read_text(encoding="utf-8")
