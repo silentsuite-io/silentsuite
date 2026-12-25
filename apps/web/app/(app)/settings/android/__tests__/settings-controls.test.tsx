@@ -36,7 +36,7 @@ const integration = { mode: 'both', availability: 'ready', automatic: true } as 
 const account: AndroidAccountSettings = {
   matchesBoundAccount: true, useWebHome: false, activeConsent: true, hasEarlierWebData: false,
   notesEditor: 'native', notesEnabled: false, notesAutomaticNetwork: 'wifiOnly', notesSyncNowNetwork: 'any',
-  widgetsEnabled: false, calendarWidgetsAvailable: true,
+  widgetsEnabled: false, calendarWidgetsAvailable: true, newSync: 'off',
   integrations: { calendar: integration, contacts: integration, tasks: integration },
   syncInterval: -1, syncWifiOnly: false, hasLegacyWifiNetwork: false,
   canRecoverDeletedContacts: false, hasUnsyncedNotes: false, canRemoveAccount: true,
@@ -466,6 +466,31 @@ describe('Android Settings', () => {
       act(() => publishAndroidNotesOwner('native', () => null))
       window.history.replaceState(null, '', '/')
     }
+  })
+
+  it('turns the new calendar sync on, and says when Android paused it', async () => {
+    let newSync: AndroidAccountSettings['newSync'] = 'off'
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readBirthdaysState') return
+      if (command.operation === 'setNewSync') newSync = 'on'
+      const result = command.operation === 'setNewSync' ? null
+        : command.operation === 'readDeviceSettings' ? device : { ...account, newSync }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('experimental')
+
+    const toggle = screen.getByRole('switch', { name: 'New calendar sync' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(bridge.commands.find(command => command.operation === 'setNewSync')).toMatchObject({ args: { enabled: true } })
+
+    newSync = 'paused'
+    window.dispatchEvent(new Event('focus'))
+    await screen.findByText('Paused after an error. The current sync is used instead.')
+    expect(toggle).toBeChecked()
   })
 
   it('keeps other controls available while Birthdays waits for its server state', async () => {

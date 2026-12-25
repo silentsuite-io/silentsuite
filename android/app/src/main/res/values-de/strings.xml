@@ -653,6 +653,8 @@
     <string name="settings_what_syncs_title">Synchronisierte Daten auswählen</string>
     <string name="settings_web_home">Web-Startseite</string>
     <string name="settings_home_widgets">Startbildschirm-Widgets</string>
+    <string name="settings_new_sync">Neue Kalendersynchronisierung</string>
+    <string name="settings_new_sync_paused">Nach einem Fehler pausiert. Die bisherige Synchronisierung wird verwendet.</string>
     <string name="settings_experimental_title">Experimentell</string>
     <string name="settings_notes_enabled_summary">Lies und bearbeite deine verschlüsselten Notizbücher hier. Sie werden synchronisiert, wenn du Notizen öffnest, eine Notiz speicherst oder auf „Jetzt synchronisieren“ tippst.</string>
     <string name="settings_notes_automatic_network">Automatische Synchronisierung von Notizen</string>
