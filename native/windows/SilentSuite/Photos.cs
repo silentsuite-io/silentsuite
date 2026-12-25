@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
@@ -12,7 +11,7 @@ internal static class Photos
 {
     private const uint LargestSide = 256; // As the web app stores them.
 
-    // Null if the user chose none. Throws what `IsUnreadable` knows for a file that is no picture.
+    // Null if the user chose none. Throws anything for a file that is no picture or too large a one.
     public static async Task<byte[]?> Pick(WindowId window)
     {
         var picker = new FileOpenPicker(window)
@@ -21,13 +20,29 @@ internal static class Photos
             ViewMode = PickerViewMode.Thumbnail,
         };
         foreach (var type in new[] { ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic" }) picker.FileTypeFilter.Add(type);
-        return await picker.PickSingleFileAsync() is { } picked ? await Scale(picked.Path) : null;
+        if (await picker.PickSingleFileAsync() is not { } picked) return null;
+        using var file = File.OpenRead(picked.Path);
+        return await Scale(file);
+    }
+
+    // The photo of a card as one for another card. Null if there is none that can be read.
+    public static async Task<byte[]?> Copy(byte[]? stored)
+    {
+        if (stored is null) return null;
+        try
+        {
+            using var stream = new MemoryStream(stored);
+            return await Scale(stream);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // The new file has only the pixels, not the place and time a camera may have stored.
-    private static async Task<byte[]> Scale(string path)
+    private static async Task<byte[]> Scale(Stream file)
     {
-        using var file = File.OpenRead(path);
         var decoder = await BitmapDecoder.CreateAsync(file.AsRandomAccessStream());
         var scale = Math.Min(1, LargestSide / (double)Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var size = new BitmapTransform
@@ -59,12 +74,9 @@ internal static class Photos
             await image.SetSourceAsync(stream.AsRandomAccessStream());
             return image;
         }
-        catch (Exception error) when (IsUnreadable(error))
+        catch (Exception)
         {
             return null;
         }
     }
-
-    public static bool IsUnreadable(Exception error) =>
-        error is COMException or IOException or UnauthorizedAccessException or ArgumentException;
 }

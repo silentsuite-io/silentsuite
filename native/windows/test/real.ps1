@@ -307,6 +307,44 @@ Check 'changes that wait outlast a restart and are sent once' {
 }
 Remove-Item $lose -ErrorAction Ignore # If the check before has failed.
 
+Check 'a new event that the server has after all is not made twice' {
+    Wait-Synced
+    Set-Content $lose 'answers'
+    New-Event 'Unclear'
+    Wait-Closed
+    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed' } | Out-Null
+    Set-Content $lose 'unreadable'
+    # After three answers that nobody can read the core gives up.
+    Wait-For 'the note' {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Start-Sleep -Seconds 2
+        Find-Name "$([char]0x201C)Unclear$([char]0x201D) was not saved."
+    } 120 | Out-Null
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Set-Text 'TitleBox' 'Unclear and more'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'The server cannot be reached.' | Out-Null
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'This event was saved already. Copy your changes, then open it again.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Unclear and more') 'the typed title'
+    Assert (-not (Find-Id 'SaveButton')) 'no way to make a second one'
+    Save-Screenshot 'real-saved-already'
+    Send '^s'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    Wait-Event 'Unclear' | Out-Null
+    Assert (@(Get-Events 'Unclear').Count -eq 1) 'one event'
+    Assert (@(Get-Stored 'SUMMARY:Unclear').Count -eq 1) 'one event on the server'
+    Open-Event 'Unclear'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
+    Wait-Closed
+    Wait-Synced
+}
+Remove-Item $lose -ErrorAction Ignore
+
 $ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 Check 'closing the window while a change is being saved' {
     Open-Event 'Kept'

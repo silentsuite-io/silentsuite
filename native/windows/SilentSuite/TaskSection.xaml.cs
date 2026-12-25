@@ -36,6 +36,7 @@ public sealed partial class TaskSection : Section
         var answer = await Core.Tasks(Dates.Today.ToCivil(), SilentsuiteCoreMethods.DeviceZone());
         if (request != latestRequest) return;
         tasks = answer;
+        Read(answer.Select(task => (task.Id, task.Revision)));
         ShowItems();
     }
 
@@ -111,7 +112,7 @@ public sealed partial class TaskSection : Section
         var box = (CheckBox)sender;
         if (box.Tag is not TaskLine line || await SetDone(line, box.IsChecked == true)) return;
         // The box may show another task by the time the answer is here.
-        if (ReferenceEquals(box.Tag, line)) box.IsChecked = line.IsDone;
+        if (ReferenceEquals(box.Tag, line)) box.IsChecked = IsChanging(line.Id, line.Revision) ? !line.IsDone : line.IsDone;
     }
 
     // Tab goes past the boxes, because the list is one stop.
@@ -123,7 +124,7 @@ public sealed partial class TaskSection : Section
     }
 
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
-        Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
+        SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
 
     // As in the contacts, but these are all here already.
     private static bool Contains(string text, string search) => CultureInfo.CurrentCulture.CompareInfo.IndexOf(

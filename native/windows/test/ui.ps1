@@ -508,6 +508,35 @@ Check 'ticking a task and taking it back' {
     Send ' '
     Wait-Name 'Overdue' | Out-Null
     Assert ((Wait-Line 'Tax return').Current.Name -match 'High') 'the task as it was'
+    # Faster than the list is read again.
+    foreach ($click in 1..4) { Toggle-Element (Wait-Name 'Tax return' $types::CheckBox) }
+    Start-Sleep -Seconds 1
+    Wait-Line 'Tax return' | Out-Null
+    Assert (-not (Find-Name "$(Quoted 'Tax return') was changed elsewhere. Try again.")) 'no conflict with oneself'
+}
+
+function Get-Days {
+    Search ([Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'CalendarViewDayItem')) |
+        Sort-Object { $_.Current.BoundingRectangle.Y }, { $_.Current.BoundingRectangle.X }
+}
+
+# In the calendar of the due date, the day so many days after the chosen one.
+function Select-DueDay([int] $After) {
+    $isPicker = [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'Picker')
+    Invoke-Element @(Search $isPicker)[1] # The first is the start.
+    $day = Wait-For 'the calendar' {
+        $days = @(Get-Days)
+        for ($i = 0; $i -lt $days.Count; $i++) {
+            $item = Get-Pattern $days[$i] ([Windows.Automation.SelectionItemPattern]::Pattern)
+            if ($item.Current.IsSelected) { $days[$i + $After] }
+        }
+    }
+    Start-Sleep -Milliseconds 500 # Until it has opened.
+    $day.SetFocus()
+    Send '{ENTER}'
+    Start-Sleep -Milliseconds 500
+    if (Get-Days) { Send '{ESC}' }
+    Wait-For 'the calendar to close' { -not (Get-Days) } | Out-Null
 }
 
 Check 'a new task with the keyboard only' {
@@ -545,6 +574,18 @@ Check 'the dates and the state of a task' {
     # The time is not one the user can enter. It stays with the day.
     Wait-Line 'Send it' | Out-Null
     Assert ((Wait-Line 'Send it').Current.Name -eq $before.Replace('Send the offer', 'Send it')) 'the same day and time'
+    $before = (Wait-Line 'Send it').Current.Name
+    Open-Line 'Send it' 'TitleBox'
+    Select-DueDay 0 # Choosing the chosen day again would clear a picker.
+    Wait-Name 'Remove due' $types::Button | Out-Null
+    Select-DueDay 1
+    Select-DueDay -1
+    Save-Editor
+    Assert ((Wait-Line 'Send it').Current.Name -eq $before) 'the time of the day it came back to'
+    Open-Line 'Send it' 'TitleBox'
+    Select-DueDay 1
+    Save-Editor
+    Wait-For 'the other day' { (Get-Lines 'Send it').Current.Name -match '^Send it, Tomorrow, ' } | Out-Null
     Open-Line 'Send it' 'TitleBox'
     Invoke-Element (Wait-Name 'Remove due' $types::Button)
     Select-Item 'StatusBox' 'Completed'
@@ -634,14 +675,25 @@ Check 'a new contact with a photo' {
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'Enter a given name, family name, or organization.' | Out-Null
     Set-Text 'CompanyBox' 'Lighthouse Ltd'
-    $file = Join-Path (Split-Path $ProcessList) 'large-picture.png' # The path has no `~`, which would be Enter.
+    # A picture that says it is far larger than any memory. The path has no `~`, which would be Enter.
+    $file = Join-Path (Split-Path $ProcessList) 'huge-picture.bmp'
+    $size = [BitConverter]::GetBytes(1000000)
+    [IO.File]::WriteAllBytes($file, [byte[]]([Text.Encoding]::ASCII.GetBytes('BM') + @(154, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0) +
+            @(40, 0, 0, 0) + $size + $size + @(1, 0, 32, 0) + @(0) * 124))
+    Invoke-Element (Wait-Name 'Add photo' $types::Button)
+    Wait-For 'the dialog for files' { Find-Id '1148' } | Out-Null # The box for the file name.
+    Send "$file{ENTER}"
+    Wait-Name 'This picture cannot be read.' | Out-Null
+    Assert ((Get-Text 'CompanyBox') -eq 'Lighthouse Ltd') 'what was typed'
+
+    $file = Join-Path (Split-Path $ProcessList) 'large-picture.png'
     $image = [Drawing.Bitmap]::new(2000, 1000)
     $graphics = [Drawing.Graphics]::FromImage($image)
     $graphics.Clear([Drawing.Color]::SeaGreen)
     $image.Save($file)
     $graphics.Dispose(); $image.Dispose()
     Invoke-Element (Wait-Name 'Add photo' $types::Button)
-    Wait-For 'the dialog for files' { Find-Id '1148' } | Out-Null # The box for the file name.
+    Wait-For 'the dialog for files' { Find-Id '1148' } | Out-Null
     Send "$file{ENTER}"
     Wait-Name 'Change photo' $types::Button | Out-Null
     Save-Screenshot 'contact-new'
@@ -658,23 +710,35 @@ Check 'a new contact with a photo' {
     Wait-NoLine 'Lighthouse Ltd'
 }
 
-function Open-Kept([string] $Note) {
+function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
     $bar = Wait-For "the note '$Note'" {
         Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Note)) | Select-Object -First 1
     }
     # The button stands in the same bar as the text.
     $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    $isOpen = [Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'WaitingButton'),
-        [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Open'))
-    while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isOpen))) { $bar = $walker.GetParent($bar) }
-    Invoke-Element $button
+    $isButton = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, $Id),
+        [Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name))
+    while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isButton))) { $bar = $walker.GetParent($bar) }
+    $button
 }
+
+function Open-Kept([string] $Note) { Invoke-Element (Get-NoteButton $Note 'WaitingButton' 'Open') }
 
 Check 'every kind of change that was kept' {
     Switch-Account 'kept'
     Wait-Name 'Changes on this device could not be read.' | Out-Null
     Save-Screenshot 'kept'
+
+    # Nobody knows what is in there, so it does not go without a question.
+    $unreadable = 'Changes on this device could not be read.'
+    Invoke-Element (Get-NoteButton $unreadable 'CloseButton' 'Close')
+    Wait-Name 'Discard changes?' | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the question to go' { -not (Find-Name 'Discard changes?') } | Out-Null
+    Invoke-Element (Get-NoteButton $unreadable 'CloseButton' 'Close')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-For 'the note to go' { -not (Find-Name $unreadable) } | Out-Null
 
     Open-Kept "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
     Wait-Id 'GivenBox' | Out-Null

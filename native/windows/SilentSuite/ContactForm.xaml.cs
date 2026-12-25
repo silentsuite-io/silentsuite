@@ -273,8 +273,9 @@ public sealed partial class ContactForm : EditorForm
                 ShowPhoto(jpeg);
             }
         }
-        catch (Exception error) when (Photos.IsUnreadable(error))
+        catch (Exception)
         {
+            // A picture can fail in many ways, also by its size. None may cost what was typed.
             PhotoProblem.Visibility = Visibility.Visible;
         }
         PhotoButton.IsEnabled = true;

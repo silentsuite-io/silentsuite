@@ -57,7 +57,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnSave(object sender, RoutedEventArgs e)
     {
-        if (!form.CanWrite || !SaveButton.IsEnabled) return;
+        if (SaveButton.Visibility != Visibility.Visible || !SaveButton.IsEnabled) return;
         if (form.Mistake is { } mistake) Tell(InfoBarSeverity.Error, mistake);
         else form.Save(SaveButton, Submit);
     }
@@ -96,15 +96,39 @@ public sealed partial class ItemEditor : UserControl
         {
             Tell(InfoBarSeverity.Error, error is CoreException.InvalidInput ? form.InvalidText : Messages.For(error));
         }
+        // The core may have found out on the way that the server has the kept draft.
+        WaitingChange[]? waiting = null;
+        try
+        {
+            if (replaces is not null) waiting = await core.WaitingChanges();
+        }
+        catch (CoreException)
+        {
+            // What was just said is enough.
+        }
         SetBusy(false);
+        if (waiting is not null) OnWaiting(waiting);
     }
 
     // Nothing is left to do for an entry that is gone. Text typed since then stays.
     internal void OnWaiting(IEnumerable<WaitingChange> waiting)
     {
         if (isBusy || replaces is null || waiting.Any(change => change.ChangeId == replaces)) return;
-        if (HasUnsavedText) replaces = null;
-        else Closed?.Invoke();
+        if (!HasUnsavedText)
+        {
+            Closed?.Invoke();
+        }
+        else if (form.IsNew)
+        {
+            // The server has it. Saving this once more would make a second one, and nobody can say here
+            // which of those in the list it is.
+            SaveButton.Visibility = Visibility.Collapsed;
+            Tell(InfoBarSeverity.Warning, $"This {form.Kind} was saved already. Copy your changes, then open it again.");
+        }
+        else
+        {
+            replaces = null;
+        }
     }
 
     // Something opened before the hosted service has answered, or after the session ended, is

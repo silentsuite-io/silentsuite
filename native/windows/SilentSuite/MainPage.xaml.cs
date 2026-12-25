@@ -274,10 +274,8 @@ public sealed partial class MainPage : UserControl
 
     private void Discard(WaitingChange change) => Try(async () =>
     {
-        // This is the only place that still has what was typed.
-        var hasText = change.Content is WaitingContent.ForEvent { Draft: not null }
-            or WaitingContent.ForTask { Draft: not null } or WaitingContent.ForContact { Draft: not null };
-        if (hasText && !await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard")) return;
+        // This is the only place that still has what was typed, also if it cannot be read.
+        if (!WaitingNotes.IsDeletion(change) && !await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard")) return;
         try
         {
             await core.DiscardChange(change.ChangeId);

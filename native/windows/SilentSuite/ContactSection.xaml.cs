@@ -35,6 +35,7 @@ public sealed partial class ContactSection : Section
         var answer = await Core.Contacts(typed);
         if (request != latestRequest) return;
         contacts = answer;
+        Read(answer.Select(contact => (contact.Id, contact.Revision)));
         // Another search starts at the top.
         if (typed != search) List.ItemsSource = lines = [];
         search = typed;
@@ -77,7 +78,13 @@ public sealed partial class ContactSection : Section
                 Emails = [.. draft.Emails.Select(row => row with { StoredRow = null })],
                 Addresses = [.. draft.Addresses.Select(row => row with { StoredRow = null })],
             };
-            return new ContactForm(Core, Collections, null, draft, kept.Photo);
+            var photo = kept.Photo;
+            if (photo is PhotoEdit.Keep && details is not null
+                && await Photos.Copy(await Core.ContactPhoto(details.ContactId)) is { } jpeg)
+            {
+                photo = new PhotoEdit.Replace(jpeg);
+            }
+            return new ContactForm(Core, Collections, null, draft, photo);
         }
         // The rows of the draft fit this version. Without one the next save is a conflict.
         if (kept.Draft is not null) details = details! with { Revision = kept.Revision ?? "" };
@@ -116,10 +123,8 @@ public sealed partial class ContactSection : Section
     {
         var button = (Button)sender;
         if (button.Tag is not ContactLine line) return;
-        button.IsEnabled = false;
-        await Page.Save(line.Name, () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
-        // The button may be for another contact by now.
-        button.IsEnabled = (button.Tag as ContactLine)?.CanWrite == true;
+        await SaveOnce(line.Id, line.Revision, line.Name,
+            () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
     }
 
     // Photos are read only for the lines on screen.

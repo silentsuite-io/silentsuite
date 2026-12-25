@@ -11,6 +11,8 @@ namespace SilentSuite;
 // The calendar, the tasks or the contacts. MainPage has everything around them.
 public abstract partial class Section : UserControl
 {
+    // Versions of lines that a click has changed and the list still shows.
+    private readonly HashSet<(string Id, string Revision)> changing = [];
     private bool isStarted;
     private DateOnly loadedOn;
 
@@ -61,6 +63,21 @@ public abstract partial class Section : UserControl
         Page.ShowCollections(this);
         ShowItems();
     }
+
+    // One change to a line as the list shows it. A second one before the list was read again would
+    // conflict with the first, so it is dropped. True if it was saved.
+    private protected async Task<bool> SaveOnce(string id, string revision, string title, Func<Task<SaveResult>> call)
+    {
+        if (!changing.Add((id, revision))) return false;
+        var isSaved = await Page.Save(title, call);
+        if (!isSaved) changing.Remove((id, revision));
+        return isSaved;
+    }
+
+    private protected bool IsChanging(string id, string revision) => changing.Contains((id, revision));
+
+    // The list was read and has these versions.
+    private protected void Read(IEnumerable<(string, string)> versions) => changing.IntersectWith(versions);
 
     // A kept draft for a collection that became read-only can be saved in another one as something new.
     private protected bool MustMove(string collection, bool canWrite) => !canWrite
