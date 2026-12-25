@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -190,8 +190,8 @@ function withOccurrenceWallClock(base: CalendarEvent, master: CalendarEvent, ins
 /**
  * A scoped copy is a new item with a new UID. The series' retained raw lines (RECURRENCE-ID,
  * attendees and the like) and its overrides describe the original item, so the copy starts
- * without them, as it did before they were kept. A "this and future" split moves later RDATEs
- * separately. VTIMEZONE blocks still describe the copy's TZID and stay.
+ * without them, as it did before they were kept. A "this and future" split moves later RDATEs and
+ * overrides separately. VTIMEZONE blocks still describe the copy's TZID and stay.
  */
 const WITHOUT_RETAINED_CONTENT = {
   unknownProperties: undefined,
@@ -898,6 +898,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           ...WITHOUT_RETAINED_CONTENT,
           // The new series takes over the original's later retained RDATEs.
           unknownProperties: retainedDates.from,
+          // So do its later changed and cancelled dates.
+          ...overridesAfter(master, instanceDate, newTempId),
           // A COUNT keeps only the occurrences still to come, so the two series add up to the original.
           recurrenceRule: recurrenceRuleFrom(master, instanceDate),
           startDate: instanceDate,
@@ -915,6 +917,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const move = recurrenceMovedWith(newRecurringBase, newRecurring, instanceDate, updatedMaster)
         newRecurring.exceptions = patch.exceptions
           ?? shiftRecurrenceExclusions(master, newRecurringBase, newRecurring, laterExclusions, move)
+        Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
         return saveScopedEdit(updatedMaster, newRecurring)
       }

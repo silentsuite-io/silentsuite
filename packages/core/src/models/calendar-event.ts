@@ -739,6 +739,27 @@ export function overridesBefore(event: CalendarEvent, cutoff: Date): OverrideFie
 }
 
 /**
+ * The event's overrides for occurrences after `cutoff`, for the new series `uid` that continues it
+ * there. Like that series they name no organizer or guests: those were invited to the original.
+ */
+export function overridesAfter(event: CalendarEvent, cutoff: Date, uid: string): OverrideFields {
+  const { overrides, overridesForm } = keepOverrides(event, (at) => at !== null && at > cutoff.getTime());
+  return {
+    overrides: overrides?.map((block) => {
+      let depth = 0;
+      return block.flatMap((line) => {
+        if (/^BEGIN:/i.test(line)) depth++;
+        else if (/^END:/i.test(line)) depth--;
+        else if (depth === 1 && /^(?:ORGANIZER|ATTENDEE)[;:]/i.test(line)) return [];
+        else if (depth === 1 && /^UID[;:]/i.test(line)) return [`UID:${uid}`];
+        return [line];
+      });
+    }),
+    overridesForm,
+  };
+}
+
+/**
  * `before`'s overrides for `after`, an edit of it: each RECURRENCE-ID is read as `before` reads it
  * and written in `after`'s DTSTART form, so the edited event holds them in its own form. Empty
  * when `before` has no overrides.

@@ -1905,6 +1905,30 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(shown(lastUpdated()).map((entry) => entry.startDate.toISOString().slice(0, 16)))
         .toEqual(['2027-03-01T15:00', '2027-03-08T15:00', '2027-03-17T14:00', '2027-03-29T14:00'])
     })
+
+    it.each([
+      ['another place', {}, [1, 8, 17, 29]],
+      ['a new time', { startDate: new Date('2027-03-08T11:00:00Z'), endDate: new Date('2027-03-08T12:00:00Z') }, [1, 8, 17, 29]],
+      // The dates that were not changed move from Monday to Tuesday.
+      ['a new day', { startDate: new Date('2027-03-09T09:00:00Z'), endDate: new Date('2027-03-09T10:00:00Z') }, [1, 9, 17, 30]],
+    ])('this and all future events, %s: the new series keeps both', async (_name, times, expected) => {
+      const event = seedRemote(item('Europe/Berlin').replace('SUMMARY:Moved', 'SUMMARY:Moved\r\nORGANIZER:mailto:host@example.com\r\nATTENDEE:mailto:guest@example.com'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { ...times, location: 'Room 2' }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      const { masterContent, copyContent } = lastScoped()
+      const after = shown(masterContent, copyContent)
+      expect(days(after)).toEqual(expected)
+      expect(after[2]).toMatchObject({ title: 'Moved', location: 'Room 2', startDate: new Date('2027-03-17T14:00:00Z') })
+      expect(masterContent).not.toMatch(/^RECURRENCE-ID/m)
+      expect(copyContent).not.toMatch(/^(UID:changed-dates|ORGANIZER|ATTENDEE)/m)
+    })
+
+    it('this and all future events: an earlier changed date stays with the original only', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Later' }, 'this_and_future', new Date('2027-03-29T08:00:00Z'))
+      expect(lastScoped().masterContent.match(/^RECURRENCE-ID/gm)).toHaveLength(2)
+      expect(lastScoped().copyContent).not.toMatch(/^RECURRENCE-ID/m)
+    })
   })
 
   it('deleting the overridden occurrence ("this") removes its override; another occurrence keeps it', async () => {
