@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
     private void OpenReminder(ReminderTarget target)
     {
         BringForward();
-        if (Body.Content == main) main?.Open(target);
+        (Body.Content as MainPage)?.Open(target); // Not while the user signs in again.
     }
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
