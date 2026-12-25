@@ -85,7 +85,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1;
+				MARKETING_VERSION = 0.1.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
@@ -99,7 +99,11 @@
 				// The shared core, from build-core.sh.
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core";
 				OTHER_LDFLAGS = "-lsilentsuite_core -framework CoreFoundation -framework Security -framework SystemConfiguration";
+				// What a test build is. A release changes these three. The identifier also names the data
+				// folder, the settings and the keychain item, so a release never opens a test build's data.
 				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos.test;
+				SILENTSUITE_HINT = "Test build. Use a test account.";
+				SILENTSUITE_NAME = "SilentSuite Test";
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 			};
 		};

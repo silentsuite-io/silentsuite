@@ -7,14 +7,12 @@ struct CalendarWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding<WindowArea?>(get: { state.area }, set: { if let area = $0 { state.area = area } })) {
-                Section {
-                    ForEach(WindowArea.allCases, id: \.self) { area in
-                        Label { Text(area.title) } icon: { Image(systemName: area.symbol) }
-                            .tag(area)
-                    }
-                }
-                Section {
+            // Not a list: there the Tab key does not reach the checkboxes, and the arrow keys would change
+            // the area on their way to them.
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(WindowArea.allCases, id: \.self, content: areaButton)
+                    Spacer().frame(height: 12)
                     switch state.area {
                     case .calendar:
                         ForEach(model.calendars, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
@@ -24,6 +22,7 @@ struct CalendarWindow: View {
                         ForEach(model.addressBooks, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
                     }
                 }
+                .padding(.horizontal, 10)
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 200)
         } detail: {
@@ -113,6 +112,23 @@ struct CalendarWindow: View {
         }
     }
 
+    private func areaButton(_ area: WindowArea) -> some View {
+        Button { state.area = area } label: {
+            Label {
+                Text(area.title)
+            } icon: {
+                Image(systemName: area.symbol).foregroundStyle(.tint).frame(width: 20)
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, 6)
+            .background(state.area == area ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+                        in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(state.area == area ? .isSelected : [])
+    }
+
     private func listToggle(_ id: String, _ name: String, _ color: String, _ canWrite: Bool) -> some View {
         Toggle(isOn: isShown(id)) {
             HStack {
@@ -130,9 +146,10 @@ struct CalendarWindow: View {
             }
         }
         .toggleStyle(.checkbox)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .padding(.horizontal, 6)
         .accessibilityLabel(name)
         .accessibilityHint(canWrite ? "" : String(localized: "Read-only"))
-        .selectionDisabled()
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

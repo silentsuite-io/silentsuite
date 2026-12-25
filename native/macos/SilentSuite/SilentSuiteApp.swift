@@ -8,7 +8,7 @@ struct SilentSuiteApp: App {
     @State private var state = WindowState()
 
     var body: some Scene {
-        Window("SilentSuite", id: "main") {
+        Window(AppInfo.name, id: "main") {
             Group {
                 if let model {
                     RootView(model: model, state: state)
@@ -19,7 +19,7 @@ struct SilentSuiteApp: App {
                             delegate.watch(window)
                         })
                 } else {
-                    ContentUnavailableView("SilentSuite Could Not Start", systemImage: "exclamationmark.triangle")
+                    ContentUnavailableView("\(AppInfo.name) Could Not Start", systemImage: "exclamationmark.triangle")
                 }
             }
             .frame(minWidth: 720, minHeight: 480)
@@ -45,7 +45,7 @@ private struct RootView: View {
             switch model.session {
             case nil:
                 if model.failed {
-                    ContentUnavailableView("SilentSuite Could Not Start", systemImage: "exclamationmark.triangle")
+                    ContentUnavailableView("\(AppInfo.name) Could Not Start", systemImage: "exclamationmark.triangle")
                 } else {
                     ProgressView()
                 }
@@ -70,8 +70,11 @@ private struct MenuCommands: Commands {
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
         let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain
 
+        CommandGroup(replacing: .appInfo) {
+            Button("About \(AppInfo.name)") { AppInfo.showAbout() }
+        }
         CommandGroup(replacing: .appTermination) {
-            Button("Quit SilentSuite") { delegate.quit() }
+            Button("Quit \(AppInfo.name)") { delegate.quit() }
                 .keyboardShortcut("q")
         }
         CommandGroup(replacing: .newItem) {

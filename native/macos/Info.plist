@@ -4,6 +4,16 @@
 <dict>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(SILENTSUITE_NAME)</string>
+	<key>CFBundleName</key>
+	<string>$(SILENTSUITE_NAME)</string>
+	<key>SilentSuiteCommit</key>
+	<string>$(SILENTSUITE_COMMIT)</string>
+	<key>SilentSuiteDate</key>
+	<string>$(SILENTSUITE_DATE)</string>
+	<key>SilentSuiteHint</key>
+	<string>$(SILENTSUITE_HINT)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 </dict>

@@ -39,6 +39,7 @@ struct SignInView: View {
                 .resizable()
                 .frame(width: 72, height: 72)
                 .accessibilityHidden(true)
+            if !AppInfo.hint.isEmpty { Text(AppInfo.hint) }
 
             Form {
                 if needsCode { codeFields } else { accountFields }
@@ -72,7 +73,7 @@ struct SignInView: View {
         .frame(width: 340)
         .padding(24)
         .frame(maxWidth: close == nil ? .infinity : nil, maxHeight: close == nil ? .infinity : nil)
-        .navigationTitle("SilentSuite")
+        .navigationTitle(AppInfo.name)
         .onAppear { focus = username.isEmpty ? .username : .password }
     }
 

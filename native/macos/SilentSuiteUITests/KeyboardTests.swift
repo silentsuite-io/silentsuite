@@ -40,6 +40,7 @@ final class KeyboardTests: AppTestCase {
         let app = launchDemo()
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("Test build. Use a test account.", in: app).exists, app.debugDescription)
         XCTAssertEqual(try look(through: "sign-in", of: app), [])
     }
 
@@ -108,7 +109,7 @@ final class KeyboardTests: AppTestCase {
     /// the description of the whole tree says what has the focus.
     ///
     /// Without the toolbar, which macOS leaves out of the Tab key's way: the menus have all of it. In a
-    /// list the arrow keys, Return and Space do what the controls in the rows do, except in the sidebar.
+    /// list the arrow keys, Return and Space do what the controls in the rows do.
     private func controls() -> [Control] {
         let kinds: Set = ["Button", "CheckBox", "ComboBox", "DatePicker", "Link", "MenuButton", "Outline",
                           "PopUpButton", "RadioButton", "SearchField", "SecureTextField", "Stepper", "Switch",
@@ -126,8 +127,7 @@ final class KeyboardTests: AppTestCase {
             let index = level < path.count ? path[level] + 1 : 0
             path = Array(path.prefix(level)) + [index]
             let kind = String(match.2)
-            let isSidebar = kind == "Outline" && match.3.contains("label: 'Sidebar'")
-            around = Array(around.prefix(level)) + [isSidebar ? "Sidebar" : kind]
+            around = Array(around.prefix(level)) + [kind]
             if kind == "Sheet" && !isInSheet {
                 isInSheet = true
                 found = []

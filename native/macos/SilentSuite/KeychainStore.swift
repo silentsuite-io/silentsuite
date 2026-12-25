@@ -27,7 +27,7 @@ final class KeychainStore: SecretStore {
     }
 
     func save(secret: Data) throws {
-        let data: [CFString: Any] = [kSecValueData: secret, kSecAttrLabel: "SilentSuite"]
+        let data: [CFString: Any] = [kSecValueData: secret, kSecAttrLabel: AppInfo.name]
         var status = SecItemUpdate(item as CFDictionary, data as CFDictionary)
         if status == errSecItemNotFound {
             status = SecItemAdd(item.merging(data) { $1 } as CFDictionary, nil)
