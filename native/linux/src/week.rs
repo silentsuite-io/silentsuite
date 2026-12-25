@@ -127,11 +127,17 @@ impl WeekView {
             draw_hours(grid, snapshot, drawn.get());
         }));
         grid.root.add_css_class("cal-hours");
+        // GTK would scroll to an event that was just drawn before it has its place, so
+        // `show_focused` does it.
+        let viewport = gtk::Viewport::builder()
+            .scroll_to_focus(false)
+            .child(&grid.root)
+            .build();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::External)
             .vexpand(true)
-            .child(&grid.root)
+            .child(&viewport)
             .build();
         let days = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -263,6 +269,8 @@ impl WeekView {
         self.grid.ground.queue_draw();
         for block in &*self.blocks.borrow() {
             let button = block_button(block);
+            let (top, end) = (hours.top(block.start), hours.top(block.end));
+            show_focused(&button, &self.scroller, top, end);
             let place = block.clone();
             self.grid
                 .add(&button, move |width, _| place.place(width, hours));
@@ -728,6 +736,20 @@ fn bars_height(rows: usize) -> f64 {
     } else {
         BAR_STEP * rows as f64 - (BAR_STEP - BAR)
     }
+}
+
+/// Scrolls to what is between `top` and `end` when the keyboard comes to it.
+fn show_focused(button: &gtk::Button, scroller: &gtk::ScrolledWindow, top: f64, end: f64) {
+    let focus = gtk::EventControllerFocus::new();
+    let position = scroller.vadjustment();
+    focus.connect_enter(move |focus| {
+        let window = focus.widget().and_then(|button| button.root());
+        let window = window.and_downcast::<gtk::Window>();
+        if window.is_some_and(|window| window.gets_focus_visible()) {
+            position.clamp_page(top, end);
+        }
+    });
+    button.add_controller(focus);
 }
 
 /// The scroll bar is as long as the days and the hours together.

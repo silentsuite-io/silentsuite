@@ -612,11 +612,13 @@ class DemoTests(AppTestCase):
         self.press('Save')
         self.editor_closes()
         self.see('Picnic, 14:00')
+        self.assertEqual(self.place(self.controls('Planning,')[0]).y, top)
 
         # Longer, and to another day.
         self.drag((x + day, top + 2 * hour - 3), (x + day, top + 3 * hour - 3), lambda: self.screenshot('week-longer'))
         self.see('Event moved')
         self.wait(lambda: self.height('Picnic') > 2.8 * hour, 'the event does not get longer')
+        self.screenshot('week-longer-saved')
         self.drag((x + day, top + hour), (x + 2 * day, top + 2 * hour), lambda: self.screenshot('week-move'))
         self.wait(lambda: 'Thursday 24' in self.see('Picnic,').get_name(), 'the event does not move')
         self.screenshot('week-moved')
