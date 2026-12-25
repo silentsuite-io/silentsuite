@@ -140,6 +140,8 @@ class CollectionLifecycleContractTest {
             position = save.indexOf(step, position + 1)
             assertTrue(step, position >= 0)
         }
+        assertTrue(save.contains("showCollectionSaveError(applicationContext.getString(R.string.collection_save_error))"))
+        assertFalse(save.contains("showCollectionSaveError(\""))
     }
 
     @Test

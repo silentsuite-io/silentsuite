@@ -193,6 +193,51 @@ const DAY_MAP: Record<string, number> = {
   SA: 6,
 };
 
+/** UNTIL moved by whole `days`, in its own form. */
+function moveUntil(value: string, days: number, from: number, to: number, zone: Zone): string {
+  const utc = /Z$/i.test(value);
+  const end = parseUntil(value, zone);
+  if (!Number.isFinite(end)) return value; // Unreadable or empty in an imported rule: keep it.
+  let civil = zone.toCivil(end) + days * DAY_MS;
+  // Its time of day still includes (or excludes) an occurrence on its date at the series' new time.
+  const dayStart = Math.floor(civil / DAY_MS) * DAY_MS;
+  const timeOfDay = (at: number) => at - Math.floor(at / DAY_MS) * DAY_MS;
+  civil = civil - dayStart >= timeOfDay(from)
+    ? Math.max(civil, dayStart + timeOfDay(to))
+    : Math.min(civil, dayStart + timeOfDay(to) - 1000);
+  const text = new Date(utc ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
+  return !/T/i.test(value) ? text.slice(0, 8) : utc ? `${text}Z` : text;
+}
+
+/**
+ * `rrule` for a series whose first wall clock moved from `from` to `to` (civil ms, each in its own
+ * zone). A weekly rule on just the weekday of `from` takes the weekday of `to`, and with `withUntil`
+ * the end moves by the same days, so the series keeps its number of occurrences. Undefined when the
+ * day did not change, or when the rule names days that have no single meaning after the move
+ * (one of several weekdays, "the second Tuesday").
+ */
+export function moveRecurrenceRule(
+  rrule: string,
+  from: number,
+  to: number,
+  timeZone: string | undefined,
+  withUntil: boolean,
+): string | undefined {
+  const days = Math.floor(to / DAY_MS) - Math.floor(from / DAY_MS);
+  if (!days) return undefined;
+  const parts = rrule.split(';');
+  const selectors = parts.filter((part) => /^BY/i.test(part));
+  const weekday = (civil: number) => Object.keys(DAY_MAP)[new Date(civil).getUTCDay()]!;
+  const weekly = parseRRule(rrule).freq === 'WEEKLY' && selectors.length === 1 && /^BYDAY=/i.test(selectors[0]!);
+  const oneWeekday = weekly && selectors[0]!.toUpperCase() === `BYDAY=${weekday(from)}`;
+  if (selectors.length > 0 && !oneWeekday && !(weekly && days % 7 === 0)) return undefined;
+  return parts.map((part) => {
+    if (oneWeekday && part === selectors[0]) return `BYDAY=${weekday(to)}`;
+    if (withUntil && /^UNTIL=/i.test(part)) return `UNTIL=${moveUntil(part.slice(6), days, from, to, resolveZone(timeZone))}`;
+    return part;
+  }).join(';');
+}
+
 /**
  * Civil and instant orderings can disagree only when two values are closer than the largest
  * possible difference of two UTC offsets (-12h..+14h, so 26h). Beyond this margin a civil

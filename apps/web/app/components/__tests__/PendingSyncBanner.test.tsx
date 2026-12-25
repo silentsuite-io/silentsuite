@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import messages from '@/messages/en.json'
 import { PendingSyncBanner } from '../PendingSyncBanner'
 import { setSessionScope } from '@/app/lib/session-scope'
 
@@ -75,6 +76,18 @@ describe('PendingSyncBanner', () => {
         'dark:text-orange-200',
       )
     })
+  })
+
+  it('says the queue is full above the held changes, not below the part of the list in view', async () => {
+    getAll.mockResolvedValue([HELD])
+    try {
+      renderWithIntl(<PendingSyncBanner />)
+      const held = await screen.findByText(messages.SharedSync.heldTargetMissing)
+      const full = screen.getByText(/Offline queue is full/i)
+      expect(full.compareDocumentPosition(held) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    } finally {
+      getAll.mockResolvedValue([])
+    }
   })
 
   describe('where the waiting changes are kept', () => {

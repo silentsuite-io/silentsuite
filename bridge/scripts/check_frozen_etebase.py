@@ -168,6 +168,14 @@ def check_python_runtime(archive: CArchiveReader, expected: str) -> None:
         checked.append(base)
     if not any(base.startswith("_ssl.") for base in checked):
         sys.exit("ERROR: no bundled _ssl extension found")
+    major, minor = expected.split(".")[:2]
+    library = {
+        "win32": f"python{major}{minor}.dll",
+        "darwin": "Python",
+        "linux": f"libpython{major}.{minor}.so.1.0",
+    }[sys.platform]
+    if library not in checked:
+        sys.exit(f"ERROR: no bundled CPython library ({library}) found")
     print(f"bundled Python runtime files match the build interpreter: {sorted(checked)}")
 
 

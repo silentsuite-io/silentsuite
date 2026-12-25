@@ -1452,7 +1452,8 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
   it('disables Review for an invitation that cannot be opened but still allows Decline', async () => {
     const { invitationManager } = setupPage('calendar', [incomingInvitation({ signedEncryptionKey: new Uint8Array([1]) })])
 
-    expect(await screen.findByText('Sender key unavailable')).toBeInTheDocument()
+    expect(await screen.findByText('This invitation cannot be opened.')).toBeInTheDocument()
+    expect(screen.queryByText('Sender key unavailable')).toBeNull()
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     await screen.findByText('Declined the invitation from friend@example.com.')
@@ -1463,7 +1464,7 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
   it('offers only Decline, after one line, for an invitation for a collection type the app does not use', async () => {
     const { invitationManager } = setupPage('calendar', [incomingInvitation({ collectionType: 'silentsuite.preferences' })])
 
-    const line = await screen.findByText('This invitation is for a kind of collection the app does not use. You can decline it.')
+    const line = await screen.findByText('This invitation is for a kind of collection the app does not use.')
     expect(screen.getByText('friend@example.com · Read/write')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
     expect(screen.queryByText('Sender key unavailable')).toBeNull()

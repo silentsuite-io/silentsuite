@@ -95,8 +95,13 @@ server {
 
 **Cloudflare Tunnel** (no open ports needed):
 ```bash
-cloudflared tunnel --url http://localhost:3735
+cloudflared tunnel login
+cloudflared tunnel create silentsuite
+cloudflared tunnel route dns silentsuite sync.example.com
+cloudflared tunnel run --url http://localhost:3735 silentsuite
 ```
+
+Use the domain you gave the installer; it must be on your Cloudflare account. `cloudflared tunnel --url` on its own gives a temporary address that does not match it.
 
 **Nginx Proxy Manager** or other Docker-based proxies:
 

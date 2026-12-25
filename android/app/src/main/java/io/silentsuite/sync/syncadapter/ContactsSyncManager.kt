@@ -685,7 +685,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                         return null
                     }
                 } catch (e: IOException) {
-                    Logger.log.log(Level.SEVERE, "Couldn't download external resource", e)
+                    // Only the type: the message can name the host.
+                    Logger.log.severe("Couldn't download external resource (${e.javaClass.name})")
                 }
                 return null
             }

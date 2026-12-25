@@ -72,18 +72,27 @@ internal object NoteMarkdownRows {
 
     /**
      * [rendered] as rows, or [markdown] as plain text rows when laying it out fails, as parsing it does
-     * ([NoteMarkdown.parse]). [build] is [rows]; the tests of the fallback pass one that fails.
+     * ([NoteMarkdown.parse]). Plain text that ran out of memory is not laid out again, since that would ask for the
+     * same memory again: only the line about the note's size shows. [build] is [rows]; the tests of the fallback pass
+     * one that fails.
      */
-    fun rowsOrPlain(rendered: NoteMarkdown.Rendered, markdown: String, build: (NoteMarkdown.Rendered) -> List<Row> = ::rows): List<Row> =
-        try {
-            build(rendered)
+    fun rowsOrPlain(rendered: NoteMarkdown.Rendered, markdown: String, build: (NoteMarkdown.Rendered) -> List<Row> = ::rows): List<Row> {
+        val tooLarge = try {
+            return build(rendered)
         } catch (e: Exception) {
-            rows(NoteMarkdown.plain(markdown))
+            false
         } catch (e: StackOverflowError) {
-            rows(NoteMarkdown.plain(markdown))
+            false
         } catch (e: OutOfMemoryError) {
-            rows(NoteMarkdown.plain(markdown, tooLarge = true))
+            true
         }
+        if (tooLarge && rendered is NoteMarkdown.Rendered.Plain) return listOf(Row(Kind.TOO_LARGE))
+        return try {
+            build(NoteMarkdown.plain(markdown, tooLarge))
+        } catch (e: OutOfMemoryError) {
+            listOf(Row(Kind.TOO_LARGE))
+        }
+    }
 
     /**
      * What a screen reader says for one table row, which it reads as one stop: a header row's names in order; a body
@@ -173,7 +182,10 @@ internal object NoteMarkdownRows {
 
     fun rows(rendered: NoteMarkdown.Rendered): List<Row> = when (rendered) {
         is NoteMarkdown.Rendered.Plain -> (if (rendered.tooLarge) listOf(Row(Kind.TOO_LARGE)) else emptyList()) +
-            split(rendered.text).map { Row(Kind.PLAIN, text = Styled(it, emptyList())) }
+            ranges(rendered.text).map { (start, end) ->
+                // U+0000 shows as U+FFFD, replaced in each piece: over the whole body it would take one more copy of it.
+                Row(Kind.PLAIN, text = Styled(rendered.text.substring(start, end).replace('\u0000', '\uFFFD'), emptyList()))
+            }
         is NoteMarkdown.Rendered.Blocks -> Flattener().run { blocks(rendered.blocks, Context()); out }
     }
 

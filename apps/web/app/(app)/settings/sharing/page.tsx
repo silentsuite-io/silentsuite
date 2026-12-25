@@ -668,7 +668,7 @@ export default function SharingSettingsPage() {
                   </p>
                   {!invitation.supported
                     ? <p className="text-xs text-[rgb(var(--muted))]">{t('unsupportedType')}</p>
-                    : !invitation.senderFingerprint && <p className="text-xs text-red-400">{t('missingKey')}</p>}
+                    : !invitation.senderFingerprint && <p className="text-xs text-red-400">{t(invitation.hasSenderKey ? 'cannotOpen' : 'missingKey')}</p>}
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => handleReject(invitation)} className={secondaryButton}>
