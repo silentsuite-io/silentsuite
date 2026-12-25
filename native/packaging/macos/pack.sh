@@ -22,10 +22,16 @@ mkdir "$folder"
 # The name of the folder is not a part of the signature.
 ditto "$stage/build/Build/Products/Release/SilentSuite.app" "$folder/SilentSuite Test.app"
 info="$folder/SilentSuite Test.app/Contents/Info.plist"
-[[ $(plutil -extract CFBundleName raw "$info") == "SilentSuite Test" ]]
+# With `exit`, because the bash of macOS goes on after a `[[ ]]` that is not true.
+expect() {
+  local found
+  found=$(plutil -extract "$1" raw "$info")
+  [[ $found == "$2" ]] || { echo "$1 is $found and not $2" >&2; exit 1; }
+}
+expect CFBundleName "SilentSuite Test"
 # Otherwise nobody could say which build a tester has.
-[[ $(plutil -extract SilentSuiteCommit raw "$info") == "$commit" ]]
-[[ $(plutil -extract SilentSuiteDate raw "$info") == "$date" ]]
+expect SilentSuiteCommit "$commit"
+expect SilentSuiteDate "$date"
 python3 "$here/../notices.py" --source "$source" --commit "$(git -C "$source" rev-parse HEAD)" \
   --crates "$source/native/core/Cargo.toml" aarch64-apple-darwin \
   --generator 'uniffi_bindgen (MPL-2.0) https://crates.io/crates/uniffi_bindgen' "$folder"
