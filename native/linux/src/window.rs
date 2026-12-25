@@ -901,7 +901,12 @@ impl MainWindow {
     }
 
     /// The user has drawn an event to another time, which is in the time zone of the calendar.
-    async fn move_event(self: Rc<Self>, event: Box<DayEvent>, start: CivilDateTime, end: CivilDateTime) {
+    async fn move_event(
+        self: Rc<Self>,
+        event: Box<DayEvent>,
+        start: CivilDateTime,
+        end: CivilDateTime,
+    ) {
         let event = event.occurrence;
         if self.editor.borrow().is_some() || !self.changing.borrow_mut().insert(event.id.clone()) {
             return;

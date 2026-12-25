@@ -988,7 +988,8 @@ impl BlockText {
         snapshot.push_clip(&rect(8.0, top, space, TIME.line));
         let mut words = text;
         let mut shown = line(block, words, TIME, false, None);
-        while let (true, Some((fewer, _))) = (shown.width() > space - 23.0, words.rsplit_once(' ')) {
+        while let (true, Some((fewer, _))) = (shown.width() > space - 23.0, words.rsplit_once(' '))
+        {
             words = fewer;
             shown = line(block, words, TIME, false, None);
         }
