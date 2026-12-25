@@ -316,6 +316,11 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     /** The uids of the items the server holds in [uid], deleted ones included. */
     fun itemUids(uid: String): Set<String> = synchronized(lock) { collections.getValue(uid).items.keys.toSet() }
 
+    /** The current revision of every item of [uid] by item uid, deleted ones included. */
+    fun revisions(uid: String): Map<String, String?> = synchronized(lock) {
+        collections.getValue(uid).items.mapValues { revisionOf(it.value.body) }
+    }
+
     /** A new item stoken for a collection, as if another device changed its notes. */
     fun touchItems(uid: String) = synchronized(lock) {
         val stored = collections.getValue(uid)

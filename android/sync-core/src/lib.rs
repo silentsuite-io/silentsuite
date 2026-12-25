@@ -260,6 +260,8 @@ impl Listing {
 }
 
 #[cfg(test)]
+mod random_tests;
+#[cfg(test)]
 mod tests;
 
 /// The test adapters never wait, so the first poll finishes every call.
