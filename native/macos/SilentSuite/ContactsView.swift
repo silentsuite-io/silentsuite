@@ -12,6 +12,7 @@ struct ContactsView: View {
         let shown = model.contacts.filter { !state.hidden.contains($0.bookId) }
         HSplitView {
             List(shown, id: \.id, selection: $selection) { row($0) }
+                .accessibilityLabel("Contacts")
                 .contextMenu(forSelectionType: String.self) { ids in
                     let contact = shown.first { $0.id == ids.first }
                     Group {

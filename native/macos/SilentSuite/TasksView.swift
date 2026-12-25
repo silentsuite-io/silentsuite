@@ -29,6 +29,7 @@ struct TasksView: View {
                 }
             }
         }
+        .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Open") { open(ids.first) }
         } primaryAction: { ids in

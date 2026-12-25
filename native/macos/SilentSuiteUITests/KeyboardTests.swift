@@ -45,12 +45,23 @@ final class KeyboardTests: AppTestCase {
 
     private func look(through place: String, of app: XCUIApplication) throws -> [String] {
         var problems: [String] = []
-        // All of them at once, not only the first.
-        try app.performAccessibilityAudit { issue in
-            problems.append("\(place): \(issue.detailedDescription) \(issue.element?.description ?? "")")
+        // Not the contrast: it also reports the system's own text colors and what a sheet dims.
+        try app.performAccessibilityAudit(for: .all.subtracting(.contrast)) { issue in
+            let element = issue.element?.description ?? ""
+            if !self.isOfTheSystem(issue.auditType, element) {
+                problems.append("\(place): \(issue.detailedDescription) \(element)")
+            }
+            // All of them at once, not only the first.
             return true
         }
         return problems + missedByTab(in: place, of: app)
+    }
+
+    /// What AppKit and SwiftUI put around the app's own elements, and controls of theirs.
+    private func isOfTheSystem(_ type: XCUIAccessibilityAuditType, _ element: String) -> Bool {
+        if element == "TouchBar" || element.contains("emoji & symbols") { return true }
+        if type == .action { return ["PopUpButton", "CheckBox"].contains { element.hasSuffix($0) } }
+        return ["", "Group", "Other"].contains(element)
     }
 
     private struct Control {
@@ -88,8 +99,8 @@ final class KeyboardTests: AppTestCase {
             other.starts(with: path)
                 // The arrow keys go from one to the other.
                 || control.kind == "RadioButton" && other.dropLast() == path.dropLast()
-                // A field and its arrows are one control.
-                || control.kind != "Button" && path.starts(with: other)
+                // A date and its arrows are one control.
+                || control.kind == "Stepper" && path.starts(with: other)
         }
     }
 

@@ -37,6 +37,7 @@ struct AgendaView: View {
                     .id(day.id)
                 }
             }
+            .accessibilityLabel("Agenda")
             .contextMenu(forSelectionType: Row.self) { rows in
                 Button("Open") { open(rows.first) }
             } primaryAction: { rows in
@@ -81,5 +82,6 @@ struct AgendaView: View {
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(event.spokenText)
+        .accessibilityAddTraits(.isStaticText)
     }
 }
