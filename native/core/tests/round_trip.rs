@@ -687,6 +687,23 @@ fn titles_of(user: &str) -> Vec<String> {
     titles
 }
 
+/// In the files of the app and their names.
+fn nothing_can_be_read(folder: &Path, words: &[&str]) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            nothing_can_be_read(&path, words);
+            continue;
+        }
+        let mut content = fs::read(&path).unwrap();
+        content.extend(path.file_name().unwrap().as_encoded_bytes());
+        for word in words.iter().chain(&[TRAVELLER, "SUMMARY", "Fixture calendar"]) {
+            let mut parts = content.windows(word.len());
+            assert!(!parts.any(|part| part == word.as_bytes()), "{} can be read", path.display());
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs the server that round-trip.mjs starts"]
 fn changes_made_on_the_way_are_sent_at_home() {
@@ -723,6 +740,7 @@ fn changes_made_on_the_way_are_sent_at_home() {
     let same = change_id(app.rename(&app.open("There", 2), "Away", ALL));
     assert!(first != second && second == same);
     drop(app);
+    nothing_can_be_read(&data_folder(TRAVELLER), &["There", "Away", &password()]);
     let app = start(&store);
     let changes = block_on(app.client.waiting_changes()).unwrap();
     assert!(changes.iter().all(|change| change.stored));

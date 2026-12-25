@@ -665,3 +665,28 @@ fn an_account_that_billing_never_admitted_stays_readable_while_the_app_runs() {
     assert_eq!(copy_state(&account), OfflineCopy::Kept);
     assert_eq!(titles(&account), ["Lunch"]);
 }
+
+/// Measured in a release build, see `native-core.yml`.
+#[test]
+#[ignore = "takes long in a debug build"]
+fn the_app_starts_fast_with_many_events() {
+    let device = Device::new(false);
+    let events = (0..10_000).map(|at| {
+        // Over ten years, and each tenth is a series.
+        let date = format!("20{:02}{:02}{:02}T", 20 + at / 1000, 1 + at % 12, 1 + at % 28);
+        let rule = if at % 10 == 0 { "\r\nRRULE:FREQ=WEEKLY" } else { "" };
+        let event = event(&format!("Event {at}"));
+        let event = event.replace("20260602T", &date);
+        event.replace("T110000", &format!("T110000{rule}"))
+    });
+    device.other.add_all(&device.calendar, events);
+    device.sync_once();
+    let start = Instant::now();
+    let account = device.start_offline();
+    let opened = start.elapsed();
+    let shown = titles(&account);
+    let all = start.elapsed();
+    assert!(shown.len() > 500);
+    println!("10,000 events: open after {opened:?}, a week shown after {all:?}");
+    assert!(all < Duration::from_secs(3));
+}

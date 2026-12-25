@@ -464,6 +464,13 @@ impl Other {
         item.uid().to_owned()
     }
 
+    pub(crate) fn add_all(&self, calendar: &str, contents: impl Iterator<Item = String>) {
+        let manager = self.items(calendar);
+        let new = contents.map(|content| manager.create(&ItemMetadata::new(), content.as_bytes()));
+        let new: Vec<Item> = new.map(|item| item.unwrap()).collect();
+        manager.transaction(new.iter(), None).unwrap();
+    }
+
     fn change(&self, calendar: &str, uid: &str, change: impl FnOnce(&mut Item)) {
         let items = self.items(calendar);
         let mut item = items.fetch(uid, None).unwrap();
