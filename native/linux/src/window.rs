@@ -333,12 +333,11 @@ impl MainWindow {
                 }
             }
         });
-        let targets: [(&str, fn(String) -> Target); 3] = [
-            ("open", Target::Event),
+        for (name, target) in [
+            ("open", Target::Event as fn(String) -> Target),
             ("open-task", Target::Task),
             ("open-contact", Target::Contact),
-        ];
-        for (name, target) in targets {
+        ] {
             self.on(&action(name, Some(text)), move |main, value| {
                 if let Some(id) = value.and_then(|value| value.get()) {
                     main.edit(target(id));

@@ -30,6 +30,8 @@ try {
       NODE_EXTRA_CA_CERTS: authority,
       SSL_CERT_FILE: authority,
       SS_FIXTURE_SERVER: SYNC_A,
+      // For the other client. Without an address its library would use a public server.
+      SS_FIXTURE_DIRECT: SYNC_A,
       SS_FIXTURE_WORK: work,
       // SIGUSR2 to this process stops the server.
       SS_FIXTURE_RUNNER: String(process.pid),
