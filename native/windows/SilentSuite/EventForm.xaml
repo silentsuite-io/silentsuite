@@ -16,6 +16,12 @@
       <TimePicker x:Name="EndTime" VerticalAlignment="Bottom" AutomationProperties.Name="End time" />
     </StackPanel>
     <TextBlock x:Name="ZoneText" Style="{ThemeResource CaptionTextBlockStyle}" Visibility="Collapsed" />
+    <TextBlock
+        x:Name="ReplacedText"
+        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+        Text="Date and repeat were reset. Check them before you save."
+        TextWrapping="Wrap"
+        Visibility="Collapsed" />
     <ComboBox x:Name="RepeatBox" Width="280" Header="Repeat" />
     <StackPanel x:Name="RepeatFields" Spacing="12" Visibility="Collapsed">
       <NumberBox

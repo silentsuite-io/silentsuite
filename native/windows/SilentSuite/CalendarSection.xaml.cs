@@ -48,7 +48,9 @@ public sealed partial class CalendarSection : Section
         var draft = kept.Draft ?? details!.Draft;
         // The draft of a single occurrence has the rule of its series, which must not start again.
         if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
-        return new EventForm(Core, Collections, details, draft);
+        // The occurrence and the draft fit this version. Without one the next save is a conflict.
+        if (details is not null) details = details with { Revision = kept.Revision ?? "" };
+        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced);
     }
 
     private protected override async Task LoadItems()

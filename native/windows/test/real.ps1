@@ -27,6 +27,17 @@ function Get-Stored([string] $Text) {
     node $otherClient show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.content.Contains($Text) }
 }
 
+# A change goes to the server a little later if the app was not connected yet.
+function Wait-Stored([string] $Text) {
+    Wait-For "'$Text' on the server" { Get-Stored $Text } 70 | Out-Null
+    Assert (@(Get-Stored $Text).Count -eq 1) "'$Text' only once on the server"
+}
+
+# Nothing waits any more.
+function Wait-Synced {
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } 70 | Out-Null
+}
+
 function Set-Server {
     Set-Text 'NameField' $env:SS_FIXTURE_USER
     (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
@@ -63,18 +74,24 @@ function Exit-Account {
     Wait-Id 'NameField' | Out-Null
 }
 
-# The folder has the lock, files of key fingerprints and what is named here. None is readable.
+# The folder has the lock, files of key fingerprints and what is named here: the session, the offline
+# copy, or the note that a sign-out is not finished. None is readable.
 function Assert-Disk([string[]] $More) {
     $files = @(Get-ChildItem $folder -Recurse -File)
-    $names = @($files.Name | Where-Object { $_ -in 'lock', 'session', 'session.new' } | Sort-Object)
-    Assert (($names -join ' ') -eq ((@('lock') + $More | Where-Object { $_ }) -join ' ')) "no other files than expected: $names"
-    $others = @($files | Where-Object { $_.Name -notin $names -and $_.FullName -notlike '*\collection-keys\*' })
-    Assert (-not $others) "no other files than expected: $($others.Name)"
+    $names = @($files | Where-Object { $_.FullName -notlike '*\collection-keys\*' } | ForEach-Object {
+            switch -Wildcard ($_.FullName) {
+                '*\offline\*.db*' { 'copy' }
+                '*\offline\*.wipe' { 'wipe' }
+                default { Split-Path $_ -Leaf }
+            }
+        } | Sort-Object -Unique)
+    $expected = @(@('lock') + $More | Where-Object { $_ } | Sort-Object)
+    Assert (($names -join ' ') -eq ($expected -join ' ')) "$expected on the disk, not $names"
     $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_SERVER,
         $env:SS_FIXTURE_APP_SERVER
     foreach ($file in $files) {
         if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
-        $text = Get-Content $file.FullName -Raw -Encoding latin1
+        $text = "$(Get-Content $file.FullName -Raw -Encoding latin1)"
         # Not which one: this goes to a public log.
         Assert (-not ($secrets | Where-Object { $text.Contains($_) })) 'no account data in the file'
     }
@@ -180,7 +197,7 @@ Check 'a real account from sign-in to sign-out' {
         -not (Find-Id 'TitleBox')
     } | Out-Null
     Wait-Event 'Kept' | Out-Null
-    Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'the kept change on the server'
+    Wait-Stored 'SUMMARY:Kept'
     Assert (-not (Find-Name 'Your session ended. Sign in to sync and make changes.')) 'no note'
 
     # A second start ends at once and shows the first window again.
@@ -208,9 +225,9 @@ Check 'signing in to stay signed in' {
     Wait-Event 'Kept' | Out-Null
 }
 
-$ready = { Wait-Event 'Kept' | Out-Null }
+$ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 Check 'the next start is signed in and can save' {
-    Assert-Disk 'session'
+    Assert-Disk 'copy', 'session'
     # The session is too old, so the core renews it, and only the new one opens the app again.
     node $otherClient expire
     Open-Event 'Kept'
@@ -235,12 +252,62 @@ Check 'a save whose answer was lost settles by itself' {
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'the event on the server'
     Remove-Item $lose
     # Without a word from the user: the core looks every 30 seconds.
-    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } 70 | Out-Null
+    Wait-Synced
     Assert (-not (Find-Id 'WaitingButton')) 'no note'
     Wait-Event 'Lost answer' | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'one event'
 }
 
+Set-Content $lose 'everything'
+$ready = {
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3' # The agenda has room for all events of a day.
+    Wait-Event 'Kept' | Out-Null
+}
+Check 'a start without a connection shows the calendar and keeps changes' {
+    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline' } | Out-Null
+    Save-Screenshot 'real-offline'
+    Open-Event 'Kept'
+    Set-Text 'LocationBox' 'Room 5b'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    New-Event 'Made offline'
+    Wait-Closed
+    Wait-Event 'Made offline' | Out-Null
+    Open-Event 'Lost answer'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
+    Wait-Closed
+    Wait-For 'the event to go' { -not (Get-Events 'Lost answer') } | Out-Null
+    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 3 not confirmed' } | Out-Null
+    Assert-Disk 'copy', 'session'
+    # All three are stored, so the window closes without a question.
+}
+
+Check 'changes that wait outlast a restart and are sent once' {
+    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 3 not confirmed' } | Out-Null
+    Wait-Event 'Made offline' | Out-Null
+    Assert (-not (Get-Events 'Lost answer')) 'the deleted event is still gone'
+    Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
+    Open-Event 'Kept'
+    Assert ((Get-Text 'LocationBox') -eq 'Room 5b') 'the change from before'
+    Send '{ESC}'
+    Wait-Closed
+    Assert (-not (Get-Stored 'Room 5b') -and -not (Get-Stored 'SUMMARY:Made offline')) 'nothing on the server yet'
+
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Wait-Stored 'LOCATION:Room 5b'
+    Wait-Stored 'SUMMARY:Made offline'
+    Assert (-not (Get-Stored 'SUMMARY:Lost answer')) 'the deleted event is gone on the server'
+    Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'one changed event'
+    Assert (@(Get-Events 'Made offline').Count -eq 1) 'one new event'
+    Assert (-not (Find-Id 'WaitingButton')) 'no note'
+}
+Remove-Item $lose -ErrorAction Ignore # If the check before has failed.
+
+$ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 Check 'closing the window while a change is being saved' {
     Open-Event 'Kept'
     Set-Text 'LocationBox' 'Room 6'
@@ -270,7 +337,6 @@ Check 'a change that was not saved survives signing in again and makes no second
     New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
-    Invoke-Element (Wait-Name 'Check again' $types::Button)
     $note = "$([char]0x201C)Typed$([char]0x201D) was changed elsewhere. Your changes are not saved."
     Wait-Name $note | Out-Null
 
@@ -297,13 +363,14 @@ Check 'a change that was not saved survives signing in again and makes no second
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-For 'the events' { Get-Events 'Theirs again' } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } 70 | Out-Null
     Invoke-Element (Wait-Id 'WaitingButton')
     Wait-Name 'Your changes are not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'Typed') 'the typed title'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
     Wait-Event 'Typed' | Out-Null
-    Assert (@(Get-Stored 'SUMMARY:Typed').Count -eq 1) 'one event on the server'
+    Wait-Stored 'SUMMARY:Typed'
     Assert (-not (Get-Stored 'SUMMARY:Theirs again')) 'the same event'
 }
 
@@ -369,7 +436,7 @@ Check 'the next sign-in stores the session again' {
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode $script:codes[5]
     Wait-Event 'Kept' | Out-Null
-    Assert-Disk 'session'
+    Assert-Disk 'copy', 'session'
 }
 
 # While another program has the file open like this, it can be read but not deleted.
@@ -380,16 +447,16 @@ Check 'signing out with a session that cannot be deleted' {
     $held = Lock-Session
     try { Exit-Account } finally { $held.Dispose() }
     Assert (-not (Find-Name $notRead)) 'nothing about reading'
-    Assert-Disk 'session'
+    Assert-Disk 'session', 'wipe'
 }
 
 $ready = { Wait-For 'the sign-in' { (Find-Id 'NameField') -or (Find-Id 'SignInButton') } | Out-Null }
 Check 'the session that was left cannot be used' {
     Assert (-not (Get-Events 'Kept')) 'no events'
     Save-Screenshot 'session-left'
+    Assert-Disk # This start has finished the sign-out.
 }
 
-Remove-Item "$folder/session"
 $ready = { Wait-Id 'NameField' | Out-Null }
 Check 'signing out with neither the session deleted nor the server there' {
     Set-Server

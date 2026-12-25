@@ -28,7 +28,9 @@ public sealed partial class EventForm : EditorForm
     private DateTime lastStart;
 
     // `draft` is not what is stored if it comes from a change that was not saved.
-    internal EventForm(CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft)
+    // Then `scheduleReplaced` says that its date or repeat is not what the user typed.
+    internal EventForm(
+        CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft, bool scheduleReplaced = false)
     {
         this.core = core;
         this.collections = collections;
@@ -61,6 +63,11 @@ public sealed partial class EventForm : EditorForm
         {
             ZoneText.Text = zone;
             ZoneText.Visibility = Visibility.Visible;
+        }
+        if (scheduleReplaced && CanWrite)
+        {
+            ReplacedText.Visibility = Visibility.Visible;
+            AutomationProperties.GetDescribedBy(StartDate).Add(ReplacedText);
         }
         lastStart = start.Value.ToDateTime();
         FillRepeat(draft.Repeat);

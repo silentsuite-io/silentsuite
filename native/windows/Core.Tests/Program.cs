@@ -68,7 +68,8 @@ await Check("each save result arrives", async () =>
     var kept = (await core.WaitingChanges()).Single();
     Equal(((SaveResult.Waiting)result).ChangeId, kept.ChangeId);
     True(kept is { State: WaitingState.Waiting, Stored: true, Title: "unconfirmed" }, "the entry");
-    True(kept.Content is WaitingContent.ForEvent { OccurrenceId: null, Draft.Title: "unconfirmed" }, "the draft");
+    True(kept.Content is WaitingContent.ForEvent
+        { OccurrenceId: null, Revision: null, Draft.Title: "unconfirmed", ScheduleReplaced: false }, "the draft");
     True(await core.RetryChange(kept.ChangeId) is SaveResult.Saved, "retried");
 });
 

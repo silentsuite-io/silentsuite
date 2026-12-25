@@ -692,8 +692,19 @@ Check 'every kind of change that was kept' {
     Wait-Line 'Buy flowers' | Out-Null
     Assert (@(Get-Lines 'Buy flowers')[0].Current.Name.EndsWith(', not confirmed')) 'the sign on a task that waits'
 
+    # One of a series. Nobody else has changed its time.
+    Open-Kept "$(Quoted 'Stand-up with Zoë') was changed elsewhere. Your changes are not saved."
+    Wait-Name 'Your changes are not saved.' | Out-Null
+    $reset = 'Date and repeat were reset. Check them before you save.'
+    Assert (-not (Find-Name $reset)) 'the time as it was typed'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Wait-Closed
+
     Open-Kept "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved."
     Assert ((Get-Text 'TitleBox') -eq 'Planning and review') 'the typed title'
+    Wait-Name $reset | Out-Null
+    Save-Screenshot 'event-kept'
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::MenuItem)
     Wait-Closed

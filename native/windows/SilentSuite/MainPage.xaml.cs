@@ -17,11 +17,11 @@ public sealed partial class MainPage : UserControl
     private readonly Section[] sections; // In the order of the pane.
     private Section current;
     private WaitingChange[] waiting = [];
-    private bool isOffline;
+    private bool isOffline = true; // Until the server has answered.
     private SessionState session = new SessionState.Opening();
     private bool isStored = true;
     private OfflineCopy copyState = OfflineCopy.Kept;
-    // Each start is without access until the hosted service has answered. Only a long wait is shown.
+    // A start can be without access until the hosted service has answered. Only a long wait is shown.
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
 
