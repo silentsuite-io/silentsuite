@@ -83,13 +83,14 @@ export async function removeCloudBackup(account: Account): Promise<void> {
 
 /**
  * Before the account is deleted: the sync account outlives it, and with it the stored cloud login.
- * Resolves only once the server says there is no connection, or that it has no backups (404).
+ * Throws only for a failure that may pass, so the user can try again. Without a working sync session (no account,
+ * or 401) this cannot be done here, and that must never keep anyone from deleting their account.
  */
 export async function endCloudBackup(account: Account | null): Promise<void> {
-  if (!account?.authToken) throw new CloudBackupError(401, '', null)
+  if (!account?.authToken) return
   try {
     await removeCloudBackup(account)
   } catch (error) {
-    if (!(error instanceof CloudBackupError && error.status === 404)) throw error
+    if (!(error instanceof CloudBackupError && [401, 404].includes(error.status))) throw error
   }
 }

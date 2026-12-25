@@ -299,7 +299,6 @@ describe('Security page account action when hosted (control)', () => {
   it.each<[string, () => void]>([
     ['the server fails', () => { backup = async () => new Response(null, { status: 503 }) }],
     ['there is no answer', () => { backup = () => Promise.reject(new TypeError('offline')) }],
-    ['this tab has no sync session', () => { mocks.etebaseState.account = null }],
   ])('keeps the account when backups cannot be switched off because %s, and lets the user try again', async (_case, fail) => {
     fail()
     renderWithIntl(<SecurityPage />)
@@ -309,10 +308,21 @@ describe('Security page account action when hosted (control)', () => {
     expect(mocks.logout).not.toHaveBeenCalled()
 
     backup = async () => new Response(null, { status: 204 })
-    mocks.etebaseState.account = { authToken: 'token', serverUrl: 'https://server.silentsuite.io' }
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+  })
+
+  it.each<[string, () => void]>([
+    ['this tab has no sync session', () => { mocks.etebaseState.account = null }],
+    ['the sync session has ended', () => { backup = async () => new Response(null, { status: 401 }) }],
+  ])('still deletes the account when %s', async (_case, without) => {
+    without()
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) })
+    renderWithIntl(<SecurityPage />)
+    confirmDelete()
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+    expect(billingAccountDeleteCalls()).toHaveLength(1)
   })
 
   it('deletes nothing when another account signs in while backups are switched off', async () => {
