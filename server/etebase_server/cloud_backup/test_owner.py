@@ -420,9 +420,10 @@ def test_connect_limit_outlives_the_connection(account):
 def test_run_limit_outlives_the_connection(account):
     refused(account.send("POST", "run/"), 404, "not_connected")
     account.connect()
-    BackupConfig.objects.update(state="error", error="full", next_run_at=None, attempts=4)
+    BackupConfig.objects.update(state="error", error="full", next_run_at=None, attempts=4, can_delete=False)
     assert account.send("POST", "run/").status_code == 204
     assert account.row.next_run_at <= timezone.now() and account.row.attempts == 0
+    assert account.row.can_delete  # Worth another try when the user acts.
     account.send("DELETE")
     account.connect()
     reply = account.send("POST", "run/")

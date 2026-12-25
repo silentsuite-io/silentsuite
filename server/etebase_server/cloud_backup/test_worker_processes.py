@@ -213,6 +213,25 @@ def test_child_that_dies_is_replaced(cloud, start):
     assert not set(before) & set(running.children)
 
 
+def test_children_that_cannot_claim_say_so_once(cloud, start):
+    cloud.connect()
+
+    def rename(old, new):
+        with connection.cursor() as cursor:
+            cursor.execute(f"ALTER TABLE {old} RENAME TO {new}")
+
+    rename("cloud_backup_backupconfig", "hidden_backupconfig")
+    try:
+        running = start()
+        until(lambda: running.log.read_text().count("cloud_backup=cannot_claim\n") == 3)  # Once for each child.
+        sleep(5)
+        assert running.log.read_text().count("cannot_claim") == 3
+    finally:
+        rename("hidden_backupconfig", "cloud_backup_backupconfig")
+    until(lambda: cloud.row.last_success_at)
+    assert running.log.read_text().count("cannot_claim") == 3
+
+
 def test_a_new_connection_is_checked_while_all_backups_are_busy(cloud, start, user_factory, signing_key):
     hanging = Hanging(cloud.dav, "PUT", "silentsuite-backup-")
     clouds = [cloud]

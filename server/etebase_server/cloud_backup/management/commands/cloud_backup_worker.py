@@ -28,10 +28,12 @@ def _child(jobs, checks_only):
         os._exit(1)
 
     Thread(target=end_with_parent, daemon=True).start()
+    failing = False
     while True:
         try:
             close_old_connections()
             ticket = worker.claim(checks_only)
+            failing = False
             if ticket is not None:
                 jobs.send(ticket)
                 try:
@@ -40,7 +42,10 @@ def _child(jobs, checks_only):
                     jobs.send(None)
                 continue
         except Exception:
-            pass  # Usually the database. A traceback could hold a user's data.
+            # Usually the database. A traceback could hold a user's data. Say it once, not at every try.
+            if not failing:
+                worker.logger.error("cloud_backup=cannot_claim")
+            failing = True
         time.sleep(IDLE_SECONDS)
 
 
