@@ -307,6 +307,52 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     expect(await getAll(queueGuard())).toEqual([])
   })
 
+  /** Text whose save failed, held on the base the server still has; then a reload whose list has not loaded the note's SDK item. */
+  async function reloadedBeforeItemLoads() {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    server.seed(collection, [item])
+    installNoteAccount(account, collection, item)
+    showServerRow(collection, item, BASE_BODY)
+    holdNoteDraft(item.uid, {
+      draft: { title: DRAFT_TITLE, content: DRAFT_BODY },
+      base: { title: BASE_TITLE, content: BASE_BODY, revision: item.etag },
+      failed: 'error',
+    })
+    await settleNoteTextForCount()
+    resetNoteLifecycle()
+    showServerRow(collection, item, BASE_BODY)
+    useEtebaseStore.setState({ itemCache: new Map() } as any)
+    await reopenHeldNoteText()
+    const reopened = getHeldNoteDraft(item.uid)!
+    expect(reopened).toMatchObject({ failed: 'error', base: { revision: item.etag, digestOnly: expect.any(String) } })
+    return { account, collection, item, reopened }
+  }
+
+  it('saves reopened text at its base revision when the server still has it and the note\'s SDK item is not loaded yet', async () => {
+    const { account, collection, item, reopened } = await reloadedBeforeItemLoads()
+
+    const reasons: unknown[] = []
+    const saved = await useNoteStore.getState().updateNote(item.uid, reopened.draft, { base: reopened.base, onRefused: (reason) => reasons.push(reason) })
+
+    expect([saved, reasons]).toEqual([true, []])
+    expect(await serverText(account, collection, item.uid)).toBe(DRAFT_BODY)
+  })
+
+  it('refuses reopened text, and keeps it, when the server moved on and the note\'s SDK item is not loaded yet', async () => {
+    const { account, collection, item, reopened } = await reloadedBeforeItemLoads()
+    const peerItem = item._clone()
+    await peerItem.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peerItem])
+
+    const reasons: unknown[] = []
+    const saved = await useNoteStore.getState().updateNote(item.uid, reopened.draft, { base: reopened.base, onRefused: (reason) => reasons.push(reason) })
+
+    expect([saved, reasons]).toEqual([false, [undefined]])
+    expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+    expect(await getAll(queueGuard())).toHaveLength(1)
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
+  })
+
   it('lists reopened held text when the loaded list does not show its note', async () => {
     const { collection, item } = await refusedText()
     resetNoteLifecycle()

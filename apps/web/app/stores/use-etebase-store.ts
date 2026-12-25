@@ -2015,13 +2015,15 @@ async function updateNoteAtCapturedBase(
         const heldRevision = core.savedRevisionOf(fresh)
         if (heldRevision) return await publish({ item: fresh, etag: heldRevision }, null)
       }
-      // A digest-only base is compared only with the texts replaced on it, so a mismatch proves
-      // nothing about it; nor about queued text the server never had.
-      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
+      const freshRevision = core.savedRevisionOf(fresh)
+      // A digest-only base is proved by its own revision, as replay proves a queued edit, or by a text
+      // replaced on it. A mismatch proves nothing about it; nor about queued text the server never had.
+      const atBaseRevision = proofBase.digestOnly !== undefined && !fresh.isDeleted
+        && knownRevision(proofBase.revision) && freshRevision === proofBase.revision
+      if (!atBaseRevision && !await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
         && !await noteHoldsPrior(fresh, itemUid, proofBase, assertGuard)) {
         return proofBase.digestOnly !== undefined || baseNeverOnServer ? refuse() : refuse('changed')
       }
-      const freshRevision = core.savedRevisionOf(fresh)
       if (!freshRevision) return refuse()
       if (!admissionRevision) admissionRevision = freshRevision
       const second = await dispatch(fresh, freshRevision)
