@@ -6,14 +6,17 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::Span;
 
-use super::waiting::Edit;
+use super::waiting::{Change, Edit};
 use super::{Content, FakeAccount};
 use crate::days::*;
+use crate::event::kept::{merged_span, with_texts};
 use crate::types::*;
 use crate::Result;
 
-/// The rules on weekdays that the editor can make have the next occurrence within 999 weeks.
-const MOST_DAYS: i64 = 7 * 1000;
+/// Most occurrences are found within that many days.
+const MANY_DAYS: i64 = 800;
+/// A rule can have its next occurrence many years later. No rule steps from here over the last year.
+const LAST_DAY: Date = Date::constant(9000, 1, 1);
 
 #[derive(Clone)]
 pub(super) struct FakeEvent {
@@ -90,20 +93,19 @@ impl FakeAccount {
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
-        let kept = self
-            .changes
-            .iter()
-            .find(|change| replaces.as_ref() == Some(&change.shown.change_id));
+        let mut kept = self.waiting_changes()?.into_iter();
+        let kept = kept.find(|change| replaces.as_ref() == Some(&change.change_id));
         if let Some(WaitingContent::ForEvent {
             occurrence_id: Some(id),
             scope: EditScope::AllOccurrences,
             ..
-        }) = kept.map(|kept| &kept.shown.content)
+        }) = kept.map(|kept| kept.content)
         {
-            // The whole event is still there. Another one would be a second series.
-            let now = self.event(read_id(id)?.0);
-            if now.is_ok_and(|(event, _)| self.can_write(&event.draft.calendar_id)) {
-                return Ok(SaveResult::Conflict);
+            // If the whole event is still there, another one would be a second series.
+            match self.event_details(&id) {
+                Ok(now) if now.can_write => return Ok(SaveResult::Conflict),
+                Ok(_) | Err(CoreError::NotFound) => {}
+                Err(error) => return Err(error),
             }
         }
         let event = FakeEvent {
@@ -117,8 +119,10 @@ impl FakeAccount {
             title: draft.title.clone(),
             content: WaitingContent::ForEvent {
                 occurrence_id: None,
+                revision: None,
                 scope: EditScope::AllOccurrences,
                 draft: Some(draft),
+                schedule_replaced: false,
             },
         };
         self.write(edit, replaces)
@@ -158,27 +162,13 @@ impl FakeAccount {
             }
             event.changed.insert(day, Some(draft));
         } else {
-            // The draft has the opened occurrence's dates, so the series moves by the difference.
-            let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
-            let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
+            let Some(moved) = event.with(&opened, draft)? else {
                 return Ok(SaveResult::Refused {
                     reason: RefusalReason::RepeatDaysFixed,
                     detail: String::new(),
                 });
             };
-            let first = add_days(event.first_day()?, moved)?;
-            let offset = days_between(start_day(&draft.span)?, first);
-            event.draft = EventDraft {
-                span: move_span(&draft.span, offset)?,
-                repeat,
-                ..draft
-            };
-            event.changed = event
-                .changed
-                .into_iter()
-                .map(|(day, draft)| Ok((add_days(day, moved)?, draft)))
-                .collect::<Result<_>>()?;
-            event.check_takes_place()?;
+            event = moved;
         }
         let edit = Edit {
             item: id,
@@ -186,8 +176,10 @@ impl FakeAccount {
             title: typed.title.clone(),
             content: WaitingContent::ForEvent {
                 occurrence_id: Some(occurrence_id.to_owned()),
+                revision: None,
                 scope,
                 draft: Some(typed),
+                schedule_replaced: false,
             },
         };
         self.write(edit, replaces)
@@ -223,15 +215,201 @@ impl FakeAccount {
             title: opened.title,
             content: WaitingContent::ForEvent {
                 occurrence_id: Some(occurrence_id.to_owned()),
+                revision: None,
                 scope,
                 draft: None,
+                schedule_replaced: false,
             },
         };
         self.write(edit, replaces)
     }
 }
 
+/// Makes what the user typed fit the event as it is shown now, by the rules of the real core, see
+/// `event/kept.rs`.
+impl FakeAccount {
+    pub(super) fn fit_event(&self, change: &Change, kept: &mut WaitingContent) -> Result<()> {
+        let WaitingContent::ForEvent {
+            occurrence_id: id,
+            revision,
+            scope,
+            draft,
+            schedule_replaced,
+        } = kept
+        else {
+            return Ok(());
+        };
+        let left = change
+            .after
+            .as_ref()
+            .and_then(|item| event_in(&item.content));
+        let is_waiting = change.shown.state == WaitingState::Waiting;
+        let Some(name) = id else {
+            if !is_waiting {
+                make_new(left, draft, schedule_replaced);
+            }
+            return Ok(());
+        };
+        let (item, opened) = read_id(name)?;
+        let is_whole = *scope == EditScope::AllOccurrences;
+        let now = self.current(item).map(|(item, _)| item);
+        let now = now.and_then(|item| Some((event_in(&item.content)?, item.revision)));
+        let Some((now, current)) = now else {
+            if is_whole && !is_waiting {
+                make_new(left, draft, schedule_replaced);
+            }
+            return Ok(());
+        };
+        let can_write = self.can_write(&now.draft.calendar_id);
+        let base = change.base.as_ref().and_then(event_in);
+        if !is_whole {
+            let Some(shown) = now.occurrence(opened)? else {
+                return Ok(());
+            };
+            *revision = can_write.then(|| current.to_string());
+            let before = base.map(|base| base.occurrence(opened)).transpose()?;
+            if let Some(typed) = draft {
+                *typed = match before.flatten().filter(|_| !is_waiting) {
+                    Some(before) => EventDraft {
+                        span: merged_span(&before.span, &typed.span, &shown.span),
+                        repeat: now.draft.repeat.clone(),
+                        ..with_texts(&before, typed, shown)
+                    },
+                    None => EventDraft {
+                        repeat: now.draft.repeat.clone(),
+                        ..typed.clone()
+                    },
+                };
+            }
+            return Ok(());
+        }
+        // Where a change that waits has moved it to.
+        let place = match draft.as_ref().filter(|_| is_waiting) {
+            Some(draft) => start_day(&draft.span)?,
+            None => opened,
+        };
+        let near = now.nearest(place)?;
+        if let Some(day) = near {
+            *name = occurrence_id(item, day);
+        }
+        let Some(near) = near.filter(|_| can_write) else {
+            make_new(left, draft, schedule_replaced);
+            return Ok(());
+        };
+        *revision = Some(current.to_string());
+        let (false, Some(typed), Some(left), Some(base)) = (is_waiting, draft, left, base) else {
+            return Ok(());
+        };
+        let before = match base.occurrence(opened)? {
+            Some(before) => before,
+            None => base.draft.clone(),
+        };
+        if base.has_same_schedule(now) {
+            if let Some(shown) = now.occurrence(opened)? {
+                let fitted = EventDraft {
+                    calendar_id: typed.calendar_id.clone(),
+                    span: typed.span.clone(),
+                    repeat: typed.repeat.clone(),
+                    ..with_texts(&before, typed, shown.clone())
+                };
+                let tried = now.with(&shown, fitted.clone());
+                if matches!(tried, Ok(Some(tried)) if tried.has_same_schedule(left)) {
+                    *name = occurrence_id(item, opened);
+                    *typed = fitted;
+                    return Ok(());
+                }
+            }
+        }
+        let edited = change.edited.as_ref().and_then(event_in).unwrap_or(base);
+        *schedule_replaced = !left.has_same_times(now)
+            && !(left.has_same_times(base) && left.has_same_times(edited));
+        let shown = now.occurrence(near)?.ok_or(CoreError::NotFound)?;
+        *typed = EventDraft {
+            calendar_id: typed.calendar_id.clone(),
+            repeat: now.draft.repeat.clone(),
+            ..with_texts(&before, typed, shown)
+        };
+        Ok(())
+    }
+}
+
+/// Then it can only become a new event, with the series the user left.
+fn make_new(left: Option<&FakeEvent>, draft: &mut Option<EventDraft>, is_replaced: &mut bool) {
+    let (Some(left), Some(draft)) = (left, draft) else {
+        return;
+    };
+    let is_custom = left.draft.repeat == RepeatRule::Custom;
+    draft.span = left.draft.span.clone();
+    draft.repeat = if is_custom {
+        RepeatRule::Never
+    } else {
+        left.draft.repeat.clone()
+    };
+    *is_replaced = is_custom || !left.changed.is_empty();
+}
+
+fn event_in(content: &Content) -> Option<&FakeEvent> {
+    match content {
+        Content::Event(event) => Some(event),
+        _ => None,
+    }
+}
+
 impl FakeEvent {
+    /// With the draft of the occurrence `opened` for all of them, which has the dates of that one. So
+    /// the series moves by the difference. `None` if the rule names the days.
+    fn with(&self, opened: &EventDraft, draft: EventDraft) -> Result<Option<Self>> {
+        let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
+        let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
+            return Ok(None);
+        };
+        let first = add_days(self.first_day()?, moved)?;
+        let offset = days_between(start_day(&draft.span)?, first);
+        let changed = self.changed.iter();
+        let event = Self {
+            draft: EventDraft {
+                span: move_span(&draft.span, offset)?,
+                repeat,
+                ..draft
+            },
+            changed: changed
+                .map(|(day, draft)| Ok((add_days(*day, moved)?, draft.clone())))
+                .collect::<Result<_>>()?,
+        };
+        event.check_takes_place()?;
+        Ok(Some(event))
+    }
+
+    fn has_same_times(&self, other: &Self) -> bool {
+        (&self.draft.span, &self.draft.repeat) == (&other.draft.span, &other.draft.repeat)
+    }
+
+    fn has_same_schedule(&self, other: &Self) -> bool {
+        let changed = |event: &Self| -> Vec<(Date, Option<EventSpan>)> {
+            let changed = event.changed.iter();
+            let span = |draft: &EventDraft| draft.span.clone();
+            changed
+                .map(|(day, draft)| (*day, draft.as_ref().map(span)))
+                .collect()
+        };
+        self.has_same_times(other) && changed(self) == changed(other)
+    }
+
+    /// The occurrence nearest to `day` that was not changed on its own. If all were, the nearest of
+    /// those.
+    fn nearest(&self, day: Date) -> Result<Option<Date>> {
+        let distance = |found: &Date| (days_between(day, *found).abs(), *found);
+        for end in [add_days(day, MANY_DAYS)?, LAST_DAY] {
+            let days = self.rule_days(end)?.into_iter();
+            let unchanged = days.filter(|day| !self.changed.contains_key(day));
+            if let Some(day) = unchanged.min_by_key(distance) {
+                return Ok(Some(day));
+            }
+        }
+        let changed = self.changed.iter().filter(|(_, draft)| draft.is_some());
+        Ok(changed.map(|(day, _)| *day).min_by_key(distance))
+    }
+
     /// An event that does not repeat is always meant as a whole.
     fn scope(&self, asked: EditScope) -> EditScope {
         if self.repeats() {
@@ -247,25 +425,6 @@ impl FakeEvent {
 
     pub(super) fn first_day(&self) -> Result<Date> {
         start_day(&self.draft.span)
-    }
-
-    /// The occurrence that a user once opened on `day`, after the series has moved by `since` days.
-    /// If it is gone it is the nearest one, with the days from its place to that one. A draft that
-    /// takes that step moves the series as far as the user did, wherever it begins now.
-    pub(super) fn find_again(&self, day: Date, since: i64) -> Result<Option<(Date, i64)>> {
-        let place = add_days(day, since)?;
-        if self.occurrence(place)?.is_some() {
-            return Ok(Some((place, 0)));
-        }
-        let mut nearest: Option<(Date, i64)> = None;
-        for day in self.rule_days(add_days(place, MOST_DAYS)?)? {
-            let step = days_between(place, day);
-            let is_nearer = nearest.is_none_or(|(_, best)| step.abs() < best.abs());
-            if is_nearer && !matches!(self.changed.get(&day), Some(None)) {
-                nearest = Some((day, step));
-            }
-        }
-        Ok(nearest)
     }
 
     /// The occurrence the rule puts on `day`, with its own changes.
@@ -311,12 +470,13 @@ impl FakeEvent {
 
     /// A series that never takes place could be neither seen nor deleted.
     fn check_takes_place(&self) -> Result<()> {
-        let end = add_days(self.first_day()?, MOST_DAYS)?;
         let deleted = |day: &Date| matches!(self.changed.get(day), Some(None));
-        if self.rule_days(end)?.iter().all(deleted) {
-            return Err(invalid("the event never takes place"));
+        for end in [add_days(self.first_day()?, MANY_DAYS)?, LAST_DAY] {
+            if !self.rule_days(end)?.iter().all(deleted) {
+                return Ok(());
+            }
         }
-        Ok(())
+        Err(invalid("the event never takes place"))
     }
 
     /// The days the rule puts an occurrence on, up to `until`.

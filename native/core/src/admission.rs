@@ -207,6 +207,13 @@ pub(crate) mod tests {
         json(200, &body.replace("READ_ONLY", &read_only.to_string()))
     }
 
+    pub(crate) fn admission(read_only: bool) -> Admission {
+        Admission {
+            account_id: 7,
+            read_only,
+        }
+    }
+
     fn limited_for(seconds: u32) -> Reply {
         let mut limited = json(429, "")?;
         limited.retry_after = Some(seconds);
@@ -214,10 +221,7 @@ pub(crate) mod tests {
     }
 
     fn admitted(read_only: bool) -> Verdict {
-        Verdict::Admitted(Admission {
-            account_id: 7,
-            read_only,
-        })
+        Verdict::Admitted(admission(read_only))
     }
 
     fn check_with(

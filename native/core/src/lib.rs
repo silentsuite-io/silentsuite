@@ -5,19 +5,24 @@
 
 mod account;
 mod admission;
+mod copy;
 mod days;
 mod event;
 mod fake;
+mod files;
 mod ical;
 mod lists;
 mod pins;
+mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
 mod server;
 mod sign_in;
+mod store;
 mod transport;
 mod types;
 mod view;
+mod wipe;
 mod zones;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -278,8 +283,8 @@ impl CoreClient {
     /// always possible.
     ///
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
-    /// its own. With `replaces` as well, the rule in the draft is ignored. `Unsupported` for one occurrence of an event with guests, and for moving an event to
-    /// another calendar.
+    /// its own. With `replaces` as well, the rule in the draft is ignored. `Unsupported` for one
+    /// occurrence of an event with guests, and for moving an event to another calendar.
     pub async fn update_event(
         &self,
         occurrence_id: String,
@@ -467,9 +472,9 @@ impl CoreClient {
     /// The changes that the server has not confirmed or not taken, oldest first. An entry stays until
     /// nothing is left to do for it, see `WaitingChange::change_id`.
     ///
-    /// For now the real core has only changes that got no answer, and forgets them when the app is
-    /// closed. A sync finds out whether one was saved, but only `retry_change` sends it again. A kept
-    /// draft of a whole event does not yet follow one that another client has moved.
+    /// Each sync sends those that wait. They are stored, see `WaitingChange::stored`, so closing the app
+    /// or signing in again loses none of them. A kept draft fits the event as it is shown now; read
+    /// them again after every `CoreChange::Events`.
     pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
         self.read(
             |fake| fake.waiting_changes(),
@@ -732,7 +737,7 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if let Account::Real(account) = &self.account {
-                account.show_remembered();
+                account.show_state();
             }
         }
     }
@@ -814,5 +819,7 @@ pub fn device_zone() -> String {
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 
+#[cfg(test)]
+mod test_server;
 #[cfg(test)]
 mod tests;

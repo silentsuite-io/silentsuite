@@ -12,7 +12,7 @@ use jiff::Timestamp;
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
 /// The largest date a JavaScript `Date` can hold.
-const MAX_MS: i64 = 8_640_000_000_000_000;
+pub(crate) const MAX_MS: i64 = 8_640_000_000_000_000;
 
 /// Read from the web app's own table, so there is one copy of it.
 static WINDOWS_TO_IANA: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
