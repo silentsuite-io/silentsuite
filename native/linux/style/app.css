@@ -54,8 +54,8 @@ window.solid-csd.maximized {
   padding: 0;
 }
 
-/* Also for keys only: GTK shows it after a key was pressed. */
-*:focus-visible {
+/* Only while keys are used. What is around the control has the second state as well. */
+*:focus:focus-visible {
   outline: 2px solid $focus-ring;
   outline-offset: 2px;
 }
@@ -197,6 +197,13 @@ entry > text > placeholder {
 
 entry image {
   color: $muted;
+  margin: 0;
+}
+
+entry > text {
+  margin: 0;
+  min-height: 0;
+  padding: 0;
 }
 
 entry.search > image:first-child {
@@ -522,7 +529,7 @@ statuspage .icon {
   background: $primary/10;
   border-radius: $radius-2xl;
   color: $primary-text/60;
-  margin-bottom: 16px;
+  margin-bottom: 4px;
   min-height: 64px;
   min-width: 64px;
   opacity: 1;
@@ -531,12 +538,13 @@ statuspage .icon {
 
 statuspage .title {
   font-weight: 500;
-  margin-bottom: 6px;
+  margin-bottom: -5px;
   $text-base;
 }
 
 statuspage .description {
   color: $muted;
+  margin-bottom: -15px;
   $text-sm;
 }
 
@@ -579,7 +587,7 @@ statuspage .description {
   color: #ffffff;
 }
 
-.segments > button:focus-visible {
+.segments > button:focus:focus-visible {
   outline-offset: -2px;
 }
 
@@ -592,7 +600,7 @@ statuspage .description {
 
 .logo-row {
   min-height: 48px;
-  padding: 0 12px;
+  padding: 0 11px 0 12px;
 }
 
 .brand {
@@ -619,7 +627,7 @@ statuspage .description {
   $text-xs;
 }
 
-.small-calendar .weekday {
+.small-calendar .short-name {
   color: $muted;
   font-weight: 500;
   padding: 0;
@@ -654,9 +662,9 @@ statuspage .description {
   font-weight: 700;
 }
 
-.small-day:focus-visible,
-.icon-button:focus-visible,
-.tiny-button:focus-visible {
+.small-day:focus:focus-visible,
+.icon-button:focus:focus-visible,
+.tiny-button:focus:focus-visible {
   outline: 2px solid $accent-line-500;
   outline-offset: 0;
 }
@@ -687,11 +695,11 @@ statuspage .description {
   background: $border/50;
 }
 
-.list-row label {
+.list-row > label {
   $text-xs;
 }
 
-.list-row.is-hidden label {
+.list-row.is-hidden > label {
   color: $muted;
 }
 
@@ -724,12 +732,12 @@ statuspage .description {
   min-width: 4px;
 }
 
-.count {
+.list-row > .count {
   color: $muted;
   $text-[10px];
 }
 
-.swatch:focus-visible {
+.swatch:focus:focus-visible {
   outline: 2px solid $focus-ring;
   outline-offset: 0;
 }
@@ -767,7 +775,7 @@ statuspage .description {
   font-weight: 500;
 }
 
-.nav:focus-visible {
+.nav:focus:focus-visible {
   border-radius: $radius-DEFAULT;
   outline: 2px solid $accent-line-500;
   outline-offset: 2px;
@@ -932,6 +940,7 @@ popover.panel > contents {
   box-shadow: $shadow-lg;
   color: $foreground;
   padding: 4px 0;
+  $text-sm;
 }
 
 .menu-item {
@@ -946,7 +955,7 @@ popover.panel > contents {
   background: $surface;
 }
 
-.menu-item:focus-visible {
+.menu-item:focus:focus-visible {
   outline: none;
 }
 
@@ -960,13 +969,9 @@ popover.panel > contents {
   color: $muted;
 }
 
-.menu-item.small:focus-visible {
+.menu-item.small:focus:focus-visible {
   outline: 2px solid $focus-ring;
   outline-offset: -2px;
-}
-
-.menu-item.small:disabled {
-  color: $muted;
 }
 
 .menu-item.small.danger,
@@ -977,6 +982,12 @@ popover.panel > contents {
 .menu-item.small.danger:hover,
 .menu-item.small.danger:focus {
   background: $red-500/10;
+}
+
+.menu-item.small:disabled,
+.menu-item.small:disabled image {
+  color: $muted;
+  opacity: 1;
 }
 
 .menu-item .check {

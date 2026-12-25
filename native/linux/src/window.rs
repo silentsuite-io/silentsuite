@@ -694,6 +694,17 @@ impl MainWindow {
         let content = adw::ToolbarView::builder().content(&self.pages).build();
         content.add_top_bar(&frame);
         self.window.set_content(Some(&content));
+        // Only keys show where the focus is.
+        let click = gtk::GestureClick::builder()
+            .button(0)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to = window)]
+            self.window,
+            move |_, _, _, _| gtk::prelude::GtkWindowExt::set_focus_visible(&window, false)
+        ));
+        self.window.add_controller(click);
 
         let help = gtk::Builder::from_string(include_str!("shortcuts.ui"));
         self.window
@@ -721,7 +732,8 @@ impl MainWindow {
             .description("Connect to the internet to see your data.")
             .child(&again)
             .build();
-        self.views.add_named(&locked, Some("locked"));
+        self.views
+            .add_named(&look::with_tile(locked), Some("locked"));
         for area in [Area::Notes, Area::Admin, Area::Settings] {
             let page = not_yet_page(area.entry());
             if area == Area::Settings {
@@ -1524,18 +1536,20 @@ fn with_header(content: &impl IsA<gtk::Widget>) -> adw::ToolbarView {
 }
 
 fn problem_page(title: &str) -> adw::StatusPage {
-    adw::StatusPage::builder()
+    let page = adw::StatusPage::builder()
         .icon_name("lucide-triangle-alert-symbolic")
         .title(title)
-        .build()
+        .build();
+    look::with_tile(page)
 }
 
 fn not_yet_page(entry: Entry) -> adw::StatusPage {
-    adw::StatusPage::builder()
+    let page = adw::StatusPage::builder()
         .icon_name(format!("lucide-{}-symbolic", entry.icon))
         .title(NOT_YET[0])
         .description(NOT_YET[1])
-        .build()
+        .build();
+    look::with_tile(page)
 }
 
 fn about() -> adw::AboutDialog {

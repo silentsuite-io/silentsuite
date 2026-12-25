@@ -6,6 +6,8 @@ use std::rc::Rc;
 use gtk::accessible;
 use gtk::prelude::*;
 
+use crate::look::with_tile;
+
 pub struct Search {
     pub entry: gtk::SearchEntry,
     pub empty: adw::StatusPage,
@@ -39,7 +41,7 @@ impl Search {
         });
         Self {
             entry,
-            empty: adw::StatusPage::new(),
+            empty: with_tile(adw::StatusPage::new()),
             nothing,
             icon,
             changed,
