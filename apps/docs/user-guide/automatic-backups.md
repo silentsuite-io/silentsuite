@@ -60,7 +60,7 @@ You can back up daily, weekly or monthly and keep 7, 14, 30 or 60 copies. If not
 Try this once soon after you set up backups, so you know it works.
 
 1. Open SilentSuite in a browser on a computer. The Android and desktop apps don't have the restore tool. Under **Settings → Experimental → Automatic backups**, select **Download restore tool**.
-2. Keep the downloaded `silentsuite-restore.html` next to your backups. It works offline, without a SilentSuite account or server. The download link goes away when you switch backups off.
+2. Keep the downloaded `silentsuite-restore.html` next to your backups. It works offline, without a SilentSuite account or server.
 3. Download a backup from your cloud. The name starts with `silentsuite-backup-`, followed by the date and time in UTC.
 4. Open `silentsuite-restore.html` in your browser. Choose the backup file, enter your SilentSuite password and select **Open**.
 5. Check the number of events, tasks, contacts and notes, then select **Save .zip**.
@@ -103,7 +103,7 @@ If the message ends with "We'll keep trying", the server tries again by itself. 
 
 Backups already in your cloud stay there. SilentSuite no longer deletes old ones, so remove them yourself when you don't need them. The same applies to the old folder if you connect a different one.
 
-Do both steps before you delete your SilentSuite account. **Delete my account** doesn't turn backups off.
+**Delete my account** in the web app also switches backups off. Delete the link or app password in your cloud yourself.
 
 ## Who can see what
 
