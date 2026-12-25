@@ -222,6 +222,11 @@ impl Frame {
         self.is_filled.get() && (self.busy.get() || fields.is_some_and(|fields| fields.has_typed()))
     }
 
+    /// While it saves, or reads.
+    pub fn is_busy(&self) -> bool {
+        self.busy.get()
+    }
+
     /// The core has news about the session or the changes that wait.
     pub fn refresh(self: &Rc<Self>, session_ended: bool) {
         self.session_ended.set(session_ended);

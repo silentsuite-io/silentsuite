@@ -10,6 +10,10 @@ sudo apt install libgtk-4-dev libadwaita-1-dev libsecret-1-dev
 cargo run --locked
 ```
 
+Reminders are off at first. GNOME shows them only if a `.desktop` file with the app's ID is
+installed; without one the app does not offer them. While they are on, closing the window leaves the
+app running, and `--background` starts it without a window.
+
 `cargo run --locked -- --demo` shows a made-up account, where everything works in memory only.
 
 `tests/ui.py` finds the controls on the accessibility bus and presses keys. `tests/run.mjs` starts

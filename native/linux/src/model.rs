@@ -23,6 +23,8 @@ pub enum Changed {
     Sync,
     Tasks,
     Contacts,
+    /// Something is due.
+    Reminders,
 }
 
 pub struct Model {
@@ -157,7 +159,7 @@ impl Model {
                     CoreChange::Sync => model.read_sync().await,
                     CoreChange::Tasks => model.read_tasks().await,
                     CoreChange::Contacts => model.read_contacts().await,
-                    CoreChange::Reminders => {}
+                    CoreChange::Reminders => model.tell(Changed::Reminders),
                 }
             }
         });

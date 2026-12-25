@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
@@ -21,13 +21,15 @@ use crate::frame::{Frame, Problem, Target};
 use crate::model::{discard_problem, message, refusal, Changed, Model};
 use crate::moment_row::name_menu_button;
 use crate::month::MonthView;
+use crate::preferences;
+use crate::reminders::Reminders;
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
 use crate::tasks::TasksView;
 use crate::week::WeekView;
 
 /// shortcuts.ui lists them for the user.
-pub const KEYS: [(&str, &[&str]); 16] = [
+pub const KEYS: [(&str, &[&str]); 17] = [
     ("win.area::calendar", &["<Alt>1"]),
     ("win.area::tasks", &["<Alt>2"]),
     ("win.area::contacts", &["<Alt>3"]),
@@ -41,6 +43,7 @@ pub const KEYS: [(&str, &[&str]); 16] = [
     ("win.new", &["<Ctrl>n"]),
     ("win.sync", &["<Ctrl>r", "F5"]),
     ("win.show-sidebar", &["F9"]),
+    ("win.preferences", &["<Ctrl>comma"]),
     ("win.show-help-overlay", &["<Ctrl>question"]),
     ("window.close", &["<Ctrl>w"]),
     ("app.quit", &["<Ctrl>q"]),
@@ -114,6 +117,8 @@ pub struct MainWindow {
     /// The calendars, task lists or address books.
     sidebar: gtk::Box,
     account_menu: gio::Menu,
+    app_menu: gio::Menu,
+    preferences: gio::SimpleAction,
     sync: gtk::Button,
     access: adw::Banner,
     /// The changes that wait.
@@ -147,18 +152,23 @@ pub struct MainWindow {
     locked: Cell<bool>,
     /// While it is open.
     editor: RefCell<Option<Rc<Frame>>>,
-    /// While the user is asked whether to quit.
-    quitting: Cell<bool>,
+    /// While the user is asked whether to quit, or whether to close the window.
+    leaving: Cell<bool>,
+    reminders: Rc<Reminders>,
+    /// Whether there is something that a hidden window would keep from the user.
+    needs_user: Cell<bool>,
 }
 
 impl MainWindow {
-    pub fn open(app: &adw::Application, client: Arc<CoreClient>) {
+    pub fn open(app: &adw::Application, client: Arc<CoreClient>, is_visible: bool) {
         let today = today();
         let text = glib::VariantTy::STRING;
+        let model = Model::new(client.clone());
         let main = Rc::new(Self {
             tasks: TasksView::new(),
-            contacts: ContactsView::new(client.clone()),
-            model: Model::new(client),
+            contacts: ContactsView::new(client),
+            reminders: Reminders::new(app, model.clone()),
+            model,
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title("SilentSuite")
@@ -175,6 +185,8 @@ impl MainWindow {
                 .css_classes(["calendars"])
                 .build(),
             account_menu: gio::Menu::new(),
+            app_menu: gio::Menu::new(),
+            preferences: action("preferences", None),
             sync: icon_button("view-refresh-symbolic", "Sync", "win.sync"),
             access: adw::Banner::new(""),
             waiting: adw::Banner::builder()
@@ -205,20 +217,26 @@ impl MainWindow {
             checking: Cell::default(),
             locked: Cell::default(),
             editor: RefCell::default(),
-            quitting: Cell::default(),
+            leaving: Cell::default(),
+            needs_user: Cell::default(),
         });
         main.add_actions();
         main.guard_changes(app);
         main.add_pages();
         main.watch_the_clock();
-        main.window.present();
+        if is_visible {
+            main.window.present();
+        }
         main.model.show(&main.dates());
         // This keeps the window's state for as long as the app runs.
         let watcher = main.clone();
         main.model.listen(move |change| match change {
             Changed::Session => {
+                watcher.reminders.check_account();
                 watcher.draw_session();
                 watcher.refresh_editor();
+                watcher.come_up();
+                watcher.show_reminders();
             }
             Changed::Calendar | Changed::Tasks | Changed::Contacts => watcher.draw(),
             Changed::Sync => {
@@ -227,11 +245,40 @@ impl MainWindow {
                     watcher.draw();
                 }
                 watcher.refresh_editor();
+                watcher.come_up();
             }
+            Changed::Reminders => watcher.show_reminders(),
         });
     }
 
-    /// Closing the only window quits as well.
+    fn show_reminders(&self) {
+        let reminders = self.reminders.clone();
+        glib::spawn_future_local(async move { reminders.show_due().await });
+    }
+
+    /// Shows a hidden window as soon as there would be no more reminders, or nothing new for them.
+    fn come_up(&self) {
+        let needs_user = match self.model.session() {
+            None => self.model.failed(),
+            Some(SessionState::Opening) => false,
+            Some(SessionState::SignedOut | SessionState::Ended { .. }) => true,
+            Some(SessionState::SignedIn { .. }) => {
+                self.model.is_locked() || !self.reminders.are_on()
+            }
+        };
+        if !self.needs_user.replace(needs_user) && needs_user {
+            self.show_window();
+        }
+    }
+
+    /// Leaves one that is not hidden where it is.
+    fn show_window(&self) {
+        if !self.window.is_visible() {
+            self.window.present();
+        }
+    }
+
+    /// Has closing the window and quitting ask first. A click on a notification comes here too.
     fn guard_changes(self: &Rc<Self>, app: &adw::Application) {
         let quit = action("quit", None);
         quit.connect_activate(glib::clone!(
@@ -240,16 +287,73 @@ impl MainWindow {
             move |_, _| main.quit()
         ));
         app.add_action(&quit);
+        for name in ["open-event", "open-task"] {
+            let open = action(name, Some(glib::VariantTy::STRING));
+            open.connect_activate(glib::clone!(
+                #[weak(rename_to = main)]
+                self,
+                move |_, value| {
+                    main.window.present();
+                    let id = value.and_then(|value| value.get());
+                    // Nothing comes over what is open.
+                    let can_open = main.model.username().is_some()
+                        && !main.model.is_locked()
+                        && main.window.visible_dialog().is_none();
+                    let Some(id) = id.filter(|_| can_open) else {
+                        return;
+                    };
+                    let (area, target) = if name == "open-task" {
+                        (Area::Tasks, Target::Task(id))
+                    } else {
+                        (Area::Calendar, Target::Event(id))
+                    };
+                    main.show_area(area);
+                    main.edit(target);
+                }
+            ));
+            app.add_action(&open);
+        }
         self.window.connect_close_request(glib::clone!(
             #[weak(rename_to = main)]
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_| {
-                main.quit();
+                main.close();
                 glib::Propagation::Stop
             }
         ));
+    }
+
+    /// While reminders are on the app keeps running without its window. Then only what was typed can
+    /// be lost.
+    fn close(self: &Rc<Self>) {
+        if !self.reminders.are_on() {
+            return self.quit();
+        }
+        let editor = self.editor.borrow().clone();
+        let Some(editor) = editor.filter(|editor| editor.has_changes()) else {
+            return self.window.set_visible(false);
+        };
+        if self.leaving.replace(true) {
+            return;
+        }
+        let main = self.clone();
+        glib::spawn_future_local(async move {
+            let was_busy = editor.is_busy();
+            while editor.is_busy() {
+                glib::timeout_future(Duration::from_millis(100)).await;
+            }
+            let has_changes = editor.has_changes();
+            // If they could not be saved, the editor now says why.
+            let may_close = !has_changes
+                || !was_busy && main.may_delete("Discard changes?", "Discard", 0).await;
+            if may_close {
+                editor.close();
+                main.window.set_visible(false);
+            }
+            main.leaving.set(false);
+        });
     }
 
     /// Asks first if something is lost: typed text, or a change that could not be stored.
@@ -266,7 +370,7 @@ impl MainWindow {
             app.quit();
             return;
         }
-        if self.quitting.replace(true) {
+        if self.leaving.replace(true) {
             return;
         }
         let main = self.clone();
@@ -275,7 +379,7 @@ impl MainWindow {
             if main.may_delete(question, "Quit", waiting).await {
                 app.quit();
             }
-            main.quitting.set(false);
+            main.leaving.set(false);
         });
     }
 
@@ -285,7 +389,13 @@ impl MainWindow {
         let alert = adw::AlertDialog::new(Some(question), (waiting > 0).then_some(&*text));
         alert.add_responses(&[("cancel", "Cancel"), ("delete", button)]);
         alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        alert.choose_future(Some(&self.window)).await == "delete"
+        self.ask(alert).await == "delete"
+    }
+
+    /// Nobody sees a question in a hidden window.
+    async fn ask(&self, alert: adw::AlertDialog) -> glib::GString {
+        self.show_window();
+        alert.choose_future(Some(&self.window)).await
     }
 
     fn refresh_editor(&self) {
@@ -374,6 +484,21 @@ impl MainWindow {
         self.on(&action("sign-out", None), |main, _| {
             glib::spawn_future_local(main.clone().sign_out());
         });
+        self.on(&self.preferences, |main, _| {
+            let chosen = glib::clone!(
+                #[weak]
+                main,
+                move |is_stored: bool| {
+                    main.draw_app_menu();
+                    if !is_stored {
+                        glib::spawn_future_local(async move {
+                            main.say("Something went wrong.", "").await;
+                        });
+                    }
+                }
+            );
+            preferences::open(&main.reminders, &main.window, chosen);
+        });
         self.on(&action("about", None), |main, _| {
             about().present(Some(&main.window))
         });
@@ -422,10 +547,7 @@ impl MainWindow {
     fn calendar_page(self: &Rc<Self>) -> adw::OverlaySplitView {
         let menu = gio::Menu::new();
         menu.append_section(None, &self.account_menu);
-        let app = gio::Menu::new();
-        app.append(Some("Keyboard Shortcuts"), Some("win.show-help-overlay"));
-        app.append(Some("About SilentSuite"), Some("win.about"));
-        menu.append_section(None, &app);
+        menu.append_section(None, &self.app_menu);
         let menu = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text("Main Menu")
@@ -733,6 +855,23 @@ impl MainWindow {
             account.append(Some("Sign Out"), Some("win.sign-out"));
             self.account_menu.append_section(Some(&username), &account);
         }
+        self.draw_app_menu();
+    }
+
+    fn draw_app_menu(&self) {
+        let are_offered = self.reminders.are_offered();
+        self.preferences.set_enabled(are_offered);
+        self.app_menu.remove_all();
+        let add = |label, action| self.app_menu.append(Some(label), Some(action));
+        if are_offered {
+            add("Preferences", "win.preferences");
+        }
+        add("Keyboard Shortcuts", "win.show-help-overlay");
+        add("About SilentSuite", "win.about");
+        // Otherwise closing the window does that.
+        if self.reminders.are_on() {
+            add("Quit", "app.quit");
+        }
     }
 
     /// Why the account cannot be changed, if it cannot.
@@ -790,7 +929,7 @@ impl MainWindow {
     async fn say(&self, what: &str, text: &str) {
         let alert = adw::AlertDialog::new(Some(what), Some(text));
         alert.add_response("ok", "OK");
-        alert.choose_future(Some(&self.window)).await;
+        self.ask(alert).await;
     }
 
     fn sign_in_again(self: &Rc<Self>) {
@@ -1034,7 +1173,7 @@ impl MainWindow {
         editor.connect_window_closing(glib::clone!(
             #[weak(rename_to = main)]
             self,
-            move || main.quit()
+            move || main.close()
         ));
         self.editor.replace(Some(editor));
     }
@@ -1134,7 +1273,7 @@ impl MainWindow {
         if problem.is_some() && area.is_some_and(|area| self.can_create(area)) {
             alert.add_response("edit", "Edit");
         }
-        let response = alert.choose_future(Some(&self.window)).await;
+        let response = self.ask(alert).await;
         match (response.as_str(), problem) {
             ("discard", _) => {
                 let result = self.model.client.discard_change(change.change_id).await;

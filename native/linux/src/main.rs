@@ -13,6 +13,8 @@ mod model;
 mod moment_row;
 mod month;
 mod notes;
+mod preferences;
+mod reminders;
 mod search;
 mod secrets;
 mod sign_in;
@@ -31,23 +33,34 @@ use silentsuite_core::CoreClient;
 
 use window::MainWindow;
 
-/// Also names the data folder and the entry in the keyring. Until the first release it ends in "Test",
-/// so that a release never opens the data of a test build.
+/// Also names the data folder and the entry in the keyring. Until the first release it ends in
+/// "Test", so that a release never opens the data of a test build.
 const APP_ID: &str = "io.silentsuite.SilentSuite.Test";
 const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
+const SERVICE: &str = "--gapplication-service";
 
 fn main() -> glib::ExitCode {
     // A made-up account in memory, for the UI tests.
-    let is_demo = std::env::args().any(|argument| argument == "--demo");
+    let is_demo = is_given("--demo");
+    let in_background = is_given(reminders::BACKGROUND);
     let app = adw::Application::builder()
         .application_id(if is_demo { DEMO_ID } else { APP_ID })
         .build();
+    glib::set_application_name("SilentSuite");
     app.connect_startup(|app| {
         load_style(include_str!("style.css"));
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &adw::Application, _, _| app.quit())
             .build();
+        // A click on a notification comes here if the app was closed. The window has its own.
+        let opens = ["open-event", "open-task"].map(|name| {
+            gio::ActionEntry::builder(name)
+                .parameter_type(Some(glib::VariantTy::STRING))
+                .activate(|app: &adw::Application, _, _| app.activate())
+                .build()
+        });
         app.add_action_entries([quit]);
+        app.add_action_entries(opens);
         for (action, keys) in window::KEYS {
             app.set_accels_for_action(action, keys);
         }
@@ -56,11 +69,20 @@ fn main() -> glib::ExitCode {
     app.connect_activate(move |app| match app.active_window() {
         Some(window) => window.present(),
         None => match open_core(is_demo) {
-            Ok(client) => MainWindow::open(app, client),
+            Ok(client) => MainWindow::open(app, client, !in_background),
             Err(problem) => window::open_problem(app, problem),
         },
     });
-    app.run_with_args(&["silentsuite"])
+    let mut arguments = vec!["silentsuite"];
+    // The desktop starts it this way for a click on a notification, and then says what to open.
+    if is_given(SERVICE) {
+        arguments.push(SERVICE);
+    }
+    app.run_with_args(&arguments)
+}
+
+fn is_given(option: &str) -> bool {
+    std::env::args().any(|argument| argument == option)
 }
 
 fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {

@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -44,6 +45,8 @@ def has(node, state):
 
 def walk(node):
     """Everything on screen below the node."""
+    if node is None:
+        return  # An app without a window may not be there.
     for index in range(node.get_child_count()):
         child = node.get_child_at_index(index)
         if child is not None and has(child, Atspi.StateType.SHOWING):
@@ -84,14 +87,73 @@ class Keyring:
         self.bus.call_sync(self.NAME, '/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'Lock',
                            GLib.Variant('(ao)', ([login],)), None, Gio.DBusCallFlags.NONE, -1)
 
+    def forget_the_session(self):
+        secrets = self.bus.call_sync(
+            self.NAME, '/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'SearchItems',
+            GLib.Variant('(a{ss})', ({'kind': 'session'},)), None, Gio.DBusCallFlags.NONE, -1)
+        for item in secrets.unpack()[0]:
+            self.bus.call_sync(self.NAME, item, 'org.freedesktop.Secret.Item', 'Delete', None, None,
+                               Gio.DBusCallFlags.NONE, -1)
+
     def ask_the_bus(self, method, arguments):
         return self.bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
                                   method, arguments, None, Gio.DBusCallFlags.NONE, -1).unpack()[0]
 
 
+class Notifications:
+    """Takes the place of GNOME, which is not there: notes what the app wants to show or take away."""
+    NAME = 'org.gtk.Notifications'
+    INTERFACE = """<node><interface name="org.gtk.Notifications">
+        <method name="AddNotification"><arg type="s"/><arg type="s"/><arg type="a{sv}"/></method>
+        <method name="RemoveNotification"><arg type="s"/><arg type="s"/></method>
+        </interface></node>"""
+
+    def __init__(self):
+        self.forget()
+
+    def forget(self):
+        self.shown = {}
+        self.removed = set()
+
+    def start(self):
+        ready = threading.Event()
+        threading.Thread(target=self.serve, args=[ready], daemon=True).start()
+        if not ready.wait(10):
+            raise TimeoutError('nobody takes the notifications')
+
+    def serve(self, ready):
+        context = GLib.MainContext()
+        context.push_thread_default()
+        flags = Gio.DBusConnectionFlags
+        bus = Gio.DBusConnection.new_for_address_sync(
+            Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION),
+            flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION, None, None)
+        interface = Gio.DBusNodeInfo.new_for_xml(self.INTERFACE).interfaces[0]
+        bus.register_object('/org/gtk/Notifications', interface, self.called, None, None)
+        bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+                      GLib.Variant('(su)', (self.NAME, 0)), None, Gio.DBusCallFlags.NONE, -1)
+        ready.set()
+        GLib.MainLoop.new(context, False).run()
+
+    def called(self, _bus, _sender, _path, _interface, method, arguments, call):
+        _app, name, *content = arguments.unpack()
+        if method == 'AddNotification':
+            self.shown[name] = content[0]
+        else:
+            self.shown.pop(name, None)
+            self.removed.add(name)
+        call.return_value(None)
+
+
 class AppTestCase(unittest.TestCase):
-    def launch(self, *arguments, zone='Etc/UTC', **environment):
+    def launch(self, *arguments, zone='Etc/UTC', is_installed=False, **environment):
         home = tempfile.mkdtemp()
+        self.home = pathlib.Path(home)
+        self.app_id = 'io.silentsuite.SilentSuite.' + ('Demo' if '--demo' in arguments else 'Test')
+        if is_installed:
+            entry = self.home / 'applications' / f'{self.app_id}.desktop'
+            entry.parent.mkdir()
+            entry.write_text('[Desktop Entry]\nType=Application\nName=SilentSuite\nExec=silentsuite\n')
         settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
         settings.parent.mkdir()
         settings.write_text('[Settings]\ngtk-enable-animations=false\n')
@@ -114,6 +176,13 @@ class AppTestCase(unittest.TestCase):
     def start(self):
         self.app = subprocess.Popen([BINARY, *self.arguments], env=self.environment)
         self.wait(self.root, 'the app on the accessibility bus', 30)
+
+    def start_without_a_window(self, how='--background'):
+        self.app = subprocess.Popen([BINARY, *self.arguments, how], env=self.environment)
+
+        def is_running():
+            return KEYRING.ask_the_bus('NameHasOwner', GLib.Variant('(s)', (self.app_id,)))
+        self.wait(is_running, 'the app does not start', 30)
 
     def start_again(self):
         self.quit()
@@ -305,6 +374,47 @@ class AppTestCase(unittest.TestCase):
         # GTK 4.14 has no names for the items of a menu. This is the first.
         self.focus(lambda: items()[:1], 'the main menu')
         key('Return')
+
+    # Reminders
+
+    def is_opened(self, title):
+        self.wait(lambda: self.field('Title') and self.value('Title') == title, f'“{title}” is not opened')
+
+    def open_preferences(self):
+        key('ctrl+comma')
+        self.see('Show Titles')
+
+    def is_checked(self, switch):
+        return has(self.controls(switch)[0], Atspi.StateType.CHECKED)
+
+    def set_switch(self, name, is_on):
+        self.press(name)
+        self.wait(lambda: self.is_checked(name) == is_on, f'“{name}” does not change')
+
+    def turn_reminders_on(self):
+        self.open_preferences()
+        self.set_switch('Reminders', True)
+        key('Escape')
+        self.see_no('Show Titles')
+
+    def act(self, action, *target):
+        """Asks the app for one of its actions the way the desktop does."""
+        target = [GLib.Variant('s', text) for text in target]
+        KEYRING.bus.call_sync(
+            self.app_id, '/' + self.app_id.replace('.', '/'), 'org.freedesktop.Application', 'ActivateAction',
+            GLib.Variant('(sava{sv})', (action, target, {})), None, Gio.DBusCallFlags.NONE, -1)
+
+    def click(self, notification):
+        self.act(notification['default-action'].removeprefix('app.'), notification['default-action-target'])
+
+    @staticmethod
+    def has_window():
+        found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^SilentSuite$'],
+                               stdout=subprocess.PIPE, check=False)
+        return bool(found.stdout)
+
+    def window_goes(self):
+        self.wait(lambda: not self.has_window(), 'the window does not go away')
 
     def screenshot(self, name):
         time.sleep(0.5)
@@ -1172,8 +1282,216 @@ class KeyboardTests(AppTestCase):
         return controls
 
 
+class ReminderTests(AppTestCase):
+    """The made-up account has two, three seconds after the app has asked for the first time."""
+
+    def setUp(self):
+        NOTIFICATIONS.forget()
+
+    def two_are_shown(self):
+        self.wait(lambda: len(NOTIFICATIONS.shown) == 2, 'the reminders are not shown', 20)
+        event, task = NOTIFICATIONS.shown.values()
+        return event, task
+
+    def test_shown_and_clicked(self):
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        event, task = self.two_are_shown()
+        self.assertEqual(event['title'], 'Stand-up')
+        self.assertRegex(event['body'], r', \d\d:\d\d$')
+        self.assertEqual([task['title'], task['body']], ['Send the offer', 'Today, 15:00'])
+
+        self.click(event)
+        self.is_opened('Stand-up')
+        # Nothing comes over what is open.
+        self.click(task)
+        time.sleep(1)
+        self.assertEqual(self.value('Title'), 'Stand-up')
+        key('Escape')
+        self.editor_closes()
+        self.click(task)
+        self.is_opened('Send the offer')
+        key('Escape')
+        self.editor_closes()
+
+        # The next account starts without them, and what is shown goes away.
+        self.change_account('somebody')
+        self.assertEqual(NOTIFICATIONS.shown, {})
+        self.assertEqual(NOTIFICATIONS.removed, {f'reminder-{number}' for number in range(1, 65)})
+        time.sleep(5)
+        self.assertEqual(NOTIFICATIONS.shown, {})
+        self.open_preferences()
+        self.assertFalse(self.is_checked('Reminders'))
+
+    def test_without_titles(self):
+        self.launch_demo(is_installed=True)
+        self.open_preferences()
+        self.set_switch('Reminders', True)
+        self.assertTrue(self.is_checked('Show Titles'))
+        self.set_switch('Show Titles', False)
+        event, task = self.two_are_shown()
+        self.assertRegex(event['title'], r'^Event at \d\d:\d\d$')
+        self.assertEqual([task['title'], task['body']], ['Task due', 'Today, 15:00'])
+        self.assertNotIn('Stand-up', str(event))
+
+    def test_switches(self):
+        # GNOME would show nothing for an app that is not installed.
+        self.launch_demo()
+        key('ctrl+comma')
+        time.sleep(1)
+        self.assertFalse(self.controls('Reminders'))
+        self.quit()
+
+        self.launch_demo(is_installed=True)
+        self.open_preferences()
+        for name in ['Show Titles', 'Start at Login']:
+            self.assertFalse(self.is_on(self.controls(name)[0]), name)
+        self.set_switch('Reminders', True)
+        self.set_switch('Start at Login', True)
+        self.screenshot('preferences')
+        entry = self.home / 'autostart' / f'{self.app_id}.desktop'
+        self.assertIn(f'Exec="{BINARY}" --background\n', entry.read_text())
+        settings = (self.home / self.app_id / 'settings.ini').read_text()
+        self.assertNotIn('demo', settings)
+        self.assertNotIn('example', settings)
+
+        self.start_again()
+        self.see('Stand-up,', timeout=30)
+        self.two_are_shown()
+        key('F10')
+        self.screenshot('menu-with-reminders')
+        key('Escape')
+        self.open_preferences()
+        self.assertTrue(self.is_checked('Reminders'))
+        self.assertTrue(self.is_checked('Start at Login'))
+        self.set_switch('Reminders', False)
+        self.wait(lambda: not self.is_checked('Start at Login'), 'it still starts at login')
+        self.assertFalse(entry.exists())
+        self.assertEqual(NOTIFICATIONS.shown, {})
+        key('Escape')
+        self.see_no('Show Titles')
+        key('ctrl+w')
+        self.assertEqual(self.app.wait(10), 0)
+
+    def test_closing_hides_the_window(self):
+        question = 'Discard changes?'
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        key('ctrl+w')
+        self.window_goes()
+        event, _task = self.two_are_shown()
+        self.assertFalse(self.has_window())
+        self.click(event)
+        self.is_opened('Stand-up')
+        self.assertTrue(self.has_window())
+
+        self.type('Picnic', 'Title')
+        key('ctrl+w')
+        self.see(question)
+        self.screenshot('discard-changes')
+        self.press('Cancel')
+        self.see_no(question)
+        self.assertEqual(self.value('Title'), 'Picnic')
+        key('ctrl+w')
+        self.press('Discard')
+        self.window_goes()
+
+        # Opening the app again brings back the window that is there.
+        subprocess.run([BINARY, *self.arguments], env=self.environment, timeout=20, check=True)
+        self.see('Stand-up,')
+        self.assertIsNone(self.field('Title'))
+        key('ctrl+q')
+        self.assertEqual(self.app.wait(10), 0)
+
+    def test_quitting_without_a_window_asks_first(self):
+        question = 'Quit and delete changes?'
+        self.launch_demo(is_installed=True)
+        # Nothing is stored for this one.
+        self.change_account('somebody', remember=False)
+        self.turn_reminders_on()
+        self.create('unconfirmed')
+        self.save_without_answer()
+        # The app keeps it, so hiding the window loses nothing.
+        key('ctrl+w')
+        self.window_goes()
+        self.act('quit')
+        self.see(question)
+        self.assertTrue(self.has_window())
+        self.press('Quit')
+        self.assertEqual(self.app.wait(10), 0)
+
+    def test_start_without_a_window(self):
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        self.two_are_shown()
+        self.quit()
+        NOTIFICATIONS.forget()
+
+        self.start_without_a_window()
+        event, _task = self.two_are_shown()
+        self.assertFalse(self.has_window())
+        self.click(event)
+        self.is_opened('Stand-up')
+        self.quit()
+
+        # The desktop starts it like this for a click if it was closed. That opens only the app.
+        self.start_without_a_window('--gapplication-service')
+        self.click(event)
+        self.see('Stand-up,', timeout=30)
+        self.assertIsNone(self.field('Title'))
+        self.open_preferences()
+        self.set_switch('Reminders', False)
+        self.quit()
+
+        # Without reminders nothing would say that it runs.
+        self.start_without_a_window()
+        self.see('Stand-up,', timeout=30)
+        self.assertTrue(self.has_window())
+
+
 class RealTests(AppTestCase):
     """On the real core."""
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_reminder_without_a_window(self):
+        NOTIFICATIONS.forget()
+        password = self.new_account('linux-reminders@example.test')
+        self.launch(is_installed=True)
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.turn_reminders_on()
+        self.quit()
+
+        # It rings for an event that a sync brings while there is no window.
+        self.start_without_a_window()
+        start = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=100)
+        self.other_client('add', text=self.event_that_rings('Call', start))
+        self.wait(lambda: NOTIFICATIONS.shown, 'the reminder is not shown', 240)
+        self.assertFalse(self.has_window())
+        [reminder] = NOTIFICATIONS.shown.values()
+        self.assertEqual(reminder['title'], 'Call')
+        self.assertGreaterEqual(datetime.datetime.now(datetime.timezone.utc), start.replace(microsecond=0))
+        self.click(reminder)
+        self.is_opened('Call')
+        key('Escape')
+        self.editor_closes()
+
+        # Without the session there would be no more, so the window says it.
+        self.quit()
+        KEYRING.forget_the_session()
+        self.start_without_a_window()
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
+        self.assertTrue(self.has_window())
+        # The same user goes on with them.
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+        self.open_preferences()
+        self.assertTrue(self.is_checked('Reminders'))
+        key('Escape')
+        self.see_no('Show Titles')
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+        self.assertNotIn('Account', (self.home / self.app_id / 'settings.ini').read_text())
 
     def test_only_one_copy(self):
         self.launch()
@@ -1550,12 +1868,21 @@ class RealTests(AppTestCase):
             'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', f'UID:{title}', f'SUMMARY:{title}',
             f'DTSTART:{day}T{hour}0000Z', f'DTEND:{day}T{hour}3000Z', 'END:VEVENT', 'END:VCALENDAR', ''])
 
+    @staticmethod
+    def event_that_rings(title, start):
+        return '\r\n'.join([
+            'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', f'UID:{title}', f'SUMMARY:{title}',
+            f'DTSTART:{start:%Y%m%dT%H%M%SZ}', 'DURATION:PT30M', 'BEGIN:VALARM', 'ACTION:DISPLAY',
+            'DESCRIPTION:Reminder', 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR', ''])
+
 
 if __name__ == '__main__':
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     Atspi.init()
     KEYRING = Keyring()
     KEYRING.start()
+    NOTIFICATIONS = Notifications()
+    NOTIFICATIONS.start()
     window_manager = subprocess.Popen(['openbox'])
     try:
         unittest.main(argv=sys.argv[:1], verbosity=2)

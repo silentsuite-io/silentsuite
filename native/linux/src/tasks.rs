@@ -258,7 +258,7 @@ fn name(group: TaskGroup) -> &'static str {
     }
 }
 
-fn due_text(due: &TaskDate, today: CivilDate) -> String {
+pub fn due_text(due: &TaskDate, today: CivilDate) -> String {
     let day = near_text(day_of(due), today);
     match due {
         TaskDate::Day { .. } => day,
