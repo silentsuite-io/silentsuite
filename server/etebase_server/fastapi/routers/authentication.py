@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from pydantic import StrictInt
 from typing_extensions import Literal
 
+from etebase_server.cloud_backup.models import BackupConfig
 from etebase_server.django import app_settings, models
 from etebase_server.django.models import (
     HeldUsername,
@@ -86,7 +87,7 @@ class LoginResponse(BaseModel):
     host: str
     action: Literal[
         "login", "changePassword", "changeLoginEmail", "mfaEnroll", "mfaDisable", "mfaRegenerate",
-        "mfaWebauthnRegister", "mfaWebauthnRemove",
+        "mfaWebauthnRegister", "mfaWebauthnRemove", "cloudBackupConnect",
     ]
 
 
@@ -663,6 +664,9 @@ def change_password(data: ChangePassword, request: Request, auth_data: AuthData 
         LoginEmailChange.objects.filter(user=user, status__in=LoginEmailChange.OPEN_STATUSES).update(
             status=LoginEmailChange.SUPERSEDED, ended_at=timezone.now()
         )
+        # Older backups open with the old password only, so make a new one now. A connection that waits for
+        # the user (no next run) keeps waiting.
+        BackupConfig.objects.filter(user=user, next_run_at__isnull=False).update(next_run_at=timezone.now())
 
 
 @authentication_router.get("/whoami/", responses=permission_responses)
