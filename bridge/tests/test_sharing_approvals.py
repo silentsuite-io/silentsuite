@@ -122,6 +122,21 @@ def test_listings_of_the_wrong_shape_are_refused_without_raising(overrides):
     assert not sharing_approvals.allows(approvals, _grant(**overrides))
 
 
+def test_too_deeply_nested_record_is_ignored_without_hiding_valid_ones(monkeypatch):
+    nested = b"[" * 2000 + b"]" * 2000
+    assert len(nested) <= sharing_approvals.MAX_RECORD_BYTES
+
+    # The depth at which json gives up depends on the Python version, so raise it here.
+    def loads(text):
+        if text.startswith("[["):
+            raise RecursionError()
+        return json.loads(text)
+
+    monkeypatch.setattr(sharing_approvals, "json", SimpleNamespace(loads=loads))
+    account, _ = _account(_collection("owned", [_item(nested), _item(_record())]))
+    assert set(sharing_approvals.load(account)) == {"grant-1"}
+
+
 def test_oversized_records_are_ignored():
     assert sharing_approvals.parse(b" " * sharing_approvals.MAX_RECORD_BYTES + _record()) is None
 
