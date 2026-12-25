@@ -20,6 +20,15 @@ class CopyConsistencyContractTest {
         assertFalse(about.contains("\"Silent Suite\""))
     }
 
+    /** The build leaves META-INF/LICENSE.txt out of the app, so About shows the library's own notice from an asset. */
+    @Test
+    fun aboutShowsTheCommonmarkNoticeAsPublished() {
+        val credit = about.substringAfter("\"commonmark-java\"").substringBefore("ComponentInfo(")
+        assertTrue(credit.contains("\"Atlassian Pty Ltd, Robin Stocker\", R.string.about_license_info_no_warranty, \"commonmark-java-LICENSE.txt\""))
+        val notice = File("src/main/assets/commonmark-java-LICENSE.txt").readText()
+        assertTrue(notice.startsWith("Copyright (c) 2015, Atlassian Pty Ltd\nAll rights reserved.\n"))
+    }
+
     @Test
     fun buttonsAreNotForcedToAllCaps() {
         for (styles in styleFiles) assertFalse(styles.contains("<item name=\"android:textAllCaps\">true</item>"))
