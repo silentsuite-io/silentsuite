@@ -3,8 +3,8 @@
 
 use jiff::tz::TimeZone;
 
-use super::{day_of, Event, When};
-use crate::days::{check_end, invalid, move_rule};
+use super::{Event, When};
+use crate::days::{invalid, move_rule};
 use crate::ical::{Component, Document};
 use crate::types::*;
 use crate::zones::{
@@ -15,6 +15,9 @@ use crate::Result;
 const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 /// The length of an event that would otherwise not end after its start, as in the web app.
 const SHORTEST_MS: i64 = 30 * 60 * 1000;
+/// Says that the user chose UTC as the event's zone. Most apps write a plain instant in the same way,
+/// so the web app shows a UTC time in the user's zone without this, see `calendar-event.ts`.
+const CHOSEN_ZONE: &str = "X-SILENTSUITE-TZID";
 
 /// What becomes of an item.
 #[derive(Debug, PartialEq, Eq)]
@@ -158,7 +161,17 @@ fn times(span: &EventSpan) -> Result<(i64, i64)> {
     }
 }
 
+fn is_utc(component: &Component) -> bool {
+    let start = component.property("DTSTART");
+    start.is_some_and(|start| When::read(start.value, &start).is_utc())
+}
+
 fn set_times(component: &mut Component, form: &Form, start: i64, end: i64) {
+    if *form != Form::Utc {
+        component.remove(CHOSEN_ZONE);
+    } else if !is_utc(component) {
+        component.set(CHOSEN_ZONE, format!("{CHOSEN_ZONE}:UTC"));
+    }
     component.set("DTSTART", form.line("DTSTART", &[start]));
     component.remove("DURATION");
     if end > start {
@@ -236,12 +249,11 @@ pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
         EventSpan::AllDay { .. } => Form::Date,
         EventSpan::Timed { zone, .. } => Form::for_zone(zone.as_deref())?,
     };
-    check_end(&draft.repeat, day_of(times(&draft.span)?.0))?;
     let mut event = new_event(draft, &form, stamp)?;
     if let Some(rule) = rule_line(&draft.repeat, &form)? {
         event.add(rule);
     }
-    checked(Document::new(event))
+    checked_series(Document::new(event), stamp.host)
 }
 
 /// `key` names the occurrence that was opened.
@@ -307,6 +319,16 @@ fn checked(document: Document) -> Result<String> {
     Ok(content)
 }
 
+/// A series that never takes place could be neither seen nor deleted.
+fn checked_series(document: Document, host: &TimeZone) -> Result<String> {
+    let content = checked(document)?;
+    if Event::read(&content).is_some_and(|event| event.takes_place(host)) {
+        Ok(content)
+    } else {
+        Err(invalid("the event never takes place"))
+    }
+}
+
 /// The key of the occurrence that a changed one takes the place of.
 fn replaced_key(event: &Event, changed: &Component, host: &TimeZone) -> Option<i64> {
     let property = changed.property("RECURRENCE-ID")?;
@@ -345,6 +367,10 @@ fn separate(
         true
     });
     let mut own = new_event(draft, form, stamp)?;
+    if is_utc(&source) && source.property(CHOSEN_ZONE).is_none() {
+        // It was a plain instant, and the user did not choose UTC now.
+        own.remove(CHOSEN_ZONE);
+    }
     own.copy_from(
         &source,
         &["STATUS", "TRANSP", "CLASS", "CATEGORIES"],
@@ -383,7 +409,6 @@ fn update_all(
     let old_form = Form::of(event);
     let mut form = old_form.clone();
     let mut repeat = draft.repeat.clone();
-    let mut series_start = event.first_times(host).0;
     let is_moved = draft.span != before.span;
     if is_moved {
         let (opened, opened_end) = times(&before.span)?;
@@ -414,7 +439,6 @@ fn update_all(
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
         repeat = rule;
-        series_start = moved_first;
         set_times(document.main_mut(), &form, moved_first, moved_end);
 
         // What names an occurrence moves along.
@@ -447,8 +471,8 @@ fn update_all(
     );
     // As long as the rule says what it should, it stays as it was written.
     let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
-    if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
-        check_end(&repeat, day_of(series_start))?;
+    let is_new_rule = written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form);
+    if is_new_rule {
         let main = document.main_mut();
         if before.repeat == RepeatRule::Custom {
             main.remove("RDATE");
@@ -464,7 +488,12 @@ fn update_all(
         }
     }
     set_stamp(document.main_mut(), "LAST-MODIFIED", stamp.now);
-    Ok(Edited::Content(checked(document)?, None))
+    let content = if is_moved || is_new_rule {
+        checked_series(document, host)?
+    } else {
+        checked(document)?
+    };
+    Ok(Edited::Content(content, None))
 }
 
 #[cfg(test)]
@@ -639,6 +668,43 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_utc_is_told_from_a_plain_instant() {
+        const MARK: &str = "\r\nX-SILENTSUITE-TZID:UTC\r\n";
+        let in_zone = |name: &str, hour: i32| match timed(1, hour) {
+            EventSpan::Timed { start, end, .. } => EventSpan::Timed {
+                start,
+                end,
+                zone: Some(name.to_owned()),
+            },
+            all_day => all_day,
+        };
+        let chosen = change_all(&item(DAILY), 1, |draft| draft.span = in_zone("UTC", 8));
+        assert!(chosen.contains(MARK) && chosen.contains("DTSTART:20260601T080000Z"));
+        // It stays with the event and goes when another zone is chosen.
+        let later = change_all(&chosen, 1, |draft| draft.span = in_zone("UTC", 9));
+        assert!(later.contains(MARK));
+        let zoned = change_all(&later, 1, |draft| draft.span = in_zone(BERLIN, 9));
+        assert!(!zoned.contains("X-SILENTSUITE-TZID"));
+        let whole_day = change_all(&chosen, 1, |draft| {
+            draft.span = EventSpan::AllDay {
+                first_day: june(1),
+                last_day: june(1),
+            };
+        });
+        assert!(!whole_day.contains("X-SILENTSUITE-TZID"));
+
+        let plain = "SUMMARY:Call\nDTSTART:20260601T080000Z\nDTEND:20260601T090000Z\n\
+                     RRULE:FREQ=DAILY;COUNT=5";
+        let moved = change_all(&item(plain), 1, |draft| draft.span = in_zone("UTC", 9));
+        assert!(moved.contains("DTSTART:20260601T090000Z"));
+        assert!(!moved.contains("X-SILENTSUITE-TZID"));
+        for (content, has_mark) in [(item(plain), false), (chosen, true)] {
+            let (_, own) = separate_one(&content, 3);
+            assert_eq!(own.contains(MARK), has_mark);
+        }
+    }
+
+    #[test]
     fn what_the_user_did_not_change_stays_as_it_is() {
         let content = item(&format!(
             "LAST-MODIFIED:20260101T000000Z\nX-OTHER;X-A=\"1:2\":a\\,b\nGEO:1;2\n{DAILY}\n{CHANGED}"
@@ -728,9 +794,9 @@ mod tests {
     }
 
     #[test]
-    fn a_series_cannot_end_before_it_starts() {
+    fn a_series_takes_place_at_least_once() {
         let all = EditScope::AllOccurrences;
-        let refused = invalid("the repeat ends before it starts");
+        let refused = invalid("the event never takes place");
         let until = |day: i32| RepeatRule::Every {
             frequency: RepeatFrequency::Daily,
             interval: 1,
@@ -765,6 +831,13 @@ mod tests {
         };
         assert_eq!(move_to_fifth(4), Err(refused));
         assert!(move_to_fifth(5).is_ok());
+        // The first occurrence was deleted, so the second has to stay.
+        let content = weekly("FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20260601T100000");
+        let end_on =
+            |last_day: i32| change(&content, 2, all, |draft| draft.repeat = until(last_day));
+        assert_eq!(end_on(1), Err(invalid("the event never takes place")));
+        assert!(end_on(2).is_ok());
+        let content = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");
         // A last day that the user leaves alone moves along.
         let edited = change_all(&content, 1, |draft| draft.span = timed(5, 10));
         assert_eq!(times_of(&edited), [(5, 10), (6, 10), (7, 10)]);

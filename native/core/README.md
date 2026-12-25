@@ -14,12 +14,15 @@ a server: three versions of that code could each damage the same calendar in the
 - No call blocks. Each is `async` in Rust and Swift and returns a `Task` in C#.
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
-- A save is one of four things: saved, a conflict, refused, or unconfirmed when no answer came. Only
-  `retry_save` may send an unconfirmed one again, because it first looks at what the server has. The
-  core keeps such a change with its draft until it is saved or the app calls `dismiss_save`.
+- A save is one of four things: saved, waiting, a conflict or refused. The core keeps a waiting
+  change with its draft in `waiting_changes` until it is saved, replaced or discarded. Never save it
+  a second time: `retry_change` first looks at what the server has.
+- An entry that ended in a conflict or was refused keeps what the user typed. Open the editor with
+  its draft and save with `replaces`.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
-- Keep the editor open with what the user typed until a save answers `Saved`.
+- Close the editor on `Saved` and `Waiting`. After any other answer keep it open with what the user
+  typed.
 
 ## Bindings
 
