@@ -667,6 +667,18 @@ pub(crate) mod tests {
         assert_eq!(http.paths(), ["/api/v1/authentication/login_challenge/"]);
     }
 
+    #[test]
+    fn a_sign_in_goes_to_the_chosen_server_only() {
+        let http = Script::new([]);
+        let server = Url::parse("https://sync.example.com/").unwrap();
+        let exchange = Exchange::new(http.clone(), &server, None);
+        for other in ["https://api.etebase.com", "https://other.example.com"] {
+            let url = format!("{other}/api/v1/authentication/login/");
+            assert!(exchange.post(&url, &[]).as_result().is_err());
+        }
+        assert!(http.asked.borrow().is_empty());
+    }
+
     /// The SDK panics on it.
     #[test]
     fn keys_that_are_cut_short_are_an_error() {
