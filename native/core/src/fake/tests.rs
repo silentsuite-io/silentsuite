@@ -2,10 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_executor::block_on;
-use jiff::civil::Date;
 
 use super::contacts::{fit, numbered};
-use super::events::FakeEvent;
 use crate::types::*;
 use crate::CoreClient;
 
@@ -190,8 +188,10 @@ fn without_a_connection_every_change_waits_and_is_shown() {
     assert!(entry.stored && entry.state == WaitingState::Waiting);
     let expected = WaitingContent::ForEvent {
         occurrence_id: None,
+        revision: None,
         scope: ALL,
         draft: Some(event("Swimming", 2)),
+        schedule_replaced: false,
     };
     assert_eq!(entry.content, expected);
 
@@ -324,9 +324,11 @@ fn a_kept_draft_fits_what_is_there_now() {
                     occurrence_id,
                     scope,
                     draft,
+                    schedule_replaced,
+                    ..
                 },
             ..
-        } => (change_id, occurrence_id, scope, draft),
+        } => (change_id, occurrence_id, scope, draft, schedule_replaced),
         other => panic!("{other:?}"),
     };
     let save = |id: String, draft: EventDraft, scope, replaces: String| {
@@ -336,7 +338,7 @@ fn a_kept_draft_fits_what_is_there_now() {
     };
 
     // Another client changed the rule. With the old one only the whole series could be saved.
-    let (change, id, scope, draft) = event("Stand-up with Zoë");
+    let (change, id, scope, draft, _) = event("Stand-up with Zoë");
     let (id, mut draft) = (id.unwrap(), draft.unwrap());
     assert_eq!(scope, ONE);
     assert_eq!(draft.repeat, app.details(&id).unwrap().draft.repeat);
@@ -345,9 +347,10 @@ fn a_kept_draft_fits_what_is_there_now() {
     assert_eq!(app.days_of("Stand-up with Zoë"), [3]);
     assert_eq!(app.days_of("Stand-up"), [1, 8, 10, 15, 17, 22, 24, 29]);
 
-    // Another client moved the series by a day.
+    // Another client moved the series by a day, and the user had moved it by an hour.
     assert_eq!(app.days_of("Planning"), [10, 24]);
-    let (change, id, scope, draft) = event("Planning and review");
+    let (change, id, scope, draft, is_replaced) = event("Planning and review");
+    assert!(is_replaced);
     let (id, draft) = (id.unwrap(), draft.unwrap());
     assert_eq!((scope, start(&draft)), (ALL, (24, 14)));
     // As long as the series is there, it cannot become a second one.
@@ -356,10 +359,10 @@ fn a_kept_draft_fits_what_is_there_now() {
     assert_eq!(save(id, draft, scope, change), SAVED);
     assert_eq!(app.days_of("Planning and review"), [10, 24]);
 
-    let (_, id, _, draft) = event("Lisbon");
+    let (_, id, _, draft, _) = event("Lisbon");
     assert_eq!(draft, None);
     assert!(app.details(&id.unwrap()).is_ok());
-    let (change, id, _, _) = event("Dinner with the neighbours");
+    let (change, id, _, _, _) = event("Dinner with the neighbours");
     assert_eq!(id, None);
     assert_eq!(app.retry(&change), SAVED);
 
@@ -710,70 +713,94 @@ fn contacts_are_found_and_changed() {
     assert_eq!(app.contacts("Zoë")[0].name, "Zoë Müller");
 }
 
-/// Two clients move the same series. Whatever the other one did, it begins as many days after its
-/// old start as the user has moved the opened occurrence.
+/// Two schedules are never put together: the draft has either the user's or the other client's.
 #[test]
-fn both_clients_move_a_series() {
-    let begins = |frequency, base: i8, now: i8, opened: i8, typed: i8| {
-        let mut draft = weekly(now.into());
-        draft.repeat = RepeatRule::Every {
-            frequency,
-            interval: 1,
-            weekdays: Vec::new(),
-            ends: RepeatEnd::Forever,
+fn a_kept_draft_has_the_schedule_of_the_user_or_of_the_server() {
+    let kept = |typed: i32, change: &dyn Fn(&mut EventDraft)| {
+        let app = App::new("ada", true);
+        assert_eq!(block_on(app.0.create_event(weekly(1), None)), SAVED);
+        let kept = app.edit("Weekly", 22, ALL, |draft| {
+            move_to(draft, typed);
+            draft.title = "unconfirmed conflict".to_owned();
+        });
+        let kept = change_id(kept);
+        assert_eq!(app.retry(&kept), Ok(SaveResult::Conflict));
+        assert_eq!(app.edit("Weekly", 1, ALL, change), SAVED);
+        let (id, revision, draft, is_replaced) = match app.entry("unconfirmed conflict").content {
+            WaitingContent::ForEvent {
+                occurrence_id: Some(id),
+                revision: Some(revision),
+                draft: Some(draft),
+                schedule_replaced,
+                ..
+            } => (id, revision, draft, schedule_replaced),
+            other => panic!("{other:?}"),
         };
-        let event = FakeEvent {
-            draft,
-            changed: std::collections::BTreeMap::new(),
+        let shown = start(&app.details(&id).unwrap().draft).0;
+        let days = (shown, start(&draft).0);
+        let draft = EventDraft {
+            title: "Saved".to_owned(),
+            ..draft
         };
-        let since = i64::from(now) - i64::from(base);
-        let opened = Date::constant(2026, 6, opened);
-        let (found, step) = event.find_again(opened, since).unwrap().unwrap();
-        assert_eq!(step, 0);
-        assert!(event.occurrence(found).unwrap().is_some());
-        now + typed - found.day()
+        let saved = app.0.update_event(id, revision, draft, ALL, Some(kept));
+        assert_eq!(block_on(saved), SAVED);
+        (days, is_replaced, app.days_of("Saved"))
     };
-    let (daily, weekly) = (RepeatFrequency::Daily, RepeatFrequency::Weekly);
-    // From Mondays to Fridays, opened at the first and at the second one.
-    assert_eq!(begins(weekly, 8, 12, 8, 9), 9);
-    assert_eq!(begins(weekly, 8, 12, 15, 16), 9);
-    // From Fridays to Mondays.
-    assert_eq!(begins(weekly, 12, 8, 19, 20), 13);
-    // The opened day still has an occurrence, but it is another one.
-    assert_eq!(begins(daily, 8, 9, 8, 9), 9);
-    assert_eq!(begins(daily, 8, 9, 9, 10), 9);
+    let until = |last_day| {
+        move |draft: &mut EventDraft| {
+            if let RepeatRule::Every { ends, .. } = &mut draft.repeat {
+                *ends = RepeatEnd::OnDate {
+                    last_day: june(last_day),
+                };
+            }
+        }
+    };
+    // Only the user changed it.
+    let place = |draft: &mut EventDraft| draft.location = "Room 1".to_owned();
+    assert_eq!(
+        kept(23, &place),
+        ((22, 23), false, vec![2, 9, 16, 23, 30])
+    );
+    // Only the other client did.
+    assert_eq!(kept(22, &until(8)), ((8, 8), false, vec![1, 8]));
+    let next_day = |draft: &mut EventDraft| move_to(draft, 2);
+    assert_eq!(
+        kept(22, &next_day),
+        ((23, 23), false, vec![2, 9, 16, 23, 30])
+    );
+    // Both did, in another way and in the same way.
+    assert_eq!(kept(23, &until(8)), ((8, 8), true, vec![1, 8]));
+    assert_eq!(
+        kept(24, &next_day),
+        ((23, 23), true, vec![2, 9, 16, 23, 30])
+    );
+    assert_eq!(
+        kept(23, &next_day),
+        ((23, 23), false, vec![2, 9, 16, 23, 30])
+    );
+}
+
+fn move_to(draft: &mut EventDraft, day: i32) {
+    let EventSpan::Timed { start, end, .. } = &mut draft.span else {
+        panic!("not all day");
+    };
+    start.date = june(day);
+    end.date = june(day);
 }
 
 #[test]
-fn a_draft_moves_only_if_its_occurrence_was_cut_off() {
+fn a_rule_can_have_its_next_day_many_years_later() {
     let app = App::new("ada", true);
-    let series = app.0.create_event(weekly(1), None);
-    assert_eq!(block_on(series), SAVED);
-    // From Mondays to Tuesdays, while another client ends the series.
-    let kept = app.edit("Weekly", 22, ALL, |draft| {
-        let EventSpan::Timed { start, end, .. } = &mut draft.span else {
-            panic!("not all day");
-        };
-        start.date = june(23);
-        end.date = june(23);
-        draft.title = "unconfirmed conflict".to_owned();
-    });
-    let kept = change_id(kept);
-    assert_eq!(app.retry(&kept), Ok(SaveResult::Conflict));
-    let fits = || match app.entry("unconfirmed conflict").content {
-        WaitingContent::ForEvent {
-            occurrence_id: Some(id),
-            draft: Some(draft),
-            ..
-        } => (start(&app.details(&id).unwrap().draft).0, start(&draft).0),
-        other => panic!("{other:?}"),
+    let mut draft = weekly(1);
+    draft.repeat = RepeatRule::Every {
+        frequency: RepeatFrequency::Yearly,
+        interval: 90,
+        weekdays: Vec::new(),
+        ends: RepeatEnd::Forever,
     };
-    assert_eq!(fits(), (22, 23));
-    let shorter = app.edit("Weekly", 1, ALL, |draft| {
-        if let RepeatRule::Every { ends, .. } = &mut draft.repeat {
-            *ends = RepeatEnd::OnDate { last_day: june(8) };
-        }
-    });
-    assert_eq!(shorter, SAVED);
-    assert_eq!(fits(), (8, 9));
+    assert_eq!(block_on(app.0.create_event(draft, None)), SAVED);
+    let (_, first) = app.events("Weekly").remove(0);
+    let deleted = app.0.delete_event(first.id, first.revision, ONE, None);
+    assert_eq!(block_on(deleted), SAVED);
+    assert!(app.days_of("Weekly").is_empty());
 }
