@@ -29,7 +29,11 @@ Sources of each observation:
   distinct source file with its exact typecode, as a path class (repo,
   site-packages, stdlib or other), a relative path (none for other), SHA256 and
   size; absolute build paths are compared in memory and never written;
-- platform label (``platform``): ``linux-x86_64`` / ``windows-x86_64``;
+- platform label (``platform``): ``linux-x86_64`` / ``windows-x86_64`` / ``macos-arm64``;
+- macOS: the ``.app`` that ships, not PyInstaller's intermediate folder. PyInstaller
+  splits it into Contents/Frameworks and Contents/Resources, joined by links, and
+  thins and re-signs each binary, so its owner comes from the build source path.
+  An interpreter file also records the SHA256 of that source (``source_sha256``);
 - per-file origin (``file_origins``): the build source path from the same TOC,
   classified by location: wheel, the bundle's own bootloader executable,
   PyInstaller-generated (under --workpath), interpreter runtime (under
@@ -73,6 +77,8 @@ LICENCE_NAME = re.compile(r"^(licen[cs]e|copying|notice|copyright)|third[_-]?par
 NOT_TEXT_SUFFIXES = (".py", ".pyc", ".pyd", ".so", ".dll", ".dylib", ".exe")
 NATIVE_LIBRARY = re.compile(r"\.(dll|dylib|exe)$|\.so(\.\d+)*$", re.IGNORECASE)
 QT_LIBRARY_NAME = re.compile(r"^(lib)?Qt6|^QtWebEngineProcess", re.IGNORECASE)
+QT_FRAMEWORK = re.compile(r"(^|/)(Qt\w+)\.framework/Versions/\w+/(\2|.*/QtWebEngineProcess)$")  # macOS: no suffix
+APP_CONTENTS = re.compile(r"^Contents/(?:Frameworks|Resources)/")
 QT_PLUGIN_DIRS = ("PySide6/Qt/plugins/", "PySide6/plugins/")
 QT_PROBE = (
     "import json; from PySide6 import QtCore; "
@@ -121,7 +127,9 @@ def _bundle_files(bundle_root: Path) -> list[dict]:
     entries = []
     for directory, dirs, files in os.walk(root):
         dirs.sort()
-        for name in sorted(files):
+        outside = [name for name in dirs if (Path(directory) / name).is_symlink()
+                   and root not in (Path(directory) / name).resolve().parents]
+        for name in sorted(files + outside):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
             entry = {"path": relative}
@@ -143,6 +151,9 @@ def _bundle_files(bundle_root: Path) -> list[dict]:
 
 
 def _inner(relative: str) -> str:
+    """The file's PyInstaller destination: its path below the contents directory."""
+    if APP_CONTENTS.match(relative):  # a dot in a Frameworks directory name is written __dot__
+        return APP_CONTENTS.sub("", relative).replace("__dot__", ".")
     return relative[len(CONTENTS_DIR) + 1:] if relative.startswith(CONTENTS_DIR + "/") else relative
 
 
@@ -280,7 +291,10 @@ def _origin(relative: str, source: str | None, build: dict) -> dict:
     if _within(source, build["workpath"]):
         return {"class": "pyinstaller-generated", "source": source}
     if _within(source, sys.base_prefix):
-        return {"class": "interpreter-runtime", "source": source}
+        origin = {"class": "interpreter-runtime", "source": source}
+        if sys.platform == "darwin":
+            origin["source_sha256"] = _sha256_file(Path(source))
+        return origin
     if sys.platform.startswith("linux"):
         owner = _dpkg_owner(source)
         if owner is not None:
@@ -319,6 +333,19 @@ def _link_origin(entry: dict, link_source: str, entries_by_path: dict, file_orig
     except OSError:
         return unknown
     return {"class": "bundle-link", "source": link_source, "target": target,
+            "target_origin": dict(file_origins[target])}
+
+
+def _app_link_origin(entry: dict, file_origins: dict, root: Path) -> dict:
+    """In a macOS app PyInstaller adds links of its own, some through linked folders, so
+    follow the link itself. It has the origin of the bundled file it reaches."""
+    unknown = {"class": "unknown", "source": entry.get("symlink")}
+    if "symlink" not in entry or entry.get("symlink_outside_bundle") or entry.get("symlink_dangling"):
+        return unknown
+    target = (root / entry["path"]).resolve().relative_to(root).as_posix()
+    if target not in file_origins:
+        return unknown
+    return {"class": "bundle-link", "source": entry["symlink"], "target": target,
             "target_origin": dict(file_origins[target])}
 
 
@@ -397,7 +424,7 @@ def collect(bundle_root, modules, search_path=None, build=None) -> dict:
             ambiguous_files.append({"path": relative, "candidates": owners, "match": match})
         if build is None:
             file_origins[relative] = {"class": "unknown", "source": None}
-        elif link_source is not None:
+        elif link_source is not None or (APP_CONTENTS.match(relative) and "symlink" in entry):
             pending_links.append((entry, link_source))  # resolved once every target has its origin
         else:
             file_origins[relative] = _origin(relative, source, build)
@@ -405,7 +432,11 @@ def collect(bundle_root, modules, search_path=None, build=None) -> dict:
     entries_by_path = {entry["path"]: entry for entry in bundle_files}
     resolved_root = bundle_root.resolve()  # the root _bundle_files made every entry path relative to
     for entry, link_source in pending_links:
-        file_origins[entry["path"]] = _link_origin(entry, link_source, entries_by_path, file_origins, resolved_root)
+        if APP_CONTENTS.match(entry["path"]):
+            file_origins[entry["path"]] = _app_link_origin(entry, file_origins, resolved_root)
+        else:
+            file_origins[entry["path"]] = _link_origin(entry, link_source, entries_by_path, file_origins,
+                                                       resolved_root)
 
     stdlib = getattr(sys, "stdlib_module_names", frozenset())
     module_owners = {}
@@ -455,7 +486,8 @@ def collect(bundle_root, modules, search_path=None, build=None) -> dict:
     for entry in bundle_files:
         relative = entry["path"]
         name = PurePosixPath(relative).name
-        if NATIVE_LIBRARY.search(name) and (QT_LIBRARY_NAME.search(name) or _inner(relative).startswith(QT_PLUGIN_DIRS)):
+        if QT_FRAMEWORK.search(relative) or NATIVE_LIBRARY.search(name) and (
+                QT_LIBRARY_NAME.search(name) or _inner(relative).startswith(QT_PLUGIN_DIRS)):
             qt_libraries.append(relative)
 
     facts = {
@@ -527,11 +559,14 @@ def _platform_label() -> str:
 
 
 def _single_bundle(dist_dir: Path) -> Path:
-    if sys.platform == "darwin":
-        raise InputError("macOS .app bundles are outside this collector's Linux/Windows scope")
     suffix = ".exe" if sys.platform == "win32" else ""
     if not dist_dir.is_dir():
         raise InputError("--dist is not a directory")
+    if sys.platform == "darwin":
+        apps = sorted(dist_dir.glob("*.app"))
+        if len(apps) != 1 or not (apps[0] / "Contents" / "MacOS" / apps[0].stem).is_file():
+            raise InputError(f"--dist must contain exactly one .app bundle; found {len(apps)}")
+        return apps[0]
     found = [d for d in sorted(dist_dir.iterdir()) if d.is_dir() and (d / f"{d.name}{suffix}").is_file()]
     if len(found) != 1:
         raise InputError(f"--dist must contain exactly one onedir bundle; found {len(found)}")
@@ -677,6 +712,12 @@ def _native_imports(bundle: Path, paths: list[str], platform_label: str) -> dict
                     }
             except (pefile.PEFormatError, UnicodeDecodeError) as exc:
                 raise InputError(f"unreadable PE imports for {relative}") from exc
+    elif platform_label.startswith("macos-"):
+        for relative in selected:
+            result = _run_query(["otool", "-L", str(bundle / relative)])
+            if result is None or result.returncode != 0:
+                raise InputError(f"unreadable Mach-O imports for {relative}")
+            imports[relative] = sorted(re.findall(r"^\t(\S+) \(", result.stdout, re.M))
     else:
         for relative in selected:
             result = _run_query(["readelf", "-dW", str(bundle / relative)])
@@ -707,6 +748,8 @@ def main(argv=None) -> int:
         modules, scripts, toc, sources, conflicts, links, module_entries = _analysis_evidence(args.workpath,
                                                                                              bundle.name)
         executable = bundle.name + (".exe" if sys.platform == "win32" else "")
+        if sys.platform == "darwin":
+            executable = f"Contents/MacOS/{bundle.stem}"
         build = {"sources": sources, "links": links, "workpath": args.workpath, "executable": executable,
                  "module_entries": module_entries}
         facts = collect(bundle, modules, build=build)
