@@ -63,8 +63,14 @@ describe('file recurrence units', () => {
       expect(event?.importError).toBeTruthy();
     }
   });
-  it('reports each ambiguous duplicate master as a failed unit', () => {
-    const events = parseVCalendar(calendar(master, master, moved));
+  it('keeps every copy of a series the file holds more than once, each with the overrides after it', () => {
+    const events = parseVCalendar(calendar(master, moved, master, master, moved, cancelled));
+    expect(events.map(event => [event.importError, event.overrides])).toEqual([
+      [undefined, [moved]], [undefined, undefined], [undefined, [moved, cancelled]],
+    ]);
+  });
+  it('reports duplicate masters as failed units when an override comes before them', () => {
+    const events = parseVCalendar(calendar(moved, master, master));
     expect(events).toHaveLength(2);
     expect(events.every(event => event.importError)).toBe(true);
   });
