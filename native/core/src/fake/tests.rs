@@ -757,10 +757,7 @@ fn a_kept_draft_has_the_schedule_of_the_user_or_of_the_server() {
     };
     // Only the user changed it.
     let place = |draft: &mut EventDraft| draft.location = "Room 1".to_owned();
-    assert_eq!(
-        kept(23, &place),
-        ((22, 23), false, vec![2, 9, 16, 23, 30])
-    );
+    assert_eq!(kept(23, &place), ((22, 23), false, vec![2, 9, 16, 23, 30]));
     // Only the other client did.
     assert_eq!(kept(22, &until(8)), ((8, 8), false, vec![1, 8]));
     let next_day = |draft: &mut EventDraft| move_to(draft, 2);

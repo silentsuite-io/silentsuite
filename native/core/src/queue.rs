@@ -37,7 +37,9 @@ impl<'de> Deserialize<'de> for Record {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
         let bytes = etebase::utils::from_base64(&text);
-        bytes.map(Self).map_err(|_| D::Error::custom("not a record"))
+        bytes
+            .map(Self)
+            .map_err(|_| D::Error::custom("not a record"))
     }
 }
 
@@ -259,7 +261,9 @@ impl Queue {
             let is_lost = |older| queue.get(older).is_none_or(|older| older.items.is_empty());
             if after.is_some_and(is_lost) {
                 let followers = queue.followers(id);
-                [id].iter().chain(&followers).for_each(|id| queue.lose_base(*id));
+                [id].iter()
+                    .chain(&followers)
+                    .for_each(|id| queue.lose_base(*id));
             }
         }
         queue
@@ -377,7 +381,10 @@ impl Queue {
 
     /// The change is stored or saved, so the entry whose draft it had is not needed any more.
     pub(crate) fn drop_replaced(&mut self, id: u32) {
-        let old = self.changes.get_mut(&id).and_then(|new| new.replaces.take());
+        let old = self
+            .changes
+            .get_mut(&id)
+            .and_then(|new| new.replaces.take());
         if let Some(old) = old {
             self.unwritten.insert(id);
             self.remove(old);
@@ -431,13 +438,7 @@ impl Queue {
     ///
     /// If the event itself was never there, an edit of it is taken in. Otherwise the user would have
     /// two entries for one new event.
-    pub(crate) fn fail(
-        &mut self,
-        id: u32,
-        state: WaitingState,
-        is_unsaved: bool,
-        host: &TimeZone,
-    ) {
+    pub(crate) fn fail(&mut self, id: u32, state: WaitingState, is_unsaved: bool, host: &TimeZone) {
         let followers = self.followers(id);
         let Some(change) = self.edit(id) else {
             return;
@@ -618,7 +619,8 @@ mod tests {
                 text = Some(edit::exclude(&before, key.unwrap(), &stamp()).unwrap());
             }
             let moved = text.as_deref().filter(|_| scope == ALL).map(|text| {
-                let [before, after] = [before.as_str(), text].map(|text| Event::read(text).unwrap());
+                let [before, after] =
+                    [before.as_str(), text].map(|text| Event::read(text).unwrap());
                 name(uid, edit::moved_key(&before, &after, key, &UTC))
             });
             let mut items = vec![ItemChange {
@@ -716,7 +718,10 @@ mod tests {
         assert_eq!(app.change("series", moved, ALL, Some(&later)), 1);
         let change = app.change_of(1);
         assert_eq!(change.opened, Some(name("series", Some(FIRST))));
-        assert_eq!(change.moved_to, Some(name("series", Some(FIRST + 7_200_000))));
+        assert_eq!(
+            change.moved_to,
+            Some(name("series", Some(FIRST + 7_200_000)))
+        );
         assert_eq!(change.base(), Some(app.stored["series"].as_str()));
         assert!(change.left().unwrap().contains("DTSTART:20260601T120000Z"));
         // Another occurrence has other days in its draft.
@@ -736,8 +741,14 @@ mod tests {
         assert_eq!(app.entries(), [waiting(1, "C"), waiting(2, "D")]);
         // The app compares the rule of the series with this one.
         let draft = app.change_of(1).draft.clone().unwrap();
-        assert_eq!(draft.repeat, app.draft("series", Some(SECOND + SECOND - FIRST)).repeat);
-        assert_eq!((app.change_of(1).scope, app.change_of(1).items.len()), (ONE, 2));
+        assert_eq!(
+            draft.repeat,
+            app.draft("series", Some(SECOND + SECOND - FIRST)).repeat
+        );
+        assert_eq!(
+            (app.change_of(1).scope, app.change_of(1).items.len()),
+            (ONE, 2)
+        );
 
         app.fail(1, true);
         let titles = [(1, "C".to_owned(), CONFLICT), (2, "D".to_owned(), CONFLICT)];
@@ -863,13 +874,19 @@ mod tests {
         assert!(app.entries().iter().all(|(_, _, state)| *state == CONFLICT));
         assert_eq!(app.queue.count(), 3);
         for id in 1..=3 {
-            assert_eq!(app.change_of(id).base(), Some(app.stored["series"].as_str()));
+            assert_eq!(
+                app.change_of(id).base(),
+                Some(app.stored["series"].as_str())
+            );
         }
         // Each still has its text.
         assert!(app.change_of(3).left().unwrap().contains("SUMMARY:C"));
         // The first one goes.
         app.queue.remove(1);
-        assert_eq!((app.change_of(2).after, app.change_of(3).after), (None, None));
+        assert_eq!(
+            (app.change_of(2).after, app.change_of(3).after),
+            (None, None)
+        );
     }
 
     #[test]
@@ -907,7 +924,10 @@ mod tests {
         };
         assert_eq!(states(&stored(0)), [WaitingState::Waiting; 3]);
         let lost = stored(1);
-        assert_eq!(states(&lost), [WaitingState::Unreadable, CONFLICT, CONFLICT]);
+        assert_eq!(
+            states(&lost),
+            [WaitingState::Unreadable, CONFLICT, CONFLICT]
+        );
         // It is known at least what the lost one had made of the event.
         assert!(lost.get(2).unwrap().base().unwrap().contains("SUMMARY:A"));
         let lost = stored(2);
@@ -915,7 +935,10 @@ mod tests {
         assert_eq!(states(&lost), expected);
         // A record from another place in the file is not this one.
         let moved = app.queue.changes[&2].clone();
-        assert_eq!(states(&Queue::restore([(9, Some(moved))])), [WaitingState::Unreadable]);
+        assert_eq!(
+            states(&Queue::restore([(9, Some(moved))])),
+            [WaitingState::Unreadable]
+        );
     }
 
     /// A later version of the app must still read what this one has stored.
@@ -924,7 +947,10 @@ mod tests {
         let stored = r#"{"id":3,"calendar":"home","title":"Lunch","opened":"home/item/5","moved_to":null,"scope":"AllOccurrences","draft":{"calendar_id":"home","title":"Lunch","location":"","description":"","span":{"Timed":{"start":{"date":{"year":2026,"month":6,"day":1},"hour":10,"minute":0,"second":0},"end":{"date":{"year":2026,"month":6,"day":1},"hour":11,"minute":0,"second":0},"zone":"Europe/Berlin"}},"repeat":{"Every":{"frequency":"Weekly","interval":1,"weekdays":["Monday"],"ends":{"AfterCount":{"count":3}}}}},"edited":null,"items":[{"uid":"item","base":{"record":"AQID","revision":"r1","text":"old"},"text":"new","sent":"BwgJ"}],"after":2,"state":{"Refused":{"reason":"PlanLimit"}},"replaces":1,"edits":4,"tries":2}"#;
         let change: Change = serde_json::from_str(stored).unwrap();
         assert_eq!(change.items[0].sent, Some(Record(vec![7, 8, 9])));
-        assert_eq!((change.after, change.replaces, change.is_stored), (Some(2), Some(1), false));
+        assert_eq!(
+            (change.after, change.replaces, change.is_stored),
+            (Some(2), Some(1), false)
+        );
         assert_eq!(serde_json::to_string(&change).unwrap(), stored);
     }
 }

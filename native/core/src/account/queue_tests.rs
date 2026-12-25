@@ -10,7 +10,7 @@ use crate::admission::tests::summary;
 use crate::store::Store;
 use crate::test_server::{Loses, Other};
 
-const ALL: EditScope = EditScope::AllOccurrences;
+pub(super) const ALL: EditScope = EditScope::AllOccurrences;
 const ONE: EditScope = EditScope::ThisOccurrence;
 const SAVED: Result<SaveResult> = Ok(SaveResult::Saved);
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -22,11 +22,13 @@ fn occurrences(account: &RealAccount) -> Vec<Occurrence> {
         month: 6,
         day: 1,
     };
-    let days = lock(&account.view).days(first, 30, "Europe/Berlin").unwrap();
+    let days = lock(&account.view)
+        .days(first, 30, "Europe/Berlin")
+        .unwrap();
     days.into_iter().flat_map(|day| day.occurrences).collect()
 }
 
-fn shown(account: &RealAccount, title: &str) -> Occurrence {
+pub(super) fn shown(account: &RealAccount, title: &str) -> Occurrence {
     let mut found = occurrences(account).into_iter();
     found.find(|one| one.title == title).unwrap()
 }
@@ -35,7 +37,7 @@ fn details(account: &RealAccount, id: &str) -> Result<EventDetails> {
     lock(&account.view).event_details(id, &TimeZone::system())
 }
 
-fn entries(account: &RealAccount) -> Vec<WaitingChange> {
+pub(super) fn entries(account: &RealAccount) -> Vec<WaitingChange> {
     lock(&account.view).waiting_changes()
 }
 
@@ -86,7 +88,7 @@ fn states(account: &RealAccount) -> Vec<WaitingState> {
     entries(account).iter().map(|entry| entry.state).collect()
 }
 
-fn draft(device: &Device, title: &str) -> EventDraft {
+pub(super) fn draft(calendar: &str, title: &str) -> EventDraft {
     let at = |hour| CivilDateTime {
         date: CivilDate {
             year: 2026,
@@ -98,7 +100,7 @@ fn draft(device: &Device, title: &str) -> EventDraft {
         second: 0,
     };
     EventDraft {
-        calendar_id: device.calendar.clone(),
+        calendar_id: calendar.to_owned(),
         title: title.to_owned(),
         location: String::new(),
         description: String::new(),
@@ -111,8 +113,8 @@ fn draft(device: &Device, title: &str) -> EventDraft {
     }
 }
 
-fn create(account: &mut RealAccount, device: &Device, title: &str) -> Result<SaveResult> {
-    account.create_event(&draft(device, title), None)
+pub(super) fn create(account: &mut RealAccount, calendar: &str, title: &str) -> Result<SaveResult> {
+    account.create_event(&draft(calendar, title), None)
 }
 
 fn edit(
@@ -127,7 +129,7 @@ fn edit(
     account.update_event(&opened.id, &opened.revision, &draft, scope, replaces)
 }
 
-fn rename(account: &mut RealAccount, title: &str, new: &str) -> Result<SaveResult> {
+pub(super) fn rename(account: &mut RealAccount, title: &str, new: &str) -> Result<SaveResult> {
     let opened = shown(account, title);
     edit(account, &opened, ALL, None, |draft| {
         draft.title = new.to_owned();
@@ -141,7 +143,7 @@ fn waits(result: Result<SaveResult>) -> String {
     }
 }
 
-fn on_server(device: &Device) -> Vec<String> {
+pub(super) fn on_server(device: &Device) -> Vec<String> {
     let events = device.other.events(&device.calendar);
     let title = |content: &String| {
         let mut lines = content.lines();
@@ -174,7 +176,7 @@ fn changes_made_without_a_connection_are_sent_later() {
     device.other.add(&device.calendar, &event("Old"));
     device.sync_once();
     let mut account = device.start_offline();
-    waits(create(&mut account, &device, "Swim"));
+    waits(create(&mut account, &device.calendar, "Swim"));
     waits(rename(&mut account, "Lunch", "Dinner"));
     let old = shown(&account, "Old");
     waits(account.delete_event(&old.id, &old.revision, ALL, None));
@@ -216,7 +218,7 @@ fn a_change_without_an_answer_is_saved_once() {
         let device = Device::new(false);
         let mut account = started(&device);
         device.line.loses.set(lost);
-        let first = waits(create(&mut account, &device, "A"));
+        let first = waits(create(&mut account, &device.calendar, "A"));
         let second = waits(rename(&mut account, "A", "B"));
         assert_ne!(first, second);
         let discarded = account.discard_change(&first);
@@ -275,7 +277,9 @@ fn an_editor_that_was_open_while_its_change_was_sent_can_save() {
     // That was the version it was opened with.
     let again = edit(&mut account, &opened, ALL, None, title("C"));
     assert_eq!(again, Ok(SaveResult::Conflict));
-    device.other.edit(&device.calendar, &lunch, &event("Theirs"));
+    device
+        .other
+        .edit(&device.calendar, &lunch, &event("Theirs"));
     let late = rename(&mut account, "B", "D");
     assert_eq!(late, Ok(SaveResult::Conflict));
     assert!(entries(&account).is_empty());
@@ -340,7 +344,10 @@ fn a_kept_change_that_is_saved_goes_from_the_file_too() {
     assert_eq!(kept.save(&mut account), SAVED);
     drop(account);
     let account = device.start_offline();
-    assert_eq!((entries(&account), titles(&account)), (vec![], vec!["Mine".to_owned()]));
+    assert_eq!(
+        (entries(&account), titles(&account)),
+        (vec![], vec!["Mine".to_owned()])
+    );
 }
 
 #[test]
@@ -350,14 +357,19 @@ fn a_chain_fails_together_also_after_a_restart() {
     device.line.loses.set(Loses::Requests);
     let first = waits(rename(&mut account, "Lunch", "A"));
     let second = waits(rename(&mut account, "A", "B"));
-    device.other.edit(&device.calendar, &lunch, &event("Theirs"));
+    device
+        .other
+        .edit(&device.calendar, &lunch, &event("Theirs"));
     drop(account);
     let mut account = started(&device);
     assert_eq!(states(&account), [WaitingState::Conflict; 2]);
     assert_eq!(titles(&account), ["Theirs"]);
     account.discard_change(&first).unwrap();
     let left = entry(&account);
-    assert_eq!((left.change.clone(), left.draft.title.as_str()), (second, "B"));
+    assert_eq!(
+        (left.change.clone(), left.draft.title.as_str()),
+        (second, "B")
+    );
     assert_eq!(left.save(&mut account), SAVED);
     assert!(entries(&account).is_empty());
     assert_eq!(on_server(&device), ["B"]);
@@ -373,7 +385,7 @@ fn what_the_server_refuses_can_be_sent_again() {
         (400, "something", RefusalReason::Server),
     ] {
         let mut account = device.start_offline();
-        let id = waits(create(&mut account, &device, code));
+        let id = waits(create(&mut account, &device.calendar, code));
         device.server.refuses.set(Some((status, code)));
         device.line.loses.set(Loses::Nothing);
         assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -435,7 +447,8 @@ fn what_was_typed_for_a_lost_calendar_can_be_saved_in_another() {
         assert_eq!(entries(&account).len(), 1);
         let mut view = lock(&account.view);
         view.behind = Some(known);
-        view.calendars.extend(home.map(|home| (device.calendar.clone(), home)));
+        view.calendars
+            .extend(home.map(|home| (device.calendar.clone(), home)));
         drop(view);
 
         assert_eq!(account.create_event(&draft, Some(&kept.change)), SAVED);
@@ -469,7 +482,9 @@ fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
     device.sync_once();
     let mut account = device.start_offline();
     let old = waits(rename(&mut account, "Lunch", "Mine"));
-    device.other.edit(&device.calendar, &lunch, &event("Theirs"));
+    device
+        .other
+        .edit(&device.calendar, &lunch, &event("Theirs"));
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     account.open.as_mut().unwrap().copy.fill_disk();
@@ -477,7 +492,7 @@ fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
         description: "x".repeat(99_999),
         ..draft
     };
-    let swim = long(draft(&device, "Swim"));
+    let swim = long(draft(&device.calendar, "Swim"));
     assert_eq!(account.create_event(&swim, None), SAVED);
     assert_eq!(copy_state(&account), OfflineCopy::Failed);
 
@@ -515,7 +530,10 @@ fn a_file_that_cannot_be_opened_may_have_changes() {
     let mut account = device.start_offline();
     let unread = entries(&account);
     assert_eq!(unread.len(), 1);
-    assert_eq!((unread[0].state, unread[0].stored), (WaitingState::Unreadable, true));
+    assert_eq!(
+        (unread[0].state, unread[0].stored),
+        (WaitingState::Unreadable, true)
+    );
     let waiting = |count| Err(CoreError::WaitingChanges { count });
     assert_eq!(account.sign_out(false), waiting(1));
     let retried = account.retry_change(&unread[0].change_id);
@@ -528,7 +546,7 @@ fn a_file_that_cannot_be_opened_may_have_changes() {
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     device.line.loses.set(Loses::Requests);
-    waits(create(&mut account, &device, "Swim"));
+    waits(create(&mut account, &device.calendar, "Swim"));
     assert!(!entries(&account)[0].stored);
     assert_eq!(account.sign_out(false), waiting(2));
     drop((account, other_program));
@@ -571,7 +589,7 @@ fn changes_outlive_the_session() {
         device.server.has_ended.set(true);
         assert_eq!(sync(&mut account), SyncPhase::Failed);
         assert_eq!(entry(&account).change, id);
-        let created = create(&mut account, &device, "Swim");
+        let created = create(&mut account, &device.calendar, "Swim");
         assert_eq!(created, Err(CoreError::SessionEnded));
 
         device.server.has_ended.set(false);
@@ -601,7 +619,7 @@ fn changes_stay_in_the_file_without_a_stored_session() {
     assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
     assert_eq!(copy_state(&account), OfflineCopy::NotKept);
     // A new one goes there as well.
-    waits(create(&mut account, &device, "Swim"));
+    waits(create(&mut account, &device.calendar, "Swim"));
     assert!(entries(&account).iter().all(|entry| entry.stored));
     assert_eq!(entries(&account).len(), 2);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -609,7 +627,7 @@ fn changes_stay_in_the_file_without_a_stored_session() {
     assert!(!file.exists());
     // Now they are only in memory.
     device.line.loses.set(Loses::Requests);
-    waits(create(&mut account, &device, "Run"));
+    waits(create(&mut account, &device.calendar, "Run"));
     assert!(!entries(&account)[0].stored && !file.exists());
 }
 
@@ -634,7 +652,10 @@ fn a_locked_account_shows_that_something_waits_but_not_what() {
     let unconfirmed = CoreError::AccessUnconfirmed;
     assert_eq!(account.retry_change(&id), Err(unconfirmed.clone()));
     assert_eq!(account.discard_change(&id), Err(unconfirmed));
-    assert_eq!(account.sign_out(false), Err(CoreError::WaitingChanges { count: 1 }));
+    assert_eq!(
+        account.sign_out(false),
+        Err(CoreError::WaitingChanges { count: 1 })
+    );
     device.line.loses.set(Loses::Nothing);
     device.server.has_ended.set(true);
     assert_eq!(sync(&mut account), SyncPhase::Failed);
@@ -650,7 +671,7 @@ fn a_read_only_account_keeps_its_changes_until_it_can_write() {
     let device = Device::new(true);
     device.sync_once();
     let mut account = device.start_offline();
-    waits(create(&mut account, &device, "Swim"));
+    waits(create(&mut account, &device.calendar, "Swim"));
     *device.server.billing.borrow_mut() = summary(true);
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);

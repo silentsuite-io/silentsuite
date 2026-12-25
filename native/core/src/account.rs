@@ -32,7 +32,7 @@ use crate::sign_in::{SignIn, SignedIn};
 use crate::store::{self, Contents, StoredCollection, Writer};
 use crate::transport::{Http, Session, Tokens};
 use crate::types::*;
-use crate::view::{occurrence_id, read_id, CalendarView, SharedView, StoredEvent, View};
+use crate::view::{read_id, CalendarView, SharedView, StoredEvent, View};
 use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES, EVENT_CHANGES};
 
@@ -630,7 +630,9 @@ impl RealAccount {
                 open.count_try(id);
             }
             let is_settled = !open.queue.get(id).is_some_and(Change::is_waiting);
-            let failure = sent.err().filter(|failure| !matches!(failure, Failure::Other));
+            let failure = sent
+                .err()
+                .filter(|failure| !matches!(failure, Failure::Other));
             if failure.is_none() {
                 open.round = Some(round);
             }

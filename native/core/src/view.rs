@@ -347,11 +347,14 @@ impl View {
         if change.is_waiting() {
             // Its ID leads to what is shown of it.
             let made = change.made_id();
-            let id = made.as_deref().and_then(read_id).and_then(|(calendar, uid, key)| {
-                let (_, now) = self.event(calendar, uid).ok()?;
-                let shown = now.event.shown_near(key, host)?;
-                Some((occurrence_id(calendar, uid, shown.key), now))
-            });
+            let id = made
+                .as_deref()
+                .and_then(read_id)
+                .and_then(|(calendar, uid, key)| {
+                    let (_, now) = self.event(calendar, uid).ok()?;
+                    let shown = now.event.shown_near(key, host)?;
+                    Some((occurrence_id(calendar, uid, shown.key), now))
+                });
             return WaitingContent::ForEvent {
                 revision: id.as_ref().map(|(_, now)| now.revision.clone()),
                 occurrence_id: id.map(|(id, _)| id).or(change.opened.clone()),
@@ -399,16 +402,18 @@ impl View {
             host,
         };
         let edited = change.edited.as_deref().and_then(Event::read);
-        let fitted = base.zip(left.and_then(Event::read)).and_then(|(base, left)| {
-            let versions = Versions {
-                base: &base,
-                edited: edited.as_ref().unwrap_or(&base),
-                left: &left,
-                now: &now.event,
-                content: &now.content,
-            };
-            kept::fit(&versions, key, typed, &stamp)
-        });
+        let fitted = base
+            .zip(left.and_then(Event::read))
+            .and_then(|(base, left)| {
+                let versions = Versions {
+                    base: &base,
+                    edited: edited.as_ref().unwrap_or(&base),
+                    left: &left,
+                    now: &now.event,
+                    content: &now.content,
+                };
+                kept::fit(&versions, key, typed, &stamp)
+            });
         let Some(fitted) = fitted else {
             return as_new(near);
         };

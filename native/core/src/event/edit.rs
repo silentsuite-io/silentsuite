@@ -1007,7 +1007,10 @@ mod tests {
     fn a_time_that_names_utc_twice_stays_in_utc() {
         let content = item("DTSTART;TZID=UTC:20260601T100000Z\nDTEND;TZID=UTC:20260601T110000Z");
         let event = Event::read(&content).unwrap();
-        let mut draft = event.occurrence(None, &berlin()).unwrap().draft("home", &berlin());
+        let mut draft = event
+            .occurrence(None, &berlin())
+            .unwrap()
+            .draft("home", &berlin());
         if let EventSpan::Timed { start, end, .. } = &mut draft.span {
             (start.hour, end.hour) = (12, 13);
         }

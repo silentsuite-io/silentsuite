@@ -4,7 +4,6 @@
 //! leaves either nothing or a change that looks for itself on the server before it is sent again.
 
 use super::*;
-use crate::event::kept;
 use crate::queue::{read_name, ItemChange, Record, Version};
 
 /// The type of the local collection that seals a waiting change. It is never uploaded.
@@ -109,7 +108,7 @@ impl RealAccount {
         let moved_to = match (Event::read(&opened.text), Event::read(&content)) {
             (Some(before), Some(after)) if scope == EditScope::AllOccurrences => {
                 let key = edit::moved_key(&before, &after, key, &TimeZone::system());
-                Some(occurrence_id(calendar, uid, key))
+                Some(crate::view::occurrence_id(calendar, uid, key))
             }
             _ => None,
         };
@@ -151,9 +150,7 @@ impl RealAccount {
             return Ok(self.conflict());
         };
         let content = match key.filter(|_| scope == EditScope::ThisOccurrence) {
-            Some(key) => Some(with_stamp(|stamp| {
-                edit::exclude(&opened.text, key, stamp)
-            })?),
+            Some(key) => Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?),
             None => None,
         };
         self.save(Change {
@@ -371,7 +368,11 @@ impl Open {
     }
 
     fn wait_again(&mut self, id: u32) {
-        if self.queue.get(id).is_some_and(|change| !change.is_waiting()) {
+        if self
+            .queue
+            .get(id)
+            .is_some_and(|change| !change.is_waiting())
+        {
             if let Some(change) = self.queue.edit(id) {
                 change.state = WaitingState::Waiting;
             }
@@ -675,7 +676,9 @@ impl Open {
     ) -> Result<Option<Opened>> {
         if let Some(change) = self.queue.last_waiting(calendar, uid) {
             let mut items = change.items.iter();
-            let text = items.find(|item| item.uid == uid).and_then(|item| item.text.clone());
+            let text = items
+                .find(|item| item.uid == uid)
+                .and_then(|item| item.text.clone());
             let text = text.ok_or(CoreError::NotFound)?;
             return Ok((change.revision() == revision).then_some(Opened {
                 text,
@@ -747,10 +750,13 @@ impl Open {
             }
             Ok(())
         };
-        let synced = self.calendars.get(calendar).zip(self.items_of(calendar).ok());
+        let synced = self
+            .calendars
+            .get(calendar)
+            .zip(self.items_of(calendar).ok());
         let copied = |copy: &Writer| -> rusqlite::Result<()> {
             match &synced {
-            Some((synced, manager)) => {
+                Some((synced, manager)) => {
                     write_items(copy, manager, synced, items.iter().map(Item::uid))
                 }
                 None => Ok(()),
@@ -781,7 +787,9 @@ pub(super) fn unseal(account: &etebase::Account, sealed: &[u8]) -> Option<Change
         let manager = account.collection_manager().ok()?;
         let sealed = manager.cache_load(sealed).ok()?;
         let is_whole = matches!(sealed.verify(), Ok(true));
-        let is_change = sealed.collection_type().is_ok_and(|kind| kind == SEALED_CHANGE);
+        let is_change = sealed
+            .collection_type()
+            .is_ok_and(|kind| kind == SEALED_CHANGE);
         let content = (is_whole && is_change).then(|| sealed.content().ok())??;
         serde_json::from_slice(&content).ok()
     };
@@ -817,7 +825,7 @@ fn scope_of(key: Option<i64>, scope: EditScope) -> EditScope {
 fn refused(reason: RefusalReason) -> SaveResult {
     SaveResult::Refused {
         reason,
-        detail: "the server refused the change".to_owned(),
+        detail: "the change was not saved".to_owned(),
     }
 }
 

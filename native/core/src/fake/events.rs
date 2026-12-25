@@ -239,7 +239,10 @@ impl FakeAccount {
         else {
             return Ok(());
         };
-        let left = change.after.as_ref().and_then(|item| event_in(&item.content));
+        let left = change
+            .after
+            .as_ref()
+            .and_then(|item| event_in(&item.content));
         let is_waiting = change.shown.state == WaitingState::Waiting;
         let Some(name) = id else {
             if !is_waiting {

@@ -481,7 +481,11 @@ mod tests {
 
     #[test]
     fn a_schedule_that_only_the_user_changed_is_kept() {
-        for (base, edits) in [(weekly(), &EDITS[..]), (daily(), &EDITS[..]), (single(), &EDITS[..3])] {
+        for (base, edits) in [
+            (weekly(), &EDITS[..]),
+            (daily(), &EDITS[..]),
+            (single(), &EDITS[..3]),
+        ] {
             let (now, _) = edit(&base, keys(&base)[0], |draft| {
                 draft.location = "Room 1".to_owned();
             });
@@ -491,7 +495,10 @@ mod tests {
                     let kept = keep(&base, &left, &now, key, &typed);
                     assert!(is_same(&kept.saved, &left), "{name} {key:?}");
                     assert!(!kept.fitted.is_replaced, "{name}");
-                    assert_eq!((kept.fitted.key, &kept.fitted.draft.span), (key, &typed.span));
+                    assert_eq!(
+                        (kept.fitted.key, &kept.fitted.draft.span),
+                        (key, &typed.span)
+                    );
                     assert_eq!(kept.saved.location.as_deref(), Some("Room 1"));
                 }
             }
@@ -502,9 +509,16 @@ mod tests {
     fn others(base: &str) -> Vec<String> {
         let host = berlin();
         let key = keys(base)[0];
-        let edits = if key.is_some() { &EDITS[..] } else { &EDITS[..3] };
+        let edits = if key.is_some() {
+            &EDITS[..]
+        } else {
+            &EDITS[..3]
+        };
         let custom = "RRULE:FREQ=MONTHLY;BYDAY=2TU\r\nEND:VEVENT";
-        let mut others: Vec<String> = edits.iter().map(|(_, change)| edit(base, key, change).0).collect();
+        let mut others: Vec<String> = edits
+            .iter()
+            .map(|(_, change)| edit(base, key, change).0)
+            .collect();
         if key.is_some() {
             let second = FIRST + 7 * DAY;
             others.push(edit::exclude(base, second, &stamp(&host)).unwrap());
@@ -515,7 +529,11 @@ mod tests {
             others.push(edit(base, key, |draft| draft.repeat = RepeatRule::Never).0);
             let start = base.find("RRULE").unwrap();
             let end = start + base[start..].find("\r\n").unwrap();
-            others.push(format!("{}RRULE:FREQ=MONTHLY;BYDAY=1MO{}", &base[..start], &base[end..]));
+            others.push(format!(
+                "{}RRULE:FREQ=MONTHLY;BYDAY=1MO{}",
+                &base[..start],
+                &base[end..]
+            ));
             others.push(base.replacen("END:VEVENT", "RDATE:20260603T080000Z\r\nEND:VEVENT", 1));
         } else {
             others.push(base.replacen("END:VEVENT", custom, 1));
@@ -540,7 +558,11 @@ mod tests {
 
     #[test]
     fn two_changed_schedules_are_not_put_together() {
-        for (base, edits) in [(weekly(), &EDITS[..]), (daily(), &EDITS[..]), (single(), &EDITS[..3])] {
+        for (base, edits) in [
+            (weekly(), &EDITS[..]),
+            (daily(), &EDITS[..]),
+            (single(), &EDITS[..3]),
+        ] {
             for (index, now) in others(&base).iter().enumerate() {
                 for key in keys(&base) {
                     for (place, (name, change)) in edits.iter().enumerate() {
@@ -549,7 +571,10 @@ mod tests {
                         assert!(is_same(&kept.saved, now), "{index} {name} {key:?}");
                         // Both did the same, so nothing was lost.
                         let is_replaced = !is_same(&read(&left), now);
-                        assert_eq!(kept.fitted.is_replaced, is_replaced, "{index} {name} {key:?}");
+                        assert_eq!(
+                            kept.fitted.is_replaced, is_replaced,
+                            "{index} {name} {key:?}"
+                        );
                         assert_eq!(is_replaced, place != index);
                     }
                 }
@@ -560,8 +585,14 @@ mod tests {
     #[test]
     fn a_series_that_the_web_app_moved_away_from_its_rule_is_kept() {
         // Its weekday and last day stay behind.
-        let now = weekly().replace("DTSTART;TZID=Europe/Berlin:20260601", "DTSTART;TZID=Europe/Berlin:20260604");
-        let now = now.replace("DTEND;TZID=Europe/Berlin:20260601", "DTEND;TZID=Europe/Berlin:20260604");
+        let now = weekly().replace(
+            "DTSTART;TZID=Europe/Berlin:20260601",
+            "DTSTART;TZID=Europe/Berlin:20260604",
+        );
+        let now = now.replace(
+            "DTEND;TZID=Europe/Berlin:20260601",
+            "DTEND;TZID=Europe/Berlin:20260604",
+        );
         let key = Some(FIRST + 7 * DAY);
         let (left, typed) = edit(&weekly(), key, |draft| move_by(draft, 1, 0));
         let kept = keep(&weekly(), &left, &now, key, &typed);
@@ -575,7 +606,10 @@ mod tests {
             ("FREQ=WEEKLY;BYDAY=MO", "BYDAY=mo;INTERVAL=1;FREQ=WEEKLY"),
             ("UNTIL=20260727T215959Z", "UNTIL=20260727T215959Z;WKST=MO"),
             ("DTEND;TZID=Europe/Berlin:20260601T110000", "DURATION:PT1H"),
-            ("EXDATE;TZID=Europe/Berlin:20260615T100000", "EXDATE:20260615T080000Z"),
+            (
+                "EXDATE;TZID=Europe/Berlin:20260615T100000",
+                "EXDATE:20260615T080000Z",
+            ),
         ] {
             let now = base.replace(old, new);
             assert_ne!(now, base);
@@ -713,7 +747,11 @@ mod tests {
         let hour_later: fn(&mut EventDraft) = |draft| move_by(draft, 0, 1);
         for (base, key, is_incomplete) in [
             (plain, third, false),
-            (daily().replace("COUNT=60", "COUNT=10"), Some(FIRST + 2 * DAY), false),
+            (
+                daily().replace("COUNT=60", "COUNT=10"),
+                Some(FIRST + 2 * DAY),
+                false,
+            ),
             (single(), None, false),
             // It cannot say which days were deleted or changed.
             (weekly(), Some(FIRST + 7 * DAY), true),
@@ -753,11 +791,17 @@ mod tests {
             end.hour = 13;
         }
         // The other client ends later, has another rule and a place.
-        let now = base.replace("DTEND;TZID=Europe/Berlin:20260601T110000", "DTEND;TZID=Europe/Berlin:20260601T113000");
+        let now = base.replace(
+            "DTEND;TZID=Europe/Berlin:20260601T110000",
+            "DTEND;TZID=Europe/Berlin:20260601T113000",
+        );
         let now = now.replace("COUNT=60", "COUNT=30\r\nLOCATION:Room 1");
         let fitted = fit_one(Some(&read(&base)), &read(&now), key, &typed, &host).unwrap();
         let current = draft_at(&now, key, &host);
-        assert_eq!((fitted.title.as_str(), fitted.location.as_str()), ("Mine", "Room 1"));
+        assert_eq!(
+            (fitted.title.as_str(), fitted.location.as_str()),
+            ("Mine", "Room 1")
+        );
         assert_eq!(fitted.repeat, current.repeat);
         // The end is the user's.
         assert_eq!(fitted.span, typed.span);
@@ -770,6 +814,9 @@ mod tests {
         assert_eq!(fitted.span, current.span);
         // It is gone.
         let now = edit::exclude(&base, FIRST + 2 * DAY, &stamp(&host)).unwrap();
-        assert_eq!(fit_one(Some(&read(&base)), &read(&now), key, &typed, &host), None);
+        assert_eq!(
+            fit_one(Some(&read(&base)), &read(&now), key, &typed, &host),
+            None
+        );
     }
 }

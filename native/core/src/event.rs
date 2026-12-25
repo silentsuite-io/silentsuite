@@ -271,9 +271,8 @@ impl Event {
         excluded.extend(replaced.iter().map(|(instance, _)| *instance));
         // Most are found in the first year.
         let ends = [series.start + 366 * DAY_MS, MAX_MS];
-        ends.into_iter().any(|end| {
-            !expand(&series, series.start, end, &excluded).is_empty()
-        })
+        ends.into_iter()
+            .any(|end| !expand(&series, series.start, end, &excluded).is_empty())
     }
 
     fn excluded(&self, host: &TimeZone) -> Vec<i64> {
