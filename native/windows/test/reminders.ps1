@@ -184,6 +184,27 @@ Check 'signing out turns reminders off' {
     Assert (-not [Native]::HasIcon($handle)) 'no icon'
 }
 
+# Three seconds after the core has saved an event with such a title.
+$ends = @{
+    'ended later' = 'Your session ended. Sign in to sync and make changes.'
+    'locked later' = 'Connect to the internet to see your data.'
+}
+foreach ($title in $ends.Keys) {
+    Reset-Reminders
+    Check "the hidden window comes back when there are no reminders any more: $title" {
+        Turn-On
+        Close-Settings
+        New-Event $title
+        Wait-Closed
+        Close-Window
+        Wait-Hidden
+        Wait-Shown
+        Wait-Name $ends[$title] | Out-Null
+        Send-Quit
+        Wait-Exit
+    }
+}
+
 Reset-Reminders
 $zone = tzutil /g
 Check 'a new time zone shows at once' {
