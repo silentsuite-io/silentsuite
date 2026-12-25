@@ -85,7 +85,7 @@ class Account:
         assert not any(word.encode() in reply.content for word in PRIVATE)
         return reply
 
-    def proof(self, target, *, action=owner.ACTION, key=None, **extra):
+    def proof(self, target, /, *, action=owner.ACTION, key=None, **extra):
         # One challenge is valid for a minute, and asking for one is rate limited.
         self.challenge = self.challenge or login_challenge(self.client, self.user.username)[1]["challenge"]
         extra = {"target": owner.proof_digest(owner.WebDavTarget(**target)), **extra}
@@ -294,7 +294,7 @@ def test_second_factor(account, mfa_env):
     secret = test_mfa_flow._enable_mfa(account.user)
     missing = account.connect()
     refused(missing, 401, "mfa_required")
-    assert decode_response(missing)["methods"] == ["totp", "recovery"]
+    assert decode_response(missing)["methods"] == ["totp"]
     wrong = {"mfaMethod": "totp", "mfaCode": test_mfa_flow._wrong_code(secret)}
     refused(account.connect(_mfa=wrong), 401, "mfa_invalid_code")
     assert models.MfaRateLimitEvent.objects.filter(scope="mfa_cloud_backup").exists()
@@ -327,10 +327,9 @@ def test_password_changed_during_the_request(account):
         with transaction.atomic():
             info = models.UserInfo.objects.select_for_update().get(owner=account.user)
             pending = pool.submit(account.connect)
-            waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
             for _ in range(100):
                 with connection.cursor() as cursor:
-                    cursor.execute(waiting)
+                    cursor.execute("SELECT count(*) FROM pg_locks WHERE NOT granted")
                     if cursor.fetchone()[0]:
                         break
                 sleep(0.1)

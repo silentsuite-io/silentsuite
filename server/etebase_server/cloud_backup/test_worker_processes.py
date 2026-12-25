@@ -209,7 +209,8 @@ def test_child_that_dies_is_replaced(cloud, start):
     del cloud.dav.answers["PUT"]
     BackupConfig.objects.update(next_run_at=timezone.now())
     until(lambda: cloud.row.last_success_at)
-    assert len(running.children) == 3 and not set(before) & set(running.children)
+    until(lambda: len(running.children) == 3)
+    assert not set(before) & set(running.children)
 
 
 def test_a_new_connection_is_checked_while_all_backups_are_busy(cloud, start, user_factory, signing_key):
