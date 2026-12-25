@@ -8,6 +8,8 @@ import {
   generateVCalendar,
   parseVTodo,
   generateVTodo,
+  escapeText,
+  unescapeText,
 } from './ical-parser.js';
 import type { VEvent, VAlarm, VTodo } from './ical-parser.js';
 
@@ -17,6 +19,18 @@ import type { VEvent, VAlarm, VTodo } from './ical-parser.js';
 function normalizeLineEndings(s: string): string {
   return s.replace(/\r\n/g, '\n');
 }
+
+describe('unescapeText', () => {
+  it.each(['C:\\new', '\\\\server\\notes', '\\nabla, \\Nu; end', 'two\nlines', 'trailing\\'])('reads back what was escaped: %j', (text) => {
+    expect(unescapeText(escapeText(text))).toBe(text);
+  });
+
+  it('keeps a backslash before n in titles, places and labels', () => {
+    const event = parseVEvent(['BEGIN:VEVENT', 'UID:path', 'DTSTART:20260315T100000Z', 'SUMMARY:C:\\\\new',
+      'LOCATION:\\\\\\\\server\\\\notes', 'CATEGORIES:a\\\\nb,c\\,d', 'DESCRIPTION:one\\Ntwo', 'END:VEVENT'].join('\r\n'));
+    expect(event).toMatchObject({ summary: 'C:\\new', location: '\\\\server\\notes', categories: ['a\\nb', 'c,d'], description: 'one\ntwo' });
+  });
+});
 
 // ── parseVEvent / generateVEvent roundtrip ──
 

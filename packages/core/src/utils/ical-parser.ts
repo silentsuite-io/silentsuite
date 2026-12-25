@@ -87,12 +87,9 @@ export function escapeText(text: string): string {
     .replace(/\n/g, '\\n');
 }
 
+/** In one pass, so an escaped backslash before "n" (C:\\new) is not read as a line break. */
 export function unescapeText(text: string): string {
-  return text
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\');
+  return text.replace(/\\([nN,;\\])/g, (_, ch: string) => /n/i.test(ch) ? '\n' : ch);
 }
 
 /** Split a multi-valued iCalendar text property on unescaped commas, then
