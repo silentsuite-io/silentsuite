@@ -16,5 +16,6 @@ while ($app.MainWindowHandle -eq 0) {
     Start-Sleep 1
     $app.Refresh()
 }
-"Started: $($app.MainWindowTitle)"
+if ($app.MainWindowTitle -ne 'SilentSuite Test') { throw "The window is called $($app.MainWindowTitle)" }
+'Started'
 $app.Kill()

@@ -18,8 +18,8 @@ concurrency:
 env:
   # The apps are not on one branch yet. Once they are, this commit has them all.
   LINUX: 03a16dc2658ff7533163e0a8e160b084f9b286fa
-  MACOS: bc70c4bf8c2a1cf595ed201f2338913e0eecb701
-  WINDOWS: 51b9648bcb1e3944cc7c847e27b749021a19fdcb
+  MACOS: c91dd05628ada5367e468795a466883367b58f74
+  WINDOWS: d9cc2cf23c0dd10b5b9a71b12d8415913dff65a2
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   # The revision native/windows/make-core.ps1 names.

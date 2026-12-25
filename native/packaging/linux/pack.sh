@@ -14,6 +14,9 @@ export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 "$source/native/core/scripts/prepare-etebase.sh"
 cd "$source/native/linux"
 cargo build --locked --release
+# Otherwise nobody could say which build a tester has.
+grep -aqF "$SILENTSUITE_COMMIT" target/release/silentsuite
+grep -aqF "$SILENTSUITE_DATE" target/release/silentsuite
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

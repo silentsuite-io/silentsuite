@@ -20,6 +20,9 @@ try {
 finally {
     Pop-Location
 }
+$version = (Get-Item "$folder/SilentSuite.exe").VersionInfo.ProductVersion
+# Otherwise nobody could say which build a tester has.
+if (-not $version.EndsWith("($env:SILENTSUITE_COMMIT, $env:SILENTSUITE_DATE)")) { throw "The build says $version" }
 python "$PSScriptRoot/../notices.py" --source $Source --commit (git -C $Source rev-parse HEAD) `
     --crates "$Source/native/core/Cargo.toml" x86_64-pc-windows-msvc --packages "$app/obj/project.assets.json" $folder
 New-Item -ItemType Directory -Force $Out | Out-Null

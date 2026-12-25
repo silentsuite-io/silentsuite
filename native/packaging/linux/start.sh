@@ -14,7 +14,7 @@ desktop-file-validate "$HOME/.local/share/applications/$id.desktop"
 
 openbox &
 gapplication launch "$id"
-timeout 60 xdotool search --sync --onlyvisible --name '^SilentSuite' >/dev/null
+timeout 60 xdotool search --sync --onlyvisible --name '^SilentSuite Test$' >/dev/null
 process=$(pgrep -x silentsuite)
 [[ $(readlink "/proc/$process/exe") == "$HOME/.local/opt/silentsuite-test/silentsuite" ]]
 
