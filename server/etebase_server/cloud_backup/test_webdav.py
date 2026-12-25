@@ -189,7 +189,8 @@ def test_tls_rules(monkeypatch, cloud):
     used, wrap = [], ssl.SSLContext.wrap_socket
 
     def record(context, connection, **options):
-        used.append((context.minimum_version, context.verify_mode, context.check_hostname, options))
+        if not options.get("server_side"):  # The test server uses the same class.
+            used.append((context.minimum_version, context.verify_mode, context.check_hostname, options))
         return wrap(context, connection, **options)
     monkeypatch.setattr(w.ssl.SSLContext, "wrap_socket", record)
     client().size(NAME)
