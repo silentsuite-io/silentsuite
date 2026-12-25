@@ -133,7 +133,7 @@ fn what_a_sync_brings_too_late_can_ring_only_after_a_restart() {
     let mut account = device.start();
     assert_eq!(take(&mut account, at(9, 0)), nothing());
     assert_eq!(take(&mut account, at(9, 50)), nothing());
-    device.other.add(&device.calendar, lunch());
+    device.other.add(&device.calendar, &lunch());
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(take(&mut account, at(9, 51)), nothing());
     drop(account);
@@ -149,10 +149,13 @@ fn a_clock_that_was_wrong_loses_nothing() {
     // Set right while the app runs.
     assert_eq!(take(&mut account, at(9, 0)), nothing());
     drop(account);
-    let mut account = device.start_offline();
-    assert_eq!(take(&mut account, at(9, 50)), ["Lunch"]);
+    assert_eq!(take(&mut device.start_offline(), at(9, 50)), ["Lunch"]);
+}
 
-    // Set right while it is closed.
+#[test]
+fn a_clock_that_was_set_right_while_the_app_was_closed_loses_nothing() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
     assert_eq!(take(&mut account, at(48, 0)), nothing());
     drop(account);
     assert_eq!(take(&mut device.start_offline(), at(9, 50)), ["Lunch"]);
@@ -167,7 +170,7 @@ fn without_a_place_to_store_it_a_reminder_rings_again() {
     account.open.as_mut().unwrap().copy.fill_disk();
     let long = format!("X-LONG:{}\r\nSUMMARY", "x".repeat(99_999));
     let long = event("Dinner").replace("SUMMARY", &long);
-    device.other.add(&device.calendar, long);
+    device.other.add(&device.calendar, &long);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(copy_state(&account), OfflineCopy::Failed);
     assert_eq!(take(&mut account, at(9, 45)), ["Lunch"]);
@@ -372,7 +375,7 @@ fn a_clock_reading_that_another_zone_skips_starts_before_the_gap() {
 #[test]
 fn a_locked_account_rings_when_it_is_open_again() {
     let device = Device::new(true);
-    device.other.add(&device.calendar, lunch());
+    device.other.add(&device.calendar, &lunch());
     device.sync_once();
     assert_eq!(take(&mut device.start_offline(), at(9, 0)), nothing());
     device.set_admitted_at(now() - 8 * 24 * HOUR);

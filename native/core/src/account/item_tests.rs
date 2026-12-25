@@ -222,9 +222,9 @@ fn tasks_and_contacts_are_read_beside_the_events() {
 fn what_is_not_text_is_shown_and_not_changed() {
     let lists = lists();
     let add = |collection: &str, content: String| {
-        let (before, after) = content.split_once("Broken").unwrap();
+        let (before, after) = content.rsplit_once("Broken").unwrap();
         let content = [before.as_bytes(), b"Br\xf6ken", after.as_bytes()].concat();
-        lists.device.other.add(collection, content);
+        lists.device.other.add(collection, &content);
     };
     add(&lists.device.calendar, event("Broken"));
     add(&lists.list, task("SUMMARY:Broken"));

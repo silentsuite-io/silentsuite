@@ -472,7 +472,7 @@ impl Other {
             .unwrap()
     }
 
-    pub(crate) fn add(&self, calendar: &str, content: impl AsRef<[u8]>) -> String {
+    pub(crate) fn add(&self, calendar: &str, content: &(impl AsRef<[u8]> + ?Sized)) -> String {
         let items = self.items(calendar);
         let item = items.create(&ItemMetadata::new(), content.as_ref());
         let item = item.unwrap();
