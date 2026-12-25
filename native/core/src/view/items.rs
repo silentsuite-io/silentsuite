@@ -202,6 +202,7 @@ impl View {
         let mut draft = left.and_then(read);
         let contact_id = change.opened.clone();
         let now = contact_id.as_deref().map(|id| self.contact(id));
+        let is_unread = matches!(&now, Some(Err(error)) if *error != CoreError::NotFound);
         let mut base = change.base();
         let revision = match now {
             Some(_) if change.is_waiting() => draft.as_ref().map(|_| change.revision()),
@@ -226,13 +227,15 @@ impl View {
             }
         };
         let photo = left.map_or(PhotoEdit::Keep, |left| contact::photo_edit(base, left));
-        let is_new = revision.is_none() && photo == PhotoEdit::Keep;
+        let is_new = revision.is_none() && !is_unread;
         WaitingContent::ForContact {
             contact_id,
             revision,
             draft,
+            photo_lost: is_new
+                && photo == PhotoEdit::Keep
+                && left.is_some_and(contact::has_picture),
             photo,
-            photo_lost: is_new && left.is_some_and(contact::has_picture),
         }
     }
 }

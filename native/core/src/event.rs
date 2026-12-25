@@ -325,12 +325,28 @@ impl Event {
             // Something without a length at the start of the range has no part of it, but shows.
             start < range.end && (end > range.start || start >= range.start)
         };
+        let mut shown = self.occurrences(range, host, touches);
+        let start = self.start_at(host);
+        if self.rule.is_some() && self.end_from(start, host) < start {
+            shown.retain(|one| !std::ptr::eq(one.event, self));
+        }
+        shown
+    }
+
+    /// Those with a start and an end that `is_wanted`. One of the two has to be in `range`, or the
+    /// range between them. A task can be due before it starts.
+    fn occurrences(
+        &self,
+        range: &Range<i64>,
+        host: &TimeZone,
+        is_wanted: impl Fn(i64, i64) -> bool,
+    ) -> Vec<Shown<'_>> {
         let start = self.start_at(host);
         let Some(series) = self.series(host) else {
             let end = self.end_from(start, host);
             // A cancelled occurrence that is stored alone only hides something.
             let hides = self.cancelled && self.replaces.is_some();
-            return (!hides && touches(start, end))
+            return (!hides && is_wanted(start, end))
                 .then_some(Shown {
                     key: None,
                     start,
@@ -347,7 +363,7 @@ impl Event {
             hidden.push(instance);
             let start = changed.start_at(host);
             let end = self.end_of_override(changed, start, host);
-            if !changed.cancelled && touches(start, end) {
+            if !changed.cancelled && is_wanted(start, end) {
                 shown.push(Shown {
                     key: Some(self.key(instance, host)),
                     start,
@@ -358,14 +374,12 @@ impl Event {
             }
         }
         let length = self.end_from(start, host) - start;
-        if length < 0 {
-            return shown;
-        }
         // An occurrence can be longer than the first one when the clocks change.
-        let from = start.max(range.start - length - DAY_MS);
-        for at in expand(&series, from, range.end, &self.excluded(host)) {
+        let from = start.max(range.start - length.max(0) - DAY_MS);
+        let to = range.end - length.min(0);
+        for at in expand(&series, from, to, &self.excluded(host)) {
             let end = self.end_from(at, host);
-            if !hidden.contains(&at) && touches(at, end) {
+            if !hidden.contains(&at) && is_wanted(at, end) {
                 shown.push(Shown {
                     key: Some(self.key(at, host)),
                     start: at,

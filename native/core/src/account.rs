@@ -94,6 +94,9 @@ struct Open {
     pins: Pins,
     copy: LocalCopy,
     looks: Looks,
+    /// Whether there is something to look through for reminders: from this device, or because the
+    /// first round is over.
+    is_read: bool,
     /// How far the list of collections was read.
     stoken: Option<String>,
     /// Calendars, task lists and address books.
@@ -410,6 +413,7 @@ impl RealAccount {
             pins,
             copy: LocalCopy::none(file.with_extension(store::EXTENSION)),
             looks: Looks::default(),
+            is_read: false,
             stoken: None,
             collections: BTreeMap::new(),
             round: None,
@@ -748,6 +752,7 @@ impl RealAccount {
     fn pause(&mut self) {
         if let Some(open) = &mut self.open {
             open.due = Some(Instant::now() + PAUSE);
+            open.is_read |= open.is_listed;
         }
     }
 
@@ -797,6 +802,7 @@ impl Open {
             self.collections.insert(uid.clone(), synced);
             view.collections.insert(uid, shown);
         }
+        self.is_read = !view.collections.is_empty();
         if !lost.is_empty() {
             // Only a full list has them again.
             self.stoken = None;

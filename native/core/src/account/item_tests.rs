@@ -676,6 +676,11 @@ fn a_new_contact_says_that_its_picture_is_lost() {
             "{before}"
         );
         assert_eq!(kept.photo != KEEP, before == good);
+        // As long as it was not read, nobody knows.
+        let mut view = lock(&account.view);
+        (view.behind, view.collections) = (None, BTreeMap::new());
+        drop(view);
+        assert!(!kept_contacts(&account)[0].photo_lost);
     }
 }
 
