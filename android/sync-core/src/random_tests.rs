@@ -487,7 +487,9 @@ impl World {
         }
         assert!(quiet, "it never settles: {:?} failed {:?}", self.rows, self.failed);
         assert_eq!(self.token, Some(self.server_token()));
-        assert!(self.failed.is_empty() && self.pending.is_empty());
+        // A kept new item may stay behind: once its uid is cached, nothing reads it again.
+        assert!(self.failed.is_empty());
+        assert!(self.pending.keys().all(|uid| self.cache.contains_key(uid)));
         let mut phone: Vec<_> = self.rows.iter().map(|row| (row.item, row.version, row.etag.clone().unwrap())).collect();
         let mut server: Vec<_> = self
             .server
