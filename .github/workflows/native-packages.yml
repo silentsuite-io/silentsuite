@@ -17,8 +17,8 @@ concurrency:
 
 env:
   # The apps are not on one branch yet. Once they are, this commit has them all.
-  LINUX: 03a16dc2658ff7533163e0a8e160b084f9b286fa
-  MACOS: c91dd05628ada5367e468795a466883367b58f74
+  LINUX: 989fecfe04baf4d149081c3924567683450789cc
+  MACOS: c5699b1d864e9082dd83acbe3b7124ea309350c3
   WINDOWS: d9cc2cf23c0dd10b5b9a71b12d8415913dff65a2
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
