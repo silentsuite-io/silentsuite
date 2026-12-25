@@ -88,6 +88,32 @@ def test_incomplete_listing_is_unavailable():
         sharing_approvals.load(account)
 
 
+@pytest.mark.parametrize("pages, available", [(32, True), (33, False)])
+def test_records_are_read_from_at_most_32_pages(pages, available):
+    owned = _collection("owned", [])
+    owned[1].list.side_effect = [
+        SimpleNamespace(data=[_item(_record())] if page == 1 else [], done=page == pages, stoken=f"cursor-{page}")
+        for page in range(1, pages + 1)
+    ]
+    account, _ = _account(owned)
+    if available:
+        assert set(sharing_approvals.load(account)) == {"grant-1"}
+    else:
+        with pytest.raises(sharing_approvals.ApprovalsUnavailableError):
+            sharing_approvals.load(account)
+    assert owned[1].list.call_count == 32
+
+
+@pytest.mark.parametrize("size, available", [(64, True), (65, False)])
+def test_a_page_with_more_records_than_requested_is_unavailable(size, available):
+    account, _ = _account(_collection("owned", [_item(_record())] * size))
+    if available:
+        assert len(sharing_approvals.load(account)["grant-1"]) == size
+    else:
+        with pytest.raises(sharing_approvals.ApprovalsUnavailableError):
+            sharing_approvals.load(account)
+
+
 @pytest.mark.parametrize("overrides", [
     {"v": True}, {"grantId": "bad id"}, {"mode": "busy"}, {"accessLevel": "admin"}, {"sources": []},
     {"sources": [{"uid": "calendar-1", "kind": "journal"}]}, {"sources": [{"uid": 3, "kind": "events"}]},
