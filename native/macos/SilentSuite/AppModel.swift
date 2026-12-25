@@ -17,6 +17,7 @@ final class AppModel {
     private(set) var waiting: [WaitingChange] = []
     private(set) var failed = false
     private(set) var taskLists: [ItemList] = []
+    /// Those the search finds, which are all without one.
     private(set) var tasks: [TaskEntry] = []
     private(set) var tasksFailed = false
     private(set) var addressBooks: [ItemList] = []
@@ -27,6 +28,7 @@ final class AppModel {
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
     @ObservationIgnored private var latestRequest = 0
+    @ObservationIgnored private var taskSearch = ""
     @ObservationIgnored private var contactSearch = ""
 
     init() throws {
@@ -107,6 +109,11 @@ final class AppModel {
         waiting = (try? await client.waitingChanges()) ?? []
     }
 
+    func findTasks(_ search: String) async {
+        taskSearch = search
+        await readTasks()
+    }
+
     func readTasks() async {
         guard username != nil else {
             taskLists = []
@@ -114,13 +121,17 @@ final class AppModel {
             tasksFailed = false
             return
         }
+        let search = taskSearch
         do {
             let lists = try await client.taskLists()
-            tasks = try await client.tasks(today: CivilDate(.now), displayZone: deviceZone())
+            let found = try await client.tasks(search: search, today: CivilDate(.now), displayZone: deviceZone())
+            // The user may have typed on meanwhile.
+            guard search == taskSearch else { return }
             taskLists = lists
+            tasks = found
             tasksFailed = false
         } catch {
-            tasksFailed = true
+            if search == taskSearch { tasksFailed = true }
         }
     }
 

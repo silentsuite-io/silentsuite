@@ -60,6 +60,31 @@ class AppTestCase: XCTestCase {
         field.typeText(text)
     }
 
+    func openTask(_ title: String, in app: XCUIApplication) {
+        text(title, in: app).doubleClick()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, title)
+    }
+
+    /// The card is there when its name is: the list does not have this identifier.
+    func select(_ name: String, in app: XCUIApplication) {
+        text(name, in: app).click()
+        let card = app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'card' AND (value == %@ OR label == %@)", name, name))
+        XCTAssertTrue(card.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func edit(_ name: String, in app: XCUIApplication) {
+        select(name, in: app)
+        app.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func save(in app: XCUIApplication) {
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
     /// The editor closes, and the bar has the change.
     func saveWithoutAnswer(in app: XCUIApplication) {
         app.buttons["Save"].click()

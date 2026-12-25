@@ -2,8 +2,9 @@
 import XCTest
 
 /// Signs in to the repo's own sync server, which test/run.mjs starts. Another client, with the web
-/// app's library, made the account and the event "First". It adds "Second" once this app has read
-/// the calendar. At the end test/run.mjs looks for this app's changes with that client.
+/// app's library, made the account and the event "First". Once this app has read the calendar, it adds
+/// "Second", two tasks and two contacts. At the end test/run.mjs looks for this app's changes with
+/// that client, and whether something of its own was lost.
 ///
 /// Xcode runs the tests in the order of their names, so each one finds what the one before it left.
 final class ServerTests: AppTestCase {
@@ -22,6 +23,91 @@ final class ServerTests: AppTestCase {
         type(try setting("USER"), into: username)
         type(try setting("PASSWORD"), into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
+    }
+
+    private func show(_ area: String, until title: String, in app: XCUIApplication) {
+        app.typeKey(area, modifierFlags: [.command, .option])
+        XCTAssertTrue(text(title, in: app).waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    private func delete(_ name: String, _ button: String, in app: XCUIApplication) {
+        app.buttons["Delete"].firstMatch.click()
+        choose(button, in: app)
+        XCTAssertTrue(text(name, in: app).waitForNonExistence(timeout: 30), app.debugDescription)
+    }
+
+    func testTasksAndContacts() throws {
+        _ = try setting("SERVER")
+        let app = launch()
+        try signIn(app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        show("2", until: "Water the plants", in: app)
+        XCTAssertTrue(app.checkBoxes["Fixture tasks"].exists, app.debugDescription)
+        openTask("Water the plants", in: app)
+        replaceTitle("Water the garden", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Water the garden", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        create("Buy soil", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Buy soil", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        openTask("Pay the rent", in: app)
+        delete("Pay the rent", "Delete Task", in: app)
+        // The notes are not in the list, but the search finds them.
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("can is in the shed")
+        XCTAssertTrue(text("Buy soil", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("Water the garden", in: app).exists, app.debugDescription)
+        screenshot(app, "server-tasks")
+
+        show("3", until: "Ada Lovelace", in: app)
+        XCTAssertTrue(app.checkBoxes["Fixture contacts"].exists, app.debugDescription)
+        edit("Ada Lovelace", in: app)
+        replaceTitle("Augusta", in: app)
+        save(in: app)
+        create("Emmy", in: app)
+        type("Noether", into: app.textFields["familyName"])
+        save(in: app)
+        XCTAssertTrue(text("Emmy Noether", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        edit("Mary Somerville", in: app)
+        delete("Mary Somerville", "Delete Contact", in: app)
+        select("Augusta Lovelace", in: app)
+        XCTAssertTrue(app.links["+49 30 23125 102"].waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "server-contacts")
+
+        // Nothing listens there, so no request gets through.
+        app.terminate()
+        app.launchEnvironment["HTTPS_PROXY"] = "http://127.0.0.1:9"
+        app.launch()
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        show("2", until: "Buy soil", in: app)
+        app.checkBoxes["Buy soil"].click()
+        XCTAssertTrue(text("Buy soil", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+        create("Mow the lawn", in: app)
+        saveWithoutAnswer(in: app)
+        openTask("Water the garden", in: app)
+        replaceTitle("Water the trees", in: app)
+        saveWithoutAnswer(in: app)
+        show("3", until: "Emmy Noether", in: app)
+        edit("Emmy Noether", in: app)
+        delete("Emmy Noether", "Delete Contact", in: app)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 30), app.debugDescription)
+        show("2", until: "Mow the lawn", in: app)
+        XCTAssertTrue(text("Water the trees", in: app).exists, app.debugDescription)
+        screenshot(app, "server-tasks-offline")
+        show("3", until: "Augusta Lovelace", in: app)
+        XCTAssertFalse(text("Emmy Noether", in: app).exists, app.debugDescription)
+
+        // All of it is sent without being asked for. At the end test/run.mjs looks whether it is there once.
+        app.terminate()
+        app.launchEnvironment["HTTPS_PROXY"] = nil
+        app.launch()
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 60), app.debugDescription)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testStartWithoutConnection() throws {

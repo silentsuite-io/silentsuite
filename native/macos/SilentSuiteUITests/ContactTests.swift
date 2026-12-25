@@ -10,25 +10,6 @@ final class ContactTests: AppTestCase {
         return app
     }
 
-    /// The card is there when its name is: the list does not have this identifier.
-    private func select(_ name: String, in app: XCUIApplication) {
-        text(name, in: app).click()
-        let card = app.staticTexts.matching(
-            NSPredicate(format: "identifier == 'card' AND (value == %@ OR label == %@)", name, name))
-        XCTAssertTrue(card.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func edit(_ name: String, in app: XCUIApplication) {
-        select(name, in: app)
-        app.buttons["Edit"].firstMatch.click()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func save(in app: XCUIApplication) {
-        app.buttons["Save"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-    }
-
     func testListAndCard() {
         let app = launchContacts()
         select("Ada Lovelace", in: app)

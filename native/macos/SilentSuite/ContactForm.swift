@@ -5,25 +5,17 @@ import UniformTypeIdentifiers
 
 /// A phone number, an email address or a postal address.
 protocol EditedRow: Equatable {
-    var storedRow: Int32? { get set }
+    var storedRow: Int32? { get }
     var kind: String { get set }
     var isEmpty: Bool { get }
-}
-
-extension EditedRow {
-    /// The core takes only the `kinds` it knows for a new row.
-    fileprivate mutating func makeNew(_ kinds: [String]) {
-        storedRow = nil
-        if !kinds.contains(kind) { kind = "other" }
-    }
 }
 
 extension ContactDraft {
     /// The card is gone, so its rows are new ones.
     mutating func makeNew() {
-        for row in phones.indices { phones[row].makeNew(RowKind.phone) }
-        for row in emails.indices { emails[row].makeNew(RowKind.place) }
-        for row in addresses.indices { addresses[row].makeNew(RowKind.place) }
+        for row in phones.indices { phones[row].storedRow = nil }
+        for row in emails.indices { emails[row].storedRow = nil }
+        for row in addresses.indices { addresses[row].storedRow = nil }
     }
 
     /// Whether this card, which is stored, came from the new card `draft`. Its rows have a place now,

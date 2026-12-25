@@ -26,8 +26,8 @@ const settings = {
 }
 
 /** The other client: the library the web app uses, in a process of its own. */
-function otherClient(argument, input = '') {
-  return execFileSync(process.execPath, [fileURLToPath(new URL('../../core/tests/second-client.mjs', import.meta.url)), argument], {
+function otherClient(words, input = '') {
+  return execFileSync(process.execPath, [fileURLToPath(new URL('../../core/tests/second-client.mjs', import.meta.url)), ...words.split(' ')], {
     input,
     encoding: 'utf8',
     env: { ...process.env, ...settings, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
@@ -38,6 +38,22 @@ function event(title, hour) {
   const day = new Date().toISOString().slice(0, 10).replaceAll('-', '')
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', `UID:${title}`, `SUMMARY:${title}`,
     `DTSTART:${day}T${hour}0000Z`, `DTEND:${day}T${hour}3000Z`, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
+}
+
+// What the app does not know has to stay: the notes are only for the search, and the last field is another app's.
+const task = title => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other//App//EN', 'BEGIN:VTODO', `UID:${title}`,
+  'DTSTAMP:20261201T080000Z', `SUMMARY:${title}`, 'DESCRIPTION:The can is in the shed', 'X-KEPT;X-HOW=well:yes',
+  'END:VTODO', 'END:VCALENDAR', ''].join('\r\n')
+const contact = (given, family) => ['BEGIN:VCARD', 'VERSION:3.0', `UID:${given}`, `FN:${given} ${family}`,
+  `N:${family};${given};;;`, 'TEL;TYPE=WORK:+49 30 23125 102', 'X-KEPT;X-HOW=well:yes', 'END:VCARD', ''].join('\r\n')
+
+/** What the other client finds, by title or name. */
+function items(kind, field) {
+  const all = JSON.parse(otherClient(`${kind} show`))
+  return all.map(({ meta, content }) => {
+    const text = content.replaceAll('\r\n ', '')
+    return { name: new RegExp(`^${field}:(.*?)\\r?$`, 'm').exec(text)?.[1], text, meta }
+  }).sort((a, b) => a.name < b.name ? -1 : 1)
 }
 
 const requests = () => readFileSync(path.join(work, 'logs', 'sync-a.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
@@ -55,6 +71,12 @@ try {
   const watch = setInterval(() => {
     if (!requests().slice(before).some(request => request.method === 'GET' && request.path.includes('/item/'))) return
     clearInterval(watch)
+    // The app knows of none of this when it signs in.
+    otherClient('tasks make')
+    for (const title of ['Water the plants', 'Pay the rent']) otherClient('tasks add', task(title))
+    otherClient('contacts make')
+    otherClient('contacts add', contact('Ada', 'Lovelace'))
+    otherClient('contacts add', contact('Mary', 'Somerville'))
     otherClient('add', event('Second', 12))
     console.log('The app has read the calendar; the other client added an event')
   }, 500)
@@ -64,6 +86,19 @@ try {
   if (status === 0) {
     const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
     assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')
+
+    const tasks = items('tasks', 'SUMMARY')
+    assert.deepEqual(tasks.map(one => one.name), ['Buy soil', 'Mow the lawn', 'Water the trees'])
+    assert.match(tasks[0].text, /^STATUS:COMPLETED\r$/m)
+    const contacts = items('contacts', 'FN')
+    assert.deepEqual(contacts.map(one => one.name), ['Augusta Lovelace'])
+    // These two came from the other client.
+    for (const { text, meta } of [tasks[2], contacts[0]]) {
+      assert.match(text, /^X-KEPT;X-HOW=well:yes\r$/m)
+      assert.deepEqual(meta.other, { kept: true })
+    }
+    assert.match(tasks[2].text, /^DESCRIPTION:The can is in the shed\r$/m)
+    assert.match(contacts[0].text, /23125 102\r$/m)
   }
 } finally {
   await fixtures.stop()

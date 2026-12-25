@@ -10,17 +10,6 @@ final class TaskTests: AppTestCase {
         return app
     }
 
-    private func open(_ title: String, in app: XCUIApplication) {
-        text(title, in: app).doubleClick()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(titleField(app).value as? String, title)
-    }
-
-    private func save(in app: XCUIApplication) {
-        app.buttons["Save"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-    }
-
     func testList() {
         let app = launchTasks()
         for heading in ["Overdue", "Today", "Next 7 Days", "Later", "No Date", "Completed", "Cancelled"] {
@@ -76,14 +65,14 @@ final class TaskTests: AppTestCase {
         save(in: app)
         XCTAssertTrue(text("Garden", in: app).waitForExistence(timeout: 5), app.debugDescription)
 
-        open("Paint the fence", in: app)
+        openTask("Paint the fence", in: app)
         pick("In Progress", from: "status", in: app)
         replaceTitle("Paint the shed", in: app)
         save(in: app)
         XCTAssertTrue(text("Paint the shed", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(text("Paint the fence", in: app).exists)
 
-        open("Paint the shed", in: app)
+        openTask("Paint the shed", in: app)
         app.buttons["Delete"].firstMatch.click()
         choose("Delete Task", in: app)
         XCTAssertTrue(text("Paint the shed", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
@@ -91,7 +80,7 @@ final class TaskTests: AppTestCase {
 
     func testEditor() {
         let app = launchTasks()
-        open("Tax return", in: app)
+        openTask("Tax return", in: app)
         screenshot(app, "task-editor")
         // The core cannot move a task to another list yet.
         XCTAssertFalse(app.popUpButtons["list"].exists, app.debugDescription)
@@ -99,7 +88,7 @@ final class TaskTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
 
         for title in ["Order coffee", "From another app"] {
-            open(title, in: app)
+            openTask(title, in: app)
             XCTAssertFalse(titleField(app).isEnabled)
             XCTAssertFalse(app.buttons["Save"].exists)
             app.buttons["Done"].click()
@@ -109,7 +98,7 @@ final class TaskTests: AppTestCase {
 
     func testConflict() {
         let app = launchTasks()
-        open("Tax return", in: app)
+        openTask("Tax return", in: app)
         replaceTitle("conflict", in: app)
         app.buttons["Save"].click()
         waitForProblem(containing: "changed elsewhere", in: app)

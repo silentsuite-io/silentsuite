@@ -158,13 +158,15 @@ struct TaskEditor: View {
 
     /// Shows what the user typed over the task as it is now. See `EventEditor.reopen`.
     private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async throws {
-        guard case .forTask(let taskID, var draft?) = change.content else { return editor.close() }
+        guard case .forTask(let taskID, let revision, var draft?) = change.content else { return editor.close() }
         editor.keptID = change.changeId
         do {
             guard let taskID else { throw CoreError.NotFound }
             let now = try await client.taskDetails(taskId: taskID)
             guard now.canWrite || lists.isEmpty else { throw CoreError.NotFound }
             use(now)
+            // The draft belongs to this version, which can be older than the one just read.
+            if let revision { editor.revision = revision }
         } catch CoreError.NotFound {
             if !lists.contains(where: { $0.id == draft.listId }), let list = lists.first {
                 draft.listId = list.id
@@ -178,7 +180,7 @@ struct TaskEditor: View {
     /// See `EditorFrame.adopt`. It is the task that says what the kept change said.
     private func findSaved() async {
         guard let saved = filled else { return }
-        let tasks = try? await client.tasks(today: CivilDate(.now), displayZone: deviceZone())
+        let tasks = try? await client.tasks(search: "", today: CivilDate(.now), displayZone: deviceZone())
         for task in tasks ?? [] where task.listId == saved.listId && task.title == saved.title {
             guard let now = try? await client.taskDetails(taskId: task.id), now.canWrite, now.draft == saved
             else { continue }
@@ -196,7 +198,8 @@ struct TaskEditor: View {
         editor.run {
             if let details {
                 try await client.updateTask(
-                    taskId: details.taskId, revision: details.revision, draft: draft, replaces: editor.keptID)
+                    taskId: details.taskId, revision: editor.revision ?? details.revision, draft: draft,
+                    replaces: editor.keptID)
             } else {
                 try await client.createTask(draft: draft, replaces: editor.keptID)
             }
@@ -207,7 +210,8 @@ struct TaskEditor: View {
         guard let details else { return }
         editor.run {
             try await client.deleteTask(
-                taskId: details.taskId, revision: details.revision, replaces: editor.keptID)
+                taskId: details.taskId, revision: editor.revision ?? details.revision,
+                replaces: editor.keptID)
         }
     }
 }

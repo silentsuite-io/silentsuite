@@ -58,13 +58,11 @@ struct TasksView: View {
         }
         // The headings depend on the day.
         .task(id: state.today) { await model.readTasks() }
+        .task(id: state.search) { await model.findTasks(state.search) }
     }
 
     private var groups: [Heading] {
-        let shown = model.tasks.filter { task in
-            !state.hidden.contains(task.listId) && (state.search.isEmpty
-                || ([task.title] + task.labels).contains { $0.localizedStandardContains(state.search) })
-        }
+        let shown = model.tasks.filter { !state.hidden.contains($0.listId) }
         let byGroup = Dictionary(grouping: shown, by: \.group)
         return TaskGroup.inOrder.compactMap { id in byGroup[id].map { Heading(id: id, tasks: $0) } }
     }
