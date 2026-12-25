@@ -19,7 +19,7 @@ SYMBOLS_PACKAGER = ROOT / "android/scripts/package-native-debug-symbols.py"
 ANDROID_RELEASE_RUNBOOK = ROOT / "runbooks/android-release.md"
 SIGNING_CHECKER = ROOT / "scripts/check-android-signing-boundary.py"
 
-REQUIRED_NATIVE_LIBS = ("libetebase_android.so", "libconscrypt_jni.so")
+REQUIRED_NATIVE_LIBS = ("libetebase_android.so", "libsilentsuite_sync_jni.so", "libconscrypt_jni.so")
 EXPECTED_ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 # The symbol ZIP holds the two 64-bit Etebase libraries; Conscrypt ships
 # pre-stripped, and the 32-bit Etebase copies are not packaged.

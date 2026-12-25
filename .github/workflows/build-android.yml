@@ -354,7 +354,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Record same-run Etebase artifact
@@ -784,7 +786,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Set up JDK 17
@@ -980,6 +984,7 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             app/build/outputs/apk/debug/*.apk
 
@@ -987,8 +992,10 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             --require-android-ndk-major libconscrypt_jni.so=28 \
             app/build/outputs/apk/release/*.apk \
             app/build/outputs/bundle/release/*.aab
@@ -1008,6 +1015,7 @@ jobs:
         run: |
           python3 scripts/verify-native-debug-symbols.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             --require-symbol arm64-v8a/libetebase_android.so \
             --require-symbol x86_64/libetebase_android.so \
@@ -1161,7 +1169,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Enable KVM for the emulator
@@ -1423,7 +1433,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Enable KVM for the emulator
@@ -1585,7 +1597,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Check out the prior Android release source for the in-place upgrade
@@ -1757,7 +1771,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Self-host server and client-certificate proxy

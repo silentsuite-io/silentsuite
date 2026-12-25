@@ -81,7 +81,9 @@ ADMIT = 'python3 scripts/etebase-run-artifact.py verify --staging "$RUNNER_TEMP/
 NATIVE_VERIFY = (
     "scripts/verify-native-16kb.py",
     "--require-lib libetebase_android.so",
+    "--require-lib libsilentsuite_sync_jni.so",
     "--require-android-ndk-major libetebase_android.so=28",
+    "--require-android-ndk-major libsilentsuite_sync_jni.so=28",
     "app/libs/client-2.3.2-16kb.aar",
 )
 STATIC_RUN = "python -m pytest ../tests/test_android_*.py -q"

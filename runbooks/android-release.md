@@ -83,6 +83,9 @@ x86_64:
   copies from etebase-rs with the chunk-index fix (etebase-rs #52) and the
   collection MAC binding the app's collection key pins use. They retain
   symbol tables; the symbol ZIP below holds the two 64-bit ones.
+- `libsilentsuite_sync_jni.so` — the app's Rust sync (`android/sync-core/jni`),
+  built by the same script into the same AAR. Stripped by its own build, so the
+  symbol ZIP has no entry for it.
 - `libconscrypt_jni.so` — from Conscrypt 2.9.0 and its recorded BoringSSL
   revision, rebuilt by `android/scripts/build-conscrypt-android-r28.sh` with
   NDK r28 and the explicit 16 KB max/common-page-size linker flags. All copies
@@ -103,7 +106,7 @@ Each selected ELF is validated to have a real `.symtab` via `readelf` (fail-
 closed). The ZIP is written atomically with deterministic entry ordering,
 timestamps, and permissions.
 
-Do not expect or claim symbols for the stripped Conscrypt payloads or for the
+Do not expect or claim symbols for the stripped Conscrypt and sync libraries or for the
 32-bit Etebase copies, which the ZIP leaves out. The job fails closed if the
 ZIP is missing, malformed, or missing those required entries, or if any
 symbol-bearing entry's bytes do not match the byte-identical copy packaged in
