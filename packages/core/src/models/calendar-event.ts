@@ -1,7 +1,7 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil } from '../utils/recurrence.js';
+import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil, untilLastDay } from '../utils/recurrence.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -535,6 +535,11 @@ function civilInstant(event: CalendarEvent, civil: number): Date {
 
 const ruleUntil = (rule: string): string | undefined => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
 
+/** The last day (YYYY-MM-DD) on which the UNTIL of a series lets in one of its dates. */
+export function recurrenceLastDay(event: CalendarEvent): string | undefined {
+  return event.recurrenceRule ? untilLastDay(event.recurrenceRule, startCivil(event), recurrenceTimeZone(event)) : undefined;
+}
+
 /** The rule of `after`, an edit of `before` to another time or zone, ending with the same date. An end changed in the same edit is kept as chosen. */
 export function retimedRecurrenceRule(before: CalendarEvent, after: CalendarEvent): string | null {
   const rule = after.recurrenceRule;
@@ -574,8 +579,11 @@ export function recurrenceMovedWith(
       || overrideInstant(block, overrideZone(event), 'DTSTART') !== overrideInstant(block, overrideZone(event))));
     return expandEventRecurrence(event, { start: after.startDate, end: before.startDate }).filter((date) => !free.has(date.getTime()));
   };
+  // The editor writes the same last day anew for another zone or an all-day switch: that end was not chosen.
+  const rewritten = ruleUntil(before.recurrenceRule) !== ruleUntil(after.recurrenceRule);
   return moveRecurrence(after.recurrenceRule, startCivil(before), startCivil(after), civil(before)(instance), recurrenceTimeZone(after), {
-    keepUntil: ruleUntil(before.recurrenceRule) !== ruleUntil(after.recurrenceRule),
+    keepUntil: rewritten && recurrenceLastDay(before) !== recurrenceLastDay(after),
+    untilFrom: startCivil(rewritten ? after : before),
     removed: [...before.exceptions, ...cancelled.map((at) => new Date(at))].map(civil(before)),
     taken: earlier && after.startDate < before.startDate ? shownDates(earlier).map(civil(after)) : [],
   });

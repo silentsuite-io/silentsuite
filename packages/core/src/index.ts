@@ -254,6 +254,7 @@ export {
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
   movedSeriesTimes,
+  recurrenceLastDay,
   recurrenceMovedWith,
   retimedRecurrenceRule,
   shiftRecurrenceExclusions,

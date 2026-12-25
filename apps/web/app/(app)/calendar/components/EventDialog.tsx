@@ -19,7 +19,7 @@ import { BirthdayContactLink } from './BirthdayContactLink'
 import { RecurrencePicker } from './RecurrencePicker'
 import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDialog'
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
-import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, validStartWallClock } from '@silentsuite/core'
+import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { useNotifications } from '@/app/providers/notification-provider'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { dateFormatExample, formatDate, formatEventDateInput, formatLocale, parseEventDateInput } from '@/app/lib/date'
@@ -1745,12 +1745,14 @@ export function EventDialog({
                       value={recurrenceRule}
                       onChange={setRecurrenceRule}
                       disabled={!canWrite || isConnected || hostedCreate}
-                      allDay={allDay}
+                      // A date in another time form than its series leaves the series in its own form.
+                      allDay={ownForm ? event.allDay : allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
-                      timeZone={isEdit && !zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)
+                      timeZone={isEdit && (ownForm || (!zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)))
                         ? (event.timezone ?? (event.floating ? undefined : 'UTC'))
                         : timezone}
+                      lastDay={isEdit ? recurrenceLastDay(event) : undefined}
                     />
                   </div>
                 </div>

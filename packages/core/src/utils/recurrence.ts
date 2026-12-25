@@ -193,6 +193,27 @@ const DAY_MAP: Record<string, number> = {
   SA: 6,
 };
 
+/**
+ * The last civil day on which `until` lets in a date at the time of day of `from`; NaN if it is
+ * unreadable. Compared as instants, since a time skipped by a clock change shows later that day.
+ */
+function lastDay(until: string, from: number, zone: Zone): number {
+  const end = parseUntil(until, zone);
+  if (!Number.isFinite(end)) return NaN;
+  const day = dayOf(zone.toCivil(end));
+  return zone.fromCivil(day * DAY_MS + from - dayOf(from) * DAY_MS) <= end ? day : day - 1;
+}
+
+/**
+ * The last day (YYYY-MM-DD) on which the UNTIL of `rrule` lets in a date of a series with the
+ * first wall clock `from` (civil ms). A series cut just before a date ends the day before it.
+ */
+export function untilLastDay(rrule: string, from: number, timeZone: string | undefined): string | undefined {
+  const { until } = parseRRule(rrule);
+  const day = until === undefined ? NaN : lastDay(until, from, resolveZone(timeZone));
+  return Number.isFinite(day) ? new Date(day * DAY_MS).toISOString().slice(0, 10) : undefined;
+}
+
 /** UNTIL moved by whole `days`, in its own form. `before` is the zone of the series before the move. */
 function moveUntil(value: string, days: number, from: number, to: number, zone: Zone, before = zone): string {
   const utc = /Z$/i.test(value);
@@ -202,7 +223,7 @@ function moveUntil(value: string, days: number, from: number, to: number, zone: 
   // Its time of day still includes (or excludes) an occurrence on its date at the series' new time.
   const dayStart = Math.floor(civil / DAY_MS) * DAY_MS;
   const timeOfDay = (at: number) => at - Math.floor(at / DAY_MS) * DAY_MS;
-  civil = civil - dayStart >= timeOfDay(from)
+  civil = lastDay(value, from, before) + days === dayOf(civil)
     ? Math.max(civil, dayStart + timeOfDay(to))
     : Math.min(civil, dayStart + timeOfDay(to) - 1000);
   const text = new Date(utc ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
@@ -378,7 +399,8 @@ export interface RecurrenceMove {
 /**
  * The series `rrule` when its date at `slot` moved to another day, by the days between its first
  * wall clock `from` and `to`. A rule that names several days changes only the moved one, and the
- * other dates stay. With `keepUntil` the end is not touched. `removed` are the dates taken out of
+ * other dates stay. With `keepUntil` the end is not touched. `untilFrom` is the wall clock the end
+ * was written for, when not `from`. `removed` are the dates taken out of
  * the series, and `taken` those that already exist outside it, which it must not repeat. Undefined
  * when the day did not change, or when the rule names its days in a way that has no single meaning
  * after the move ("the last working day").
@@ -389,7 +411,7 @@ export function moveRecurrence(
   to: number,
   slot: number,
   timeZone: string | undefined,
-  { keepUntil = false, removed = [], taken = [] }: { keepUntil?: boolean; removed?: number[]; taken?: number[] },
+  { keepUntil = false, untilFrom = from, removed = [], taken = [] }: { keepUntil?: boolean; untilFrom?: number; removed?: number[]; taken?: number[] },
 ): RecurrenceMove | undefined {
   const start = dayOf(from);
   const days = dayOf(to) - start;
@@ -404,10 +426,8 @@ export function moveRecurrence(
     parts.join(';'), new Date(first * DAY_MS), { start: new Date(begin * DAY_MS), end: new Date(end * DAY_MS) }, [], { timeZone: 'UTC' },
   ).map((date) => dayOf(date.getTime()));
 
-  // The last day an occurrence can have. An UNTIL earlier in the day than the series ends it the day before.
-  const untilMs = until === undefined ? NaN : parseUntil(until, zone);
-  const untilCivil = Number.isFinite(untilMs) ? zone.toCivil(untilMs) : NaN;
-  const end = dayOf(untilCivil) - (untilCivil - dayOf(untilCivil) * DAY_MS >= time ? 0 : 1);
+  // The last day an occurrence can have.
+  const end = until === undefined ? NaN : lastDay(until, untilFrom, zone);
   const finite = Number.isFinite(count) || Number.isFinite(end);
 
   // Every date of a series that ends; otherwise enough of them to see where it starts, and which
@@ -439,7 +459,7 @@ export function moveRecurrence(
     // but never admits a date the series did not have.
     const wanted = Math.max(end + (several ? 0 : days), last);
     const next = datesOf(endless, first, last + 1, wanted)[0];
-    parts = withPart(parts, 'UNTIL', moveUntil(until!, (next === undefined ? wanted : next - 1) - end, from, to, zone));
+    parts = withPart(parts, 'UNTIL', moveUntil(until!, (next === undefined ? wanted : next - 1) - end, untilFrom, to, zone));
   }
   let extra: number[] = [];
   if (several) {
