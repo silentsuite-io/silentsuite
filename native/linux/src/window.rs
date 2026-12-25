@@ -516,11 +516,21 @@ impl MainWindow {
             self,
             move |_, value| {
                 if main.window.visible_dialog().is_none() && main.model.username().is_some() {
+                    main.leave_menu();
                     activate(&main, value);
                 }
             }
         ));
         self.window.add_action(action);
+    }
+
+    /// A dialog gives the focus back to what had it. An item of a closed menu would get no more keys.
+    fn leave_menu(&self) {
+        let menu = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .and_then(|focus| focus.ancestor(gtk::Popover::static_type()));
+        if let Some(button) = menu.and_then(|menu| menu.parent()) {
+            button.grab_focus();
+        }
     }
 
     fn add_pages(self: &Rc<Self>) {
