@@ -55,12 +55,15 @@ function installCalendarAccount(options: {
   const uploads = [...(options.uploads ?? [])]
   const batchPlan = [...(options.batches ?? [])]
   const created: { uid: string; name: string }[] = []
+  const stored = new Map<string, { uid: string; content: string }[]>()
+  const server = { readable: true }
   const batchCalls: { collectionUid: string; summaries: string[]; outcome: string }[] = []
   let collectionSequence = 0
   let itemSequence = 0
   const collection = (uid: string, meta: { name: string; color?: string }) => ({ uid, getMeta: () => meta })
   const account = {
     getCollectionManager: () => ({
+      fetch: async (uid: string) => ({ uid }),
       create: async (_type: string, meta: { name: string; color?: string }) => collection(`created-${++collectionSequence}`, meta),
       upload: async (target: { uid: string; getMeta: () => { name: string } }) => {
         if ((uploads.shift() ?? 'ok') === 'fail') throw new Error('Server refused the calendar')
@@ -68,7 +71,11 @@ function installCalendarAccount(options: {
       },
       getItemManager: (target: { uid: string }) => ({
         create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content }),
-        batch: async (items: { content: string }[]) => {
+        list: async () => {
+          if (!server.readable) throw new TypeError('Failed to fetch')
+          return { data: (stored.get(target.uid) ?? []).map((item) => ({ ...item, getContent: async () => item.content })), stoken: null, done: true }
+        },
+        batch: async (items: { uid: string; content: string }[]) => {
           const outcome = batchPlan.shift() ?? 'ok'
           batchCalls.push({
             collectionUid: target.uid,
@@ -77,6 +84,7 @@ function installCalendarAccount(options: {
           })
           await options.holdBatches
           if (outcome === 'offline-before-apply') throw new TypeError('Failed to fetch')
+          stored.set(target.uid, [...(stored.get(target.uid) ?? []), ...items])
         },
       }),
     }),
@@ -94,7 +102,7 @@ function installCalendarAccount(options: {
   if (useBirthdayMarkerStore.getState().snapshot === null) {
     useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: [] } })
   }
-  return { created, batchCalls }
+  return { created, batchCalls, server }
 }
 
 async function dropFiles(files: File[]) {
@@ -204,6 +212,51 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     expect(screen.getByText('2 events imported')).toBeInTheDocument()
     expect(account.batchCalls).toEqual([{ collectionUid: 'cal-work', summaries: ['Event one', 'Event two'], outcome: 'ok' }])
     expect(useCalendarStore.getState().events.map((event) => event.title)).toEqual(['Event one', 'Event two'])
+  })
+
+  describe('importing the same file again', () => {
+    const file = () => new File([[
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:series', 'SUMMARY:Series', 'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:series', 'RECURRENCE-ID:20260602T090000Z', 'SUMMARY:Moved', 'DTSTART:20260602T120000Z', 'DTEND:20260602T130000Z', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:alone', 'RECURRENCE-ID:20260701T090000Z', 'SUMMARY:First date', 'DTSTART:20260701T090000Z', 'DTEND:20260701T100000Z', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:alone', 'RECURRENCE-ID:20260702T090000Z', 'SUMMARY:Second date', 'DTSTART:20260702T090000Z', 'DTEND:20260702T100000Z', 'END:VEVENT',
+      'BEGIN:VEVENT', 'SUMMARY:No UID', 'DTSTART:20260801T090000Z', 'DTEND:20260801T100000Z', 'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n')], 'same.ics', { type: 'text/calendar' })
+
+    it('skips the events the calendar already has, a series counting once', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const { container } = await dropFiles([file()])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 4 events' }))
+      await screen.findByText('4 events imported')
+
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file(), ics('New', ['New event'])] } })
+      fireEvent.click(await screen.findByRole('button', { name: /Import all into one calendar/ }))
+      fireEvent.click(importButton())
+      await screen.findByText('1 events imported')
+      expect(screen.getByText('4 already imported events were skipped.')).toBeInTheDocument()
+      expect(account.batchCalls.map(({ summaries }) => summaries.length)).toEqual([4, 1])
+
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('New', ['New event'])] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      await screen.findByText('1 already imported event was skipped.')
+      expect(account.batchCalls).toHaveLength(2)
+      expect(useCalendarStore.getState().events).toHaveLength(5)
+    })
+
+    it('writes nothing when the calendar cannot be read first, and keeps the events for a retry', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      account.server.readable = false
+      await dropFiles([ics('Alpha', ['Alpha one'])])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      await screen.findByText(/Couldn't check what is already saved/)
+      expect(account.batchCalls).toEqual([])
+      account.server.readable = true
+      fireEvent.click(importButton())
+      await screen.findByText('1 events imported')
+    })
   })
 
   it('C3a-R7 events: a missing destination calendar reports no confirmed events and keeps every event for retry', async () => {

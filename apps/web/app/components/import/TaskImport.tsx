@@ -3,12 +3,14 @@
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { splitTaskFile } from '@silentsuite/core/utils/ical-parser'
+import { itemKey, splitTaskFile } from '@silentsuite/core/utils/ical-parser'
 import type { VTodo } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
+import { assignImportUids, withoutStored } from './import-identity'
 import { taskToImportTask } from './import-mappers'
+import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import { deserializeTask, isKnownTimeZone, parseTodoistDate, taskFromVTodo } from '@silentsuite/core'
 import type { Task } from '@silentsuite/core'
 import { useTaskStore } from '@/app/stores/use-task-store'
@@ -87,7 +89,7 @@ function parseTodoistCsv(csv: string): VTodo[] {
     if (type === 'section') continue
 
     const todo: VTodo = {
-      uid: `todoist-import-${Date.now()}-${i}`,
+      uid: '',
       summary: content,
       description: descIdx !== -1 ? (cols[descIdx] ?? '') : undefined,
       status: type === 'completed' ? 'COMPLETED' : 'NEEDS-ACTION',
@@ -189,6 +191,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
   }, [])
   const [isImporting, setIsImporting] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
+  const [skippedNotice, setSkippedNotice] = useState<string | null>(null)
   const [openAccordion, setOpenAccordion] = useState<string | null>(null)
   const importTasks = useTaskStore((s) => s.importTasks)
   const taskLists = useTaskListStore((s) => s.lists)
@@ -211,6 +214,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setError(null)
     setTasks([])
     setImportedCount(null)
+    setSkippedNotice(null)
 
     try {
       const allTasks: Task[] = []
@@ -221,9 +225,9 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         }
         const text = await file.text()
         if (file.name.endsWith('.csv')) {
-          allTasks.push(...parseTodoistCsv(text).map(taskFromVTodo))
+          allTasks.push(...await assignImportUids(parseTodoistCsv(text).map((todo) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo) }))))
         } else {
-          allTasks.push(...splitTaskFile(text).map(({ content }) => deserializeTask(content)))
+          allTasks.push(...await assignImportUids(splitTaskFile(text).map(({ uid, content }) => ({ item: { ...deserializeTask(content), uid }, text: content }))))
         }
       }
       if (allTasks.length === 0) {
@@ -239,9 +243,25 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
   const handleImport = useCallback(async () => {
     setIsImporting(true)
     setError(null)
+    setSkippedNotice(null)
     const report = startImportReport('tasks')
+    let pending = tasks
     try {
-      const count = await importTasks(tasks.map((task) => taskToImportTask(task, selectedListId)), report.facts)
+      const checked = await withoutStored('tasks', selectedListId, tasks, itemKey, report.facts)
+      if (!checked) {
+        report.finish('not_saved')
+        failSave(RECONCILE_FAILED_MESSAGE)
+        return
+      }
+      const { fresh, skipped } = checked
+      if (skipped > 0) setSkippedNotice(`${skipped} already imported ${skipped === 1 ? 'task was' : 'tasks were'} skipped.`)
+      if (fresh.length === 0) {
+        report.finish('saved')
+        setTasks([])
+        return
+      }
+      pending = fresh
+      const count = await importTasks(fresh.map((task) => taskToImportTask(task, selectedListId)), report.facts)
       report.finish('saved')
       setImportedCount(count)
       onImportComplete(count)
@@ -250,7 +270,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         // Keep only the original tasks that were not acknowledged, so a retry never resends saved ones.
         report.finish(importOutcome(err.saved, err.unsaved.length, err.uncertain))
         const unsaved = new Set(err.unsaved)
-        setTasks(tasks.filter((_, position) => unsaved.has(position)))
+        setTasks(pending.filter((_, position) => unsaved.has(position)))
         failSave(incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
       } else {
         failSave('An error occurred while importing tasks. Please try again.')
@@ -269,6 +289,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setTasks([])
     setError(null)
     setImportedCount(null)
+    setSkippedNotice(null)
   }, [])
 
   return (
@@ -311,6 +332,10 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
       />
 
       <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />
+
+      {skippedNotice && (
+        <p className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{skippedNotice}</p>
+      )}
 
       {error && (
         <div>

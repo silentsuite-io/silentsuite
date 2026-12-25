@@ -938,6 +938,23 @@ export function generateVTodo(todo: VTodo): string {
   return lines.join('\r\n');
 }
 
+/**
+ * What tells the events or tasks of one collection apart: the UID, and for a changed date stored
+ * without its series also the date it replaces, because several of those share one UID.
+ */
+export function itemKey(item: { uid: string; unknownProperties?: readonly string[] }): string {
+  const slot = item.unknownProperties?.map(parseProperty).find(({ name }) => name === 'RECURRENCE-ID');
+  return slot ? `${item.uid}\n${slot.value}` : item.uid;
+}
+
+/** `itemKey` of one stored item's text, or null when it has no readable UID. */
+export function storedItemKey(ical: string, type: 'VEVENT' | 'VTODO'): string | null {
+  const block = unfoldLines(splitCalendarItem(ical, type)?.main ?? ical.trim()).split(/\r?\n/);
+  const uid = topLevelProperty(block, 'UID')?.value;
+  const slot = topLevelProperty(block, 'RECURRENCE-ID');
+  return uid ? itemKey({ uid, unknownProperties: slot ? [`RECURRENCE-ID:${slot.value}`] : [] }) : null;
+}
+
 /** A file's VEVENTs or VTODOs as unfolded lines, grouped by UID. */
 function componentsByUid(ical: string, type: 'VEVENT' | 'VTODO'): string[][][] {
   const begin = new RegExp(`^BEGIN:${type}\\s*$`, 'i');
@@ -989,8 +1006,9 @@ export function splitTaskFile(ical: string): { uid: string; content: string }[] 
 
 /**
  * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
+ * `keepMissingUid` leaves the UID of an event without one empty instead of making one up.
  */
-export function parseVCalendar(ical: string): VEvent[] {
+export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolean }): VEvent[] {
   const events: VEvent[] = [];
   const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
   for (const blocks of componentsByUid(ical, 'VEVENT')) {
@@ -1011,7 +1029,8 @@ export function parseVCalendar(ical: string): VEvent[] {
         const event = parseVEvent(main.join('\r\n'));
         if (vtimezones.length) event.vtimezones = vtimezones;
         if (overrides.length) event.overrides = overrides;
-        events.push(normalizeImportTimeZones(event));
+        const missingUid = options?.keepMissingUid && !topLevelProperty(main, 'UID')?.value;
+        events.push({ ...normalizeImportTimeZones(event), ...(missingUid ? { uid: '' } : {}) });
       } catch {
         events.push({ uid: topLevelProperty(main, 'UID')?.value ?? '', dtstart: topLevelProperty(main, 'DTSTART')?.value ?? '', summary: topLevelProperty(main, 'SUMMARY')?.value, importError: 'This event has an invalid or undefined time zone, or invalid calendar data.' });
       }

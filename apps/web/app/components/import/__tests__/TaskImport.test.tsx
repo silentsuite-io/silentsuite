@@ -9,6 +9,7 @@ import { ImportIncompleteError } from '@/app/lib/import-outcome'
 const mocks = vi.hoisted(() => ({
   importTasks: vi.fn(),
   createCollection: vi.fn(),
+  readCollectionUids: vi.fn(async (): Promise<Set<string> | null> => new Set()),
   onImportComplete: vi.fn(),
 }))
 
@@ -33,7 +34,11 @@ vi.mock('@/app/stores/use-task-list-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-etebase-store', () => {
-  const state = { createCollection: mocks.createCollection }
+  const state = {
+    createCollection: mocks.createCollection,
+    resolveCollectionUid: (_type: string, uid: string) => uid,
+    readCollectionUids: mocks.readCollectionUids,
+  }
   return {
     useEtebaseStore: Object.assign(function useEtebaseStore<T>(selector: (current: typeof state) => T): T {
       return selector(state)
@@ -135,7 +140,7 @@ describe('TaskImport keeps what the file says about a task', () => {
     const createItemsBatch = vi.fn(async (_type: string, items: { content: string }[]) => items.map((_, index) => `saved-${index}`))
     const { useTaskStore } = await vi.importActual<typeof import('@/app/stores/use-task-store')>('@/app/stores/use-task-store')
     const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
-    vi.mocked(useEtebaseStore.getState).mockReturnValue({ account: {}, createItemsBatch } as never)
+    vi.mocked(useEtebaseStore.getState).mockReturnValueOnce({ account: {}, createItemsBatch } as never)
     await useTaskStore.getState().importTasks(mocks.importTasks.mock.calls[0]![0])
 
     const [first, second] = createItemsBatch.mock.calls[0]![1].map(({ content }) => content)
@@ -401,6 +406,63 @@ describe('TaskImport Todoist due time of day', () => {
 
     expect(task.due_ical).toEqual({ kind: 'date', value: '20261205' })
     expect(task.due_date).toEqual(new Date(2026, 11, 5))
+  })
+})
+
+describe('TaskImport importing the same file again', () => {
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(1)
+    mocks.onImportComplete.mockReset()
+  })
+
+  async function importFile(file: File, count: number) {
+    const { container, unmount } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: `Import ${count} tasks` }))
+    return unmount
+  }
+  const sent = () => mocks.importTasks.mock.calls.at(-1)![0] as (NewTask & { uid: string })[]
+
+  it('skips tasks whose UID the list has and keeps both of two different tasks sharing one', async () => {
+    const file = () => new File(['BEGIN:VTODO\nUID:a\nSUMMARY:One\nEND:VTODO\nBEGIN:VTODO\nUID:a\nSUMMARY:Two\nEND:VTODO\nBEGIN:VTODO\nSUMMARY:No UID\nEND:VTODO'], 'tasks.ics')
+    const unmount = await importFile(file(), 3)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = sent().map((task) => task.uid)
+    expect(uids[0]).toBe('a')
+    expect(new Set(uids).size).toBe(3)
+    unmount()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids.slice(0, 2)))
+    const unmountSecond = await importFile(file(), 3)
+    await screen.findByText('2 already imported tasks were skipped.')
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    expect(sent().map((task) => task.title)).toEqual(['No UID'])
+    unmountSecond()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
+    await importFile(file(), 3)
+    await screen.findByText('3 already imported tasks were skipped.')
+    expect(mocks.importTasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives the rows of a Todoist file the same UIDs every time', async () => {
+    const csv = () => new File(['TYPE,CONTENT\ntask,Milk\ntask,Milk\ntask,Bread'], 'todoist.csv')
+    const unmount = await importFile(csv(), 3)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = sent().map((task) => task.uid)
+    expect(new Set(uids).size).toBe(3)
+    unmount()
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
+    await importFile(csv(), 3)
+    await screen.findByText('3 already imported tasks were skipped.')
+  })
+
+  it('writes nothing when the list cannot be read first', async () => {
+    mocks.readCollectionUids.mockResolvedValueOnce(null)
+    await importFile(new File(['TYPE,CONTENT\ntask,Milk'], 'todoist.csv'), 1)
+    await screen.findByText(/Couldn't check what is already saved/)
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Import 1 tasks' })).toBeInTheDocument()
   })
 })
 
