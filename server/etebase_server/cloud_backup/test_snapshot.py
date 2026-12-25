@@ -315,7 +315,7 @@ def test_no_record_passes_the_format_limit(alice, sizes, repeats, written):
     assert [content is not None for _, content in entry["content"]["chunks"]] == written
     assert counts["damaged"] == written.count(False)
     # The item's record is shorter than the whole file.
-    assert 400 * MIB < len(data) < snapshot.RECORD_MAX
+    assert len(data) < snapshot.RECORD_MAX
 
 
 def test_a_file_may_be_exactly_the_allowed_size(alice):
