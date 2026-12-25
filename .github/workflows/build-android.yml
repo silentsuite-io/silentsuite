@@ -819,6 +819,7 @@ jobs:
         run: >-
           ./gradlew
           app:testDebugUnitTest
+          cert4android:testDebugUnitTest
           app:lintDebug
           app:assembleDebugAndroidTest
           verifyDebugAndroidTestDesugarRuntime
