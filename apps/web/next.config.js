@@ -179,6 +179,8 @@ const pwaConfig = withPWA({
   // precache list, which answers ahead of every runtime route.
   cacheStartUrl: false,
   dynamicStartUrl: false,
+  // next-pwa's default, plus the offline restore tool: a 1 MB download few people need.
+  publicExcludes: ['!noprecache/**/*', '!silentsuite-restore.html'],
   // Our routes first, then next-pwa's defaults in their order, joined in
   // pwa-runtime-caching.js so three of next-pwa's caches refuse addresses with query values.
   extendDefaultRuntimeCaching: false,
