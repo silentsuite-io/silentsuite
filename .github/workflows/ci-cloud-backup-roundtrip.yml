@@ -7,15 +7,14 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ci-cloud-backup-roundtrip.yml
-      - server/etebase_server/cloud_backup/**
-      - server/etebase_server/django/**
-      - server/etebase_server/fastapi/**
-      - server/requirements.txt
+      - server/**
       - apps/web/restore-tool/**
       - apps/web/scripts/build-restore-tool.mjs
+      - apps/web/app/lib/account-epoch.ts
       - apps/web/app/lib/export-files.ts
       - apps/web/app/lib/notes-export.ts
       - apps/web/app/lib/outbound-caldav/note-frontmatter.ts
+      - apps/web/app/lib/privacy-safe-errors.ts
       - packages/core/**
       - patches/etebase@0.43.1.patch
       - pnpm-lock.yaml
@@ -25,15 +24,14 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ci-cloud-backup-roundtrip.yml
-      - server/etebase_server/cloud_backup/**
-      - server/etebase_server/django/**
-      - server/etebase_server/fastapi/**
-      - server/requirements.txt
+      - server/**
       - apps/web/restore-tool/**
       - apps/web/scripts/build-restore-tool.mjs
+      - apps/web/app/lib/account-epoch.ts
       - apps/web/app/lib/export-files.ts
       - apps/web/app/lib/notes-export.ts
       - apps/web/app/lib/outbound-caldav/note-frontmatter.ts
+      - apps/web/app/lib/privacy-safe-errors.ts
       - packages/core/**
       - patches/etebase@0.43.1.patch
       - pnpm-lock.yaml
