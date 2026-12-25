@@ -6,6 +6,8 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/SyncStatusStore.kt"
@@ -516,7 +518,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 494
+    assert len(canonical) == len(runtime_methods) == ledger_size == 501
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -546,8 +548,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 492, 494)
-    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 264, 146)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 499, 501)
+    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 271, 146)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -598,7 +600,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 264, 146)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 271, 146)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -1004,13 +1006,18 @@ def test_contacts_failed_admission_attachment_preserves_request_correlation_cont
     assert "failed admission pre attachment parent failure clears its matching request" in provider_tests
 
 
-def test_calendar_wake_consent_is_read_back_by_another_app_process():
+@pytest.mark.parametrize("variable, class_name, methods", [
+    ("calendar_wake_class", "io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest",
+     ["savesConsentAndStopsBeforeThePushAppIsAsked", "aNewProcessContinuesTheSavedEnrolment"]),
+    ("rust_sync_class", "io.silentsuite.sync.syncadapter.RustSyncProcessBoundaryRuntimeTest",
+     ["everySyncIsInTheMiddleOfItsWorkWhenTheProcessEnds", "theOtherSyncFinishesTheWorkInANewProcess"]),
+])
+def test_the_next_step_runs_in_another_app_process(variable, class_name, methods):
     script = (ROOT / "android/scripts/run-registry-process-boundary.sh").read_text(encoding="utf-8")
-    class_name = "io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
     source = ROOT / "android/app/src/androidTest/java" / Path(*class_name.split(".")).with_suffix(".kt")
-    assert f'calendar_wake_class="{class_name}"' in script
+    assert f'{variable}="{class_name}"' in script
     # Every checked step stops the app process first and accepts only its own passing method.
-    steps = re.findall(r'^run_checked_step "\$\{calendar_wake_class\}" (\S+)$', script, re.MULTILINE)
-    assert steps == ["savesConsentAndStopsBeforeThePushAppIsAsked", "aNewProcessContinuesTheSavedEnrolment"]
+    steps = re.findall(rf'^run_checked_step "\$\{{{variable}\}}" (\S+)$', script, re.MULTILINE)
+    assert steps == methods
     assert re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8")) == steps
     assert "terminate_app_process" in script.split("run_checked_step() {", 1)[1].split("\n}\n", 1)[0]
