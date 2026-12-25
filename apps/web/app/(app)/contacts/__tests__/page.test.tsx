@@ -620,6 +620,33 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     build.android = false
   })
 
+  it.each(['Escape', 'a click beside the form'])('asks before %s discards a typed new contact', (how) => {
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    const leave = () => how === 'Escape'
+      ? fireEvent.keyDown(document, { key: 'Escape' })
+      : fireEvent.click(form.previousElementSibling!)
+    const name = within(form).getByPlaceholderText('Given name')
+    fireEvent.change(name, { target: { value: 'Ada' } })
+
+    leave()
+    const question = screen.getByRole('dialog', { name: messages.ContactsPage.discardTitle })
+    // Escape answers the question with no; the form and its text stay.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(question).not.toBeInTheDocument()
+    expect(name).toHaveValue('Ada')
+
+    leave()
+    fireEvent.click(screen.getByRole('button', { name: messages.ContactsPage.discard }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Nothing typed: closed without a question.
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('portals the New Contact form to <body>, and Close or Cancel dismiss it without creating a contact', () => {
     const { container } = renderWithIntl(<ContactsPage />)
 
