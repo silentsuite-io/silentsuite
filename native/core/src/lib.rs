@@ -5,6 +5,8 @@
 
 mod account;
 mod admission;
+#[cfg_attr(not(test), allow(dead_code))]
+mod contact;
 mod copy;
 mod days;
 mod event;
@@ -19,8 +21,12 @@ mod recurrence;
 mod server;
 mod sign_in;
 mod store;
+#[cfg_attr(not(test), allow(dead_code))]
+mod task;
 mod transport;
 mod types;
+#[cfg_attr(not(test), allow(dead_code))]
+mod vcard;
 mod view;
 mod wipe;
 mod zones;
@@ -333,10 +339,15 @@ impl CoreClient {
     }
 
     /// By group, then by due date and priority. `today` and `display_zone` decide which group a task
-    /// is in.
-    pub async fn tasks(&self, today: CivilDate, display_zone: String) -> Result<Vec<TaskEntry>> {
+    /// is in. `search` looks in titles, notes, places and labels; an empty one finds all.
+    pub async fn tasks(
+        &self,
+        search: String,
+        today: CivilDate,
+        display_zone: String,
+    ) -> Result<Vec<TaskEntry>> {
         self.read(
-            move |fake| fake.tasks(today, &display_zone),
+            move |fake| fake.tasks(&search, today, &display_zone),
             |_| Err(not_yet()),
         )
         .await

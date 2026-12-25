@@ -3,9 +3,10 @@
 
 use std::time::{Instant, SystemTime};
 
-use super::contacts::{fit, trace};
+use super::contacts::trace;
 use super::{Content, FakeAccount, Item, Later};
 use super::{CHANGED_AFTER, FOUND_AFTER, ONLINE_AFTER};
+use crate::contact::rows::forget;
 use crate::days::invalid;
 use crate::types::*;
 use crate::Result;
@@ -474,6 +475,22 @@ impl FakeAccount {
         let now = self.current(change.item).map(|(item, _)| item);
         match typed {
             WaitingContent::ForEvent { .. } => self.fit_event(change, typed)?,
+            WaitingContent::ForTask {
+                task_id: Some(_),
+                revision,
+                draft,
+            } => {
+                let version = change.after.as_ref().filter(|_| change.is_waiting()).or(now);
+                let Some(Content::Task(task)) = version.map(|item| &item.content) else {
+                    return Ok(());
+                };
+                *revision = version.map(|item| item.revision.to_string());
+                if let (Some(typed), Some(Content::Task(base))) = (draft, &change.base) {
+                    if !change.is_waiting() {
+                        crate::task::fit(typed, &base.draft, &task.draft);
+                    }
+                }
+            }
             WaitingContent::ForContact {
                 contact_id: Some(_),
                 revision,
@@ -496,7 +513,7 @@ impl FakeAccount {
                 if change.is_waiting() {
                     *draft = contact.draft.clone();
                 } else if let Some(Content::Contact(base)) = &change.base {
-                    fit(draft, &base.draft, &contact.draft);
+                    crate::contact::fit(draft, &base.draft, &contact.draft);
                 }
             }
             _ => {}
@@ -570,6 +587,7 @@ fn folded(
         (WaitingContent::ForTask { task_id, .. }, WaitingContent::ForTask { draft, .. }) => {
             Some(WaitingContent::ForTask {
                 task_id: task_id.clone(),
+                revision: None,
                 draft: draft.clone(),
             })
         }
@@ -609,11 +627,7 @@ fn forget_places(content: &mut WaitingContent) {
         draft: Some(draft), ..
     } = content
     {
-        let rows = draft.phones.iter_mut().chain(&mut draft.emails);
-        rows.for_each(|row| row.stored_row = None);
-        for row in &mut draft.addresses {
-            row.stored_row = None;
-        }
+        forget(draft);
     }
 }
 
