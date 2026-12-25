@@ -585,7 +585,7 @@ class DemoTests(AppTestCase):
         self.change_account('kept')
         self.press('Check Again')
         # Cancel goes on to the next one, and this is the last.
-        for _ in range(8):
+        for _ in range(10):
             self.wait(lambda: self.controls('Discard'), 'no question')
             if self.nodes(unreadable):
                 break
@@ -949,7 +949,7 @@ class ContactTests(AppTestCase):
         self.launch_demo()
         self.change_account('kept')
         self.press('Check Again')
-        for _ in range(8):
+        for _ in range(10):
             self.wait(lambda: self.controls('Discard'), 'no question')
             if self.nodes('“Ada Lovelace” was not saved'):
                 break

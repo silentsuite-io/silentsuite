@@ -157,6 +157,7 @@ impl Model {
                     CoreChange::Sync => model.read_sync().await,
                     CoreChange::Tasks => model.read_tasks().await,
                     CoreChange::Contacts => model.read_contacts().await,
+                    CoreChange::Reminders => {}
                 }
             }
         });

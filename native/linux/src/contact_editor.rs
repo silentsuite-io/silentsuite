@@ -294,6 +294,7 @@ pub struct ContactEditor {
     stored_photo: RefCell<Option<Vec<u8>>>,
 
     avatar: adw::Avatar,
+    photo_group: adw::PreferencesGroup,
     choose_photo: gtk::Button,
     remove_photo: gtk::Button,
     given: adw::EntryRow,
@@ -364,6 +365,7 @@ impl ContactEditor {
             filled_photo: RefCell::new(PhotoEdit::Keep),
             stored_photo: RefCell::default(),
             avatar: adw::Avatar::new(64, None, true),
+            photo_group: adw::PreferencesGroup::new(),
             choose_photo: button("Choose Photo…"),
             remove_photo: button("Remove Photo"),
             given: entry(frame, "Given Name"),
@@ -391,8 +393,7 @@ impl ContactEditor {
         picture.append(&self.avatar);
         picture.append(&self.choose_photo);
         picture.append(&self.remove_photo);
-        let photo = adw::PreferencesGroup::new();
-        photo.add(&picture);
+        self.photo_group.add(&picture);
         let name = adw::PreferencesGroup::new();
         for row in [&self.given, &self.family, &self.prefix, &self.suffix] {
             name.add(row);
@@ -406,7 +407,7 @@ impl ContactEditor {
         personal.add(self.birthday.row());
         personal.add(&self.no_year);
         for group in [
-            &photo,
+            &self.photo_group,
             &name,
             &self.phones.group,
             &self.emails.group,
@@ -649,6 +650,7 @@ impl ContactEditor {
             revision,
             draft: Some(mut draft),
             photo,
+            photo_lost,
         } = change.content
         else {
             return Err(CoreError::NotFound);
@@ -674,6 +676,11 @@ impl ContactEditor {
             Err(error) => return Err(error),
         }
         self.photo.replace(photo);
+        if photo_lost {
+            // It has to become a new one, which cannot get the photo it had.
+            let text = "The old photo cannot be kept.";
+            self.photo_group.set_description(Some(text));
+        }
         self.fill(Some(draft));
         Ok(())
     }

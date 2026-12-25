@@ -31,7 +31,9 @@ use silentsuite_core::CoreClient;
 
 use window::MainWindow;
 
-const APP_ID: &str = "io.silentsuite.SilentSuite";
+/// Also names the data folder and the entry in the keyring. Until the first release it ends in "Test",
+/// so that a release never opens the data of a test build.
+const APP_ID: &str = "io.silentsuite.SilentSuite.Test";
 const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
 
 fn main() -> glib::ExitCode {
