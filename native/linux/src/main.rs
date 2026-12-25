@@ -1,26 +1,30 @@
 //! The SilentSuite app for Linux. It draws what the core returns and holds no data of its own.
 
-mod agenda;
 mod app;
+mod calendar_page;
 mod contact_editor;
 mod contacts;
 mod dates;
 mod editor;
 mod event;
+mod event_fields;
 mod form;
 mod frame;
 mod labels;
+mod layout;
 mod look;
 mod model;
 mod moment_row;
 mod month;
 mod notes;
+mod paint;
 mod popup;
 mod preferences;
 mod question;
 mod reminders;
 mod search;
 mod secrets;
+mod series_question;
 mod shell;
 mod sign_in;
 mod small_calendar;
@@ -45,8 +49,8 @@ const SERVICE: &str = "--gapplication-service";
 fn main() -> glib::ExitCode {
     // A made-up account in memory, for the UI tests.
     let is_demo = is_given("--demo");
-    if let Some(time) = std::env::var("SILENTSUITE_DEMO_NOW").ok().filter(|_| is_demo) {
-        dates::stop_the_clock(&time);
+    if is_demo {
+        dates::stop_demo_clock();
     }
     let in_background = is_given(reminders::BACKGROUND);
     let app = adw::Application::builder()
@@ -55,7 +59,6 @@ fn main() -> glib::ExitCode {
     glib::set_application_name(app::NAME);
     app.connect_startup(|app| {
         look::load();
-        look::load_style(include_str!("style.css"));
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &adw::Application, _, _| app.quit())
             .build();

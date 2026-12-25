@@ -320,7 +320,7 @@ pub fn refusal(reason: RefusalReason) -> &'static str {
     match reason {
         RefusalReason::Server => "The server refused this change. It is not saved.",
         RefusalReason::RepeatDaysFixed => {
-            "These events cannot all move to another day. Move only this one, or change the days."
+            "These events cannot all move to another day. Move only this one."
         }
         RefusalReason::NotWritable => "This is read-only now. The change is not saved.",
         RefusalReason::PlanLimit => "Your plan does not allow this change. It is not saved.",

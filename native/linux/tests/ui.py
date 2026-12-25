@@ -145,6 +145,12 @@ class Notifications:
         call.return_value(None)
 
 
+# The dialog of an event has the words of the web app. Those of the other editors are not there yet.
+EVENT_WORDS = {
+    'Title': 'Event title', 'Location': 'Event location', 'Save': 'Done', 'Delete': 'Delete event',
+}
+
+
 class AppTestCase(unittest.TestCase):
     def launch(self, *arguments, zone='Etc/UTC', is_installed=False, clock='24h', **environment):
         home = tempfile.mkdtemp()
@@ -207,8 +213,14 @@ class AppTestCase(unittest.TestCase):
 
     def launch_demo(self, **options):
         self.launch('--demo', **options)
-        self.see('Stand-up,', timeout=30)
+        self.see_month()
         self.wait(self.has_focus, 'the window gets no keys')
+
+    def see_month(self):
+        """The app starts with the week, which may have none of the events of a test."""
+        self.see('Times in ', timeout=30)
+        key('ctrl+1')
+        self.see('Stand-up,')
 
     def quit(self):
         self.app.terminate()
@@ -255,8 +267,9 @@ class AppTestCase(unittest.TestCase):
         return [node for node in walk(self.root()) if fits(node.get_name() or '')]
 
     def controls(self, name):
-        return [node for node in self.nodes(name) if has(node, Atspi.StateType.FOCUSABLE)
-                and (node.get_name() == name or name.endswith(','))]
+        found = [node for node in self.nodes(name) if has(node, Atspi.StateType.FOCUSABLE)
+                 and (node.get_name() == name or name.endswith(','))]
+        return found or (self.controls(EVENT_WORDS[name]) if name in EVENT_WORDS else [])
 
     def field(self, name):
         fields = [node for node in self.controls(name) if node.get_role() in TEXT_ROLES]
@@ -476,27 +489,129 @@ class DemoTests(AppTestCase):
         self.launch_demo(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
         self.screenshot('month-dark')
         key('ctrl+2')
-        self.see('Stand-up,')
+        self.see('Week ')
         self.screenshot('week-dark')
 
-    def test_week_and_agenda(self):
+    def test_week(self):
         self.launch_demo()
         key('ctrl+2')
-        self.wait(lambda: not self.nodes('Lisbon,') or self.count('Stand-up') <= 3, 'no week')
+        self.see('Week ')
         self.screenshot('week-light')
-
-        # The next month: the list of this one starts at today.
-        key('ctrl+3', 'alt+Right')
-        self.wait(lambda: self.count('Stand-up') > 3, 'no agenda')
-        self.screenshot('agenda-light')
-        rows = self.controls('Stand-up,')
-        self.focus(lambda: rows[:1], 'the list')
-        key('Down')
-        self.wait(lambda: has(rows[1], Atspi.StateType.FOCUSED), 'the arrow keys do not move')
-        key('Return')
+        # Every day and every event can be reached and says what it is.
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        monday = today - datetime.timedelta(days=today.weekday())
+        for day in (monday + datetime.timedelta(days=offset) for offset in range(1, 6)):
+            self.see(f'{day:%A} {day.day} {day:%B} {day.year}')
+        key('alt+Right')
+        self.wait(lambda: self.count('Stand-up') == 3, 'no other week')
+        self.press('Stand-up,', with_key='Return')
         self.wait(lambda: self.field('Title'), 'the editor does not open')
         self.assertEqual(self.value('Title'), 'Stand-up')
         key('Escape')
+        self.editor_closes()
+
+    def test_search(self):
+        """It goes through the events of a year before and after, and says a series once."""
+        self.launch_demo()
+        key('ctrl+f')
+        subprocess.run(['xdotool', 'type', 'muller'], check=True)
+        self.wait(lambda: self.nodes('Zahnarzt Müller, Personal'), 'nothing is found')
+        self.type('stand-up', 'Search events')
+        self.wait(lambda: len(self.nodes('Stand-up, Work ·')) == 1, 'the series is not found once')
+        self.press('Stand-up,')
+        self.is_opened('Stand-up')
+        key('Escape')
+        self.editor_closes()
+        self.type('nothing like it', 'Search events')
+        self.see('No results')
+        key('Escape')
+        self.see_no('No results')
+        self.assertEqual(self.value('Search events'), '')
+
+    def drag(self, start, end, during=None):
+        """From one place of the window to another, slowly enough to be seen."""
+        def move(place):
+            subprocess.run(['xdotool', 'mousemove', *(str(int(number)) for number in place)], check=True)
+            time.sleep(0.1)
+        move(start)
+        subprocess.run(['xdotool', 'mousedown', '1'], check=True)
+        time.sleep(0.1)
+        for step in range(1, 6):
+            move(old + (new - old) * step / 5 for old, new in zip(start, end))
+        if during:
+            during()
+        subprocess.run(['xdotool', 'mouseup', '1'], check=True)
+
+    def test_draw_in_the_week(self):
+        """Clicks and drags in the hours, at a fixed time: Thursday, 24 December 2026, 10:05."""
+        self.launch('--demo', zone='Europe/Berlin', SILENTSUITE_DEMO_NOW='2026-12-24T10:05')
+        self.see('Planning,', timeout=30)
+        self.wait(self.has_focus, 'the window gets no keys')
+        box = self.place(self.controls('Planning,')[0])
+        day, hour = self.place(self.see('Tuesday 22 December')).width, box.height / 1.5
+        x, top = box.x + box.width / 2, box.y
+
+        # A click on empty time makes an event of an hour there.
+        self.drag((x + day, top + 1), (x + day, top + 1))
+        self.wait(lambda: self.field('Title'), 'a click opens no editor')
+        self.assertEqual(self.value('Start date'), '2026-12-23')
+        self.assertEqual((self.value('Start time'), self.value('End time')), ('14:00', '15:00'))
+        key('Escape')
+        self.editor_closes()
+
+        # A drag makes one as long as it is.
+        self.drag((x + day, top + 1), (x + day, top + 2 * hour), lambda: self.screenshot('week-create'))
+        self.wait(lambda: self.field('Title'), 'a drag opens no editor')
+        self.assertEqual((self.value('Start time'), self.value('End time')), ('14:00', '16:00'))
+        self.type('Picnic', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Picnic, 14:00')
+
+        # Longer, and to another day.
+        self.drag((x + day, top + 2 * hour - 1), (x + day, top + 3 * hour), lambda: self.screenshot('week-longer'))
+        self.see('Event moved')
+        self.wait(lambda: self.height('Picnic') > 2.8 * hour, 'the event does not get longer')
+        self.drag((x + day, top + hour), (x + 2 * day, top + 2 * hour), lambda: self.screenshot('week-move'))
+        self.wait(lambda: 'Thursday 24' in self.see('Picnic,').get_name(), 'the event does not move')
+        self.screenshot('week-moved')
+        self.press('Undo')
+        self.wait(lambda: 'Wednesday 23' in self.see('Picnic,').get_name(), 'the event does not go back')
+
+        # For a series there is a question. Without an answer nothing is changed.
+        self.drag((x, top + hour), (x + 2 * day, top + hour))
+        self.wait(lambda: self.controls('This event'), 'no question')
+        self.assertFalse(self.is_on(self.controls('This and all future events')[0]))
+        self.press('Cancel')
+        self.see_no('Edit recurring event')
+        self.assertIn('Tuesday 22', self.see('Planning,').get_name())
+        self.drag((x, top + hour), (x + 2 * day, top + hour))
+        self.press('This event')
+        self.wait(lambda: 'Thursday 24' in self.see('Planning,').get_name(), 'the event does not move')
+
+    def height(self, title):
+        return self.place(self.controls(f'{title},')[0]).height
+
+    def test_wrong_date(self):
+        """It stays as it was typed, and nothing is saved until it is right."""
+        self.launch_demo()
+        self.create('Picnic')
+        self.type('2026-13', 'Start date')
+        self.see('Use 2026-06-09 format')
+        self.assertFalse(self.is_on(self.controls('Done')[0]))
+        key('Escape')
+        self.see('Discard changes?')
+        self.press('Cancel')
+        self.see_no('Discard changes?')
+        self.assertEqual(self.value('Start date'), '2026-13')
+        self.type('2026-12-30', 'Start date')
+        self.see_no('Use 2026-06-09 format')
+        self.assertEqual(self.value('End date'), '2026-12-30')
+        # A time that cannot be read goes back to the last good one.
+        self.type('noon', 'Start time')
+        key('Tab')
+        self.wait(lambda: self.value('Start time') != 'noon', 'the wrong time stays')
+        self.press('Save')
         self.editor_closes()
 
     def test_other_time_zone(self):
@@ -504,13 +619,13 @@ class DemoTests(AppTestCase):
         self.launch_demo(zone='Europe/Helsinki')
         self.see('Planning, 15:00')
         self.open('Planning')
-        self.see('Europe/Berlin')
-        self.see('Starts, 14:00')  # The time in the event's own zone.
+        self.see('Event anchored in ')
+        self.assertEqual(self.value('Start time'), '14:00')  # In the event's own zone.
         self.screenshot('editor-other-zone')
         # Saving another field must not move the event.
         self.type('Workshop', 'Title')
         self.press('Save')
-        self.press('All Events')
+        self.press('All events')
         self.see('Workshop, 15:00')
 
     def test_create_and_delete(self):
@@ -523,7 +638,8 @@ class DemoTests(AppTestCase):
 
         self.open('Picnic')
         self.press('Delete')
-        self.press('Delete Event')
+        self.see('Delete event?')
+        self.press('Delete event')
         self.see_no('Picnic,')
 
     def test_repeating_event(self):
@@ -533,9 +649,9 @@ class DemoTests(AppTestCase):
         self.screenshot('editor-repeating')
         self.type('Moved', 'Title')
         key('Return')
-        self.wait(lambda: self.controls('Only This Event'), 'no question')
+        self.wait(lambda: self.controls('This event'), 'no question')
         self.screenshot('this-or-all')
-        self.press('Only This Event')
+        self.press('This event')
         self.see('Moved,')
         self.assertEqual(self.count('Stand-up'), count - 1)
         self.editor_closes()
@@ -543,14 +659,14 @@ class DemoTests(AppTestCase):
         self.open('Stand-up')
         self.type('Daily', 'Title')
         self.press('Save')
-        self.press('All Events')
+        self.press('All events')
         self.see_no('Stand-up,')
         self.assertEqual(self.count('Daily'), count - 1)
         self.editor_closes()
 
         self.open('Daily')
         self.press('Delete')
-        self.press('All Events')
+        self.press('All events')
         self.see_no('Daily,')
 
     def test_failed_saves_keep_the_fields(self):
@@ -620,10 +736,7 @@ class DemoTests(AppTestCase):
         self.edit_again()
         self.screenshot('edit-again')
         # The banner has two lines and does not lie over the first field.
-        row = self.field('Title')
-        while row.get_role() != Atspi.Role.LIST_ITEM:
-            row = row.get_parent()
-        self.assertTrue(self.is_below(row, self.controls('Discard and Reload')[0]))
+        self.assertTrue(self.is_below(self.field('Title'), self.controls('Discard and Reload')[0]))
         self.type('Rescued', 'Title')
         self.press('Save')
         self.editor_closes()
@@ -634,10 +747,10 @@ class DemoTests(AppTestCase):
 
     def test_unsaved_change_of_an_event_that_is_gone(self):
         self.launch_demo()
-        self.fail_to_save('Stand-up', 'Only This Event')
+        self.fail_to_save('Stand-up', 'This event')
         self.open('Stand-up')
         self.press('Delete')
-        self.press('All Events')
+        self.press('All events')
         self.see_no('Stand-up,')
         self.editor_closes()
 
@@ -750,7 +863,7 @@ class DemoTests(AppTestCase):
         self.see('Date and repeat were reset.')
         self.screenshot('date-reset')
         self.press('Save')
-        self.press('All Events')
+        self.press('All events')
         self.editor_closes()
         self.see('Planning and review,')
         self.see_no('Planning, ')
@@ -781,19 +894,20 @@ class DemoTests(AppTestCase):
         self.press('Quit')
         self.assertEqual(self.app.wait(10), 0)
 
-        # With nothing to lose there is no question. The editor goes with Escape.
+        # With nothing to lose there is no question.
         for keys in ['ctrl+q', 'ctrl+w']:
             self.start()
-            self.see('Stand-up,', timeout=30)
+            self.see_month()
             self.create('Picnic')
             key('Escape')
+            self.press('Discard')
             self.editor_closes()
             key(keys)
             self.assertEqual(self.app.wait(10), 0)
 
         # Neither is there one for a change that is stored on this device.
         self.start()
-        self.see('Stand-up,', timeout=30)
+        self.see_month()
         self.create('unconfirmed')
         self.save_without_answer()
         key('ctrl+q')
@@ -833,26 +947,27 @@ class DemoTests(AppTestCase):
 
     def test_calendar_of_an_event(self):
         """Only a new event can choose. The core cannot move one yet."""
-        def choices():
-            before = len(self.nodes('Work'))
-            self.press('Calendar')
-            time.sleep(1)
-            return len(self.nodes('Work')) - before
+        def can_choose(calendar):
+            return self.is_on(self.controls(calendar)[0])
         self.launch_demo()
         self.create('Picnic')
-        self.assertGreater(choices(), 0)
-        key('Escape', 'Escape')
+        self.assertTrue(can_choose('Work'))
+        self.assertFalse(self.controls('Team holidays'))
+        self.press('Work')
+        self.press('Save')
         self.editor_closes()
+        self.assertIn('Work', self.see('Picnic,').get_name())
         self.open('Zahnarzt Müller')
-        self.assertEqual(choices(), 0)
+        self.is_opened('Zahnarzt Müller')
+        self.assertFalse(can_choose('Work'))
 
     def test_read_only_calendar(self):
         self.launch_demo()
         self.open('Office closed')
         self.wait(lambda: self.value('Title') == 'Office closed', 'the event is not read')
         self.assertFalse(self.is_on(self.field('Title')))
-        self.assertFalse(self.controls('Save'))
-        self.assertFalse(self.controls('Delete'))
+        self.assertFalse(self.is_on(self.controls('Done')[0]))
+        self.assertFalse(self.controls('Delete event'))
         self.screenshot('editor-read-only')
         key('Escape')
         self.editor_closes()
@@ -914,7 +1029,11 @@ class DemoTests(AppTestCase):
             key('Return')
             self.see('Stand-up,')
             self.see_text(text)
-            self.assertFalse(self.is_on(self.see('New Event')))
+            # Neither the button nor its key.
+            self.assertFalse([node for node in self.nodes('New event') if has(node, Atspi.StateType.SHOWING)])
+            key('ctrl+n')
+            time.sleep(0.5)
+            self.assertIsNone(self.field('Title'))
             self.screenshot(f'account-{name}')
             self.sign_out()
             self.wait(lambda: self.field('Email or Username'), 'not signed out')
@@ -1056,7 +1175,7 @@ class ContactTests(AppTestCase):
         self.see('New Contact')
         # The keys of the calendar do not move it while it is not shown.
         key('alt+Right', 'alt+1')
-        self.see('New Event')
+        self.see('New event')
         self.see(f'{datetime.datetime.now(datetime.timezone.utc):%B %Y}')
         key('alt+3')
         self.see('New Contact')
@@ -1190,7 +1309,7 @@ class KeyboardTests(AppTestCase):
     def test_main_window(self):
         self.launch_demo()
         problems = []
-        for keys, sign in [('ctrl+1', 'Stand-up,'), ('ctrl+2', 'Stand-up,'), ('ctrl+3', 'Stand-up,'),
+        for keys, sign in [('ctrl+1', 'Stand-up,'), ('ctrl+2', 'Week '),
                            ('alt+2', 'Tax return,'), ('alt+3', 'Ada Lovelace')]:
             key(keys)
             time.sleep(0.5)
@@ -1412,7 +1531,7 @@ class ReminderTests(AppTestCase):
         self.assertNotIn('example', settings)
 
         self.start_again()
-        self.see('Stand-up,', timeout=30)
+        self.see_month()
         self.two_are_shown()
         key('F10')
         self.screenshot('menu-with-reminders')
@@ -1535,7 +1654,7 @@ class ReminderTests(AppTestCase):
         # The desktop starts it like this for a click if it was closed. That opens only the app.
         self.start_without_a_window('--gapplication-service')
         self.click(event)
-        self.see('Stand-up,', timeout=30)
+        self.see_month()
         self.assertIsNone(self.field('Title'))
         self.open_preferences()
         self.set_switch('Reminders', False)
@@ -1543,7 +1662,7 @@ class ReminderTests(AppTestCase):
 
         # Without reminders nothing would say that it runs.
         self.start_without_a_window()
-        self.see('Stand-up,', timeout=30)
+        self.see('Times in ', timeout=30)
         self.assertTrue(self.has_window())
 
 
@@ -1640,7 +1759,8 @@ class RealTests(AppTestCase):
         self.editor_closes()
         self.open('Second')
         self.press('Delete')
-        self.press('Delete Event')
+        self.see('Delete event?')
+        self.press('Delete event')
         self.see_no('Second,')
         self.screenshot('server-month')
         contents = ''.join(event['content'] for event in json.loads(self.other_client('show')))

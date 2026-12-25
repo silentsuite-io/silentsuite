@@ -13,7 +13,6 @@ pub const DAY: i64 = 86_400;
 pub enum Mode {
     Month,
     Week,
-    Agenda,
 }
 
 impl Mode {
@@ -21,15 +20,13 @@ impl Mode {
         match self {
             Self::Month => "month",
             Self::Week => "week",
-            Self::Agenda => "agenda",
         }
     }
 
     pub fn from_name(name: &str) -> Self {
         match name {
-            "week" => Self::Week,
-            "agenda" => Self::Agenda,
-            _ => Self::Month,
+            "month" => Self::Month,
+            _ => Self::Week,
         }
     }
 
@@ -39,7 +36,6 @@ impl Mode {
         let month = first_of_month(date);
         let next_month = add_months(month, 1);
         let (first, count) = match self {
-            Self::Agenda => (month, days_between(month, next_month)),
             Self::Week => (week_start(date), 7),
             Self::Month => {
                 // The grid is made of whole weeks.
@@ -54,48 +50,66 @@ impl Mode {
     pub fn step(self, date: CivilDate, steps: i32, first_weekday: i32) -> CivilDate {
         match self {
             Self::Week => add_days(self.days(date, first_weekday)[0], 7 * steps),
-            Self::Month | Self::Agenda => add_months(first_of_month(date), steps),
+            Self::Month => add_months(first_of_month(date), steps),
         }
     }
 
     pub fn title(self, date: CivilDate, first_weekday: i32) -> String {
-        if self != Self::Week {
+        if self == Self::Month {
             return text(date, "%OB %Y");
         }
         let days = self.days(date, first_weekday);
         let (first, last) = (days[0], days[6]);
-        let end = text(last, "%-d, %Y");
         if first.month == last.month {
-            format!("{}–{end}", text(first, "%B %-d"))
+            format!("{}–{}, {}", text(first, "%B %-d"), last.day, last.year)
         } else if first.year == last.year {
-            format!("{} – {}", text(first, "%B %-d"), text(last, "%B %-d, %Y"))
+            format!("{} – {}", text(first, "%B %-d"), long_text(last))
         } else {
-            format!(
-                "{} – {}",
-                text(first, "%B %-d, %Y"),
-                text(last, "%B %-d, %Y")
-            )
+            format!("{} – {}", long_text(first), long_text(last))
         }
     }
 }
 
-static STOPPED: OnceLock<glib::DateTime> = OnceLock::new();
-
-/// From now on it is this time, such as `2026-12-24T10:05:00`, so that pictures of the made-up account
-/// can be compared.
-pub fn stop_the_clock(time: &str) {
-    let zone = glib::TimeZone::local();
-    let time = glib::DateTime::from_iso8601(time, Some(&zone));
-    let _ = STOPPED.set(time.expect("it is a time"));
+/// The number of a week by ISO 8601, which starts its weeks on Monday. The fourth day decides which
+/// year a week belongs to.
+pub fn week_number(first_day: CivilDate) -> i32 {
+    (utc(add_days(first_day, 3)).day_of_year() - 1) / 7 + 1
 }
 
-pub fn now() -> glib::DateTime {
-    let stopped = STOPPED.get().cloned();
-    stopped.unwrap_or_else(|| glib::DateTime::now_local().expect("the clock is set"))
+/// The clock that the demo stands at, so that pictures of it can be compared. Only with `--demo`,
+/// see `main`.
+static DEMO_NOW: OnceLock<CivilDateTime> = OnceLock::new();
+
+/// Sets it from the environment: `SILENTSUITE_DEMO_NOW=2026-12-24T10:05`, seconds may follow, and
+/// `SILENTSUITE_DEMO_ZONE=Europe/Berlin`. To be called before anything else.
+pub fn stop_demo_clock() {
+    if let Ok(zone) = std::env::var("SILENTSUITE_DEMO_ZONE") {
+        std::env::set_var("TZ", zone);
+    }
+    let now = std::env::var("SILENTSUITE_DEMO_NOW").unwrap_or_default();
+    let now = now.split_once('T').and_then(|(date, time)| {
+        let midnight = utc(parse_date(date)?).to_unix();
+        Some(clock(midnight + parse_time(time.get(..5)?, false)?))
+    });
+    if let Some(now) = now {
+        let _ = DEMO_NOW.set(now);
+    }
+}
+
+pub fn now() -> CivilDateTime {
+    DEMO_NOW.get().copied().unwrap_or_else(|| {
+        let now = glib::DateTime::now_local().expect("the clock is set");
+        CivilDateTime {
+            date: civil(&now),
+            hour: now.hour(),
+            minute: now.minute(),
+            second: now.second(),
+        }
+    })
 }
 
 pub fn today() -> CivilDate {
-    civil(&now())
+    now().date
 }
 
 /// The days that the small calendar shows: always six weeks, with the month of `date`.
@@ -120,6 +134,42 @@ pub fn civil(date: &glib::DateTime) -> CivilDate {
 pub fn text(date: CivilDate, format: &str) -> String {
     let text = utc(date).format(format).expect("the format is valid");
     text.into()
+}
+
+/// December 24, 2026
+fn long_text(date: CivilDate) -> String {
+    text(date, "%B %-d, %Y")
+}
+
+/// Dec 24, 2026
+pub fn short_text(date: CivilDate) -> String {
+    text(date, "%b %-d, %Y")
+}
+
+/// Thu, Dec 24, 2026
+pub fn day_text(date: CivilDate) -> String {
+    text(date, "%a, %b %-d, %Y")
+}
+
+/// 2026-12-24
+pub fn iso_text(date: CivilDate) -> String {
+    text(date, "%F")
+}
+
+pub fn parse_date(text: &str) -> Option<CivilDate> {
+    let mut parts = text.trim().split('-');
+    let mut next = |length: usize| {
+        let part = parts.next().filter(|part| part.len() == length)?;
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse::<i32>().ok())?
+    };
+    let (year, month, day) = (next(4)?, next(2)?, next(2)?);
+    if parts.next().is_some() || year < 1 {
+        return None;
+    }
+    let date = glib::DateTime::from_utc(year, month, day, 0, 0, 0.0).ok()?;
+    Some(civil(&date))
 }
 
 /// The day by name if it is near.
@@ -169,20 +219,117 @@ pub fn clock(seconds: i64) -> CivilDateTime {
     }
 }
 
-/// The clock time in the format chosen in the system's settings.
-pub fn time_text(hour: i32, minute: i32) -> String {
+/// Whether the system's settings ask for a clock with twelve hours.
+pub fn twelve_hours() -> bool {
     static TWELVE_HOURS: OnceLock<bool> = OnceLock::new();
-    let twelve_hours = *TWELVE_HOURS.get_or_init(|| {
+    *TWELVE_HOURS.get_or_init(|| {
         const SCHEMA: &str = "org.gnome.desktop.interface";
         // Asking for settings that are not installed ends the app.
         let installed = gio::SettingsSchemaSource::default()
             .and_then(|source| source.lookup(SCHEMA, true))
             .is_some_and(|schema| schema.has_key("clock-format"));
         installed && gio::Settings::new(SCHEMA).string("clock-format") == "12h"
-    });
-    let time = glib::DateTime::from_utc(2000, 1, 1, hour, minute, 0.0).expect("the time is valid");
-    let format = if twelve_hours { "%-I:%M %p" } else { "%H:%M" };
-    time.format(format).expect("the format is valid").into()
+    })
+}
+
+/// The clock time in the format chosen in the system's settings.
+pub fn time_text(hour: i32, minute: i32) -> String {
+    if twelve_hours() {
+        // Not from the locale: many have no word for the halves of the day.
+        let half = if hour < 12 { "AM" } else { "PM" };
+        format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
+    } else {
+        format!("{hour:02}:{minute:02}")
+    }
+}
+
+/// Both times of an event on one day.
+pub fn time_range(start: CivilDateTime, end: CivilDateTime) -> String {
+    format!(
+        "{} – {}",
+        time_text(start.hour, start.minute),
+        time_text(end.hour, end.minute)
+    )
+}
+
+/// What the user typed as a time, in seconds from midnight. A bare hour up to twelve could mean
+/// either half of the day on a clock with twelve hours.
+pub fn parse_time(text: &str, twelve_hours: bool) -> Option<i64> {
+    let text = text.trim().to_lowercase().replace('.', "");
+    let (digits, half) = match text.find(['a', 'p']) {
+        Some(at) => {
+            let (digits, half) = text.split_at(at);
+            let is_after = match half {
+                "am" | "a" => false,
+                "pm" | "p" => true,
+                _ => return None,
+            };
+            (digits.trim_end(), Some(is_after))
+        }
+        None => (text.as_str(), None),
+    };
+    let number = |text: &str| -> Option<i64> {
+        let is_number = (1..=2).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+        is_number.then(|| text.parse().ok())?
+    };
+    let (hour, minute) = match digits.split_once(':') {
+        Some((hour, minute)) if minute.len() == 2 => (number(hour)?, number(minute)?),
+        Some(_) => return None,
+        None => (number(digits)?, 0),
+    };
+    let hour = match half {
+        Some(_) if !(1..=12).contains(&hour) => return None,
+        Some(is_after) => hour % 12 + if is_after { 12 } else { 0 },
+        None if twelve_hours && (1..=12).contains(&hour) => return None,
+        None => hour,
+    };
+    (hour < 24 && minute < 60).then_some(hour * 3600 + minute * 60)
+}
+
+/// The time zones that the system knows and that a country uses, by name.
+pub fn zones() -> Vec<String> {
+    let table = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default();
+    let mut zones: Vec<_> = table
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split('\t').nth(2))
+        .map(str::to_owned)
+        .collect();
+    zones.push("UTC".to_owned());
+    zones.sort();
+    zones.dedup();
+    zones
+}
+
+/// Europe/Berlin (GMT+1)
+pub fn zone_text(zone: &str, at: CivilDateTime) -> String {
+    let name = zone.replace('_', " ");
+    if matches!(zone, "UTC" | "Etc/UTC") {
+        return "UTC".to_owned();
+    }
+    format!("{name} ({})", offset_text(zone, at))
+}
+
+/// GMT+1 or GMT+5:30, as it is in that zone at that time.
+pub fn offset_text(zone: &str, at: CivilDateTime) -> String {
+    let zone = glib::TimeZone::from_identifier(Some(zone)).unwrap_or_else(glib::TimeZone::utc);
+    let time = glib::DateTime::new(
+        &zone,
+        at.date.year,
+        at.date.month,
+        at.date.day,
+        at.hour,
+        at.minute,
+        0.0,
+    );
+    let minutes = time.map_or(0, |time| time.utc_offset().as_minutes());
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
+    match (hours, rest) {
+        (0, 0) => "GMT".to_owned(),
+        (_, 0) => format!("GMT{sign}{hours}"),
+        _ => format!("GMT{sign}{hours}:{rest:02}"),
+    }
 }
 
 /// The first day of the week in the user's region: 1 is Monday, 7 is Sunday. GTK reads it the same
@@ -237,24 +384,10 @@ mod tests {
     }
 
     #[test]
-    fn a_week_is_named_like_in_the_web_app() {
-        let title = |date| Mode::Week.title(date, 1);
-        assert_eq!(title(day(2026, 12, 24)), "December 21–27, 2026");
-        assert_eq!(
-            title(day(2026, 12, 1)),
-            "November 30 – December 6, 2026"
-        );
-        assert_eq!(
-            title(day(2026, 12, 31)),
-            "December 28, 2026 – January 3, 2027"
-        );
-    }
-
-    #[test]
     fn the_small_calendar_has_the_days_of_each_view() {
         for (date, first_weekday) in [(day(2027, 2, 28), 1), (day(2026, 8, 31), 7)] {
             let small = six_weeks(date, first_weekday);
-            for mode in [Mode::Month, Mode::Week, Mode::Agenda] {
+            for mode in [Mode::Month, Mode::Week] {
                 let days = mode.days(date, first_weekday);
                 assert!(days.iter().all(|day| small.contains(day)));
             }
@@ -264,9 +397,68 @@ mod tests {
     #[test]
     fn a_step_never_skips_a_month() {
         assert_eq!(Mode::Month.step(day(2026, 1, 31), 1, 1), day(2026, 2, 1));
-        assert_eq!(Mode::Agenda.step(day(2026, 1, 31), -1, 1), day(2025, 12, 1));
+        assert_eq!(Mode::Month.step(day(2026, 1, 31), -1, 1), day(2025, 12, 1));
         assert_eq!(Mode::Week.step(day(2026, 12, 31), 1, 1), day(2027, 1, 4));
         assert_eq!(Mode::Week.step(day(2027, 1, 3), 1, 7), day(2027, 1, 10));
+    }
+
+    #[test]
+    fn a_week_is_named_by_its_days() {
+        let title = |date| Mode::Week.title(date, 1);
+        assert_eq!(title(day(2026, 12, 24)), "December 21–27, 2026");
+        assert_eq!(title(day(2026, 12, 2)), "November 30 – December 6, 2026");
+        assert_eq!(
+            title(day(2027, 1, 1)),
+            "December 28, 2026 – January 3, 2027"
+        );
+        assert_eq!(week_number(day(2026, 12, 21)), 52);
+        assert_eq!(week_number(day(2026, 12, 28)), 53);
+        assert_eq!(week_number(day(2027, 1, 4)), 1);
+    }
+
+    #[test]
+    fn typed_times_are_understood() {
+        for (typed, hour, minute) in [
+            ("2:00 PM", 14, 0),
+            ("2pm", 14, 0),
+            ("12 am", 0, 0),
+            ("12:30 p.m.", 12, 30),
+            ("14:05", 14, 5),
+        ] {
+            let seconds = Some(hour * 3600 + minute * 60);
+            assert_eq!(parse_time(typed, true), seconds, "{typed}");
+        }
+        assert_eq!(parse_time("9", false), Some(9 * 3600));
+        // It could be the morning or the evening.
+        assert_eq!(parse_time("9:00", true), None);
+        for wrong in ["", "25:00", "12:60", "13pm", "1:2", "noon"] {
+            assert_eq!(parse_time(wrong, false), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn typed_dates_are_understood() {
+        assert_eq!(parse_date(" 2026-12-24 "), Some(day(2026, 12, 24)));
+        for wrong in ["", "2026-2-3", "2026-02-30", "24.12.2026", "2026-12-24-1"] {
+            assert_eq!(parse_date(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_zone_says_how_far_it_is_from_utc() {
+        let noon = |month| CivilDateTime {
+            date: day(2026, month, 1),
+            hour: 12,
+            minute: 0,
+            second: 0,
+        };
+        assert_eq!(
+            zone_text("Europe/Berlin", noon(12)),
+            "Europe/Berlin (GMT+1)"
+        );
+        assert_eq!(offset_text("Europe/Berlin", noon(7)), "GMT+2");
+        assert_eq!(offset_text("America/St_Johns", noon(12)), "GMT-3:30");
+        assert_eq!(zone_text("UTC", noon(12)), "UTC");
     }
 
     #[test]

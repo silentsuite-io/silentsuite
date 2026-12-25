@@ -25,14 +25,16 @@ class Pictures(ui.AppTestCase):
     def test_dark(self):
         self.take_all('dark', 'prefer-dark')
 
-    def take_all(self, theme, scheme):
-        self.theme = theme
+    def start_demo(self, scheme):
         self.launch(
             '--demo', zone='Europe/Berlin', is_installed=True, clock='12h', ADW_DEBUG_COLOR_SCHEME=scheme,
             SILENTSUITE_DEMO_NOW='2026-12-24T10:05:00', LC_TIME='en_GB.UTF-8')
         self.see('Stand-up,', timeout=30)
         self.wait(self.has_focus, 'the window gets no keys')
 
+    def take_all(self, theme, scheme):
+        self.theme = theme
+        self.start_demo(scheme)
         key('ctrl+1')
         self.take('calendar-month')
         key('ctrl+2')
@@ -84,9 +86,107 @@ class Pictures(ui.AppTestCase):
             self.click_on(page)
             self.take(f'shell-collapsed-{name}')
 
+    def test_calendar_light(self):
+        self.take_calendar('light', 'default')
+
+    def test_calendar_dark(self):
+        self.take_calendar('dark', 'prefer-dark')
+
+    def take_calendar(self, theme, scheme):
+        self.theme = theme
+        self.start_demo(scheme)
+        key('alt+Left')
+        self.see('Late train,')
+        self.take('calendar-week-previous')
+        key('ctrl+t')
+        self.see('Planning,')
+        self.point_at('Planning,')
+        self.take('calendar-hover-event', keeps_pointer=True)
+        self.point_at('New event')
+        self.take('calendar-hover-button', keeps_pointer=True)
+        self.away()
+        self.focus(lambda: self.controls('Today'), '“Today”')
+        self.take('calendar-focus-today')
+        for name, text in [('search', 'l'), ('search-none', 'xyz')]:
+            self.type(text, 'Search events')
+            self.wait(lambda: self.nodes('No results') if text == 'xyz' else self.nodes('Late train, Personal'),
+                      'the search does not end')
+            self.take(f'calendar-{name}')
+        self.type('', 'Search events')
+
+        self.click_on('New event')
+        self.wait(lambda: self.field('Title'), 'no editor')
+        self.take('calendar-new')
+        self.click_on('All day')
+        self.take('calendar-new-all-day')
+        self.click_on('All day')
+        self.type('Concert', 'Title')
+        self.type('Philharmonie', 'Location')
+        self.open_rule('Weekly', 2)
+        self.focus(lambda: [self.field('Title')], 'the title')
+        self.take('calendar-new-open')
+        self.end('calendar-new-open-end')
+        self.click_on('Cancel')
+        self.editor_closes()
+
+        self.pick('Planning')
+        self.take('calendar-edit-series-top')
+        self.end('calendar-edit-series-end')
+        self.click_on('Custom')
+        self.see('Simple')
+        self.end('calendar-edit-series')
+        self.click_on('Delete event')
+        self.see('Delete recurring event')
+        self.take('calendar-series-delete')
+        self.click_on('Cancel')
+        self.see_no('Delete recurring event')
+        self.type('Planning and review', 'Title')
+        self.click_on('Done')
+        self.see('Edit recurring event')
+        self.take('calendar-series-question')
+        self.click_on('Cancel')
+        self.see_no('Edit recurring event')
+        self.press('Cancel')
+        self.editor_closes()
+
+        self.pick('Office closed')
+        self.take('calendar-read-only')
+        key('Escape')
+        self.editor_closes()
+        self.pick('Lisbon')
+        self.take('calendar-edit-all-day')
+        key('Escape')
+        self.editor_closes()
+        key('ctrl+1')
+        self.see('Zahnarzt Müller,')
+        self.pick('Zahnarzt Müller')
+        self.take('calendar-edit')
+        self.end('calendar-edit-end')
+        self.click_on('Delete event')
+        self.see('Delete event?')
+        self.take('calendar-delete')
+
+    def pick(self, title):
+        self.press(f'{title},')
+        self.is_opened(title)
+
+    def open_rule(self, name, steps):
+        self.press('Repeat frequency')
+        time.sleep(0.5)
+        key(*['Down'] * steps, 'Return')
+        time.sleep(0.5)
+        self.click_on('Custom')
+        self.see('Simple')
+
+    def end(self, name):
+        """The end of the dialog, which is too high for the window."""
+        for _ in range(15):
+            subprocess.run(['xdotool', 'mousemove', '640', '500', 'click', '5'], check=True)
+        self.take(name)
+
     def point_at(self, name):
         def is_there():
-            return [node for node in self.controls(name) if has(node, Atspi.StateType.SHOWING)]
+            return [node for node in self.controls(name) if has(node, Atspi.StateType.SHOWING)][-1:]
         node = self.wait(is_there, f'“{name}” is not there')[0]
         place = node.get_extents(Atspi.CoordType.WINDOW)
         subprocess.run(['xdotool', 'mousemove', str(place.x + place.width // 2), str(place.y + place.height // 2)],

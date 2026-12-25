@@ -1,18 +1,22 @@
 //! An occurrence as one day shows it.
 
 use gtk::prelude::*;
-use gtk::{accessible, glib, pango};
-use silentsuite_core::{Calendar, CivilDate, DayEvents, EventSpan, ItemList, Occurrence};
+use gtk::{accessible, gdk, glib, pango};
+use silentsuite_core::{Calendar, CivilDate, DayEvents, EventSpan, Occurrence};
 
 use crate::dates::{text, time_text};
+use crate::look::fill;
+use crate::paint::{readable, Painted};
 
 #[derive(Clone)]
 pub struct DayEvent {
     pub occurrence: Occurrence,
     pub calendar: String,
     /// `#RRGGBB`
-    color: String,
+    pub color: String,
     pub day: CivilDate,
+    /// The calendar can be changed, and the server has confirmed the event as it is.
+    pub can_write: bool,
 }
 
 pub struct Day {
@@ -43,6 +47,8 @@ pub fn arrange(
                         .map_or("#808080", |calendar| calendar.color.as_str())
                         .to_owned(),
                     day: date,
+                    can_write: calendar.is_some_and(|calendar| calendar.can_write)
+                        && !occurrence.waiting,
                 }
             })
             .collect()
@@ -79,13 +85,17 @@ impl DayEvent {
         }
     }
 
-    pub fn dot(&self) -> gtk::Label {
-        dot(&self.color, self.occurrence.waiting)
+    /// The title after a sign for an event that repeats. A ring says that the server has not
+    /// confirmed the change yet.
+    pub fn shown_title(&self) -> String {
+        let waiting = if self.occurrence.waiting { "○ " } else { "" };
+        let repeats = if self.occurrence.repeats { "↻ " } else { "" };
+        format!("{waiting}{repeats}{}", self.title())
     }
 
-    /// The class with this event's colour, see `color_styles`.
-    pub fn color_class(&self) -> String {
-        color_class(&self.color)
+    /// The colour of text on the colour of the calendar.
+    pub fn text_color(&self) -> gdk::RGBA {
+        readable(&self.color)
     }
 
     /// Makes `widget`, a button or a row, open this event and say what it is.
@@ -109,25 +119,15 @@ impl DayEvent {
         widget.update_property(&[accessible::Property::Label(&spoken.join(", "))]);
     }
 
-    /// One line, in the month grid and in the all-day row of the week.
-    pub fn line(&self) -> gtk::Button {
-        let line = gtk::Box::builder().spacing(4).build();
-        let class = self.color_class();
-        let mut classes = vec!["flat", "event-line"];
-        if self.is_all_day() {
-            classes.push(&class);
-        }
-        if !self.is_all_day() || self.occurrence.waiting {
-            line.append(&self.dot());
-        }
-        if let Some(time) = self.start_text() {
-            line.append(&dim_label(&time));
-        }
-        line.append(&title_label(self.title()));
+    /// Opens this event. `picture` is all that is seen of it.
+    pub fn button(&self, picture: &Painted) -> gtk::Button {
+        // With a name of its own it has nothing of the look of other buttons.
         let button = gtk::Button::builder()
-            .child(&line)
+            .css_name("cal-event")
+            .child(picture)
             .tooltip_text(self.title())
-            .css_classes(classes)
+            .css_classes([fill(&self.color)])
+            .overflow(gtk::Overflow::Hidden)
             .build();
         self.connect(&button);
         button
@@ -161,43 +161,7 @@ pub fn title_label(text: &str) -> gtk::Label {
         .build()
 }
 
-/// A heading for a day: `format` is what it shows, the whole date is what it says.
-pub fn day_label(date: CivilDate, format: &str, today: CivilDate) -> gtk::Label {
-    let label = gtk::Label::builder()
-        .label(text(date, format))
-        .halign(gtk::Align::Center)
-        .css_classes(["day", "numeric"])
-        .accessible_role(gtk::AccessibleRole::Heading)
-        .build();
-    if date == today {
-        label.add_css_class("today");
-    }
-    label.update_property(&[
-        accessible::Property::Label(&text(date, "%A %-d %B %Y")),
-        accessible::Property::Level(2),
-    ]);
-    label
-}
-
 /// The parameter of the actions that take a day.
 pub fn day_target(date: CivilDate) -> glib::Variant {
     (date.year, date.month, date.day).to_variant()
-}
-
-fn color_class(color: &str) -> String {
-    format!("event-{}", color.trim_start_matches('#'))
-}
-
-pub fn color_styles(calendars: &[ItemList]) -> String {
-    calendars
-        .iter()
-        .map(|calendar| {
-            let color = &calendar.color;
-            format!(
-                ".{class} {{ background-color: alpha({color}, 0.2); border-left-color: {color}; }}\n\
-                 .{class}:hover {{ background-color: alpha({color}, 0.35); }}\n",
-                class = color_class(color)
-            )
-        })
-        .collect()
 }

@@ -1,20 +1,11 @@
 //! The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 
 use silentsuite_core::{
-    CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule, Weekday,
+    device_zone, CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule,
+    Weekday,
 };
 
-use crate::dates::{clock, seconds, utc, weekday, DAY};
-
-pub const WEEKDAYS: [Weekday; 7] = [
-    Weekday::Monday,
-    Weekday::Tuesday,
-    Weekday::Wednesday,
-    Weekday::Thursday,
-    Weekday::Friday,
-    Weekday::Saturday,
-    Weekday::Sunday,
-];
+use crate::dates::{clock, seconds, utc, DAY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Repeat {
@@ -44,6 +35,7 @@ pub struct EventForm {
     pub zone: Option<String>,
     pub repeat: Repeat,
     pub interval: i32,
+    /// The web app shows no weekdays. Those of a rule stay until it gets another frequency.
     pub weekdays: Vec<Weekday>,
     pub ending: Ending,
     pub count: i32,
@@ -51,24 +43,16 @@ pub struct EventForm {
 }
 
 impl EventForm {
-    pub fn new(day: CivilDate, hour: i32, calendar_id: String, zone: String) -> Self {
-        let start = midnight(day) + i64::from(hour) * 3600;
-        Self {
+    pub fn new(calendar_id: String, span: EventSpan) -> Self {
+        let draft = EventDraft {
+            calendar_id,
             title: String::new(),
             location: String::new(),
-            notes: String::new(),
-            calendar_id,
-            all_day: false,
-            start,
-            end: start + 3600,
-            zone: Some(zone),
-            repeat: Repeat::Never,
-            interval: 1,
-            weekdays: Vec::new(),
-            ending: Ending::Never,
-            count: 10,
-            last_day: start,
-        }
+            description: String::new(),
+            span,
+            repeat: RepeatRule::Never,
+        };
+        Self::from_draft(&draft, device_zone())
     }
 
     /// `zone` is for an all-day event that gets times.
@@ -156,11 +140,7 @@ impl EventForm {
                 Repeat::Every(frequency) => RepeatRule::Every {
                     frequency,
                     interval: self.interval,
-                    weekdays: if frequency == RepeatFrequency::Weekly {
-                        self.weekdays.clone()
-                    } else {
-                        Vec::new()
-                    },
+                    weekdays: self.weekdays.clone(),
                     ends: match self.ending {
                         Ending::Never => RepeatEnd::Forever,
                         Ending::AfterCount => RepeatEnd::AfterCount { count: self.count },
@@ -179,59 +159,25 @@ impl EventForm {
         self.start = start;
     }
 
-    pub fn move_end(&mut self, end: i64) {
-        self.end = end.max(self.start);
-    }
-
-    /// An event that ends at midnight is not on the day that starts then. The second is given back
-    /// when the event gets its times again.
-    pub fn set_all_day(&mut self, all_day: bool) {
-        let second = self.end.rem_euclid(DAY);
-        if all_day && !self.all_day && second == 0 && self.end > self.start {
-            self.end -= 1;
-        } else if !all_day && self.all_day && second == DAY - 1 {
-            self.end += 1;
-        }
-        self.all_day = all_day;
-    }
-
-    /// Whether the user chose a last day before the day it starts on. `old` is the rule it had. One
-    /// that the user left alone is fine: it moves with the series, and an event that was moved on
-    /// its own can be after it.
-    pub fn ends_too_early(&self, old: Option<&RepeatRule>) -> bool {
-        let RepeatRule::Every { ends, .. } = self.draft().repeat else {
-            return false;
-        };
-        let is_old = matches!(old, Some(RepeatRule::Every { ends: old, .. }) if *old == ends);
-        let is_early = self.last_day.div_euclid(DAY) < self.start.div_euclid(DAY);
-        matches!(ends, RepeatEnd::OnDate { .. }) && is_early && !is_old
-    }
-
-    /// Without any weekday the event repeats on the one it starts on.
-    pub fn is_on(&self, day: Weekday) -> bool {
-        if self.weekdays.is_empty() {
-            day == self.start_weekday()
+    /// Whether it ends too early for a change of its times.
+    pub fn is_backwards(&self) -> bool {
+        if self.all_day {
+            self.end.div_euclid(DAY) < self.start.div_euclid(DAY)
         } else {
-            self.weekdays.contains(&day)
+            self.end <= self.start
         }
     }
 
-    pub fn set_on(&mut self, day: Weekday, on: bool) {
-        let chosen: Vec<_> = WEEKDAYS
-            .into_iter()
-            .filter(|other| {
-                if *other == day {
-                    on
-                } else {
-                    self.is_on(*other)
-                }
-            })
-            .collect();
-        self.weekdays = chosen;
+    pub fn turn_around(&mut self) {
+        self.end = self.start + if self.all_day { 0 } else { 1800 };
     }
 
-    fn start_weekday(&self) -> Weekday {
-        WEEKDAYS[weekday(clock(self.start).date) as usize - 1]
+    /// A rule for certain days of a week says nothing about a month.
+    pub fn set_repeat(&mut self, repeat: Repeat) {
+        if repeat != self.repeat {
+            self.weekdays.clear();
+        }
+        self.repeat = repeat;
     }
 }
 
@@ -276,6 +222,17 @@ mod tests {
         }
     }
 
+    /// An event of an hour.
+    fn at(hour: i32) -> EventForm {
+        let start = midnight(DAY_ONE) + i64::from(hour) * 3600;
+        let span = EventSpan::Timed {
+            start: clock(start),
+            end: clock(start + 3600),
+            zone: Some("Etc/UTC".to_owned()),
+        };
+        EventForm::new("work".to_owned(), span)
+    }
+
     fn weekly(ends: RepeatEnd) -> RepeatRule {
         RepeatRule::Every {
             frequency: RepeatFrequency::Weekly,
@@ -304,17 +261,23 @@ mod tests {
     }
 
     #[test]
-    fn the_end_follows_the_start_and_never_comes_before_it() {
-        let mut form = EventForm::new(DAY_ONE, 9, "work".to_owned(), "Etc/UTC".to_owned());
+    fn the_end_follows_the_start() {
+        let mut form = at(9);
         form.move_start(form.start + DAY);
         assert_eq!(form.end - form.start, 3600);
-        form.move_end(form.start - 60);
-        assert_eq!(form.end, form.start);
+        assert!(!form.is_backwards());
+        form.end = form.start;
+        assert!(form.is_backwards());
+        form.turn_around();
+        assert_eq!(form.end - form.start, 1800);
+        // Both on the same day.
+        form.set_all_day(true);
+        assert!(!form.is_backwards());
     }
 
     #[test]
     fn an_event_until_midnight_stays_on_its_day() {
-        let mut form = EventForm::new(DAY_ONE, 23, "work".to_owned(), "Etc/UTC".to_owned());
+        let mut form = at(23);
         let end = form.end;
         assert_eq!(end.rem_euclid(DAY), 0);
         form.set_all_day(true);
@@ -329,7 +292,7 @@ mod tests {
 
     #[test]
     fn the_last_day_is_not_before_the_start() {
-        let mut form = EventForm::new(DAY_ONE, 9, "work".to_owned(), "Etc/UTC".to_owned());
+        let mut form = at(9);
         form.repeat = Repeat::Every(RepeatFrequency::Daily);
         form.ending = Ending::OnDate;
         form.last_day = midnight(DAY_ONE);
@@ -347,13 +310,12 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_start_with_the_day_of_the_event() {
-        // 24 December 2026 is a Thursday.
-        let mut form = EventForm::new(DAY_ONE, 9, "work".to_owned(), "Etc/UTC".to_owned());
-        assert!(form.is_on(Weekday::Thursday));
-        form.set_on(Weekday::Monday, true);
+    fn weekdays_stay_while_they_fit() {
+        let rule = weekly(RepeatEnd::Forever);
+        let mut form = EventForm::from_draft(&draft(timed(None), rule), String::new());
+        form.move_start(form.start + DAY);
         assert_eq!(form.weekdays, [Weekday::Monday, Weekday::Thursday]);
-        form.set_on(Weekday::Thursday, false);
-        assert_eq!(form.weekdays, [Weekday::Monday]);
+        form.set_repeat(Repeat::Every(RepeatFrequency::Monthly));
+        assert_eq!(form.weekdays, []);
     }
 }

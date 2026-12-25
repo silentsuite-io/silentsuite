@@ -1,0 +1,557 @@
+/* The calendar and the dialog of an event. Events, days and the boxes of the dialog have names of
+   their own, so nothing of the look of other buttons is on them. */
+
+.cal-page {
+  padding: 16px;
+}
+
+.week-badge {
+  background: $surface;
+  border-radius: $radius-md;
+  color: $muted;
+  font-weight: 500;
+  padding: 2px 8px;
+  $text-xs;
+}
+
+.cal-note {
+  color: $muted;
+  $text-xs;
+}
+
+entry.cal-search {
+  padding: 8px 11px;
+}
+
+cal-found {
+  border-radius: $radius-md;
+  padding: 8px 12px;
+}
+
+cal-found:hover {
+  background: $surface;
+}
+
+cal-found .title {
+  font-weight: 500;
+  $text-sm;
+}
+
+.cal-dot {
+  border-radius: $radius-full;
+  min-height: 10px;
+  min-width: 10px;
+}
+
+/* The same line in both themes, as on the web. */
+.cal-frame {
+  border: 1px solid #c4c7c5;
+  border-radius: $radius-lg;
+}
+
+cal-day {
+  transition: background-color 150ms;
+}
+
+cal-day:hover {
+  background: light-dark($surface/50, $surface);
+}
+
+cal-day:focus-visible {
+  outline-offset: -3px;
+}
+
+cal-event {
+  border-radius: $radius-md;
+  transition: opacity 150ms, box-shadow 150ms;
+}
+
+cal-event:focus-visible {
+  outline-offset: 1px;
+}
+
+cal-event.block,
+cal-event.chip,
+cal-event.long {
+  opacity: 0.92;
+}
+
+cal-event.block:hover,
+cal-event.chip:hover,
+cal-event.long:hover {
+  opacity: 1;
+}
+
+cal-event.block {
+  box-shadow: light-dark(0 1px 2px $black-DEFAULT/6, 0 1px 3px $black-DEFAULT/25);
+}
+
+cal-event.block:hover {
+  box-shadow: light-dark(0 2px 8px $black-DEFAULT/12, 0 2px 10px $black-DEFAULT/35);
+  transform: translateY(-0.5px);
+}
+
+cal-event.long {
+  box-shadow: 0 1px 2px $black-DEFAULT/8;
+}
+
+cal-event.long:hover {
+  box-shadow: 0 2px 6px $black-DEFAULT/12;
+}
+
+cal-event.bar,
+cal-event.chip {
+  border-radius: $radius-DEFAULT;
+}
+
+cal-event.bar.goes-back {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+
+cal-event.bar.goes-on {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
+}
+
+cal-more {
+  border-radius: $radius-DEFAULT;
+  color: #79747e;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+cal-more:hover {
+  background: light-dark(#f3edf7, #211f26);
+}
+
+/* What stands at the foot of the page for a few seconds */
+
+.toast {
+  background: $foreground;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-xl;
+  color: $background;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  $text-sm;
+}
+
+.toast button,
+.toast button:hover {
+  background: none;
+  border: none;
+  color: $background;
+  padding: 0;
+}
+
+.toast button.undo {
+  color: light-dark($accent-300, $accent-800);
+}
+
+.toast button.dismiss {
+  opacity: 0.6;
+}
+
+.toast button.dismiss:hover {
+  opacity: 1;
+}
+
+/* The dialog of an event. It stands in the middle of the page and not of the window, which has a bar
+   of 37 above it. */
+
+dialog.sheet sheet {
+  border-radius: $radius-3xl;
+  margin-top: 37px;
+  box-shadow: light-dark(0 25px 50px -12px $black-DEFAULT/25, 0 25px 50px -12px $black-DEFAULT/60);
+}
+
+dialog.sheet dimming {
+  background: light-dark($slate-950/55, $black-DEFAULT/75);
+}
+
+dialog.sheet.small dimming {
+  background: $slate-950/50;
+}
+
+.sheet-head {
+  border-bottom: 1px solid $border;
+  padding: 16px 24px;
+}
+
+.sheet-title {
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  $text-base;
+}
+
+.sheet-text {
+  color: $muted;
+  $text-sm;
+}
+
+button.sheet-cancel,
+button.sheet-save,
+button.sheet-delete,
+button.sheet-add {
+  border-radius: $radius-full;
+}
+
+button.sheet-cancel {
+  border-color: transparent;
+  color: $muted;
+  padding: 8px 12px;
+}
+
+button.sheet-cancel:hover {
+  border-color: $border;
+}
+
+button.sheet-save {
+  border: none;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+
+.sheet-body {
+  padding: 24px;
+}
+
+.sheet-section {
+  background: light-dark($surface/55, $white-DEFAULT/3);
+  border: 1px solid $border;
+  border-radius: $radius-2xl;
+  box-shadow: $shadow-sm;
+  padding: 16px;
+}
+
+.sheet-section image {
+  color: $primary-text/80;
+}
+
+.sheet-heading {
+  color: $muted;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.76px;
+  line-height: 16.5px;
+  text-transform: uppercase;
+}
+
+.sheet-box {
+  background: $background/60;
+  border: 1px solid $border;
+  border-radius: $radius-xl;
+  padding: 12px;
+}
+
+.sheet-box.low {
+  padding: 10px 12px;
+}
+
+.sheet-box.empty {
+  background: $background/45;
+  border-style: dashed;
+}
+
+.sheet-label {
+  color: $muted;
+  font-weight: 500;
+}
+
+entry.sheet-field,
+.sheet-notes,
+dropdown.sheet-field > button {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-sm;
+  min-height: 20px;
+  padding: 9px 12px;
+  $text-sm;
+}
+
+entry.sheet-field.large,
+.sheet-notes {
+  border-radius: $radius-xl;
+  font-weight: 500;
+  padding: 11px 14px;
+}
+
+.sheet-notes {
+  font-weight: 400;
+  padding: 0;
+}
+
+.sheet-notes textview,
+.sheet-notes text {
+  background: none;
+  border: none;
+  outline: none;
+  padding: 0;
+}
+
+.sheet-hint {
+  color: $muted;
+  $text-sm;
+}
+
+entry.sheet-field:hover,
+.sheet-notes:hover {
+  border-color: $primary/40;
+}
+
+entry.sheet-field:focus-within,
+.sheet-notes:focus-within {
+  border-color: $primary;
+  outline: 2px solid $primary/80;
+  outline-offset: 1px;
+}
+
+entry.sheet-field:focus-within {
+  border-radius: $radius-lg;
+}
+
+entry.sheet-field.large:focus-within {
+  border-radius: $radius-xl;
+}
+
+entry.sheet-plain,
+entry.sheet-plain:focus-within {
+  background: none;
+  border: none;
+  outline: none;
+  padding: 0;
+}
+
+.sheet-inner {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  padding: 6px 8px;
+}
+
+entry.sheet-small,
+dropdown.sheet-small > button {
+  font-size: 12px;
+  line-height: 15.98px;
+}
+
+entry.sheet-small {
+  background: $background;
+  border-radius: $radius-DEFAULT;
+  min-height: 16px;
+  min-width: 42px;
+  padding: 4px 6px;
+}
+
+dropdown.sheet-field > button {
+  font-weight: 400;
+  padding: 9px 12px 9px 16px;
+}
+
+dropdown.sheet-small > button {
+  background: $surface;
+  border-radius: $radius-md;
+  font-weight: 400;
+  min-height: 17px;
+  padding: 6px 8px 6px 12px;
+}
+
+.sheet-panel {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  padding: 8px;
+}
+
+.sheet-panel,
+.sheet-panel label {
+  font-size: 12px;
+  line-height: 15.98px;
+}
+
+.sheet-panel checkbutton {
+  padding: 0;
+}
+
+.sheet-panel radio {
+  margin-right: 8px;
+  min-height: 11px;
+  min-width: 11px;
+  -gtk-icon-size: 9px;
+}
+
+.sheet-panel radio:checked {
+  background: $primary;
+}
+
+button.sheet-link,
+button.sheet-link:hover {
+  background: none;
+  border: none;
+  color: $primary-text;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15.98px;
+  min-height: 16px;
+  padding: 0;
+}
+
+button.sheet-link:hover {
+  text-decoration: underline;
+}
+
+.sheet-all-day {
+  background: $background/70;
+  border: 1px solid $border;
+  border-radius: $radius-full;
+  font-weight: 500;
+  padding: 8px 12px;
+}
+
+.sheet-all-day check {
+  margin-right: 8px;
+}
+
+/* One of the calendars */
+cal-choice {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: $radius-full;
+  color: $muted;
+  font-weight: 600;
+  min-height: 22px;
+  padding: 6px 12px;
+  $text-xs;
+}
+
+cal-choice:checked {
+  color: #ffffff;
+  box-shadow: $shadow-DEFAULT;
+}
+
+cal-choice:disabled:not(:checked) {
+  opacity: 0.5;
+}
+
+cal-choice .cal-dot {
+  box-shadow: 0 0 0 1px $white-DEFAULT/40;
+}
+
+button.sheet-add {
+  border-color: $primary/30;
+  color: $primary-text;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15.98px;
+  min-height: 16px;
+  padding: 6px 12px;
+}
+
+.sheet-danger {
+  background: $red-500/5;
+  border: 1px solid $red-500/20;
+  border-radius: $radius-2xl;
+  padding: 16px;
+}
+
+.sheet-danger .title {
+  color: $danger-text;
+  font-weight: 600;
+}
+
+button.sheet-delete,
+button.sheet-delete:hover {
+  background: none;
+  border-color: $red-500/30;
+  color: $danger-text;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+
+button.sheet-delete:hover {
+  background: $red-500/10;
+}
+
+.sheet-problem {
+  color: $danger-text;
+  $text-xs;
+}
+
+/* Which events of a series */
+
+.scope-head {
+  border-bottom: 1px solid $border;
+  padding: 16px 20px;
+}
+
+.scope-head .sheet-text {
+  line-height: 22.75px;
+}
+
+.scope-cards {
+  padding: 16px 20px;
+}
+
+.scope-foot {
+  background: $surface/35;
+  border-top: 1px solid $border;
+  padding: 16px 20px;
+}
+
+.scope-foot button {
+  border-radius: $radius-full;
+  color: $muted;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+
+cal-scope {
+  background: $surface/60;
+  border: 1px solid $border;
+  border-radius: $radius-2xl;
+  box-shadow: $shadow-sm;
+  padding: 12px 16px;
+}
+
+cal-scope:hover {
+  background: $surface;
+}
+
+cal-scope:disabled {
+  opacity: 0.5;
+}
+
+cal-scope .cal-note {
+  line-height: 19.5px;
+}
+
+cal-scope .title {
+  font-weight: 600;
+  $text-sm;
+}
+
+cal-scope.danger {
+  background: $red-500/5;
+  border-color: $red-500/30;
+}
+
+cal-scope.danger .title {
+  color: $danger-text;
+}
+
+/* The tasks still look like the agenda that the calendar had. */
+
+.agenda {
+  background: none;
+}
+
+.agenda-day {
+  padding: 18px 12px 6px;
+}
+
+.agenda-event {
+  padding: 8px 6px;
+}

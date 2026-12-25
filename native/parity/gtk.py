@@ -25,7 +25,7 @@ COLOURS = TOKENS['colours']
 # GTK 4.14 has no variables in stylesheets, so each theme gets a file of its own.
 THEMES = ['light', 'dark']
 # A part of the app can have one of its own.
-TEMPLATES = ['app.css']
+TEMPLATES = ['app.css', 'calendar.css']
 
 
 def rgba(colour, percent):

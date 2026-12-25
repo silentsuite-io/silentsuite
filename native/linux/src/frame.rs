@@ -2,7 +2,7 @@
 //! has the change, saved or waiting for the server, or when the user closes it; until then the
 //! fields keep what was typed.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 use silentsuite_core::{
-    CivilDate, CoreClient, CoreError, RefusalReason, SaveResult, WaitingChange,
+    CoreClient, CoreError, EventSpan, RefusalReason, SaveResult, WaitingChange,
 };
 
 use crate::look::at_once;
@@ -20,7 +20,7 @@ use crate::question;
 
 /// What an editor is opened for. The texts are IDs.
 pub enum Target {
-    NewEvent(CivilDate),
+    NewEvent(EventSpan),
     /// An occurrence.
     Event(String),
     NewTask,
@@ -73,16 +73,21 @@ pub struct Frame {
     session_ended: Cell<bool>,
     closed: Cell<bool>,
     busy: Cell<bool>,
+    /// While the user is asked whether to close it.
+    leaving: Cell<bool>,
 
     header: adw::HeaderBar,
-    cancel: gtk::Button,
-    save: gtk::Button,
+    pub cancel: gtk::Button,
+    pub save: gtk::Button,
     banner: adw::Banner,
     session: adw::Banner,
     page: adw::PreferencesPage,
-    groups: RefCell<Vec<adw::PreferencesGroup>>,
+    /// What cannot be used while nothing can be changed.
+    groups: RefCell<Vec<gtk::Widget>>,
+    /// Whether the dialog has the look of the web app, and what is in it to delete something.
+    web: OnceCell<gtk::Widget>,
     delete_group: adw::PreferencesGroup,
-    delete: gtk::Button,
+    pub delete: gtk::Button,
 }
 
 impl Frame {
@@ -104,6 +109,7 @@ impl Frame {
             session_ended: Cell::default(),
             closed: Cell::default(),
             busy: Cell::default(),
+            leaving: Cell::default(),
             header: adw::HeaderBar::builder()
                 .show_start_title_buttons(false)
                 .build(),
@@ -116,6 +122,7 @@ impl Frame {
             session: adw::Banner::builder().button_label("Sign In").build(),
             page: adw::PreferencesPage::builder().vexpand(true).build(),
             groups: RefCell::default(),
+            web: OnceCell::new(),
             delete_group: adw::PreferencesGroup::new(),
             delete: gtk::Button::builder()
                 .label("Delete")
@@ -127,7 +134,7 @@ impl Frame {
 
     pub fn add(&self, group: &adw::PreferencesGroup) {
         self.page.add(group);
-        self.groups.borrow_mut().push(group.clone());
+        self.groups.borrow_mut().push(group.clone().upcast());
     }
 
     /// Shows the dialog with the groups that were added.
@@ -144,14 +151,39 @@ impl Frame {
         below.append(&self.page);
         let content = adw::ToolbarView::builder().content(&below).build();
         content.add_top_bar(&self.header);
-        self.dialog.set_child(Some(&content));
+        self.present(&content, window);
+    }
+
+    /// Shows the dialog as the web app does: `head` is above the messages and `body` below them.
+    /// `delete` is the part of the body for something that is stored.
+    pub fn open_web(
+        self: &Rc<Self>,
+        fields: Rc<dyn Fields>,
+        window: &adw::ApplicationWindow,
+        [head, body]: [&gtk::Widget; 2],
+        parts: Vec<gtk::Widget>,
+        delete: gtk::Widget,
+    ) {
+        self.fields.replace(Some(fields));
+        self.groups.replace(parts);
+        assert!(self.web.set(delete).is_ok());
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(head);
+        content.append(&self.session);
+        content.append(&self.banner);
+        content.append(body);
+        self.present(&content, window);
+    }
+
+    fn present(self: &Rc<Self>, content: &impl IsA<gtk::Widget>, window: &adw::ApplicationWindow) {
+        self.dialog.set_child(Some(content));
         self.dialog.set_default_widget(Some(&self.save));
-        self.connect(&content);
+        self.connect(content.upcast_ref());
         self.update();
         at_once(|| self.dialog.present(Some(window)));
     }
 
-    fn connect(self: &Rc<Self>, content: &adw::ToolbarView) {
+    fn connect(self: &Rc<Self>, content: &gtk::Widget) {
         self.cancel.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -165,19 +197,38 @@ impl Frame {
                 this.fields.take();
             }
         ));
-        // The same as Cancel. Without this it would look like closing the window.
+        // Without this it would look like closing the window.
         let escape = gtk::CallbackAction::new(glib::clone!(
             #[weak(rename_to = this)]
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, _| {
-                if !this.busy.get() {
-                    this.close();
-                }
+                this.leave();
                 glib::Propagation::Stop
             }
         ));
+        let outside = gtk::GestureClick::new();
+        outside.connect_pressed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            content,
+            move |click, _, x, y| {
+                let at = gtk::graphene::Point::new(x as f32, y as f32);
+                let at = this.dialog.compute_point(&content, &at);
+                let is_outside = at.is_some_and(|at| {
+                    !content.contains(f64::from(at.x()), f64::from(at.y()))
+                });
+                // A click in an open menu comes here as well.
+                let surface = click.current_event().and_then(|event| event.surface());
+                let window = this.dialog.native().and_then(|native| native.surface());
+                if is_outside && surface == window {
+                    this.leave();
+                }
+            }
+        ));
+        self.dialog.add_controller(outside);
         let keys = gtk::ShortcutController::new();
         keys.add_shortcut(gtk::Shortcut::new(
             gtk::ShortcutTrigger::parse_string("Escape"),
@@ -269,6 +320,20 @@ impl Frame {
         self.update();
     }
 
+    /// Escape and a click outside can be a mistake, so they ask before typed text is lost.
+    fn leave(self: &Rc<Self>) {
+        if self.busy.get() || self.leaving.replace(true) {
+            return;
+        }
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            if !this.has_changes() || this.may_delete("Discard changes?", "Discard").await {
+                this.close();
+            }
+            this.leaving.set(false);
+        });
+    }
+
     pub fn close(&self) {
         if !self.closed.get() {
             at_once(|| self.dialog.force_close());
@@ -343,11 +408,15 @@ impl Frame {
         for group in &*self.groups.borrow() {
             group.set_sensitive(self.can_edit());
         }
-        self.cancel.set_visible(can_write);
+        let web = self.web.get();
+        self.cancel.set_visible(can_write || web.is_some());
         self.cancel.set_sensitive(!busy);
-        self.save.set_visible(can_write);
+        self.save.set_visible(can_write || web.is_some());
+        self.save
+            .set_tooltip_text((!can_write).then_some("This calendar is read-only"));
         self.header.set_show_end_title_buttons(!can_write);
-        self.delete_group.set_visible(is_stored && can_write);
+        web.unwrap_or(self.delete_group.upcast_ref())
+            .set_visible(is_stored && can_write);
         self.delete.set_sensitive(self.can_send());
         self.changed();
 
@@ -416,9 +485,14 @@ impl Frame {
     /// Makes a change and shows what became of it.
     pub async fn run(&self, change: impl Future<Output = Result<SaveResult, CoreError>>) {
         let focus = self.dialog.root().and_then(|root| root.focus());
+        let saves = self.save.label();
+        if self.web.get().is_some() {
+            self.save.set_label("Saving…");
+        }
         self.set_busy(true);
         let result = change.await;
         self.busy.set(false);
+        self.save.set_label(&saves.unwrap_or_default());
         let problem = match result {
             Ok(SaveResult::Saved | SaveResult::Waiting { .. }) => return self.close(),
             Ok(SaveResult::Conflict) => {

@@ -13,7 +13,6 @@
             <child><object class="GtkShortcutsShortcut"><property name="title">Next</property><property name="action-name">win.next</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Month</property><property name="action-name">win.view::month</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Week</property><property name="action-name">win.view::week</property></object></child>
-            <child><object class="GtkShortcutsShortcut"><property name="title">Agenda</property><property name="action-name">win.view::agenda</property></object></child>
           </object>
         </child>
         <child>

@@ -5,39 +5,38 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use gtk::{accessible, glib};
+use gtk::glib;
 use silentsuite_core::{
-    device_zone, Calendar, CivilDate, CoreClient, CoreError, EditScope, EventDetails, EventDraft,
-    EventSpan, RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
+    device_zone, Calendar, CoreClient, CoreError, EditScope, EventDetails, EventDraft, EventSpan,
+    RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
 };
 
-use crate::dates::{add_days, first_weekday, now, text, today, weekday};
-use crate::form::{Ending, EventForm, Repeat, WEEKDAYS};
+use crate::dates::{
+    add_days, clock, day_text, iso_text, offset_text, parse_date, parse_time, time_range,
+    time_text, twelve_hours, utc, zones, DAY,
+};
+use crate::event_fields::{EventFields, OTHER_REPEAT, REPEATS};
+use crate::form::{Ending, EventForm, Repeat};
 use crate::frame::{Fields, Frame, Problem, Target};
-use crate::moment_row::MomentRow;
-use crate::notes::text_view;
-use crate::question::{self, Kind};
-use crate::sign_in::name_entry;
+use crate::question;
+use crate::series_question;
 
-const REPEATS: [(&str, Repeat); 5] = [
-    ("Never", Repeat::Never),
-    ("Daily", Repeat::Every(RepeatFrequency::Daily)),
-    ("Weekly", Repeat::Every(RepeatFrequency::Weekly)),
-    ("Monthly", Repeat::Every(RepeatFrequency::Monthly)),
-    ("Yearly", Repeat::Every(RepeatFrequency::Yearly)),
-];
-const ENDINGS: [(&str, Ending); 3] = [
-    ("Never", Ending::Never),
-    ("After", Ending::AfterCount),
-    ("On Date", Ending::OnDate),
+/// In the order of `REPEATS`.
+const REPEAT_KINDS: [Repeat; 5] = [
+    Repeat::Never,
+    Repeat::Every(RepeatFrequency::Daily),
+    Repeat::Every(RepeatFrequency::Weekly),
+    Repeat::Every(RepeatFrequency::Monthly),
+    Repeat::Every(RepeatFrequency::Yearly),
 ];
 
 pub struct Editor {
     frame: Rc<Frame>,
+    fields: EventFields,
     /// All of the account.
     calendars: Vec<Calendar>,
-    /// The IDs in the calendar field.
-    choices: RefCell<Vec<String>>,
+    /// Those in the field. An event can have none.
+    zones: RefCell<Vec<Option<String>>>,
     /// Nothing for a new event.
     details: RefCell<Option<EventDetails>>,
     form: RefCell<Option<EventForm>>,
@@ -45,25 +44,8 @@ pub struct Editor {
     filled: RefCell<Option<EventDraft>>,
     /// While the fields are filled their signals are not the user's.
     filling: Cell<bool>,
-
-    groups: [adw::PreferencesGroup; 4],
-    title: adw::EntryRow,
-    location: adw::EntryRow,
-    calendar: adw::ComboRow,
-    all_day: adw::SwitchRow,
-    starts: Rc<MomentRow>,
-    ends: Rc<MomentRow>,
-    zone: gtk::Label,
-    zone_row: adw::ActionRow,
-    repeat: adw::ComboRow,
-    interval: adw::SpinRow,
-    unit: gtk::Label,
-    weekdays: [gtk::ToggleButton; 7],
-    weekday_row: adw::PreferencesRow,
-    ending: adw::ComboRow,
-    count: adw::SpinRow,
-    last_day: Rc<MomentRow>,
-    notes: gtk::TextView,
+    /// Whether how often it repeats is shown in full.
+    shows_rule: Cell<bool>,
 }
 
 impl Editor {
@@ -73,28 +55,31 @@ impl Editor {
         target: Target,
         window: &adw::ApplicationWindow,
     ) -> Rc<Frame> {
-        let editor = Rc::new(Self::new(Frame::new(client, "Event"), calendars));
-        editor.build();
+        let frame = Frame::new(client, "Event");
+        let editor = Rc::new(Self {
+            fields: EventFields::new(&frame.cancel, &frame.save, &frame.delete),
+            frame,
+            calendars,
+            zones: RefCell::default(),
+            details: RefCell::default(),
+            form: RefCell::default(),
+            filled: RefCell::default(),
+            filling: Cell::default(),
+            shows_rule: Cell::default(),
+        });
         editor.connect();
-        editor.frame.open(editor.clone(), window);
+        editor.present(window);
         match target {
-            Target::NewEvent(day) => {
-                let hour = if day == today() {
-                    // The next full hour.
-                    (now().hour() + 1).min(23)
-                } else {
-                    9
-                };
-                let calendar = editor.writable("");
-                editor.fill(EventForm::new(day, hour, calendar, device_zone()));
-                editor.title.grab_focus();
+            Target::NewEvent(span) => {
+                editor.fill(EventForm::new(editor.writable(""), span));
+                editor.fields.title.grab_focus();
             }
             Target::Kept(change, problem) => {
                 let this = editor.clone();
                 glib::spawn_future_local(async move {
                     if this.frame.load(this.reopen(*change)).await {
                         this.frame.set_problem(problem);
-                        this.title.grab_focus();
+                        this.fields.title.grab_focus();
                     }
                 });
             }
@@ -115,102 +100,34 @@ impl Editor {
         calendar.map_or_else(String::new, |calendar| calendar.id.clone())
     }
 
-    fn new(frame: Rc<Frame>, calendars: Vec<Calendar>) -> Self {
-        let zone = gtk::Label::builder().css_classes(["dim-label"]).build();
-        let zone_row = adw::ActionRow::builder().title("Time Zone").build();
-        zone_row.add_suffix(&zone);
-        let unit = gtk::Label::builder().css_classes(["dim-label"]).build();
-        let interval = adw::SpinRow::with_range(1.0, 999.0, 1.0);
-        interval.set_title("Every");
-        interval.add_suffix(&unit);
-        let count = adw::SpinRow::with_range(1.0, 999.0, 1.0);
-        count.set_title("Times");
-        Self {
-            frame,
-            calendars,
-            choices: RefCell::default(),
-            details: RefCell::default(),
-            form: RefCell::default(),
-            filled: RefCell::default(),
-            filling: Cell::default(),
-            groups: std::array::from_fn(|_| adw::PreferencesGroup::new()),
-            title: adw::EntryRow::builder().title("Title").build(),
-            location: adw::EntryRow::builder().title("Location").build(),
-            calendar: adw::ComboRow::builder().title("Calendar").build(),
-            all_day: adw::SwitchRow::builder().title("All Day").build(),
-            starts: MomentRow::new("Starts"),
-            ends: MomentRow::new("Ends"),
-            zone,
-            zone_row,
-            repeat: adw::ComboRow::builder().title("Repeat").build(),
-            interval,
-            unit,
-            weekdays: WEEKDAYS.map(|_| gtk::ToggleButton::builder().hexpand(true).build()),
-            weekday_row: adw::PreferencesRow::builder()
-                .title("Days")
-                .activatable(false)
-                .focusable(false)
-                .build(),
-            ending: adw::ComboRow::builder().title("Ends").build(),
-            count,
-            last_day: MomentRow::new("Last Day"),
-            notes: text_view(),
-        }
-    }
-
-    fn build(&self) {
-        let [what, time, repeat, notes] = &self.groups;
-        what.add(&self.title);
-        what.add(&self.location);
-        what.add(&self.calendar);
-        time.add(&self.all_day);
-        time.add(&self.starts.row);
-        time.add(&self.ends.row);
-        time.add(&self.zone_row);
-        repeat.add(&self.repeat);
-        repeat.add(&self.interval);
-        repeat.add(&self.weekday_row);
-        repeat.add(&self.ending);
-        repeat.add(&self.count);
-        repeat.add(&self.last_day.row);
-        notes.set_title("Notes");
-        notes.add(&self.notes);
-        self.last_day.set_has_time(false);
-        name_entry(&self.title);
-        name_entry(&self.location);
-
-        // In the order of the user's region. 24 December 2026 is a Thursday.
-        let monday = CivilDate {
-            year: 2026,
-            month: 12,
-            day: 21,
-        };
-        let row = gtk::Box::builder()
-            .spacing(6)
-            .margin_top(9)
-            .margin_bottom(9)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        for day in (0..7).map(|offset| add_days(monday, first_weekday() - 1 + offset)) {
-            let button = &self.weekdays[weekday(day) as usize - 1];
-            button.set_label(&text(day, "%a"));
-            button.update_property(&[accessible::Property::Label(&text(day, "%A"))]);
-            row.append(button);
-        }
-        self.weekday_row.set_child(Some(&row));
-
-        for group in &self.groups {
-            self.frame.add(group);
-        }
-        self.title.set_activates_default(true);
-        self.location.set_activates_default(true);
+    fn present(self: &Rc<Self>, window: &adw::ApplicationWindow) {
+        let fields = &self.fields;
+        let dialog = &self.frame.dialog;
+        dialog.set_css_classes(&["sheet"]);
+        dialog.set_presentation_mode(adw::DialogPresentationMode::Floating);
+        dialog.set_content_width(670);
+        dialog.set_content_height(-1);
+        dialog.set_follows_content_size(true);
+        fields.head.set_width_request(670);
+        // As high as the web app allows, without the bar of the window, the frame and the head.
+        let room = f64::from(window.height() - 37) * 0.88 - 81.0;
+        fields.body.set_max_content_height((room as i32).max(200));
+        self.frame.open_web(
+            self.clone(),
+            window,
+            [fields.head.upcast_ref(), fields.body.upcast_ref()],
+            fields.parts.clone(),
+            fields.danger.clone().upcast(),
+        );
     }
 
     fn connect(self: &Rc<Self>) {
-        self.on_text(&self.title, |form, text| form.title = text);
-        self.on_text(&self.location, |form, text| form.location = text);
-        self.notes.buffer().connect_changed(glib::clone!(
+        let fields = &self.fields;
+        self.on_text(&fields.title, |form, text| form.title = text.to_owned());
+        self.on_text(&fields.location, |form, text| {
+            form.location = text.to_owned();
+        });
+        fields.notes.buffer().connect_changed(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |buffer| {
@@ -219,73 +136,108 @@ impl Editor {
                 this.change(|form| form.notes = text.into());
             }
         ));
-        self.calendar.connect_selected_notify(glib::clone!(
+        fields.all_day.connect_toggled(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |row| {
-                let id = this.choices.borrow().get(row.selected() as usize).cloned();
-                this.change(|form| form.calendar_id = id.unwrap_or_default());
+            move |button| this.change(|form| form.set_all_day(button.is_active()))
+        ));
+
+        // What cannot be read changes nothing. See `is_wrong` for dates.
+        self.on_text(&fields.starts.date, |form, text| {
+            if let Some(day) = parse_date(text) {
+                form.move_start(utc(day).to_unix() + form.start.rem_euclid(DAY));
+            }
+        });
+        self.on_text(&fields.starts.time, |form, text| {
+            if let Some(time) = parse_time(text, twelve_hours()) {
+                form.move_start(form.start.div_euclid(DAY) * DAY + time);
+            }
+        });
+        self.on_text(&fields.ends.date, |form, text| {
+            if let Some(day) = parse_date(text) {
+                form.end = utc(day).to_unix() + form.end.rem_euclid(DAY);
+            }
+        });
+        self.on_text(&fields.ends.time, |form, text| {
+            if let Some(time) = parse_time(text, twelve_hours()) {
+                form.end = form.end.div_euclid(DAY) * DAY + time;
+            }
+        });
+        for entry in [&fields.starts.time, &fields.ends.time] {
+            let focus = gtk::EventControllerFocus::new();
+            focus.connect_leave(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| this.show_times()
+            ));
+            entry.add_controller(focus);
+        }
+
+        fields.repeat.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |field| {
+                let repeat = REPEAT_KINDS.get(field.selected() as usize);
+                let repeat = repeat.copied().unwrap_or(Repeat::Custom);
+                this.change(|form| form.set_repeat(repeat));
             }
         ));
-        self.all_day.connect_active_notify(glib::clone!(
+        fields.custom.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |row| this.change(|form| form.set_all_day(row.is_active()))
-        ));
-        self.on_moment(&self.starts, EventForm::move_start);
-        self.on_moment(&self.ends, EventForm::move_end);
-        self.on_moment(&self.last_day, |form, day| form.last_day = day);
-        self.repeat.connect_selected_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |row| {
-                // The last one, if there are six, is the rule that cannot be shown.
-                let repeat = REPEATS.get(row.selected() as usize);
-                let repeat = repeat.map_or(Repeat::Custom, |(_, repeat)| *repeat);
-                this.change(|form| form.repeat = repeat);
+            move |_| {
+                this.shows_rule.set(!this.shows_rule.get());
+                this.change(|_| {});
             }
         ));
-        self.interval.connect_value_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |row| this.change(|form| form.interval = row.value() as i32)
-        ));
-        for (button, day) in self.weekdays.iter().zip(WEEKDAYS) {
+        self.on_text(&fields.interval, |form, text| {
+            form.interval = number(text).unwrap_or(form.interval);
+        });
+        self.on_text(&fields.count, |form, text| {
+            form.count = number(text).unwrap_or(form.count);
+        });
+        self.on_text(&fields.last_day, |form, text| {
+            if let Some(day) = parse_date(text) {
+                form.last_day = utc(day).to_unix();
+            }
+        });
+        for (button, ending) in [
+            (&fields.never, Ending::Never),
+            (&fields.after, Ending::AfterCount),
+            (&fields.on, Ending::OnDate),
+        ] {
             button.connect_toggled(glib::clone!(
                 #[weak(rename_to = this)]
                 self,
-                move |button| this.change(|form| form.set_on(day, button.is_active()))
+                move |button| {
+                    if button.is_active() {
+                        this.change(|form| {
+                            form.ending = ending;
+                            if ending == Ending::OnDate {
+                                form.last_day = form.last_day.max(form.start);
+                            }
+                        });
+                    }
+                }
             ));
         }
-        self.ending.connect_selected_notify(glib::clone!(
+        fields.zone.connect_selected_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |row| {
-                if let Some((_, ending)) = ENDINGS.get(row.selected() as usize) {
-                    this.change(|form| form.ending = *ending);
+            move |field| {
+                let zone = this.zones.borrow().get(field.selected() as usize).cloned();
+                if let Some(zone) = zone {
+                    this.change(|form| form.zone = zone);
                 }
             }
         ));
-        self.count.connect_value_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |row| this.change(|form| form.count = row.value() as i32)
-        ));
     }
 
-    fn on_text(self: &Rc<Self>, row: &adw::EntryRow, set: fn(&mut EventForm, String)) {
-        row.connect_changed(glib::clone!(
+    fn on_text(self: &Rc<Self>, entry: &gtk::Entry, set: fn(&mut EventForm, &str)) {
+        entry.connect_changed(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |row| this.change(|form| set(form, row.text().into()))
-        ));
-    }
-
-    fn on_moment(self: &Rc<Self>, row: &MomentRow, set: fn(&mut EventForm, i64)) {
-        row.connect_changed(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |value| this.change(|form| set(form, value))
+            move |entry| this.change(|form| set(form, &entry.text()))
         ));
     }
 
@@ -294,79 +246,116 @@ impl Editor {
         if self.filling.get() {
             return;
         }
-        let form = {
+        let (old, form) = {
             let mut form = self.form.borrow_mut();
             let Some(form) = form.as_mut() else { return };
+            let old = form.clone();
             change(form);
-            form.clone()
+            (old, form.clone())
         };
-        self.show(&form);
+        self.show(Some(&old), &form);
         self.frame.changed();
     }
 
     /// Fills every field.
-    fn fill(&self, form: EventForm) {
+    fn fill(self: &Rc<Self>, form: EventForm) {
         self.filling.set(true);
-        self.title.set_text(&form.title);
-        self.location.set_text(&form.location);
-        self.notes.buffer().set_text(&form.notes);
+        let fields = &self.fields;
+        fields.title.set_text(&form.title);
+        fields.location.set_text(&form.location);
+        fields.notes.buffer().set_text(&form.notes);
+        self.show_calendars(&form.calendar_id);
 
-        // The core cannot move an event to another calendar yet.
-        let is_new = self.details.borrow().is_none();
-        let choices = self
-            .calendars
-            .iter()
-            .filter(|calendar| calendar.id == form.calendar_id || is_new && calendar.can_write);
-        let names: gtk::StringList = choices.clone().map(|choice| choice.name.clone()).collect();
-        let ids: Vec<_> = choices.map(|choice| choice.id.clone()).collect();
-        let selected = ids.iter().position(|id| *id == form.calendar_id);
-        self.choices.replace(ids);
-        self.calendar.set_model(Some(&names));
-        self.calendar.set_selected(selected.unwrap_or(0) as u32);
-
-        let mut repeats: Vec<_> = REPEATS.iter().map(|(name, _)| *name).collect();
+        let mut repeats = REPEATS.to_vec();
         if form.repeat == Repeat::Custom {
-            repeats.push("Custom");
+            repeats.push(OTHER_REPEAT);
         }
-        self.repeat.set_model(Some(&gtk::StringList::new(&repeats)));
-        let selected = REPEATS
-            .iter()
-            .position(|(_, repeat)| *repeat == form.repeat);
-        self.repeat
-            .set_selected(selected.unwrap_or(REPEATS.len()) as u32);
-        let endings: Vec<_> = ENDINGS.iter().map(|(name, _)| *name).collect();
-        self.ending.set_model(Some(&gtk::StringList::new(&endings)));
-        let selected = ENDINGS
-            .iter()
-            .position(|(_, ending)| *ending == form.ending);
-        self.ending.set_selected(selected.unwrap_or(0) as u32);
+        fields
+            .repeat
+            .set_model(Some(&gtk::StringList::new(&repeats)));
+        let selected = REPEAT_KINDS.iter().position(|kind| *kind == form.repeat);
+        let selected = selected.unwrap_or(REPEATS.len());
+        fields.repeat.set_selected(selected as u32);
 
-        self.all_day.set_active(form.all_day);
-        self.interval.set_value(f64::from(form.interval));
-        self.count.set_value(f64::from(form.count));
-        self.show(&form);
+        let mut known: Vec<_> = zones().into_iter().map(Some).collect();
+        for zone in [&form.zone, &Some(device_zone())] {
+            if !known.contains(zone) {
+                known.insert(0, zone.clone());
+            }
+        }
+        let names: gtk::StringList = known
+            .iter()
+            .map(|zone| zone.as_deref().unwrap_or("Floating").replace('_', " "))
+            .collect();
+        let selected = known.iter().position(|zone| *zone == form.zone);
+        self.zones.replace(known);
+        fields.zone.set_model(Some(&names));
+        fields.zone.set_selected(selected.unwrap_or(0) as u32);
+
+        fields.interval.set_text(&form.interval.to_string());
+        fields.count.set_text(&form.count.to_string());
+        self.show(None, &form);
         self.filled.replace(Some(form.draft()));
         self.form.replace(Some(form));
         self.filling.set(false);
         self.frame.set_filled();
     }
 
-    /// Shows what depends on other fields.
-    fn show(&self, form: &EventForm) {
+    fn show_calendars(self: &Rc<Self>, selected: &str) {
+        // The core cannot move an event to another calendar yet.
+        let is_new = self.details.borrow().is_none();
+        let offered = self.calendars.iter();
+        let offered = offered.filter(|calendar| calendar.can_write || calendar.id == selected);
+        let offered: Vec<_> = offered.cloned().collect();
+        self.fields.set_calendars(
+            &offered,
+            selected,
+            is_new,
+            glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |id: &str| this.change(|form| form.calendar_id = id.to_owned())
+            ),
+        );
+    }
+
+    /// Shows what depends on other fields. A date that is the same as in `old` keeps what the user
+    /// typed for it.
+    fn show(&self, old: Option<&EventForm>, form: &EventForm) {
         let was_filling = self.filling.replace(true);
-        for (row, value) in [
-            (&self.starts, form.start),
-            (&self.ends, form.end),
-            (&self.last_day, form.last_day),
+        let fields = &self.fields;
+        let is_new = self.details.borrow().is_none();
+        let heading = if is_new { "New event" } else { "Edit event" };
+        fields.heading.set_label(heading);
+        self.frame.dialog.set_title(heading);
+        fields.summary.set_label(&summary(form));
+        fields.all_day.set_active(form.all_day);
+
+        let old_day = |value: fn(&EventForm) -> i64| old.map(|old| clock(value(old)).date);
+        let show_day = |entry: &gtk::Entry, old_day, value| {
+            let day = clock(value).date;
+            if old_day != Some(day) && parse_date(&entry.text()) != Some(day) {
+                entry.set_text(&iso_text(day));
+            }
+        };
+        show_day(&fields.starts.date, old_day(|form| form.start), form.start);
+        show_day(&fields.ends.date, old_day(|form| form.end), form.end);
+        let old_time = |value: fn(&EventForm) -> i64| old.map(|old| value(old).rem_euclid(DAY));
+        for (moment, value, old_time) in [
+            (&fields.starts, form.start, old_time(|form| form.start)),
+            (&fields.ends, form.end, old_time(|form| form.end)),
         ] {
-            row.set(value);
+            let is_wrong = parse_date(&moment.date.text()).is_none();
+            moment.problem.set_visible(is_wrong);
+            moment.time.set_visible(!form.all_day);
+            let is_typed = moment
+                .time
+                .state_flags()
+                .contains(gtk::StateFlags::FOCUS_WITHIN);
+            if old_time != Some(value.rem_euclid(DAY)) && (old.is_none() || !is_typed) {
+                moment.time.set_text(&time_of(value));
+            }
         }
-        self.starts.set_has_time(!form.all_day);
-        self.ends.set_has_time(!form.all_day);
-        self.zone
-            .set_label(form.zone.as_deref().unwrap_or("Floating"));
-        self.zone_row
-            .set_visible(!form.all_day && form.zone != Some(device_zone()));
 
         let units = match form.repeat {
             Repeat::Every(RepeatFrequency::Daily) => Some(["day", "days"]),
@@ -375,37 +364,97 @@ impl Editor {
             Repeat::Every(RepeatFrequency::Yearly) => Some(["year", "years"]),
             Repeat::Never | Repeat::Custom => None,
         };
-        let is_every = units.is_some();
         if let Some(units) = units {
-            self.unit.set_label(units[usize::from(form.interval != 1)]);
+            fields.unit.set_label(units[usize::from(form.interval != 1)]);
+        } else {
+            self.shows_rule.set(false);
         }
-        self.interval.set_visible(is_every);
-        self.ending.set_visible(is_every);
-        self.weekday_row
-            .set_visible(form.repeat == Repeat::Every(RepeatFrequency::Weekly));
-        for (button, day) in self.weekdays.iter().zip(WEEKDAYS) {
-            button.set_active(form.is_on(day));
+        let shows_rule = self.shows_rule.get();
+        fields.custom.set_visible(units.is_some());
+        fields
+            .custom
+            .set_label(if shows_rule { "Simple" } else { "Custom" });
+        fields.rule.set_visible(shows_rule);
+        fields.never.set_active(form.ending == Ending::Never);
+        fields.after.set_active(form.ending == Ending::AfterCount);
+        fields.on.set_active(form.ending == Ending::OnDate);
+        fields
+            .count
+            .set_sensitive(form.ending == Ending::AfterCount);
+        let has_last_day = form.ending == Ending::OnDate;
+        fields.last_day.set_sensitive(has_last_day);
+        if has_last_day {
+            let old = old.filter(|old| old.ending == Ending::OnDate);
+            let old = old.map(|old| clock(old.last_day).date);
+            show_day(&fields.last_day, old, form.last_day);
+        } else {
+            fields.last_day.set_text("");
         }
-        self.count
-            .set_visible(is_every && form.ending == Ending::AfterCount);
-        self.last_day
-            .row
-            .set_visible(is_every && form.ending == Ending::OnDate);
+
+        let (own, shown) = (form.zone.clone(), device_zone());
+        fields.zone_box.set_visible(!form.all_day);
+        fields.zone_note.set_visible(own.as_ref() != Some(&shown));
+        let start = clock(form.start);
+        let note = own.map(|own| {
+            let (own, shown) = (offset_text(&own, start), offset_text(&shown, start));
+            format!("Event anchored in {own}; your calendar shows {shown}.")
+        });
+        let floating = "The same clock time in every time zone.";
+        fields
+            .zone_note
+            .set_label(note.as_deref().unwrap_or(floating));
+        // The core does not say which ones an event has.
+        fields.reminders.set_label(if is_new {
+            "No reminders"
+        } else {
+            "Not available yet"
+        });
         self.filling.set(was_filling);
     }
 
-    async fn load(&self, occurrence_id: String) -> Result<(), CoreError> {
+    /// What was typed for a time and cannot be read goes back to the last one that could be.
+    fn show_times(&self) {
+        let Some(form) = self.form.borrow().clone() else {
+            return;
+        };
+        let was_filling = self.filling.replace(true);
+        self.fields.starts.time.set_text(&time_of(form.start));
+        self.fields.ends.time.set_text(&time_of(form.end));
+        self.filling.set(was_filling);
+        self.frame.changed();
+    }
+
+    /// Whether a field has text that cannot be read, which is not in the form.
+    fn is_wrong(&self) -> bool {
+        let form = self.form.borrow();
+        let Some(form) = form.as_ref() else {
+            return false;
+        };
+        let fields = &self.fields;
+        let is_day = |entry: &gtk::Entry| parse_date(&entry.text()).is_some();
+        let is_time = |entry: &gtk::Entry| parse_time(&entry.text(), twelve_hours()).is_some();
+        let is_number = |entry: &gtk::Entry| number(&entry.text()).is_some();
+        let has_rule = matches!(form.repeat, Repeat::Every(_));
+        !is_day(&fields.starts.date)
+            || !is_day(&fields.ends.date)
+            || !form.all_day && !(is_time(&fields.starts.time) && is_time(&fields.ends.time))
+            || has_rule && !is_number(&fields.interval)
+            || has_rule && form.ending == Ending::AfterCount && !is_number(&fields.count)
+            || has_rule && form.ending == Ending::OnDate && !is_day(&fields.last_day)
+    }
+
+    async fn load(self: &Rc<Self>, occurrence_id: String) -> Result<(), CoreError> {
         let details = self.frame.client.event_details(occurrence_id).await?;
         self.open_event(details);
         Ok(())
     }
 
-    fn open_event(&self, details: EventDetails) {
+    fn open_event(self: &Rc<Self>, details: EventDetails) {
         let form = EventForm::from_draft(&details.draft, device_zone());
         self.set_details(details);
         self.fill(form);
         // It is about the draft that was here before.
-        self.groups[1].set_description(None);
+        self.fields.note.set_visible(false);
     }
 
     fn set_details(&self, details: EventDetails) {
@@ -434,7 +483,7 @@ impl Editor {
     }
 
     /// Shows what the user typed over the event as it is now.
-    async fn reopen(&self, change: WaitingChange) -> Result<(), CoreError> {
+    async fn reopen(self: &Rc<Self>, change: WaitingChange) -> Result<(), CoreError> {
         let WaitingContent::ForEvent {
             occurrence_id,
             revision,
@@ -472,7 +521,8 @@ impl Editor {
         self.fill(EventForm::from_draft(&draft, device_zone()));
         if schedule_replaced {
             let text = "Date and repeat were reset. Check them before you save.";
-            self.groups[1].set_description(Some(text));
+            self.fields.note.set_label(text);
+            self.fields.note.set_visible(true);
         }
         Ok(())
     }
@@ -502,11 +552,8 @@ impl Editor {
                 self.set_details(details);
                 self.frame.set_settled();
                 // The core cannot move it to the one the user may have chosen.
-                let choices = self.choices.borrow().clone();
-                if let Some(index) = choices.iter().position(|id| *id == saved.calendar_id) {
-                    self.calendar.set_selected(index as u32);
-                }
-                return;
+                self.show_calendars(&saved.calendar_id);
+                return self.change(|form| form.calendar_id = saved.calendar_id);
             }
         }
     }
@@ -526,7 +573,19 @@ impl Editor {
         is_refused
     }
 
+    /// An event whose times were changed cannot end before it starts.
+    fn turn_around(&self) {
+        let old = self.filled.borrow().as_ref().map(|old| old.span.clone());
+        let is_changed = self.draft().map(|draft| draft.span) != old;
+        self.change(|form| {
+            if form.is_backwards() && (is_changed || self.details.borrow().is_none()) {
+                form.turn_around();
+            }
+        });
+    }
+
     async fn save_event(self: Rc<Self>) {
+        self.turn_around();
         let Some(draft) = self.draft() else { return };
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
@@ -547,14 +606,11 @@ impl Editor {
         }
         let mut scope = EditScope::AllOccurrences;
         if details.repeats {
-            // The core changes the repeat rule only for the whole series.
-            let can_change_one = details.draft.repeat == draft.repeat;
-            let choices = if can_change_one {
-                ONE_OR_ALL
-            } else {
-                &ONE_OR_ALL[1..]
-            };
-            let Some(chosen) = self.ask("Change this event?", choices, false).await else {
+            // The core changes the repeat rule and the time zone only for the whole series.
+            let can_be_one =
+                details.draft.repeat == draft.repeat && zone(&details.draft) == zone(&draft);
+            let dialog = &self.frame.dialog;
+            let Some(chosen) = series_question::ask(dialog, false, can_be_one).await else {
                 return;
             };
             scope = chosen;
@@ -574,14 +630,16 @@ impl Editor {
         let Some(details) = self.details.borrow().clone() else {
             return;
         };
-        let choices = if details.repeats {
-            ONE_OR_ALL
+        let dialog = &self.frame.dialog;
+        let scope = if details.repeats {
+            series_question::ask(dialog, true, true).await
         } else {
-            &[("Delete Event", EditScope::AllOccurrences)]
+            let text = format!("Delete “{}”? This cannot be undone.", details.draft.title);
+            let button = "Delete event";
+            let may_delete = question::may_delete(dialog, "Delete event?", Some(&text), button);
+            may_delete.await.then_some(EditScope::AllOccurrences)
         };
-        let Some(scope) = self.ask("Delete this event?", choices, true).await else {
-            return;
-        };
+        let Some(scope) = scope else { return };
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
         let revision = self.frame.revision().unwrap_or_default();
@@ -593,31 +651,16 @@ impl Editor {
             })
             .await;
     }
-
-    async fn ask(
-        &self,
-        question: &str,
-        choices: &[(&str, EditScope)],
-        is_destructive: bool,
-    ) -> Option<EditScope> {
-        // Only a series has a question before it is changed.
-        let note = (!is_destructive).then_some("Events changed on their own stay as they are.");
-        let kind = if is_destructive {
-            Kind::Danger
-        } else {
-            Kind::Main
-        };
-        let mut answers = vec![("Cancel", Kind::Quiet)];
-        answers.extend(choices.iter().map(|(label, _)| (*label, kind)));
-        let answer = question::ask(&self.frame.dialog, question, note, &answers).await;
-        let chosen = answer.checked_sub(1).map(|answer| choices[answer]);
-        chosen.map(|(_, scope)| scope)
-    }
 }
 
 impl Fields for Editor {
     fn has_typed(&self) -> bool {
-        self.draft() != *self.filled.borrow()
+        self.draft() != *self.filled.borrow() || self.is_wrong()
+    }
+
+    fn can_save(&self) -> bool {
+        let has_title = !self.fields.title.text().trim().is_empty();
+        has_title && !self.is_wrong()
     }
 
     fn save(self: Rc<Self>) {
@@ -637,7 +680,37 @@ impl Fields for Editor {
     }
 }
 
-const ONE_OR_ALL: &[(&str, EditScope)] = &[
-    ("Only This Event", EditScope::ThisOccurrence),
-    ("All Events", EditScope::AllOccurrences),
-];
+fn zone(draft: &EventDraft) -> Option<&str> {
+    match &draft.span {
+        EventSpan::Timed { zone, .. } => zone.as_deref(),
+        EventSpan::AllDay { .. } => None,
+    }
+}
+
+fn number(text: &str) -> Option<i32> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|number| (1..=999).contains(number))
+}
+
+fn time_of(value: i64) -> String {
+    let time = clock(value);
+    time_text(time.hour, time.minute)
+}
+
+/// When the event is, for the head of the dialog.
+fn summary(form: &EventForm) -> String {
+    let (start, end) = (clock(form.start), clock(form.end));
+    let (first, last) = (day_text(start.date), day_text(end.date));
+    match (form.all_day, start.date == end.date) {
+        (true, true) => first,
+        (true, false) => format!("{first} – {last}"),
+        (false, true) => format!("{first}, {}", time_range(start, end)),
+        (false, false) => format!(
+            "{first}, {} – {last}, {}",
+            time_of(form.start),
+            time_of(form.end)
+        ),
+    }
+}
