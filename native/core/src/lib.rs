@@ -8,6 +8,7 @@ mod admission;
 mod days;
 mod event;
 mod fake;
+mod files;
 mod ical;
 mod lists;
 mod pins;
@@ -15,9 +16,13 @@ mod pins;
 mod recurrence;
 mod server;
 mod sign_in;
+#[allow(dead_code)] // Not used by the account yet.
+mod store;
 mod transport;
 mod types;
 mod view;
+#[allow(dead_code)] // Not used by the account yet.
+mod wipe;
 mod zones;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};

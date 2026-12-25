@@ -16,3 +16,5 @@ licensed under the GNU Lesser General Public License, version 2.1 only. Its
 source is not in this repository: native/core/scripts/prepare-etebase.sh
 fetches it, with its LICENSE file, and applies the changes from
 android/scripts/etebase-rs-*.patch.
+
+It also contains SQLite (https://www.sqlite.org), which is in the public domain.
