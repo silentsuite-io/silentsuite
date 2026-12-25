@@ -312,7 +312,7 @@ pub fn zone_text(zone: &str, at: CivilDateTime) -> String {
 
 /// GMT+1 or GMT+5:30, as it is in that zone at that time.
 pub fn offset_text(zone: &str, at: CivilDateTime) -> String {
-    let zone = glib::TimeZone::from_identifier(Some(zone)).unwrap_or_else(glib::TimeZone::utc);
+    let zone = glib::TimeZone::new(Some(zone));
     let time = glib::DateTime::new(
         &zone,
         at.date.year,

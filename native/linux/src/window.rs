@@ -29,7 +29,7 @@ use crate::preferences;
 use crate::question::{self, Kind};
 use crate::reminders::Reminders;
 use crate::series_question;
-use crate::shell::{icon_button, Dot, Entry, Shell, Words};
+use crate::shell::{Dot, Entry, Shell, Words};
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
 use crate::tasks::TasksView;
@@ -1391,6 +1391,7 @@ impl MainWindow {
             Area::Calendar => Editor::open(client, self.model.calendars(), target, &self.window),
             Area::Tasks => TaskEditor::open(client, self.lists(area), target, &self.window),
             Area::Contacts => ContactEditor::open(client, self.lists(area), target, &self.window),
+            Area::Notes | Area::Admin | Area::Settings => return,
         };
         // What was saved was drawn anew behind the dialog, so the focus has no place to go back to.
         editor.dialog.connect_closed(glib::clone!(

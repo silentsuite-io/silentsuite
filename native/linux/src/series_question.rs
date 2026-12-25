@@ -36,7 +36,8 @@ pub async fn ask(
         .title(title)
         .child(&content)
         .build();
-    dialog.update_property(&[accessible::Property::Description(&text)]);
+    let accessible = dialog.upcast_ref::<gtk::Widget>();
+    accessible.update_property(&[accessible::Property::Description(&text)]);
 
     let (sender, answer) = async_channel::bounded(1);
     let answers = [

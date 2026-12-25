@@ -172,6 +172,30 @@ impl EventForm {
         self.end = self.start + if self.all_day { 0 } else { 1800 };
     }
 
+    /// An event that ends at midnight is not on the day that starts then. The second is given back
+    /// when the event gets its times again.
+    pub fn set_all_day(&mut self, all_day: bool) {
+        let second = self.end.rem_euclid(DAY);
+        if all_day && !self.all_day && second == 0 && self.end > self.start {
+            self.end -= 1;
+        } else if !all_day && self.all_day && second == DAY - 1 {
+            self.end += 1;
+        }
+        self.all_day = all_day;
+    }
+
+    /// Whether the user chose a last day before the day it starts on. `old` is the rule it had. One
+    /// that the user left alone is fine: it moves with the series, and an event that was moved on
+    /// its own can be after it.
+    pub fn ends_too_early(&self, old: Option<&RepeatRule>) -> bool {
+        let RepeatRule::Every { ends, .. } = self.draft().repeat else {
+            return false;
+        };
+        let is_old = matches!(old, Some(RepeatRule::Every { ends: old, .. }) if *old == ends);
+        let is_early = self.last_day.div_euclid(DAY) < self.start.div_euclid(DAY);
+        matches!(ends, RepeatEnd::OnDate { .. }) && is_early && !is_old
+    }
+
     /// A rule for certain days of a week says nothing about a month.
     pub fn set_repeat(&mut self, repeat: Repeat) {
         if repeat != self.repeat {

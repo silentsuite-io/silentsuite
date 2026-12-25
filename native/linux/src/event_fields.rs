@@ -181,10 +181,10 @@ impl EventFields {
         labels.set_width_request(278);
         labels.set_tooltip_text(Some(NOT_YET));
         labels.set_sensitive(false);
-        let label = entry("Event labels", "Add label…", &["sheet-plain"]);
-        label.set_hexpand(true);
+        let new_label = entry("Event labels", "Add label…", &["sheet-plain"]);
+        new_label.set_hexpand(true);
         let inner = gtk::Box::builder().css_classes(["sheet-inner"]).build();
-        inner.append(&label);
+        inner.append(&new_label);
         inner.set_hexpand(true);
         labels.append(&mark("tag", 4));
         labels.append(&inner);
