@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import AppKit
+import CryptoKit
+import Observation
+import ServiceManagement
+import UserNotifications
+
+/// Shows what the core says is due, and keeps what the user chose about it.
+@MainActor @Observable
+final class Reminders {
+    /// The account they are on for, so nobody else who signs in gets them. See `identity(of:)`.
+    private var onFor: String?
+    private var account: String?
+    /// The user has turned off the notifications of this app in System Settings.
+    private(set) var isBlocked = false
+    private(set) var startsAtLogin = SMAppService.mainApp.status == .enabled
+    var showsTitles: Bool {
+        didSet { settings.set(showsTitles, forKey: Self.titlesKey) }
+    }
+
+    @ObservationIgnored private let client: CoreClient
+    @ObservationIgnored private let settings: UserDefaults
+    /// What was due before they were turned on is not shown.
+    @ObservationIgnored private var dropsNext = false
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
+
+    private static let accountKey = "remindersAccount"
+    private static let titlesKey = "remindersShowTitles"
+
+    init(_ client: CoreClient, _ settings: UserDefaults) {
+        self.client = client
+        self.settings = settings
+        onFor = settings.string(forKey: Self.accountKey)
+        showsTitles = settings.object(forKey: Self.titlesKey) as? Bool ?? true
+    }
+
+    /// Whether there is an account to turn them on for.
+    var canBeOn: Bool { account != nil }
+
+    var isOn: Bool { account != nil && account == onFor }
+
+    /// Only then the app keeps running without its window.
+    var areShown: Bool { isOn && !isBlocked }
+
+    /// Turns them off when the user signs out, or somebody else signs in after the session ended.
+    func follow(_ session: SessionState) {
+        let before = account
+        account = Self.identity(of: session)
+        // Without an account since the start, the same user may sign in again.
+        if onFor != nil && onFor != account && (account != nil || before != nil) { turnOff() }
+        guard isOn else { return }
+        if account == before { Task { await showDue() } } else { start() }
+    }
+
+    func turnOn() {
+        onFor = account
+        settings.set(account, forKey: Self.accountKey)
+        dropsNext = true
+        start()
+    }
+
+    func turnOff() {
+        onFor = nil
+        settings.removeObject(forKey: Self.accountKey)
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        if [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) { setStartsAtLogin(false) }
+    }
+
+    private func start() {
+        // Otherwise macOS slows the app down while it has no window. The Mac may sleep all the same.
+        activity = activity ?? ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Reminders")
+        // Until the user has answered, this does not come back. After that macOS does not ask again.
+        Task {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            await showDue()
+        }
+    }
+
+    /// Also finds out whether macOS shows them. If not, the core is not asked, and what is due waits.
+    func showDue() async {
+        guard isOn else { return }
+        let status = await Self.permission()
+        isBlocked = status == .denied
+        guard isOn, status == .authorized || status == .provisional else { return }
+        let due = (try? await client.takeDueReminders(displayZone: deviceZone())) ?? []
+        // They may have been turned off meanwhile.
+        guard isOn else { return }
+        if dropsNext {
+            dropsNext = false
+        } else {
+            for reminder in due { show(reminder) }
+        }
+    }
+
+    private static func permission() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { answer in
+            UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
+                answer.resume(returning: settings.authorizationStatus)
+            }
+        }
+    }
+
+    private func show(_ reminder: Reminder) {
+        let content = UNMutableNotificationContent()
+        (content.title, content.body) = words(for: reminder)
+        content.sound = .default
+        switch reminder.target {
+        case .forEvent(let id): content.userInfo = ["event": id]
+        case .forTask(let id): content.userInfo = ["task": id]
+        }
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: reminder.id, content: content, trigger: nil))
+    }
+
+    private func words(for reminder: Reminder) -> (String, String) {
+        let when = reminder.when?.text ?? ""
+        if showsTitles && !reminder.title.isEmpty { return (reminder.title, when) }
+        switch (reminder.target, reminder.when) {
+        case (.forTask, _): return (String(localized: "Task due"), when)
+        case (.forEvent, .timed(let at, _)?):
+            let day = at.date == CivilDate(.now) ? "" : TaskDate.day(on: at.date).text
+            return (String(localized: "Event at \(at.timeText)"), day)
+        case (.forEvent, _): return (String(localized: "Event"), when)
+        }
+    }
+
+    // MARK: Start at login
+
+    func setStartsAtLogin(_ starts: Bool) {
+        let app = SMAppService.mainApp
+        do {
+            if starts { try app.register() } else { try app.unregister() }
+        } catch {
+            // Without approval it is an error too, and the settings of macOS open below.
+            if app.status != .requiresApproval {
+                Task { await NSAlert.say(String(localized: "Something went wrong.")) }
+            }
+        }
+        // The user has turned it off there before, and only they can turn it on again.
+        if starts && app.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        readLoginItem()
+    }
+
+    /// The user can also change it in System Settings.
+    func readLoginItem() { startsAtLogin = SMAppService.mainApp.status == .enabled }
+
+    /// A checksum, because the settings of an app can be read by others.
+    private static func identity(of session: SessionState) -> String? {
+        switch session {
+        case .signedIn(let username, let server, _, _, _), .ended(let username, let server, _):
+            SHA256.hash(data: Data("\(server) \(username)".utf8)).map { String(format: "%02x", $0) }.joined()
+        case .opening, .signedOut: nil
+        }
+    }
+}

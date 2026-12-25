@@ -73,8 +73,19 @@ jobs:
           defaults write -g AppleKeyboardUIMode -int 3
           node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
             xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination 'platform=macOS,arch=arm64' -skip-testing:SilentSuiteUITests/ReminderTests \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      # On their own, because notifications lie over the window of the other tests.
+      - name: Test the reminders
+        timeout-minutes: 12
+        run: |
+          # GitHub's image has it switched off, and then macOS neither asks nor shows anything.
+          launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
+          while :; do osascript native/macos/test/allow-notifications.applescript || true; sleep 2; done & allows=$!
+          trap 'kill "$allows"' EXIT
+          xcodebuild test-without-building -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' -only-testing:SilentSuiteUITests/ReminderTests \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/reminders.xcresult"
       - name: Check the app bundle
         run: |
           app="$RUNNER_TEMP/build/Build/Products/Release/SilentSuite.app"
@@ -90,19 +101,22 @@ jobs:
       - name: Collect screenshots
         if: always()
         run: |
-          raw="$RUNNER_TEMP/attachments"
           mkdir "$RUNNER_TEMP/screenshots"
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$raw"
-          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
-            while IFS=$'\t' read -r file name; do cp "$raw/$file" "$RUNNER_TEMP/screenshots/${name%%_*}.png"; done
+          for tests in tests reminders; do
+            raw="$RUNNER_TEMP/attachments-$tests"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$tests.xcresult" --output-path "$raw" || continue
+            jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
+              while IFS=$'\t' read -r file name; do cp "$raw/$file" "$RUNNER_TEMP/screenshots/${name%%_*}.png"; done
+          done
           ls -l "$RUNNER_TEMP/screenshots"
       # xcodebuild names the failed tests but not the reason. The app holds only made-up data.
       - name: Show why tests failed
         if: failure()
         run: |
-          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/tests.xcresult" |
-            jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | "== \(.name)", (.. | objects | select(.nodeType == "Failure Message") | .name)' |
-            tee "$RUNNER_TEMP/screenshots/failures.txt" | cut -c1-300
+          for tests in tests reminders; do
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$tests.xcresult" |
+              jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | "== \(.name)", (.. | objects | select(.nodeType == "Failure Message") | .name)' || true
+          done | tee "$RUNNER_TEMP/screenshots/failures.txt" | cut -c1-300
           cp "$HOME"/Library/Logs/DiagnosticReports/SilentSuite*.ips "$RUNNER_TEMP/screenshots/" || echo "No crash report"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()

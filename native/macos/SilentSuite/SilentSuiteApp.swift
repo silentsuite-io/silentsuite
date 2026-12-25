@@ -15,6 +15,7 @@ struct SilentSuiteApp: App {
                         .background(WindowReader { window in
                             delegate.model = model
                             delegate.state = state
+                            model.showWindow = { [weak delegate] in delegate?.showWindow() }
                             delegate.watch(window)
                         })
                 } else {
@@ -28,6 +29,9 @@ struct SilentSuiteApp: App {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)
             }
+        }
+        Settings {
+            if let model { SettingsView(reminders: model.reminders) }
         }
     }
 }
@@ -53,7 +57,7 @@ private struct RootView: View {
                 CalendarWindow(model: model, state: state)
             }
         }
-        .task { await model.listen() }
+        .onAppear { model.start() }
     }
 }
 

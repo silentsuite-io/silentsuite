@@ -25,6 +25,13 @@ final class AppModel {
     private(set) var contacts: [ContactEntry] = []
     private(set) var contactsFailed = false
 
+    let reminders: Reminders
+    /// The app shows a hidden window with it.
+    @ObservationIgnored var showWindow: () -> Void = {}
+    /// Whether there is something that a hidden window would keep from the user.
+    @ObservationIgnored private var needsUser = false
+    @ObservationIgnored private var isListening = false
+
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
     @ObservationIgnored private var latestRequest = 0
@@ -35,6 +42,11 @@ final class AppModel {
         // A made-up account in memory, for the UI tests.
         if CommandLine.arguments.contains("--demo") {
             client = try CoreClient.fake(today: CivilDate(.now))
+            // Its choices last as long as the account does, unless a test starts it once more.
+            let name = Bundle.main.bundleIdentifier! + ".demo"
+            let settings = UserDefaults(suiteName: name)!
+            if !CommandLine.arguments.contains("--again") { settings.removePersistentDomain(forName: name) }
+            reminders = Reminders(client, settings)
         } else {
             let secrets: any SecretStore =
                 if CommandLine.arguments.contains("--failing-key-store") {
@@ -46,6 +58,7 @@ final class AppModel {
                 }
             client = try CoreClient.open(
                 dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: secrets)
+            reminders = Reminders(client, .standard)
         }
     }
 
@@ -68,8 +81,14 @@ final class AppModel {
 
     var canCreate: Bool { calendars.contains(where: \.canWrite) }
 
-    /// Runs as long as the window does.
-    func listen() async {
+    /// The window calls it when it appears. It goes on while the window is hidden.
+    func start() {
+        guard !isListening else { return }
+        isListening = true
+        Task { await listen() }
+    }
+
+    private func listen() async {
         let (changes, continuation) = AsyncStream.makeStream(of: CoreChange.self)
         client.setListener(listener: Listener(continuation))
         await readSession()
@@ -77,10 +96,12 @@ final class AppModel {
             switch change {
             case .session: await readSession()
             case .calendars, .events: await readCalendar()
-            case .sync: await readSync()
+            case .sync:
+                await readSync()
+                comeUp()
             case .tasks: await readTasks()
             case .contacts: await readContacts()
-            case .reminders: break
+            case .reminders: await reminders.showDue()
             }
         }
     }
@@ -97,12 +118,25 @@ final class AppModel {
             // First, because it says whether the account's access is still being asked for.
             await readSync()
             self.session = session
+            reminders.follow(session)
+            comeUp()
         } catch {
             failed = true
         }
         await readCalendar()
         await readTasks()
         await readContacts()
+    }
+
+    /// Shows a hidden window as soon as there would be no more reminders, or nothing new for them.
+    private func comeUp() {
+        let before = needsUser
+        needsUser = switch session {
+        case .signedOut, .ended: true
+        case .signedIn: isLocked
+        case .opening, nil: false
+        }
+        if needsUser && !before { showWindow() }
     }
 
     private func readSync() async {

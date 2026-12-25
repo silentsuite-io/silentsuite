@@ -1,20 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// Asks before quitting loses changes: text in the editor, and changes that wait for the server but
-/// could not be stored on this Mac. Closing the only window quits as well.
+/// could not be stored on this Mac. Closing the only window quits as well, but while reminders are on
+/// it only hides the window. That loses nothing: macOS closes no window with a sheet such as the
+/// editor over it.
 ///
 /// The Quit command comes to `quit()`. While a sheet such as the editor is open, macOS itself refuses
 /// to quit when the Dock or a logout asks for it, so nothing is lost then either. The editor must not
 /// allow that before the user has answered: it was closed even if the user chose Cancel.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) static weak var current: AppDelegate?
     var model: AppModel?
     var state: WindowState?
     private var guardian: CloseGuard?
     private weak var window: NSWindow?
     private var mayQuit = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Self.current = self
+        // Later, the click on a notification that started the app would be lost.
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // The user may come back from System Settings.
+        guard let reminders = model?.reminders else { return }
+        reminders.readLoginItem()
+        Task { await reminders.showDue() }
+    }
+
+    /// A click in the Dock, or opening the app again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard isHidden else { return true }
+        showWindow()
+        return false
+    }
+
+    /// The settings are a window as well. They may be the last one while the main one is hidden.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model == nil }
+
+    private var isHidden: Bool {
+        guard let window else { return false }
+        return !window.isVisible && !window.isMiniaturized
+    }
+
+    func showWindow() {
+        guard isHidden, let window else { return }
+        state?.today = .now
+        window.makeKeyAndOrderFront(nil)
+        // Also if another app is in front.
+        window.orderFrontRegardless()
+    }
+
+    private func close() {
+        guard model?.reminders.areShown == true else { return quit() }
+        if windows.count == 1 { window?.orderOut(nil) }
+    }
+
+    fileprivate func open(_ target: EditorTarget, in area: WindowArea) {
+        showWindow()
+        NSApp.activate()
+        // Nothing comes over what is open. If the click started the app, nobody is signed in yet.
+        guard let model, let state, model.username != nil, !model.isLocked, windows.count == 1,
+              state.editor == nil, !state.isSigningInAgain else { return }
+        state.area = area
+        state.editor = target
+    }
 
     func quit() {
         guard let model, let state, hasChanges else { return quitNow() }
@@ -68,10 +123,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SwiftUI sets its own delegate when it has put the window together.
         DispatchQueue.main.async {
             guard !(window.delegate is CloseGuard) else { return }
-            let guardian = CloseGuard(instead: window.delegate) { [weak self] in self?.quit() }
+            let guardian = CloseGuard(instead: window.delegate) { [weak self] in self?.close() }
             self.guardian = guardian
             window.delegate = guardian
         }
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// Without this macOS shows nothing while the app is in front.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        show([.banner, .list, .sound])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler done: @escaping () -> Void
+    ) {
+        let clicked = response.notification.request.content.userInfo
+        let (event, task) = (clicked["event"] as? String, clicked["task"] as? String)
+        Task { @MainActor in
+            if let event { open(.existing(occurrenceID: event), in: .calendar) }
+            if let task { open(.task(id: task), in: .tasks) }
+        }
+        done()
     }
 }
 

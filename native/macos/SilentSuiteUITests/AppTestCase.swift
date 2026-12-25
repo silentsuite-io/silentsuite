@@ -18,8 +18,8 @@ class AppTestCase: XCTestCase {
         return app
     }
 
-    func launchDemo(zone: String = "Etc/UTC") -> XCUIApplication {
-        let app = launch(zone: zone, arguments: ["--demo"])
+    func launchDemo(zone: String = "Etc/UTC", arguments: [String] = []) -> XCUIApplication {
+        let app = launch(zone: zone, arguments: ["--demo"] + arguments)
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
