@@ -382,7 +382,9 @@ fn read_changes(
     order: &str,
     changes: &mut BTreeMap<u32, Vec<u8>>,
 ) -> rusqlite::Result<()> {
-    let mut statement = db.prepare(&format!("SELECT id, sealed FROM changes ORDER BY id {order}"))?;
+    let mut statement = db.prepare(&format!(
+        "SELECT id, sealed FROM changes ORDER BY id {order}"
+    ))?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         changes.insert(row.get(0)?, row.get(1)?);
@@ -639,7 +641,11 @@ mod tests {
         let crashed = folder.0.join("crashed").join("account.db");
         fs::create_dir_all(crashed.parent().unwrap()).unwrap();
         fs::write(&crashed, fs::read(folder.db()).unwrap()).unwrap();
-        fs::write(&logs(&crashed)[0], fs::read(&logs(&folder.db())[0]).unwrap()).unwrap();
+        fs::write(
+            &logs(&crashed)[0],
+            fs::read(&logs(&folder.db())[0]).unwrap(),
+        )
+        .unwrap();
         assert!(holds(&crashed, "late-item"));
 
         let (_store, contents) = Store::open(&crashed).unwrap();
