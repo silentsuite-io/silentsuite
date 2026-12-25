@@ -348,6 +348,9 @@ impl Editor {
             let is_wrong = parse_date(&moment.date.text()).is_none();
             moment.problem.set_visible(is_wrong);
             moment.time.set_visible(!form.all_day);
+            // Its place stays empty.
+            let space = if form.all_day { 128 } else { 0 };
+            moment.date.set_margin_end(space);
             let is_typed = moment
                 .time
                 .state_flags()

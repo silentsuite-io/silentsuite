@@ -324,6 +324,9 @@ impl EventFields {
         while let Some(line) = self.choices.first_child() {
             self.choices.remove(&line);
         }
+        // One that events cannot be put in is there only for this event.
+        let mut calendars: Vec<_> = calendars.iter().collect();
+        calendars.sort_by_key(|calendar| calendar.can_write || calendar.id != selected);
         let mut line = gtk::Box::builder().spacing(8).build();
         self.choices.append(&line);
         let mut taken = 0;

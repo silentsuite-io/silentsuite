@@ -181,12 +181,15 @@ cal-more:hover {
   opacity: 1;
 }
 
-/* The dialog of an event. It stands in the middle of the page and not of the window, which has a bar
-   of 37 above it. */
+/* Dialogs stand in the middle of the page and not of the window, which has a bar of 37 above it. */
+floating-sheet > sheet {
+  margin-top: 37px;
+}
+
+/* The dialog of an event */
 
 dialog.sheet sheet {
   border-radius: $radius-3xl;
-  margin-top: 37px;
   box-shadow: light-dark(0 25px 50px -12px $black-DEFAULT/25, 0 25px 50px -12px $black-DEFAULT/60);
 }
 
@@ -401,7 +404,7 @@ dropdown.sheet-small arrow {
 }
 
 .sheet-panel radio {
-  margin-right: 8px;
+  margin-right: 4px;
   min-height: 11px;
   min-width: 11px;
   -gtk-icon-size: 9px;
@@ -464,6 +467,13 @@ cal-choice:checked {
 
 cal-choice:disabled:not(:checked) {
   opacity: 0.5;
+}
+
+/* Only the opacity, and the field itself, say that something is off. */
+.sheet-body label:disabled,
+cal-choice label:disabled,
+cal-scope label:disabled {
+  filter: none;
 }
 
 cal-choice .cal-dot {

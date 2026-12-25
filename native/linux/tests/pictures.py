@@ -128,6 +128,8 @@ class Pictures(ui.AppTestCase):
         self.type('Philharmonie', 'Location')
         self.open_rule('Weekly', 2)
         self.focus(lambda: [self.field('Title')], 'the title')
+        key('End')
+        self.roll(4)
         self.take('calendar-new-open')
         self.end('calendar-new-open-end')
         self.click_on('Cancel')
@@ -135,21 +137,21 @@ class Pictures(ui.AppTestCase):
 
         self.pick('Planning')
         self.take('calendar-edit-series-top')
-        self.end('calendar-edit-series-end')
-        self.press('Custom')
-        self.see('Simple')
-        self.end('calendar-edit-series')
-        self.click_on('Delete event')
-        self.see('Delete recurring event')
-        self.take('calendar-series-delete')
-        self.click_on('Cancel')
-        self.see_no('Delete recurring event')
         self.type('Planning and review', 'Title')
         self.click_on('Done')
         self.see('Edit recurring event')
         self.take('calendar-series-question')
         self.click_on('Cancel')
         self.see_no('Edit recurring event')
+        self.end('calendar-edit-series-end')
+        self.click_on('Delete event')
+        self.see('Delete recurring event')
+        self.take('calendar-series-delete')
+        self.click_on('Cancel')
+        self.see_no('Delete recurring event')
+        self.press('Custom')
+        self.see('Simple')
+        self.end('calendar-edit-series')
         self.press('Cancel')
         self.editor_closes()
 
@@ -187,9 +189,14 @@ class Pictures(ui.AppTestCase):
 
     def end(self, name):
         """The end of the dialog, which is too high for the window."""
-        for _ in range(15):
-            subprocess.run(['xdotool', 'mousemove', '640', '500', 'click', '5'], check=True)
+        self.roll(5)
         self.take(name)
+
+    @staticmethod
+    def roll(button):
+        """Turns the wheel over the dialog, up with 4 and down with 5."""
+        subprocess.run(['xdotool', 'mousemove', '640', '500', 'click', '--repeat', '15', '--delay', '30', str(button)],
+                       check=True)
 
     def point_at(self, name):
         def is_there():

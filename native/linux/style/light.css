@@ -1287,10 +1287,13 @@ cal-more:hover {
   opacity: 1;
 }
 
+floating-sheet > sheet {
+  margin-top: 37px;
+}
+
 
 dialog.sheet sheet {
   border-radius: 24px;
-  margin-top: 37px;
   box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25);
 }
 
@@ -1505,7 +1508,7 @@ dropdown.sheet-small arrow {
 }
 
 .sheet-panel radio {
-  margin-right: 8px;
+  margin-right: 4px;
   min-height: 11px;
   min-width: 11px;
   -gtk-icon-size: 9px;
@@ -1566,6 +1569,12 @@ cal-choice:checked {
 
 cal-choice:disabled:not(:checked) {
   opacity: 0.5;
+}
+
+.sheet-body label:disabled,
+cal-choice label:disabled,
+cal-scope label:disabled {
+  filter: none;
 }
 
 cal-choice .cal-dot {
