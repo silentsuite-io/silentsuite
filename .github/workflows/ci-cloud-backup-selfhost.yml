@@ -6,7 +6,7 @@ name: CI Self-Host Cloud Backup
 on:
   pull_request:
     branches: [main]
-    paths: &paths
+    paths:
       - .github/workflows/ci-cloud-backup-selfhost.yml
       - self-host/.env.example
       - self-host/docker-compose.yml
@@ -27,8 +27,25 @@ on:
   # Main pushes run the same check, so a combination of merged pull requests
   # that breaks it shows on main.
   push:
-    branches: [main, feat/backup-selfhost]
-    paths: *paths
+    branches: [main]
+    paths:
+      - .github/workflows/ci-cloud-backup-selfhost.yml
+      - self-host/.env.example
+      - self-host/docker-compose.yml
+      - Dockerfile.server
+      - server/docker/**
+      - server/etebase_server/cloud_backup/**
+      - server/etebase_server/django/**
+      - server/etebase_server/fastapi/**
+      - server/etebase_server/hosted_caldav/keys.py
+      - server/etebase_server/hosted_caldav/transport.py
+      - server/etebase_server/hosted_caldav/management/commands/hosted_caldav_keygen.py
+      - server/etebase_server/settings.py
+      - server/requirements.txt
+      - apps/web/restore-tool/**
+      - packages/core/**
+      - patches/etebase@0.43.1.patch
+      - pnpm-lock.yaml
   workflow_dispatch:
 
 permissions:
@@ -135,7 +152,7 @@ jobs:
           EOF
           docker compose --profile cloud-backup up --detach --wait
           docker compose exec -T cloud-backup test -s /backup-key/keyring.json
-          test -z "$(docker compose exec -T server find / -xdev -name keyring.json)"
+          test -z "$(docker compose exec -T server ls -A /backup-key)"
 
       # In the private network of the stack, and reachable from this runner. The password exists for this run only.
       - name: Start a throwaway Nextcloud next to it
