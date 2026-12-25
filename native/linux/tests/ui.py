@@ -1488,6 +1488,26 @@ class ReminderTests(AppTestCase):
                 self.press('Try Again')
                 self.see('Stand-up,')
 
+    def test_window_comes_back_right_after_turning_on(self):
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        key('ctrl+w')
+        self.window_goes()
+        self.allow_notifications(False)
+        self.wait(self.has_window, 'the window does not come back')
+
+    def test_window_comes_back_for_each_reason(self):
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        self.create('locked and ended later')
+        self.press('Save')
+        self.editor_closes()
+        for shows in ['No Connection', 'Your session has ended']:
+            key('ctrl+w')
+            self.window_goes()
+            self.wait(self.has_window, 'the window does not come back', 20)
+            self.see(shows)
+
     def test_start_without_a_window(self):
         self.launch_demo(is_installed=True)
         self.turn_reminders_on()

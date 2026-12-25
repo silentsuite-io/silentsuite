@@ -152,14 +152,14 @@ impl Reminders {
     }
 
     /// Turns them off when the user signs out, or somebody else signs in after the session ended.
-    pub fn check_account(&self) {
+    /// Says whether that could be stored.
+    pub fn check_account(&self) -> bool {
         let account = self.account();
         let known = self.known.replace(account.clone());
         let on_for = self.on_for.borrow().clone();
         // Without an account since the start, the same user may sign in again.
-        if on_for.is_some() && on_for != account && (account.is_some() || known.is_some()) {
-            self.turn_off();
-        }
+        let is_other = on_for.is_some() && on_for != account;
+        !is_other || account.is_none() && known.is_none() || self.turn_off()
     }
 
     pub async fn show_due(&self) {

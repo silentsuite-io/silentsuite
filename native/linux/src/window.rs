@@ -155,9 +155,20 @@ pub struct MainWindow {
     editor: RefCell<Option<Rc<Frame>>>,
     /// While the user is asked whether to quit, or whether to close the window.
     leaving: Cell<bool>,
+    /// The user wants to quit, but the window is closing and waits for a save.
+    quits_next: Cell<bool>,
     reminders: Rc<Reminders>,
-    /// Whether there is something that a hidden window would keep from the user.
-    needs_user: Cell<bool>,
+    needs: RefCell<Vec<Need>>,
+}
+
+/// What a hidden window would keep from the user. There can be more than one, and each is news.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Need {
+    Failed,
+    SignedOut,
+    Ended,
+    Locked,
+    NoReminders,
 }
 
 impl MainWindow {
@@ -219,7 +230,8 @@ impl MainWindow {
             locked: Cell::default(),
             editor: RefCell::default(),
             leaving: Cell::default(),
-            needs_user: Cell::default(),
+            quits_next: Cell::default(),
+            needs: RefCell::default(),
         });
         main.add_actions();
         main.guard_changes(app);
@@ -233,11 +245,14 @@ impl MainWindow {
         let watcher = main.clone();
         main.model.listen(move |change| match change {
             Changed::Session => {
-                watcher.reminders.check_account();
+                let is_stored = watcher.reminders.check_account();
                 watcher.draw_session();
                 watcher.refresh_editor();
                 watcher.come_up();
                 watcher.show_reminders();
+                if !is_stored {
+                    watcher.say_went_wrong();
+                }
             }
             Changed::Calendar | Changed::Tasks | Changed::Contacts => watcher.draw(),
             Changed::Sync => {
@@ -264,17 +279,30 @@ impl MainWindow {
 
     /// Shows a hidden window as soon as there would be no more reminders, or nothing new for them.
     fn come_up(&self) {
-        let needs_user = match self.model.session() {
-            None => self.model.failed(),
-            Some(SessionState::Opening) => false,
-            Some(SessionState::SignedOut | SessionState::Ended { .. }) => true,
-            Some(SessionState::SignedIn { .. }) => {
-                self.model.is_locked() || !self.reminders.are_shown()
+        let mut needs = Vec::new();
+        match self.model.session() {
+            None if self.model.failed() => needs.push(Need::Failed),
+            None | Some(SessionState::Opening | SessionState::SignedIn { .. }) => {}
+            Some(SessionState::SignedOut) => needs.push(Need::SignedOut),
+            Some(SessionState::Ended { .. }) => needs.push(Need::Ended),
+        }
+        if self.model.username().is_some() {
+            if self.model.is_locked() {
+                needs.push(Need::Locked);
             }
-        };
-        if !self.needs_user.replace(needs_user) && needs_user {
+            if !self.reminders.are_shown() {
+                needs.push(Need::NoReminders);
+            }
+        }
+        let before = self.needs.replace(needs);
+        if self.has_news_since(&before) {
             self.show_window();
         }
+    }
+
+    fn has_news_since(&self, before: &[Need]) -> bool {
+        let needs = self.needs.borrow();
+        needs.iter().any(|need| !before.contains(need))
     }
 
     /// Leaves one that is not hidden where it is.
@@ -346,10 +374,15 @@ impl MainWindow {
         }
         let main = self.clone();
         glib::spawn_future_local(async move {
-            let needed_user = main.needs_user.get();
+            let before = main.needs.borrow().clone();
             let was_busy = editor.is_busy();
+            main.quits_next.set(false);
             while editor.is_busy() {
                 glib::timeout_future(Duration::from_millis(100)).await;
+            }
+            if main.quits_next.take() {
+                main.leaving.set(false);
+                return main.quit();
             }
             // It closes itself when all went well. Otherwise it now says why not.
             let may_close = if was_busy {
@@ -360,8 +393,7 @@ impl MainWindow {
             if may_close {
                 editor.close();
                 // Meanwhile the session may have ended, and nobody has seen that.
-                let is_news = main.needs_user.get() && !needed_user;
-                main.window.set_visible(is_news);
+                main.window.set_visible(main.has_news_since(&before));
             }
             main.leaving.set(false);
         });
@@ -382,6 +414,7 @@ impl MainWindow {
             return;
         }
         if self.leaving.replace(true) {
+            self.quits_next.set(true);
             return;
         }
         let main = self.clone();
@@ -501,10 +534,9 @@ impl MainWindow {
                 main,
                 move |is_stored: bool| {
                     main.draw_app_menu();
+                    main.come_up();
                     if !is_stored {
-                        glib::spawn_future_local(async move {
-                            main.say("Something went wrong.", "").await;
-                        });
+                        main.say_went_wrong();
                     }
                 }
             );
@@ -513,6 +545,11 @@ impl MainWindow {
         self.on(&action("about", None), |main, _| {
             about().present(Some(&main.window))
         });
+    }
+
+    fn say_went_wrong(self: &Rc<Self>) {
+        let main = self.clone();
+        glib::spawn_future_local(async move { main.say("Something went wrong.", "").await });
     }
 
     /// Actions do nothing while a dialog is open or nobody is signed in, though their keys arrive.
