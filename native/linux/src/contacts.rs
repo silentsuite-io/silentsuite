@@ -34,6 +34,7 @@ impl ContactsView {
         let list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
+        list.update_property(&[accessible::Property::Label("Contacts")]);
         let view = Rc::new(Self {
             root: gtk::Box::new(gtk::Orientation::Horizontal, 0),
             search: Search::new("No Contacts", "x-office-address-book-symbolic"),

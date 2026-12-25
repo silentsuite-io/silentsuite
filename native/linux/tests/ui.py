@@ -852,9 +852,10 @@ class ContactTests(AppTestCase):
         the Tab key goes on to the card."""
         def rows():
             return self.controls(name) + self.controls(f'{name},')
-        names = ['Beispiel', 'Old Card', 'Choir', 'Front Desk', 'Dr. Grace', 'Ada', 'Augusta', 'Zoë']
-        self.focus(lambda: [row for start in names for row in self.nodes(start)
-                            if has(row, Atspi.StateType.FOCUSABLE)], 'the list')
+
+        def is_in_list(node):
+            return has(node, Atspi.StateType.FOCUSABLE) and node.get_parent().get_name() == 'Contacts'
+        self.focus(lambda: [node for node in walk(self.root()) if is_in_list(node)], 'the list')
         key('Home')
         for _ in range(12):
             if any(has(row, Atspi.StateType.FOCUSED) for row in rows()):
