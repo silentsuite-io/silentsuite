@@ -228,6 +228,14 @@ class DeviceImportRuntimeTest {
         assertEquals("the series UID is on its master and its one exception row", 2, copied.count { it.uid == seriesUid })
         assertNotNull(series.exDate)
         assertEquals("Moved", copied.single { it.originalId == series.id }.title)
+
+        // The lookup a file import uses to update an event: the series, never an exception on its own.
+        assertEquals(series.id, destination.findByUid(seriesUid)?.id)
+        val other = calendar(destination.account, "other-uid")
+        insertEvent(other, exception(series.id, "series-sync", start + week, "Moved", start + week, cancelled = false).apply {
+            put(Events.UID_2445, seriesUid)
+        })
+        assertNull("an exception row is not its series", other.findByUid(seriesUid))
     }
 
     @Test
