@@ -1,0 +1,90 @@
+name: Reference pictures of the web app
+
+# Pictures of the web app with made-up data, which the native desktop apps are compared with.
+# See native/parity/capture.mjs.
+on:
+  push:
+    branches: [feature/native-parity-shots]
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Only these sizes, such as 1280,1440,1280@2x
+        default: ''
+      only:
+        description: Only the states that match this expression, such as ^calendar-
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # For the commit of the web app that the pictures show.
+          fetch-depth: 0
+          filter: blob:none
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          pnpm --filter @silentsuite/web... install --frozen-lockfile
+          npm ci --prefix desktop --ignore-scripts
+          node desktop/node_modules/playwright-core/cli.js install --with-deps --no-shell chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji
+          python -m venv "$RUNNER_TEMP/server-venv"
+          "$RUNNER_TEMP/server-venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+      # The same local server and certificates as in desktop.yml. From here on, no program on this
+      # machine finds a real server of SilentSuite or Etebase.
+      - name: Prepare the server
+        run: |
+          bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+          {
+            node desktop/test/fixtures/hosts.mjs
+            for host in '' www. app. api. server. docs. billing.; do echo "0.0.0.0 ${host}silentsuite.io"; done
+            for host in '' www. api.; do echo "0.0.0.0 ${host}etebase.com ${host}etesync.com"; done
+          } | sudo tee -a /etc/hosts
+      - name: Build the web app as self-hosted
+        working-directory: apps/web
+        run: node node_modules/next/dist/bin/next build
+        env:
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SELF_HOSTED: 'true'
+          NEXT_PUBLIC_ETEBASE_SERVER_URL: https://app.ss-fixture.test:8443
+          NEXT_PUBLIC_SENTRY_DSN: ''
+      - name: Take the pictures
+        env:
+          SIZES: ${{ inputs.sizes }}
+          ONLY: ${{ inputs.only }}
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SELF_HOSTED: 'true'
+          NEXT_PUBLIC_ETEBASE_SERVER_URL: https://app.ss-fixture.test:8443
+        run: |
+          WEB_COMMIT="$(git merge-base HEAD origin/main)"
+          export WEB_COMMIT NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/test-ca/ca.pem"
+          # The pictures show the web app as it is on main.
+          git diff --quiet "$WEB_COMMIT" HEAD -- apps/web packages
+          node native/parity/capture.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: web-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 5
+          if-no-files-found: error
