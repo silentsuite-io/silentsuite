@@ -229,6 +229,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val retry = remoteSyncOverride?.invoke(RemoteSync(sharedToken, rebuild))
                 ?: NewSync.run(context, account, serviceType, cachedCollection.col.uid) { RemoteSync(sharedToken, rebuild) }
             if (retry != null) return if (retry > 0) failUnresolved(retry) else finished()
+            check(!NewSync.only) { "The old sync must not run in this build" }
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>

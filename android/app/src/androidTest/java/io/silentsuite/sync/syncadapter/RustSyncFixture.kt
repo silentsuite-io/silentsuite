@@ -42,6 +42,7 @@ internal class RustSyncFixture(val session: String = newSession) {
     }
 
     init {
+        NewSync.only = false
         ContentResolver.setMasterSyncAutomatically(false)
         HttpClient.testInterceptor = fake
         requestSyncDispatchOverride = { _, _, _ -> }
@@ -133,6 +134,7 @@ internal class RustSyncFixture(val session: String = newSession) {
 
     /** Removes the accounts. [clear] first deletes what a test stored for each one. */
     fun close(clear: (Account) -> Unit) {
+        NewSync.only = true
         remoteSyncOverride = null
         fake.releaseAll()
         fake.clearAnswers()

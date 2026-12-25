@@ -31,11 +31,17 @@ internal object NewSync {
     private const val MAX_UNFINISHED = 3
     private val version = BuildConfig.VERSION_CODE.toString()
 
+    /**
+     * TEST BUILD ONLY, never for main: every calendar, address book and task list syncs in Rust, whatever the switch
+     * says. There is no pause and no other sync to take over, so a failure shows. The comparison tests clear it.
+     */
+    @Volatile internal var only = true
+
     /** What runs a sync, or null when the library does not load. Only tests replace it. */
     @Volatile internal var engine: () -> ((SyncManager<*>.RemoteSync) -> Int)? =
         { if (RustSync.available) RustSync::run else null }
 
-    fun state(manager: AccountManager, account: Account): State = try {
+    fun state(manager: AccountManager, account: Account): State = if (only) State.ON else try {
         when {
             manager.getUserData(account, KEY_ENABLED) != "true" -> State.OFF
             manager.getUserData(account, KEY_PAUSED) == version -> State.PAUSED
@@ -52,6 +58,12 @@ internal object NewSync {
     /** Runs [sync] in Rust and returns how many items still need a retry, or null when the app's own sync has to run. */
     fun run(context: Context, account: Account, type: CollectionInfo.Type, collection: String,
             sync: () -> SyncManager<*>.RemoteSync): Int? {
+        if (only) {
+            Logger.log.info("Using only the new sync: $type")
+            val engine = engine() ?: throw IllegalStateException("The new sync cannot be loaded")
+            // Its own type would be repeated quietly.
+            return try { engine(sync()) } catch (e: RustSyncException) { throw IllegalStateException("The new sync failed", e) }
+        }
         if (type != CollectionInfo.Type.CALENDAR) return null
         val manager = AccountManager.get(context)
         if (state(manager, account) != State.ON) return null
