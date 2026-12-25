@@ -46,7 +46,9 @@ fn stamp() -> Stamp<'static> {
 fn save(content: &str, change: impl FnOnce(&mut EventDraft)) -> String {
     let event = Event::read(content).unwrap();
     let host = TimeZone::UTC;
-    let key = event.repeats().then(|| event.key(event.start_at(&host), &host));
+    let key = event
+        .repeats()
+        .then(|| event.key(event.start_at(&host), &host));
     let mut draft = event.occurrence(key, &host).unwrap().draft("home", &host);
     change(&mut draft);
     let scope = EditScope::AllOccurrences;
@@ -78,10 +80,12 @@ fn times(content: &str) -> Vec<(String, String)> {
     };
     let event = Event::read(content).unwrap();
     let shown = event.shown_in(&year, &TimeZone::UTC);
-    let shown = shown.iter().map(|one| match one.span(&TimeZone::UTC, "UTC") {
-        EventSpan::Timed { start, end, .. } => (text(start), text(end)),
-        EventSpan::AllDay { .. } => panic!("a whole day"),
-    });
+    let shown = shown
+        .iter()
+        .map(|one| match one.span(&TimeZone::UTC, "UTC") {
+            EventSpan::Timed { start, end, .. } => (text(start), text(end)),
+            EventSpan::AllDay { .. } => panic!("a whole day"),
+        });
     let mut times: Vec<_> = shown.collect();
     times.sort();
     times
@@ -235,10 +239,16 @@ fn a_new_text_or_end_keeps_the_changed_occurrences() {
 
 #[test]
 fn a_deleted_occurrence_takes_only_its_own_change_with_it() {
-    let quoted = CHANGED.replace("ID;TZID=Europe/Vienna:20260720T10", "ID;TZID=\"Europe/Vienna\":20260720T10");
+    let quoted = CHANGED.replace(
+        "ID;TZID=Europe/Vienna:20260720T10",
+        "ID;TZID=\"Europe/Vienna\":20260720T10",
+    );
     let monthly = SERIES.replace("FREQ=WEEKLY;COUNT=4", "FREQ=MONTHLY;BYDAY=1MO;COUNT=5");
     let august = CHANGED
-        .replace("ID;TZID=Europe/Vienna:20260720", "ID;TZID=Europe/Vienna:20260803")
+        .replace(
+            "ID;TZID=Europe/Vienna:20260720",
+            "ID;TZID=Europe/Vienna:20260803",
+        )
         .replace(":20260720T", ":20260804T");
     for (series, changed, deleted, stays) in [
         (SERIES, CHANGED, 2, false),
@@ -290,9 +300,8 @@ fn zones_are_known_by_other_names_too() {
         assert_eq!(starts(&content), [start], "{zone}");
         check_rename(&content);
     }
-    let content = event(
-        "DTSTART;TZID=W. Europe Standard Time:20260328T100000\nRRULE:FREQ=DAILY;COUNT=3",
-    );
+    let content =
+        event("DTSTART;TZID=W. Europe Standard Time:20260328T100000\nRRULE:FREQ=DAILY;COUNT=3");
     let expected = ["03-28T09:00", "03-29T08:00", "03-30T08:00"];
     assert_eq!(starts(&content), expected);
 }

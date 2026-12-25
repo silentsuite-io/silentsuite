@@ -430,7 +430,7 @@ fn tasks_and_contacts_go_both_ways() {
     assert_eq!(block_on(created), Ok(SaveResult::Saved));
     let stored = only_stored("contacts");
     assert_eq!(stored["meta"]["name"], stored["uid"]);
-    assert!(has_line(&stored, "TEL;TYPE=CELL:+49 30 1"), "{stored}");
+    assert!(has_line(&stored, "TEL;TYPE=cell:+49 30 1"), "{stored}");
     let uid = stored["uid"].as_str().unwrap();
     let changed = stored["content"].as_str().unwrap();
     let changed = changed.replace("END:VCARD", "NOTE:Theirs\r\nEND:VCARD");

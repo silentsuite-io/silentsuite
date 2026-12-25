@@ -659,7 +659,7 @@ mod tests {
             let http = Script::new([answer(status, &[])]);
             let (session, stored) = session(&http, Some(GRANT));
             let answer = SdkClient(session.clone()).put(ITEMS, Some("first"), vec![]);
-            assert!(matches!(answer.as_result(), Err(SdkError::ServerError(_))));
+            assert!(matches!(answer.error_for_status(), Err(SdkError::ServerError(_))));
             assert!(session.last_was_unanswered() && !session.has_ended());
             // The session is not renewed either.
             assert_eq!(http.asked.borrow().len(), 1);
@@ -668,7 +668,7 @@ mod tests {
         let http = Script::new([refused(), renewed(), answer(401, &[])]);
         let (session, _) = session(&http, Some(GRANT));
         let answer = SdkClient(session.clone()).get(ITEMS, Some("first"));
-        assert!(matches!(answer.as_result(), Err(SdkError::ServerError(_))));
+        assert!(matches!(answer.error_for_status(), Err(SdkError::ServerError(_))));
         assert!(!session.has_ended());
     }
 

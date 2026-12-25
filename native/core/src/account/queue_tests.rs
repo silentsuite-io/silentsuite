@@ -616,7 +616,10 @@ fn an_edit_of_a_new_event_that_may_be_saved_is_not_made_twice() {
         (kept.change.as_str(), kept.draft.title.as_str()),
         (edited.as_str(), "Dive")
     );
-    assert_eq!(kept.save(&mut account), SAVED);
+    // Until the next sync the app does not count on the server.
+    waits(kept.save(&mut account));
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert!(entries(&account).is_empty());
     assert_eq!(on_server(&device), ["Dive"]);
 }
 
