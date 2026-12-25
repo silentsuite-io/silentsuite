@@ -583,6 +583,23 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
 }
 
 #[test]
+fn an_account_can_close_some_time_after_a_save() {
+    let app = App::new("ada", true);
+    let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
+    assert_eq!(app.create("locked later", 2), SAVED);
+    assert_eq!(copy(), OfflineCopy::Kept);
+    app.until("lock", || copy() == OfflineCopy::Locked);
+    block_on(app.0.sync_now()).unwrap();
+    app.until("confirmation", || copy() == OfflineCopy::Kept);
+
+    assert_eq!(app.create("ended later", 2), SAVED);
+    let state = || block_on(app.0.session_state()).unwrap();
+    let has_ended = || matches!(state(), SessionState::Ended { .. });
+    assert!(!has_ended());
+    app.until("end", has_ended);
+}
+
+#[test]
 fn a_change_says_whether_it_is_stored() {
     for (username, remember, state) in [
         ("ada", false, OfflineCopy::NotKept),

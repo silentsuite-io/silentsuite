@@ -147,6 +147,7 @@ impl CoreClient {
     /// - `unconfirmed found`: a sync finds five seconds later that it was saved.
     /// - `ended`: the session ends, and nothing is saved.
     /// - `locked`: the account becomes `OfflineCopy::Locked`, and nothing is saved.
+    /// - `ended later`, `locked later`: it is saved, and three seconds later the same happens.
     /// - `online`, in the account `offline`: a second later there is a connection, and everything
     ///   that waits gets the result of its title.
     #[uniffi::constructor]
