@@ -25,6 +25,8 @@ use waiting::Change;
 const FOUND_AFTER: Duration = Duration::from_secs(5);
 const CHANGED_AFTER: Duration = Duration::from_secs(2);
 const ONLINE_AFTER: Duration = Duration::from_secs(1);
+/// Long enough to hide the window first.
+const CLOSED_AFTER: Duration = Duration::from_secs(3);
 
 pub(crate) struct FakeAccount {
     pub(crate) session: SessionState,
@@ -60,6 +62,8 @@ enum Later {
     Changed(u32),
     Online,
     Rings,
+    Ends,
+    Locks,
 }
 
 #[derive(Clone)]
@@ -232,6 +236,8 @@ impl FakeAccount {
                 }
             }
             Later::Online => self.connect(),
+            Later::Ends => self.end_session(),
+            Later::Locks => self.lock(),
             Later::Rings => {
                 self.has_rung = true;
                 self.changed = &[CoreChange::Reminders];
