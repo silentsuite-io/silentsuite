@@ -1312,10 +1312,10 @@ mod tests {
     use serde_bytes::ByteBuf;
 
     use super::*;
-    use crate::admission::tests::{json, proof, summary, whoami};
+    use crate::admission::tests::{json, problem, proof, summary, whoami};
     use crate::files::tests::Folder;
     use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
-    use crate::transport::script::{answer, Script};
+    use crate::transport::script::{answer, refused, Script};
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -1511,7 +1511,7 @@ mod tests {
             let grant = "grant-bbbbbbbbbbbbbbbbbbbb";
             answer(200, &[("token", "next"), ("refreshToken", grant)])
         };
-        let expired = || [answer(401, &[]), renewed(), list(Vec::new())];
+        let expired = || [refused(), renewed(), list(Vec::new())];
         let answers = [challenge(&SALT), login()].into_iter().chain(expired());
         let http = Script::new(answers.chain(expired()));
         let mut account = account(&http, &store);
@@ -1673,7 +1673,7 @@ mod tests {
             [whoami(), proof(), summary(false)],
             [whoami(), proof(), summary(true)],
             [whoami(), proof(), json(503, "")],
-            [whoami(), proof(), json(404, "")],
+            [whoami(), proof(), problem(404)],
             [challenge(&SALT), login(), whoami()],
             [proof(), summary(false), json(200, "")],
         ];
@@ -1724,7 +1724,7 @@ mod tests {
     #[test]
     fn a_hosted_account_without_access_is_not_signed_in() {
         let store = Arc::default();
-        let answers = [whoami(), proof(), json(404, ""), json(200, "")];
+        let answers = [whoami(), proof(), problem(404), json(200, "")];
         let (account, step, http) = hosted(answers, &store);
         assert_eq!(step, Err(CoreError::NoHostedAccess));
         assert_eq!(lock(&account.view).session, SessionState::SignedOut);
@@ -1750,7 +1750,7 @@ mod tests {
         let _ = hosted([whoami(), proof(), summary(false)], &store);
         let without_billing = || [whoami(), proof(), json(503, "")];
         assert_eq!(start(without_billing()), [read_write; 2]);
-        let refused = [whoami(), proof(), json(404, "")];
+        let refused = [whoami(), proof(), problem(404)];
         assert_eq!(start(refused), [read_write, None]);
         assert_eq!(start(without_billing()), [unconfirmed; 2]);
     }

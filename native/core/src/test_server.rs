@@ -15,7 +15,7 @@ use crate::admission::tests::{proof, summary, whoami};
 use crate::server::{Hosted, Server};
 use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
 use crate::sign_in::{SignIn, SignedIn};
-use crate::transport::script::{answer, Script};
+use crate::transport::script::{answer, refused, Script};
 use crate::transport::{decode, Http, NoAnswer, Request};
 
 const CALENDAR: &str = "etebase.vevent";
@@ -85,6 +85,8 @@ pub(crate) struct TestServer {
     pub(crate) refuses: Cell<Option<(u16, &'static str)>>,
     /// Single items come in a form that nobody can read.
     pub(crate) is_broken: Cell<bool>,
+    /// A proxy in front of the server answers for single items.
+    pub(crate) has_no_route: Cell<bool>,
 }
 
 fn missing() -> Reply {
@@ -104,6 +106,7 @@ impl TestServer {
             forgotten: Cell::new(0),
             refuses: Cell::new(None),
             is_broken: Cell::new(false),
+            has_no_route: Cell::new(false),
         })
     }
 
@@ -130,6 +133,13 @@ impl TestServer {
         let clock = state.clock;
         state.collections.remove(calendar).unwrap();
         state.removed.push((clock, calendar.to_owned()));
+    }
+
+    /// Without a trace, which only an administrator can do.
+    pub(crate) fn erase(&self, calendar: &str, uid: &str) {
+        let mut state = self.state.borrow_mut();
+        let stored = state.collections.get_mut(calendar).unwrap();
+        stored.items.remove(uid).unwrap();
     }
 
     /// `None` for an stoken it does not know.
@@ -333,7 +343,7 @@ impl Http for TestServer {
         match parts.as_slice() {
             ["authentication", "login_challenge"] => challenge(&SALT),
             ["authentication", "login"] => login(),
-            _ if self.has_ended.get() => answer(401, &[]),
+            _ if self.has_ended.get() => refused(),
             ["authentication", "logout"] => answer(200, &[]),
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
@@ -342,6 +352,7 @@ impl Http for TestServer {
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
             ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
+            ["collection", _, "item", _] if self.has_no_route.get() => answer(404, &[]),
             ["collection", calendar, "item", item] => self.item(calendar, item),
             ["collection", calendar, "item", item, "revision"] => {
                 self.revisions(calendar, item, &query)

@@ -1,8 +1,9 @@
 //! The offline copy of one account: a SQLite file with the SDK's own encrypted records, how far they
 //! were read, and the changes that wait. It opens only with the account's key, which is not in it.
 //!
-//! What can be read without the key: UIDs, revisions, access levels, the number and size of items
-//! and of waiting changes, and when the last sync was.
+//! What can be read without the key: UIDs, revisions, access levels, the server's sync tokens, which
+//! collections are of the same type, the number and size of items and of waiting changes, and when the
+//! last sync was.
 //!
 //! What the server sent and how far that goes are stored in one transaction. Otherwise the server
 //! would not send a change again that never reached the disk.
@@ -18,6 +19,8 @@ use rusqlite::types::FromSql;
 use rusqlite::{params, Connection, Error, ErrorCode, OpenFlags, OptionalExtension, Transaction};
 
 pub(crate) const EXTENSION: &str = "db";
+/// Of a complete new file that is to replace a damaged one.
+const WHOLE: &str = "whole";
 const VERSION: i64 = 1;
 const TABLES: &str = "
     BEGIN IMMEDIATE;
@@ -90,6 +93,7 @@ impl Store {
     pub(crate) fn open(file: &Path) -> Result<(Self, Contents), StoreError> {
         let folder = file.parent().expect("a file in a folder");
         fs::create_dir_all(folder).map_err(|_| StoreError::Unusable)?;
+        finish_replacement(file)?;
         Self::open_as_it_is(file).or_else(|error| match error {
             StoreError::Damaged => Self::open_damaged(file),
             StoreError::Unusable => Err(error),
@@ -127,7 +131,7 @@ impl Store {
         Ok((store, contents))
     }
 
-    /// The old file stays until the new one is complete.
+    /// The old file and its log stay until the new one is complete.
     fn open_damaged(file: &Path) -> Result<(Self, Contents), StoreError> {
         let mut changes = readable_changes(file);
         let next = changes.keys().next_back().map_or(1, |last| last + 1);
@@ -145,13 +149,10 @@ impl Store {
             written.map_err(not_written)?;
             // Closing it empties its log.
             drop(store);
-            // The old log would be applied to the new file.
-            for log in logs(file) {
-                delete_file(&log)?;
-            }
-            fs::rename(&new, file)
+            fs::rename(&new, file.with_extension(WHOLE))
         };
         replaced().map_err(|_| StoreError::Unusable)?;
+        finish_replacement(file)?;
         Self::open_as_it_is(file)
     }
 
@@ -333,6 +334,7 @@ impl Writer<'_> {
 /// How many changes wait in a file, which needs no key. An error if that cannot be said. No file is
 /// made.
 pub(crate) fn count_changes(file: &Path) -> Result<usize, StoreError> {
+    finish_replacement(file)?;
     let db = connect(file, OpenFlags::empty())?;
     let count: i64 = db.query_row("SELECT count(*) FROM changes", [], |row| row.get(0))?;
     Ok(usize::try_from(count).unwrap_or_default())
@@ -340,9 +342,27 @@ pub(crate) fn count_changes(file: &Path) -> Result<usize, StoreError> {
 
 /// Deletes the file with everything that belongs to it. It must not be open.
 pub(crate) fn delete(file: &Path) -> io::Result<()> {
-    delete_database(file)?;
-    // From replacing a damaged file that was interrupted.
-    delete_database(&file.with_extension("new"))
+    // From replacing a damaged file that was interrupted. First, or it could come back.
+    delete_database(&file.with_extension("new"))?;
+    delete_file(&file.with_extension(WHOLE))?;
+    delete_database(file)
+}
+
+/// Puts the new file in the place of a damaged one, also at the next start after a crash: from the
+/// moment the old one has lost its log, only the new one has all changes that could be read.
+fn finish_replacement(file: &Path) -> Result<(), StoreError> {
+    let whole = file.with_extension(WHOLE);
+    let finish = || -> io::Result<()> {
+        if whole.try_exists()? {
+            // The old log would be applied to the new file.
+            for log in logs(file) {
+                delete_file(&log)?;
+            }
+            fs::rename(&whole, file)?;
+        }
+        Ok(())
+    };
+    finish().map_err(|_| StoreError::Unusable)
 }
 
 fn delete_database(file: &Path) -> io::Result<()> {
@@ -638,6 +658,34 @@ pub(crate) mod tests {
         assert_eq!(contents.changes, expected);
         // Everything else is read from the server again.
         assert_eq!((contents.collections.len(), contents.stoken), (0, None));
+    }
+
+    #[test]
+    fn a_replacement_that_was_interrupted_goes_on() {
+        for counts_first in [false, true] {
+            let folder = Folder::new("store-interrupted");
+            let file = folder.db();
+            let made = file.with_file_name("made.db");
+            let (mut store, _) = Store::open(&made).unwrap();
+            fill(&mut store);
+            drop(store);
+            // The old file has lost one of its logs already.
+            fs::rename(&made, file.with_extension(WHOLE)).unwrap();
+            fs::write(&file, record("text")).unwrap();
+            fs::write(&logs(&file)[1], record("log")).unwrap();
+            if counts_first {
+                assert_eq!(count_changes(&file), Ok(2));
+            }
+            let (store, contents) = Store::open(&file).unwrap();
+            assert_eq!(contents.changes, changes());
+            drop(store);
+            assert!(!file.with_extension(WHOLE).exists());
+
+            fs::write(file.with_extension(WHOLE), record("text")).unwrap();
+            delete(&file).unwrap();
+            let left = fs::read_dir(file.parent().unwrap()).unwrap();
+            assert_eq!(left.count(), 0);
+        }
     }
 
     #[test]

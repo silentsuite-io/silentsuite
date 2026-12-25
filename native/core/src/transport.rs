@@ -173,6 +173,15 @@ fn is_grant(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
+/// The server gives one with each no. A proxy in front of it does not.
+pub(crate) fn code_of(answer: &Answer) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Body {
+        code: String,
+    }
+    decode(&answer.body).map(|body: Body| body.code)
+}
+
 pub(crate) fn decode<T: DeserializeOwned>(body: &[u8]) -> Option<T> {
     rmp_serde::from_slice(body).ok()
 }
@@ -276,8 +285,22 @@ impl Session {
         )
     }
 
+    /// With 401, 404 and 409 the session, the data or a revision is no more. Only the server knows
+    /// that. A proxy in front of it can answer the same, for example while the server starts again,
+    /// and then nobody knows what the server says.
+    ///
+    /// Nothing is ended or removed after a 403. One from a proxy that will not pass on a certain
+    /// change is a no to that change and does not hold up the others.
+    fn send_to_server(&self, request: &Request) -> Result<Answer, NoAnswer> {
+        let answer = self.http.send(request)?;
+        if matches!(answer.status, 401 | 404 | 409) && code_of(&answer).is_none() {
+            return Err(NoAnswer::Unanswered);
+        }
+        Ok(answer)
+    }
+
     fn post(&self, path: &str, authorization: String) -> Result<Answer, NoAnswer> {
-        self.http.send(&Request {
+        self.send_to_server(&Request {
             method: Method::Post,
             url: self.api.join(path).expect("a relative path"),
             authorization: Some(authorization),
@@ -324,7 +347,7 @@ impl Session {
     ) -> Result<Answer, NoAnswer> {
         // The SDK holds the token from its sign-in or restore, which a renewal has made stale.
         let authorization = authorized.then(|| format!("Token {}", self.tokens.borrow().access));
-        self.http.send(&Request {
+        self.send_to_server(&Request {
             method,
             url: url.clone(),
             authorization,
@@ -337,7 +360,7 @@ impl Session {
     /// A request of the core itself, answered in JSON. It has no body.
     pub(crate) fn ask(&self, method: Method, path: &str) -> Result<Answer, NoAnswer> {
         let send = || {
-            self.http.send(&Request {
+            self.send_to_server(&Request {
                 method,
                 url: self.api.join(path).expect("a relative path"),
                 authorization: Some(format!("Token {}", self.tokens.borrow().access)),
@@ -363,12 +386,7 @@ impl Session {
                 // A proxy in front of the server gives these without knowing what the server did.
                 self.unanswered.set((500..=599).contains(&answer.status));
                 if (400..=499).contains(&answer.status) {
-                    #[derive(Deserialize)]
-                    struct Body {
-                        code: String,
-                    }
-                    let body = decode::<Body>(&answer.body);
-                    *self.refusal.borrow_mut() = body.map(|body| body.code);
+                    *self.refusal.borrow_mut() = code_of(&answer);
                 }
                 sdk_answer(answer)
             }
@@ -470,6 +488,11 @@ pub(crate) mod script {
         }
     }
 
+    /// The server does not take the session.
+    pub(crate) fn refused() -> Reply {
+        answer(401, &[("code", "authentication_failed")])
+    }
+
     impl Http for Script {
         fn send(&self, request: &Request) -> Reply {
             let path = &request.url[url::Position::BeforePath..];
@@ -498,7 +521,7 @@ pub(crate) mod script {
 
 #[cfg(test)]
 mod tests {
-    use super::script::{answer, Script};
+    use super::script::{answer, refused, Script};
     use super::*;
 
     const ITEMS: &str = "https://sync.example.com/base/api/v1/collection/";
@@ -536,12 +559,7 @@ mod tests {
 
     #[test]
     fn an_expired_session_is_renewed_once_and_the_request_sent_again() {
-        let http = Script::new([
-            answer(401, &[]),
-            renewed(),
-            answer(200, &[]),
-            answer(200, &[]),
-        ]);
+        let http = Script::new([refused(), renewed(), answer(200, &[]), answer(200, &[])]);
         let (session, stored) = session(&http, Some(GRANT));
         let client = SdkClient(session.clone());
         assert_eq!(client.post(ITEMS, Some("first"), vec![1, 2]).status(), 200);
@@ -570,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_refused_renewal_ends_the_session() {
-        let http = Script::new([answer(401, &[]), answer(401, &[]), answer(401, &[])]);
+        let http = Script::new([refused(), refused(), refused()]);
         let (session, stored) = session(&http, Some(GRANT));
         let client = SdkClient(session.clone());
         assert_eq!(client.get(ITEMS, Some("first")).status(), 401);
@@ -587,15 +605,11 @@ mod tests {
             Err(NoAnswer::NotSent),
             Err(NoAnswer::Unanswered),
             answer(503, &[]),
+            // Not from the server.
+            answer(401, &[]),
             answer(200, &[("token", "second")]),
         ] {
-            let http = Script::new([
-                answer(401, &[]),
-                unclear,
-                answer(401, &[]),
-                renewed(),
-                answer(200, &[]),
-            ]);
+            let http = Script::new([refused(), unclear, refused(), renewed(), answer(200, &[])]);
             let (session, stored) = session(&http, Some(GRANT));
             let client = SdkClient(session.clone());
             let failed = client.put(ITEMS, Some("first"), vec![]);
@@ -610,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_session_without_a_grant_ends_at_the_first_refusal() {
-        let http = Script::new([answer(401, &[])]);
+        let http = Script::new([refused()]);
         let (session, _) = session(&http, None);
         assert_eq!(
             SdkClient(session.clone())
@@ -627,7 +641,7 @@ mod tests {
             Err(NoAnswer::Unanswered),
             Err(NoAnswer::NotSent),
             answer(502, &[]),
-            answer(409, &[]),
+            answer(409, &[("code", "wrong_etag")]),
         ]);
         let (session, _) = session(&http, None);
         let client = SdkClient(session.clone());
@@ -637,6 +651,25 @@ mod tests {
             unanswered.push(session.last_was_unanswered());
         }
         assert_eq!(unanswered, [true, false, true, false]);
+    }
+
+    #[test]
+    fn what_only_the_server_can_know_is_not_taken_from_a_proxy() {
+        for status in [401, 404, 409] {
+            let http = Script::new([answer(status, &[])]);
+            let (session, stored) = session(&http, Some(GRANT));
+            let answer = SdkClient(session.clone()).put(ITEMS, Some("first"), vec![]);
+            assert!(matches!(answer.as_result(), Err(SdkError::Connection(_))));
+            assert!(session.last_was_unanswered() && !session.has_ended());
+            // The session is not renewed either.
+            assert_eq!(http.asked.borrow().len(), 1);
+            assert!(stored.borrow().is_empty());
+        }
+        let http = Script::new([refused(), renewed(), answer(401, &[])]);
+        let (session, _) = session(&http, Some(GRANT));
+        let answer = SdkClient(session.clone()).get(ITEMS, Some("first"));
+        assert!(matches!(answer.as_result(), Err(SdkError::Connection(_))));
+        assert!(!session.has_ended());
     }
 
     #[test]
@@ -667,5 +700,13 @@ mod tests {
         session.log_out();
         assert_eq!(http.paths(), ["/base/api/v1/authentication/logout/"]);
         assert_eq!(authorizations(&http), [format!("Refresh {GRANT}")]);
+    }
+
+    #[test]
+    fn only_the_server_says_that_a_session_was_over() {
+        for (answer, is_over) in [(refused(), true), (answer(401, &[]), false)] {
+            let (session, _) = session(&Script::new([answer]), Some(GRANT));
+            assert_eq!(session.log_out(), is_over);
+        }
     }
 }
