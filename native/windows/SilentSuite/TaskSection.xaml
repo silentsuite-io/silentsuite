@@ -69,7 +69,8 @@
                 AutomationProperties.Name="{x:Bind Title}"
                 Click="OnDone"
                 IsChecked="{x:Bind IsDone}"
-                IsEnabled="{x:Bind CanWrite}" />
+                IsEnabled="{x:Bind CanWrite}"
+                Tag="{x:Bind}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
               <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
               <TextBlock

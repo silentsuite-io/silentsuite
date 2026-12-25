@@ -72,7 +72,8 @@
                 Height="36"
                 AutomationProperties.AccessibilityView="Raw"
                 DisplayName="{x:Bind Name}"
-                IsGroup="{x:Bind IsGroup}" />
+                IsGroup="{x:Bind IsGroup}"
+                Tag="{x:Bind}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
               <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
               <TextBlock
@@ -90,6 +91,7 @@
                 Click="OnFavorite"
                 IsEnabled="{x:Bind CanWrite}"
                 Style="{ThemeResource SubtleButtonStyle}"
+                Tag="{x:Bind}"
                 ToolTipService.ToolTip="{x:Bind FavoriteName}">
               <FontIcon FontSize="16" Glyph="{x:Bind Star}" />
             </Button>

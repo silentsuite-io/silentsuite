@@ -115,11 +115,11 @@ public sealed partial class ContactSection : Section
     private async void OnFavorite(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
-        if (button.DataContext is not ContactLine line) return;
+        if (button.Tag is not ContactLine line) return;
         button.IsEnabled = false;
         await Page.Save(line.Name, () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
         // The button may be for another contact by now.
-        button.IsEnabled = (button.DataContext as ContactLine)?.CanWrite == true;
+        button.IsEnabled = (button.Tag as ContactLine)?.CanWrite == true;
     }
 
     // Photos are read only for the lines on screen.
@@ -141,7 +141,7 @@ public sealed partial class ContactSection : Section
                 return; // The initials stay.
             }
         }
-        if (picture.DataContext is ContactLine now && now.Id == line.Id) picture.ProfilePicture = photo.Image;
+        if (picture.Tag is ContactLine now && now.Id == line.Id) picture.ProfilePicture = photo.Image;
     }
 }
 

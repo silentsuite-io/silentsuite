@@ -67,7 +67,8 @@ function Open-Line([string] $Name, [string] $Field) {
 # Lines outside the screen do not exist for UI Automation.
 function Show-End {
     Start-Sleep -Milliseconds 300
-    (Get-Pattern (Wait-Id 'List') ([Windows.Automation.ScrollPattern]::Pattern)).SetScrollPercent(-1, 100)
+    $scroll = Get-Pattern (Wait-Id 'List') ([Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1, 100) }
 }
 
 # What the closed box shows.
@@ -677,6 +678,7 @@ Check 'every kind of change that was kept' {
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::MenuItem)
     Wait-Closed
+    Open-Agenda
     Wait-Event 'Planning and review' | Out-Null
     Wait-For 'the notes of what was saved to go' {
         -not (Find-Name "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved.")

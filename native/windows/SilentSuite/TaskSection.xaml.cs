@@ -105,9 +105,9 @@ public sealed partial class TaskSection : Section
     private async void OnDone(object sender, RoutedEventArgs e)
     {
         var box = (CheckBox)sender;
-        if (box.DataContext is not TaskLine line || await SetDone(line, box.IsChecked == true)) return;
+        if (box.Tag is not TaskLine line || await SetDone(line, box.IsChecked == true)) return;
         // The box may show another task by the time the answer is here.
-        if (ReferenceEquals(box.DataContext, line)) box.IsChecked = line.IsDone;
+        if (ReferenceEquals(box.Tag, line)) box.IsChecked = line.IsDone;
     }
 
     // Tab goes past the boxes, because the list is one stop.
