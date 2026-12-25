@@ -86,8 +86,8 @@ Always start the bridge and sign in before configuring a desktop app. Copy the a
 
 - **Thunderbird:** Follow the [Thunderbird guide](./thunderbird.md) for calendars, address books, and tasks.
 - **GNOME Calendar and Contacts:** Add the local DAV account through GNOME Online Accounts using the [GNOME guide](./gnome.md).
-- **Evolution:** Evolution can connect through the bridge, but its native Etebase integration does not require one. See the [Evolution guide](./evolution.md) for both options.
-- **KDE Kontact, KOrganizer, and KAddressBook:** KDE also has native and bridge options. See the [KDE guide](./kde.md).
+- **Evolution:** On Debian and Ubuntu, connect through the bridge. Other distributions can also use the native Etebase integration. See the [Evolution guide](./evolution.md).
+- **KDE Kontact, KOrganizer, and KAddressBook:** The same applies to KDE. See the [KDE guide](./kde.md).
 
 ## Troubleshooting
 

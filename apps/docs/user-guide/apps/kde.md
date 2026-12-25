@@ -1,6 +1,6 @@
 # KDE Kontact
 
-KDE's Kontact suite (KOrganizer, KAddressBook, KMail) has native Etebase support built into `kdepim-runtime`, allowing direct sync with `server.silentsuite.io` or your self-hosted server -- no DAV bridge required.
+KDE's Kontact suite (KOrganizer, KAddressBook, KMail) has native Etebase support built into `kdepim-runtime`, allowing direct sync with `server.silentsuite.io` or your self-hosted server -- no DAV bridge required. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead.
 
 ## Install
 
@@ -22,9 +22,13 @@ sudo dnf install kdepim-runtime-etesync
 
 ### Debian / Ubuntu
 
-Packages are built for Ubuntu 24.04 and earlier. On newer releases, such as 26.04, use the [DAV bridge](#alternative-via-dav-bridge).
+Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
 
-Add the OBS repository for `home:fawz:libetebase` and install:
+::: warning Outdated packages
+A volunteer's OBS repository, `home:fawz:libetebase`, offers `kdepim-runtime-etesync` for Ubuntu 24.04 and earlier. It ships libetebase 0.5.3, which lacks the security fixes in libetebase 0.6.0. SilentSuite does not maintain these packages.
+:::
+
+To use the native resource anyway, add that repository and install:
 
 ```bash
 sudo apt install kdepim-runtime-etesync
@@ -59,7 +63,7 @@ Your calendars, contacts, and task lists will appear in KOrganizer, KAddressBook
 
 ## Alternative: Via DAV Bridge
 
-If the native resource is not available, use the [DAV bridge](./dav-bridge.md):
+On Debian and Ubuntu, or if the native resource is not available, use the [DAV bridge](./dav-bridge.md):
 
 1. Set up the [SilentSuite Bridge](./dav-bridge.md).
 2. In KOrganizer, add a **DAV groupware resource** and configure it manually.
@@ -70,7 +74,7 @@ If the native resource is not available, use the [DAV bridge](./dav-bridge.md):
 
 ### "EteSync Groupware Resource" not in the list
 
-The `kdepim-runtime-etesync` package (or equivalent) is not installed. Install it following the instructions above and restart Kontact.
+The `kdepim-runtime-etesync` package (or equivalent) is not installed. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead. On other distributions, install it following the instructions above and restart Kontact.
 
 ### Sync errors
 
