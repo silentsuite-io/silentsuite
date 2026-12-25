@@ -22,6 +22,7 @@ import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
+import { CloudBackupSetting } from './cloud-backup-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -46,6 +47,7 @@ function ExperimentalSettings() {
       <SecurityKeysExperiment />
       <CalendarViewsSetting />
       <EventInvitationsSetting />
+      <CloudBackupSetting />
       {!isIOSStore && <PlanningSetting />}
       {!isAndroidBundle && (
         <>
