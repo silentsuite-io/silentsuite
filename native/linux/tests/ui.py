@@ -1115,12 +1115,16 @@ class KeyboardTests(AppTestCase):
                 break
             first = first or here.keys()
             reached |= here.keys()
-        for path, node in controls.items():
-            if node.get_role() != Atspi.Role.LIST_ITEM and not node.get_name():
-                without_name[path] = self.describe(node)
-        missed = [node for path, node in controls.items() if not self.is_reached(path, node, reached)]
-        return [f'{where}: no name: {text}' for text in without_name.values()] + [
-            f'{where}: not reached: {self.describe(node)}' for node in missed]
+
+        def problems():
+            controls = self.find_controls()
+            nameless = without_name | {path: self.describe(node) for path, node in controls.items()
+                                       if node.get_role() != Atspi.Role.LIST_ITEM and not node.get_name()}
+            missed = [self.describe(node) for path, node in controls.items() if not self.is_reached(path, node, reached)]
+            return True, [f'{where}: no name: {text}' for text in nameless.values()] + [
+                f'{where}: not reached: {text}' for text in missed]
+        # Looks again when something is drawn anew meanwhile.
+        return self.wait(problems, f'{where} does not come to rest')[1]
 
     @staticmethod
     def focused(controls):
@@ -1148,7 +1152,8 @@ class KeyboardTests(AppTestCase):
 
     def find_controls(self):
         """All that are on and take the focus, by their path in the tree. GTK says that of lists and
-        of what scrolls as well, but there the focus goes to what is inside."""
+        of what scrolls as well, but there the focus goes to what is inside. It leaves the buttons of
+        the window out of the Tab key's way, because the desktop has keys for them."""
         roles = TEXT_ROLES | BUTTON_ROLES | {
             Atspi.Role.CHECK_BOX, Atspi.Role.COMBO_BOX, Atspi.Role.LIST_ITEM, Atspi.Role.SPIN_BUTTON}
         controls = {}
@@ -1158,7 +1163,8 @@ class KeyboardTests(AppTestCase):
                 child = node.get_child_at_index(index)
                 if child is None or not has(child, Atspi.StateType.SHOWING) or not has(child, Atspi.StateType.SENSITIVE):
                     continue
-                if child.get_role() in roles and has(child, Atspi.StateType.FOCUSABLE):
+                if (child.get_role() in roles and has(child, Atspi.StateType.FOCUSABLE)
+                        and child.get_name() not in ('Minimize', 'Maximize', 'Restore', 'Close')):
                     controls[*path, index] = child
                 look(child, (*path, index))
         dialogs = [node for node in walk(self.root()) if node.get_role() == Atspi.Role.DIALOG]
