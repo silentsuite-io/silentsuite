@@ -57,8 +57,14 @@ export function collectionPaused(uid: string | undefined, usage = currentUsage()
 }
 
 interface Row { id: string; notebookId?: string }
+/**
+ * Notes listed only because this browser still holds text of them: the server no longer lists them
+ * (deleted elsewhere), so they take up none of the notes Free includes. The note store keeps this.
+ */
+export const unlistedNoteIds = new Set<string>()
+
 export function ownNotes<T extends Row>(notes: readonly T[], usage: FreeUsage | null) {
-  return notes.filter(note => !usage?.incomingCollections.includes(note.notebookId ?? ''))
+  return notes.filter(note => !unlistedNoteIds.has(note.id) && !usage?.incomingCollections.includes(note.notebookId ?? ''))
 }
 
 export function editableNotes(notes: readonly Row[], selection = useFreeSelection.getState()) {
