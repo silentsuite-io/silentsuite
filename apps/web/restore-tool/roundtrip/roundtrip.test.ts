@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_CONTACTS, COLLECTION_TYPE_NOTES, COLLECTION_TYPE_PREFERENCES, COLLECTION_TYPE_TASKS,
   acceptInvitation, createCollection, createItem, deleteCollection, deleteItem, fetchUserProfile, inviteToCollection,
-  listCollections, listIncomingInvitations, listItems, prepareItem, signUp, updateItem,
+  listCollections, listIncomingInvitations, listItems, prepareItem, setCollectionKeyPinStore, signUp, updateItem,
 } from '@silentsuite/core'
 import { openBackup, restoreFiles } from '../core'
 
@@ -140,6 +140,14 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
   const bobPrivate: State = {}
 
   beforeAll(async () => {
+    // The app keeps these in the browser; the library refuses to work without a store.
+    const pins = new Map<string, Map<string, string>>()
+    setCollectionKeyPinStore({
+      update: async (account, admit) => {
+        const known = pins.get(account) ?? new Map<string, string>()
+        pins.set(account, new Map([...known, ...admit(known)]))
+      },
+    })
     mkdirSync(path.join(OUT, 'large'), { recursive: true })
     const state: State = {}
     owner = await signUp(SERVER, alice, alicePassword)
