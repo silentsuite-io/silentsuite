@@ -578,6 +578,16 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [setSelectedEvent, onEventClick],
   )
 
+  /** A dragged or resized date of a series opens in the editor, as that date rather than the series' first. */
+  const openOccurrence = useCallback(
+    (eventId: string, masterId: string) => {
+      setSelectedEvent(masterId)
+      const de = displayEvents.find((event) => event.id === eventId)
+      if (de) onEventClick?.({ eventId, masterEventId: masterId, instanceDate: de.instanceDate, position: { ...lastClickPos.current } })
+    },
+    [displayEvents, setSelectedEvent, onEventClick],
+  )
+
   const calendar = useNextCalendarApp({
     views,
     events: [],
@@ -1050,7 +1060,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
       if (newStart.getTime() !== moveStart.originalStart.getTime()) {
         if (moveStart.eventId.includes('__')) {
-          setSelectedEvent(moveStart.masterId)
+          openOccurrence(moveStart.eventId, moveStart.masterId)
         } else {
           void updateEvent(moveStart.masterId, { startDate: newStart, endDate: newEnd })
           // Phase 2B: Show undo toast
@@ -1070,7 +1080,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDragMovingRef.current = false
       }, 100)
     },
-    [getDayColumnInfo, getTimeFromY, buildDateFromHour, setSelectedEvent, updateEvent, displayDayStartHour, displayDayEndHour, displayEvents, userTz],
+    [getDayColumnInfo, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, displayDayStartHour, displayDayEndHour, displayEvents, userTz],
   )
 
   // Track mouse position for event click anchoring + drag-to-select start
@@ -1448,7 +1458,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
         if (newEnd.getTime() !== resizeStart.originalEnd.getTime()) {
           if (resizeStart.eventId.includes('__')) {
-            setSelectedEvent(resizeStart.masterId)
+            openOccurrence(resizeStart.eventId, resizeStart.masterId)
           } else {
             void updateEvent(resizeStart.masterId, { endDate: newEnd })
             // Phase 2B: Show undo toast for resize
@@ -1517,7 +1527,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDraggingRef.current = false
       }, 100)
     },
-    [onSlotClick, getTimeFromY, buildDateFromHour, setSelectedEvent, updateEvent, completeDragMove, displayDayEndHour, displayEvents, userTz],
+    [onSlotClick, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, completeDragMove, displayDayEndHour, displayEvents, userTz],
   )
 
   // ESC key handler for cancelling drag-to-move and drag-to-resize
