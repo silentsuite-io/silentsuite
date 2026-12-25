@@ -21,14 +21,14 @@ use crate::zones::{
 
 /// A date or time as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct When {
+pub(crate) struct When {
     value: String,
     /// The TZID, which may be a name nobody knows.
-    zone: Option<String>,
+    pub(crate) zone: Option<String>,
 }
 
 impl When {
-    fn read(value: &str, property: &Property) -> Self {
+    pub(crate) fn read(value: &str, property: &Property) -> Self {
         // Everything but digits and the two letters is left out, as the web app does.
         let value = value
             .chars()
@@ -41,15 +41,15 @@ impl When {
         }
     }
 
-    fn is_date(&self) -> bool {
+    pub(crate) fn is_date(&self) -> bool {
         self.value.len() <= 8
     }
 
-    fn is_utc(&self) -> bool {
+    pub(crate) fn is_utc(&self) -> bool {
         self.value.ends_with('Z')
     }
 
-    fn civil(&self) -> Option<i64> {
+    pub(crate) fn civil(&self) -> Option<i64> {
         let part = |from: usize, to: usize| -> Option<i64> {
             let text = self.value.get(from..to.min(self.value.len()))?;
             let digits = text.trim_end_matches(|c: char| !c.is_ascii_digit());
@@ -64,7 +64,7 @@ impl When {
     }
 
     /// `zone` is for a time that names none itself.
-    fn instant(&self, zone: Option<&str>, host: &TimeZone) -> Option<i64> {
+    pub(crate) fn instant(&self, zone: Option<&str>, host: &TimeZone) -> Option<i64> {
         let civil = self.civil()?;
         if self.is_date() {
             return Some(wall_time_to_instant(host, civil));
@@ -467,11 +467,7 @@ impl Shown<'_> {
         let start = wall_time_in_zone(own, self.start);
         let end = wall_time_in_zone(own, self.end);
         let span = self.span_from(start, end, || {
-            let zone = zone.as_ref()?;
-            // An offset has no name, so it is given as it was written. So is UTC, which has two.
-            let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
-            let name = name.or(self.event.zone()).unwrap_or("UTC");
-            Some(name.to_owned())
+            Some(zone_name(zone.as_ref()?, self.event.zone()))
         });
         let text = |own: &Option<String>, series: &Option<String>| {
             own.as_ref()
@@ -491,7 +487,13 @@ impl Shown<'_> {
     }
 }
 
-fn day_of(civil: i64) -> CivilDate {
+/// An offset has no name, so it is given as it was written. So is UTC, which has two.
+pub(crate) fn zone_name(zone: &TimeZone, written: Option<&str>) -> String {
+    let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
+    name.or(written).unwrap_or("UTC").to_owned()
+}
+
+pub(crate) fn day_of(civil: i64) -> CivilDate {
     let day = fields(civil);
     let small = |number: i64| i32::try_from(number).unwrap_or_default();
     CivilDate {
@@ -501,7 +503,7 @@ fn day_of(civil: i64) -> CivilDate {
     }
 }
 
-fn time_of(civil: i64) -> CivilDateTime {
+pub(crate) fn time_of(civil: i64) -> CivilDateTime {
     let seconds = i32::try_from(fields(civil).time / 1000).unwrap_or_default();
     CivilDateTime {
         date: day_of(civil),

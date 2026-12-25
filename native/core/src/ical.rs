@@ -45,9 +45,30 @@ impl<'a> Property<'a> {
     pub(crate) fn text(&self) -> String {
         unescape(self.value)
     }
+
+    /// A list, such as the labels.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = String> + '_ {
+        split_unescaped(self.value, ',').into_iter().map(unescape)
+    }
 }
 
-fn outside_quotes(text: &str, wanted: char) -> impl Iterator<Item = usize> + '_ {
+/// `separator` is an ASCII character. Behind a backslash it is a part of the text.
+pub(crate) fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    let mut escaped = false;
+    for (at, char) in value.char_indices() {
+        if char == separator && !escaped {
+            parts.push(&value[from..at]);
+            from = at + 1;
+        }
+        escaped = char == '\\' && !escaped;
+    }
+    parts.push(&value[from..]);
+    parts
+}
+
+pub(crate) fn outside_quotes(text: &str, wanted: char) -> impl Iterator<Item = usize> + '_ {
     let mut quoted = false;
     text.char_indices().filter_map(move |(at, char)| {
         quoted ^= char == '"';
@@ -55,7 +76,7 @@ fn outside_quotes(text: &str, wanted: char) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-fn unescape(value: &str) -> String {
+pub(crate) fn unescape(value: &str) -> String {
     let mut text = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(char) = chars.next() {
@@ -165,6 +186,50 @@ impl Component {
         }
     }
 
+    /// Leaves out some of its own properties.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Property) -> bool) {
+        let mut depth = 0;
+        self.0.retain(|line| {
+            match marker(line) {
+                Marker::Begin => depth += 1,
+                Marker::End => depth -= 1,
+                Marker::None if depth == 1 => return keep(&Property::read(line)),
+                Marker::None => {}
+            }
+            true
+        });
+    }
+
+    /// Leaves out some of the components in it, which are of this kind.
+    pub(crate) fn retain_inner(&mut self, kind: &str, mut keep: impl FnMut(&Self) -> bool) {
+        let mut at = 1;
+        while at + 1 < self.0.len() {
+            if marker(&self.0[at]) != Marker::Begin {
+                at += 1;
+                continue;
+            }
+            let mut depth = 0;
+            let mut end = at;
+            while end < self.0.len() {
+                match marker(&self.0[end]) {
+                    Marker::Begin => depth += 1,
+                    Marker::End => depth -= 1,
+                    Marker::None => {}
+                }
+                end += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            let inner = Self(self.0[at..end].to_vec());
+            if inner.is_a(kind) && !keep(&inner) {
+                self.0.drain(at..end);
+            } else {
+                at = end;
+            }
+        }
+    }
+
     /// Adds a line after its properties, which come before the components in it.
     pub(crate) fn add(&mut self, line: String) {
         let inner = self.0[1..]
@@ -209,7 +274,7 @@ impl Component {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     for char in text.chars() {
@@ -347,7 +412,7 @@ impl Document {
 }
 
 /// Writes a line in pieces of at most 75 bytes.
-fn fold(line: &str, text: &mut String) {
+pub(crate) fn fold(line: &str, text: &mut String) {
     let mut length = 0;
     for char in line.chars() {
         if length + char.len_utf8() > 75 {
@@ -455,19 +520,7 @@ mod tests {
     }
 
     fn categories(component: &Component) -> Vec<String> {
-        let property = component.property("CATEGORIES").unwrap();
-        let mut from = 0;
-        let mut escaped = false;
-        let mut found = Vec::new();
-        for (at, char) in property.value.char_indices() {
-            if char == ',' && !escaped {
-                found.push(unescape(&property.value[from..at]));
-                from = at + 1;
-            }
-            escaped = char == '\\' && !escaped;
-        }
-        found.push(unescape(&property.value[from..]));
-        found
+        component.property("CATEGORIES").unwrap().texts().collect()
     }
 
     /// The files the web app and the Bridge are tested with. Every expectation must be known
@@ -483,7 +536,7 @@ mod tests {
             let component = match fixture["kind"].as_str().unwrap() {
                 "vevent" => "VEVENT",
                 "vtodo" => "VTODO",
-                // Contacts are not in the apps yet.
+                // In contact.rs.
                 "vcard" => continue,
                 kind => panic!("unknown kind {kind}"),
             };
