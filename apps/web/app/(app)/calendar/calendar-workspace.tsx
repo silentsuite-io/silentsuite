@@ -203,6 +203,7 @@ function CalendarPageBody() {
   const navigateToday = useCalendarStore((s) => s.navigateToday)
   const setCurrentDate = useCalendarStore((s) => s.setCurrentDate)
   const selectedEventId = useCalendarStore((s) => s.selectedEventId)
+  const openEventDeleted = useCalendarStore((s) => s.openEventDeleted)
   const setSelectedEvent = useCalendarStore((s) => s.setSelectedEvent)
   const shownNativeCalendars = useShownCalendars()
   const calendars = useMemo(() => [...shownNativeCalendars, ...connected.calendars], [shownNativeCalendars, connected.calendars])
@@ -481,8 +482,10 @@ function CalendarPageBody() {
   }, [setSelectedEvent])
 
   const selectedEvent = useMemo(
-    () => (selectedEventId ? events.find((e) => e.id === selectedEventId) : undefined),
-    [selectedEventId, events],
+    () => (selectedEventId
+      ? events.find((e) => e.id === selectedEventId) ?? (openEventDeleted?.id === selectedEventId ? openEventDeleted : undefined)
+      : undefined),
+    [selectedEventId, events, openEventDeleted],
   )
 
   function navigate(direction: 1 | -1, mobile = false) {

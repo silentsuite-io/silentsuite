@@ -280,3 +280,12 @@ describe('an event edit made offline', () => {
     expect(await getAll(queueGuard())).toEqual([])
   })
 })
+
+it('keeps an open event for its editor when a sync removes it', async () => {
+  const event = await bothDevicesShow('event')
+  useCalendarStore.setState({ selectedEventId: event.id })
+
+  useCalendarStore.getState().syncFromRemote([])
+
+  expect(useCalendarStore.getState().openEventDeleted).toMatchObject({ id: event.id, title: 'Base' })
+})

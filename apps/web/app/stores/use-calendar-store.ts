@@ -82,6 +82,8 @@ interface CalendarState {
   currentView: CalendarView
   currentDate: Date
   selectedEventId: string | null
+  /** The open event as last shown, once another device deleted it: its editor keeps what was typed. */
+  openEventDeleted: StoredCalendarEvent | null
   searchQuery: string
 }
 
@@ -544,6 +546,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
   currentView: 'week',
   currentDate: new Date(),
   selectedEventId: null,
+  openEventDeleted: null,
   searchQuery: '',
 
   createEvent: async (newEvent: NewCalendarEvent) => {
@@ -1150,7 +1153,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
   setCurrentView: (view: CalendarView) => set({ currentView: view }),
   setCurrentDate: (date: Date) => set({ currentDate: date }),
-  setSelectedEvent: (id: string | null) => set({ selectedEventId: id }),
+  setSelectedEvent: (id: string | null) => set({ selectedEventId: id, openEventDeleted: null }),
 
   navigateForward: () => {
     const { currentView, currentDate } = get()
@@ -1307,7 +1310,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
   },
 
   syncFromRemote: (remoteEvents: StoredCalendarEvent[]) => {
-    set({ events: remoteEvents, syncStatus: 'synced' })
+    const { events, selectedEventId } = get()
+    const open = selectedEventId ? events.find((e) => e.id === selectedEventId) : undefined
+    // Only an event the server had: an offline draft gets its server id here instead.
+    const deleted = open?.revision && !remoteEvents.some((e) => e.id === open.id) ? open : undefined
+    set({ events: remoteEvents, syncStatus: 'synced', ...(deleted ? { openEventDeleted: deleted } : {}) })
   },
 
   setSearchQuery: (q: string) => set({ searchQuery: q }),
