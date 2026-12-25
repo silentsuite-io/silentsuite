@@ -159,13 +159,7 @@ pub(crate) fn photo(content: &str) -> Option<Vec<u8>> {
 
 /// What the user has done to the photo. Without `base` it is a new contact.
 pub(crate) fn photo_edit(base: Option<&str>, left: &str) -> PhotoEdit {
-    // A photo that is only linked can have been removed, too.
-    let written = |content: &str| {
-        let card = Card::read(content)?;
-        let photo = card.last("PHOTO");
-        photo.map(|(_, photo)| photo.value.to_owned())
-    };
-    let is_same = base.is_some_and(|base| written(base) == written(left));
+    let is_same = base.is_some_and(|base| written_photo(base) == written_photo(left));
     match photo(left) {
         _ if is_same => PhotoEdit::Keep,
         None if base.is_some() => PhotoEdit::Remove,
@@ -176,6 +170,18 @@ pub(crate) fn photo_edit(base: Option<&str>, left: &str) -> PhotoEdit {
             check_photo(&new).map_or(PhotoEdit::Keep, |()| new)
         }
     }
+}
+
+/// As it is in the card. A photo that is only linked can have been removed, too.
+fn written_photo(content: &str) -> Option<String> {
+    let card = Card::read(content)?;
+    let (_, photo) = card.last("PHOTO")?;
+    Some(photo.value.to_owned())
+}
+
+/// Also one that cannot be read or is only linked.
+pub(crate) fn has_picture(content: &str) -> bool {
+    written_photo(content).is_some_and(|photo| !photo.trim().is_empty())
 }
 
 fn photo_of(card: &Card) -> Option<Vec<u8>> {

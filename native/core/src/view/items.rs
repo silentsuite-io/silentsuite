@@ -225,11 +225,14 @@ impl View {
                 None
             }
         };
+        let photo = left.map_or(PhotoEdit::Keep, |left| contact::photo_edit(base, left));
+        let is_new = revision.is_none() && photo == PhotoEdit::Keep;
         WaitingContent::ForContact {
             contact_id,
             revision,
             draft,
-            photo: left.map_or(PhotoEdit::Keep, |left| contact::photo_edit(base, left)),
+            photo,
+            photo_lost: is_new && left.is_some_and(contact::has_picture),
         }
     }
 }

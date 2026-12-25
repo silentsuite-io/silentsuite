@@ -147,6 +147,7 @@ struct KeptContact {
     revision: Option<String>,
     draft: Option<ContactDraft>,
     photo: PhotoEdit,
+    photo_lost: bool,
 }
 
 fn kept_contacts(account: &RealAccount) -> Vec<KeptContact> {
@@ -156,6 +157,7 @@ fn kept_contacts(account: &RealAccount) -> Vec<KeptContact> {
             revision,
             draft,
             photo,
+            photo_lost,
         } = entry.content
         else {
             panic!("not a contact");
@@ -166,6 +168,7 @@ fn kept_contacts(account: &RealAccount) -> Vec<KeptContact> {
             revision,
             draft,
             photo,
+            photo_lost,
         }
     };
     entries(account).into_iter().map(kept).collect()
@@ -642,6 +645,33 @@ fn a_new_photo_is_kept_and_an_old_one_is_not_brought_back() {
         };
         let shown = lock(&account.view).contact_photo(&lists.contact_id());
         assert_eq!(shown, Ok(expected));
+    }
+}
+
+#[test]
+fn a_new_contact_says_that_its_picture_is_lost() {
+    let good = format!("PHOTO;ENCODING=b;TYPE=JPEG:{JPEG_TEXT}");
+    let linked = "PHOTO;VALUE=URI:https://example.org/ada.jpg";
+    let other = "PHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgo=";
+    for (before, is_lost) in [
+        (HOME, false),
+        (good.as_str(), false),
+        (linked, true),
+        (other, true),
+    ] {
+        let lists = lists();
+        let (book, contact) = (&lists.book, &lists.contact);
+        lists.device.other.edit(book, contact, &ada(before, WORK));
+        lists.device.sync_once();
+        let mut account = lists.device.start_offline();
+        lists.change(&mut account, |draft| draft.job_title = "Poet".to_owned());
+        assert!(!kept_contacts(&account)[0].photo_lost);
+        lists.device.other.delete(book, contact);
+        lists.device.line.loses.set(Loses::Nothing);
+        sync(&mut account);
+        let kept = kept_contacts(&account).remove(0);
+        assert_eq!((kept.revision, kept.photo_lost), (None, is_lost), "{before}");
+        assert_eq!(kept.photo != KEEP, before == good);
     }
 }
 

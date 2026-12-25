@@ -525,16 +525,30 @@ impl FakeAccount {
                 contact_id: Some(_),
                 revision,
                 draft,
+                photo,
                 ..
             } => {
                 *revision = None;
-                let version = if change.is_waiting() {
-                    change.after.as_ref()
-                } else {
-                    now
-                };
-                let Some(Content::Contact(contact)) = version.map(|item| &item.content) else {
-                    return Ok(());
+                let left = change.after.as_ref();
+                let version = if change.is_waiting() { left } else { now };
+                let contact = match version.map(|item| &item.content) {
+                    Some(Content::Contact(contact))
+                        if change.is_waiting() || self.can_change(contact) =>
+                    {
+                        contact
+                    }
+                    _ => {
+                        // It can only become a new one, with the photo it had.
+                        let left = left.map(|item| &item.content);
+                        if let (Some(Content::Contact(left)), Some(draft)) = (left, draft) {
+                            forget(draft);
+                            *photo = match left.photo.clone() {
+                                Some(jpeg) => PhotoEdit::Replace { jpeg },
+                                None => PhotoEdit::Keep,
+                            };
+                        }
+                        return Ok(());
+                    }
                 };
                 *revision = version.map(|item| item.revision.to_string());
                 let Some(draft) = draft else {
@@ -645,6 +659,7 @@ fn folded(
                 } else {
                     photo.clone()
                 },
+                photo_lost: false,
             })
         }
         _ => None,
