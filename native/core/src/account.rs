@@ -25,6 +25,7 @@ use crate::days::{check, invalid};
 use crate::event::edit::{self, Edited, Stamp};
 use crate::event::Event;
 use crate::files;
+use crate::kind::Kind;
 use crate::pins::{self, Pins};
 use crate::queue::{Change, Queue};
 use crate::server::{Hosted, Server};
@@ -32,15 +33,14 @@ use crate::sign_in::{SignIn, SignedIn};
 use crate::store::{self, Contents, StoredCollection, Writer};
 use crate::transport::{Http, Session, Tokens};
 use crate::types::*;
-use crate::view::{read_id, CalendarView, SharedView, StoredEvent, View};
+use crate::view::{read_id, CollectionView, SharedView, StoredItem, View};
 use crate::wipe::Wipes;
-use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES, EVENT_CHANGES};
+use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
 
 use changes::unseal;
 
-const CALENDAR: &str = "etebase.vevent";
 /// The type in the content of a calendar that the web app fills with the birthdays of the contacts.
 const BIRTHDAYS: &str = "silentsuite.birthdays";
 /// How often the server is asked for changes, as in the web app.
@@ -88,9 +88,10 @@ struct Open {
     billing_wait: Rc<Cell<Option<NextCheck>>>,
     pins: Pins,
     copy: LocalCopy,
-    /// How far the list of calendars was read.
+    /// How far the list of collections was read.
     stoken: Option<String>,
-    calendars: BTreeMap<String, Synced>,
+    /// Calendars, task lists and address books.
+    collections: BTreeMap<String, Synced>,
     round: Option<Round>,
     /// Changes the server has not confirmed or not taken.
     queue: Queue,
@@ -99,7 +100,7 @@ struct Open {
     accepted: BTreeMap<(String, String), String>,
     /// Whether the server answered the last time. Without it nobody waits for a request.
     is_connected: bool,
-    /// Whether the server has listed the calendars in this run. Nothing is sent before.
+    /// Whether the server has listed the collections in this run. Nothing is sent before.
     is_listed: bool,
     /// Something was changed during the round, so the next one comes right after it.
     has_new: bool,
@@ -199,6 +200,7 @@ impl NextCheck {
     }
 }
 
+/// A collection as the server has it.
 struct Synced {
     collection: Collection,
     /// How far its items were read.
@@ -208,13 +210,13 @@ struct Synced {
     unseen: HashSet<String>,
 }
 
-/// One sync, after the list of calendars was read.
+/// One sync, after the list of collections was read.
 struct Round {
     /// The changes to send, the oldest last.
     changes: Vec<u32>,
-    /// The calendars to read.
+    /// The collections to read.
     left: Vec<String>,
-    /// A calendar could not be read. The others go on.
+    /// A collection could not be read. The others go on.
     failed: bool,
 }
 
@@ -226,7 +228,8 @@ enum Failure {
 }
 
 struct Page {
-    changed: bool,
+    /// Of which kind something has changed.
+    changed: Option<Kind>,
     done: bool,
 }
 
@@ -400,7 +403,7 @@ impl RealAccount {
             pins,
             copy: LocalCopy::none(file.with_extension(store::EXTENSION)),
             stoken: None,
-            calendars: BTreeMap::new(),
+            collections: BTreeMap::new(),
             round: None,
             queue: Queue::default(),
             accepted: BTreeMap::new(),
@@ -470,10 +473,9 @@ impl RealAccount {
         let before = (view.session.clone(), view.sync.copy_state, view.is_locked);
         open.show_state(&mut view);
         let (session, copy_state, is_locked) = &before;
-        if *is_locked != view.is_locked {
+        if *is_locked != view.is_locked || *session != view.session {
+            // What can be changed is shown with each task and contact.
             self.tell(ACCOUNT_CHANGES);
-        } else if *session != view.session {
-            self.tell(&[CoreChange::Session, CoreChange::Calendars]);
         }
         if *copy_state != view.sync.copy_state {
             self.tell(&[CoreChange::Sync]);
@@ -589,7 +591,7 @@ impl RealAccount {
             return;
         };
         let Some(mut round) = open.round.take() else {
-            let listed = contained(|| open.list_calendars(&self.view));
+            let listed = contained(|| open.list_collections(&self.view));
             match listed.unwrap_or(Err(Failure::Other)) {
                 Ok(changed) => {
                     let mut view = lock(&self.view);
@@ -609,7 +611,12 @@ impl RealAccount {
                         failed: false,
                     });
                     if changed || is_first {
-                        self.tell(&[CoreChange::Calendars, CoreChange::Events]);
+                        self.tell(&[
+                            CoreChange::Calendars,
+                            CoreChange::Events,
+                            CoreChange::Tasks,
+                            CoreChange::Contacts,
+                        ]);
                     }
                     // A look for changes that finds none is not worth showing.
                     if !quiet {
@@ -621,6 +628,7 @@ impl RealAccount {
             return;
         };
         if let Some(id) = round.changes.pop() {
+            let kind = open.queue.get(id).map(|change| change.kind);
             let sent = contained(|| open.attempt(id, &self.view));
             let sent = sent.unwrap_or(Err(Failure::Other));
             if matches!(sent, Err(Failure::Other)) {
@@ -634,8 +642,8 @@ impl RealAccount {
                 open.round = Some(round);
             }
             self.show_waiting();
-            if is_settled {
-                self.tell(EVENT_CHANGES);
+            if let Some(kind) = kind.filter(|_| is_settled) {
+                self.tell(kind.changes());
             }
             if let Some(failure) = failure {
                 self.stop(&failure);
@@ -647,7 +655,7 @@ impl RealAccount {
             return;
         };
         let page = contained(|| open.next_page(uid, &self.view)).unwrap_or(Err(Failure::Other));
-        let changed = matches!(page, Ok(Page { changed: true, .. }));
+        let changed = page.as_ref().ok().and_then(|page| page.changed);
         match page {
             Ok(Page { done: false, .. }) => {}
             Ok(_) => {
@@ -666,8 +674,8 @@ impl RealAccount {
             }
         }
         open.round = Some(round);
-        if changed {
-            self.tell(&[CoreChange::Events]);
+        if let Some(kind) = changed {
+            self.tell(kind.changes());
         }
     }
 
@@ -723,7 +731,7 @@ impl RealAccount {
                 }
                 drop(view);
                 self.set_phase(SyncPhase::Failed);
-                self.tell(&[CoreChange::Session, CoreChange::Calendars]);
+                self.tell(ACCOUNT_CHANGES);
             }
         }
     }
@@ -762,7 +770,7 @@ impl Open {
         let mut behind = BTreeSet::new();
         let (mut lost, mut unread) = (Vec::new(), Vec::new());
         for (uid, stored) in contents.collections {
-            let loaded = contained(|| self.load_calendar(&uid, &stored)).flatten();
+            let loaded = contained(|| self.load_collection(&uid, &stored)).flatten();
             let Some((mut synced, mut shown)) = loaded else {
                 lost.push(uid);
                 continue;
@@ -771,14 +779,14 @@ impl Open {
             if items.flatten().is_none() {
                 synced.items.clear();
                 synced.stoken = None;
-                shown.events.clear();
+                shown.items.clear();
                 unread.push(uid.clone());
             }
             if stored.behind || synced.stoken.is_none() {
                 behind.insert(uid.clone());
             }
-            self.calendars.insert(uid.clone(), synced);
-            view.calendars.insert(uid, shown);
+            self.collections.insert(uid.clone(), synced);
+            view.collections.insert(uid, shown);
         }
         if !lost.is_empty() {
             // Only a full list has them again.
@@ -828,11 +836,11 @@ impl Open {
     }
 
     /// `None` if it is not what was stored, or its key is not the one that is known.
-    fn load_calendar(
+    fn load_collection(
         &self,
         uid: &str,
         stored: &StoredCollection,
-    ) -> Option<(Synced, CalendarView)> {
+    ) -> Option<(Synced, CollectionView)> {
         let manager = self.account.collection_manager().ok()?;
         let collection = manager.cache_load(&stored.record).ok()?;
         let key = (uid.to_owned(), fingerprint(&collection)?);
@@ -843,7 +851,10 @@ impl Open {
         if !is_it {
             return None;
         }
-        let mut shown = CalendarView::default();
+        let mut shown = CollectionView {
+            kind: kind_of(&collection)?,
+            ..CollectionView::default()
+        };
         describe(&collection, &mut shown);
         let synced = Synced {
             collection,
@@ -858,7 +869,7 @@ impl Open {
     fn load_items(
         &self,
         synced: &mut Synced,
-        shown: &mut CalendarView,
+        shown: &mut CollectionView,
         stored: &[(String, Vec<u8>)],
     ) -> Option<()> {
         let manager = self.account.collection_manager().ok()?;
@@ -949,10 +960,10 @@ impl Open {
         Ok(())
     }
 
-    /// Reads which calendars are new, changed or gone since the last time. Nothing of the answer
-    /// is used before the key of every collection in it was checked. Says whether the calendars
+    /// Reads which collections are new, changed or gone since the last time. Nothing of the answer
+    /// is used before the key of every collection in it was checked. Says whether the collections
     /// themselves changed.
-    fn list_calendars(&mut self, view: &SharedView) -> Attempt<bool> {
+    fn list_collections(&mut self, view: &SharedView) -> Attempt<bool> {
         let manager = self
             .account
             .collection_manager()
@@ -960,14 +971,15 @@ impl Open {
         let complete = self.stoken.is_none();
         let mut stoken = self.stoken.clone();
         let mut seen: Vec<Collection> = Vec::new();
-        // Later pages count. `None` is a calendar this user is no longer a member of.
+        // Later pages count. `None` is a collection this user is no longer a member of.
         let mut latest: BTreeMap<String, Option<Collection>> = BTreeMap::new();
         for page in 1.. {
             let options = FetchOptions::new().stoken(stoken.as_deref());
-            let list = match manager.list(CALENDAR, Some(&options)) {
+            let types = Kind::ALL.map(Kind::collection_type).into_iter();
+            let list = match manager.list_multi(types, Some(&options)) {
                 Err(error) if !complete && is_stale(&error) => {
                     self.stoken = None;
-                    return self.list_calendars(view);
+                    return self.list_collections(view);
                 }
                 list => list.map_err(|error| self.failure(&error))?,
             };
@@ -996,30 +1008,26 @@ impl Open {
         let mut changed = false;
         let (mut listed, mut gone) = (Vec::new(), Vec::new());
         if complete {
-            for uid in self.calendars.keys() {
+            for uid in self.collections.keys() {
                 latest.entry(uid.clone()).or_insert(None);
             }
         }
         for (uid, collection) in latest {
-            // A server can list a collection without its type, which is then in the collection.
-            let live = collection.filter(|collection| {
-                !collection.is_deleted()
-                    && birthdays(collection) != Some(Birthdays::Retired)
-                    && contained(|| collection.collection_type())
-                        .is_some_and(|kind| kind.is_ok_and(|kind| kind == CALENDAR))
-            });
-            let Some(collection) = live else {
+            let live = collection.filter(|collection| !collection.is_deleted());
+            let live = live.and_then(|collection| Some((kind_of(&collection)?, collection)));
+            let Some((kind, collection)) = live else {
                 behind.remove(&uid);
-                changed |= self.calendars.remove(&uid).is_some();
-                view.calendars.remove(&uid);
+                changed |= self.collections.remove(&uid).is_some();
+                view.collections.remove(&uid);
                 gone.push(uid);
                 continue;
             };
-            let shown = view.calendars.entry(uid.clone()).or_default();
-            changed |= describe(&collection, shown) || !self.calendars.contains_key(&uid);
+            let shown = view.collections.entry(uid.clone()).or_default();
+            shown.kind = kind;
+            changed |= describe(&collection, shown) || !self.collections.contains_key(&uid);
             behind.insert(uid.clone());
             listed.push(uid.clone());
-            match self.calendars.entry(uid) {
+            match self.collections.entry(uid) {
                 Entry::Occupied(mut known) => known.get_mut().collection = collection,
                 Entry::Vacant(new) => {
                     new.insert(Synced {
@@ -1034,13 +1042,13 @@ impl Open {
         drop(shared);
         if stoken != self.stoken || !listed.is_empty() || !gone.is_empty() {
             // In one step: the server does not list them again for this `stoken`.
-            let calendars = &self.calendars;
+            let collections = &self.collections;
             self.copy.write(|copy| {
                 for uid in &gone {
                     copy.remove_collection(uid)?;
                 }
                 for uid in &listed {
-                    let record = manager.cache_save_with_content(&calendars[uid].collection);
+                    let record = manager.cache_save_with_content(&collections[uid].collection);
                     copy.put_collection(uid, &record.map_err(not_encoded)?)?;
                 }
                 copy.set_list_stoken(stoken.as_deref())
@@ -1060,11 +1068,11 @@ impl Open {
         self.pins.admit(&batch).map_err(|_| Failure::Other)
     }
 
-    /// Reads the next changed events of a calendar.
+    /// Reads the next changed items of a collection.
     fn next_page(&mut self, uid: &str, view: &SharedView) -> Attempt<Page> {
-        let Some(synced) = self.calendars.get(uid) else {
+        let Some(synced) = self.collections.get(uid) else {
             return Ok(Page {
-                changed: false,
+                changed: None,
                 done: true,
             });
         };
@@ -1082,7 +1090,7 @@ impl Open {
         };
         let mut view = lock(view);
         let (Some(synced), Some(shown)) =
-            (self.calendars.get_mut(uid), view.calendars.get_mut(uid))
+            (self.collections.get_mut(uid), view.collections.get_mut(uid))
         else {
             return Err(Failure::Other);
         };
@@ -1096,7 +1104,7 @@ impl Open {
                 copy.set_read(uid, None, false)
             });
             return Ok(Page {
-                changed: false,
+                changed: None,
                 done: false,
             });
         };
@@ -1112,9 +1120,10 @@ impl Open {
         if list.done() {
             for gone in std::mem::take(&mut synced.unseen) {
                 synced.items.remove(&gone);
-                changed |= shown.events.remove(&gone).is_some();
+                changed |= shown.items.remove(&gone).is_some();
             }
         }
+        let changed = changed.then_some(shown.kind);
         if next.is_some() {
             synced.stoken = next;
         }
@@ -1131,11 +1140,11 @@ impl Open {
     }
 
     fn items_of(&self, calendar: &str) -> Result<ItemManager> {
-        let synced = self.calendars.get(calendar).ok_or(CoreError::NotFound)?;
+        let synced = self.collections.get(calendar).ok_or(CoreError::NotFound)?;
         self.account
             .collection_manager()
             .and_then(|manager| manager.item_manager(&synced.collection))
-            .map_err(|_| internal("the calendar cannot be opened"))
+            .map_err(|_| internal("the collection cannot be opened"))
     }
 
     fn failure(&self, error: &SdkError) -> Failure {
@@ -1150,20 +1159,20 @@ impl Open {
 }
 
 /// Keeps an item as the server has it. Says whether that changes what is shown.
-fn take_in(item: &Item, synced: &mut Synced, shown: &mut CalendarView) -> bool {
+fn take_in(item: &Item, synced: &mut Synced, shown: &mut CollectionView) -> bool {
     let uid = item.uid();
     // An item that cannot be read must not hide the others.
     let content = content_of(item).filter(|_| !item.is_deleted());
     let Some(content) = content else {
         synced.items.remove(uid);
-        return shown.events.remove(uid).is_some();
+        return shown.items.remove(uid).is_some();
     };
     synced.items.insert(uid.to_owned(), item.clone());
     let content = String::from_utf8_lossy(&content).into_owned();
-    let Some(stored) = StoredEvent::read(item.etag().to_owned(), content) else {
-        return shown.events.remove(uid).is_some();
+    let Some(stored) = StoredItem::read(shown.kind, item.etag().to_owned(), content) else {
+        return shown.items.remove(uid).is_some();
     };
-    shown.events.insert(uid.to_owned(), stored);
+    shown.items.insert(uid.to_owned(), stored);
     true
 }
 
@@ -1251,15 +1260,24 @@ fn is_stale(error: &SdkError) -> bool {
     matches!(error, SdkError::Http(text) if text.contains("Code: 'bad_stoken'"))
 }
 
-/// Says whether something in the calendar list changed.
-fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
+/// `None` for a collection that is not shown. A server can list one without its type, which is then in
+/// the collection.
+fn kind_of(collection: &Collection) -> Option<Kind> {
+    let name = contained(|| collection.collection_type().ok()).flatten()?;
+    let kind = Kind::of_type(&name)?;
+    let is_hidden = kind == Kind::Event && birthdays(collection) == Some(Birthdays::Retired);
+    (!is_hidden).then_some(kind)
+}
+
+/// Says whether something in the list of collections changed. `shown` has the kind already.
+fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
     let meta = contained(|| collection.meta().ok()).flatten();
     let text = |value: Option<&str>| value.unwrap_or_default().to_owned();
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
     let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
-        && birthdays(collection).is_none();
+        && (shown.kind != Kind::Event || birthdays(collection).is_none());
     let same = shown.name == name && shown.color == color && shown.can_write == can_write;
     shown.name = name;
     shown.color = color;
@@ -1297,6 +1315,8 @@ fn internal(detail: &str) -> CoreError {
 }
 
 #[cfg(test)]
+mod item_tests;
+#[cfg(test)]
 mod kill_tests;
 #[cfg(test)]
 mod offline_tests;
@@ -1312,10 +1332,10 @@ mod tests {
     use serde_bytes::ByteBuf;
 
     use super::*;
-    use crate::admission::tests::{json, proof, summary, whoami};
+    use crate::admission::tests::{json, problem, proof, summary, whoami};
     use crate::files::tests::Folder;
     use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
-    use crate::transport::script::{answer, Script};
+    use crate::transport::script::{answer, refused, Script};
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -1511,7 +1531,7 @@ mod tests {
             let grant = "grant-bbbbbbbbbbbbbbbbbbbb";
             answer(200, &[("token", "next"), ("refreshToken", grant)])
         };
-        let expired = || [answer(401, &[]), renewed(), list(Vec::new())];
+        let expired = || [refused(), renewed(), list(Vec::new())];
         let answers = [challenge(&SALT), login()].into_iter().chain(expired());
         let http = Script::new(answers.chain(expired()));
         let mut account = account(&http, &store);
@@ -1673,7 +1693,7 @@ mod tests {
             [whoami(), proof(), summary(false)],
             [whoami(), proof(), summary(true)],
             [whoami(), proof(), json(503, "")],
-            [whoami(), proof(), json(404, "")],
+            [whoami(), proof(), problem(404)],
             [challenge(&SALT), login(), whoami()],
             [proof(), summary(false), json(200, "")],
         ];
@@ -1724,7 +1744,7 @@ mod tests {
     #[test]
     fn a_hosted_account_without_access_is_not_signed_in() {
         let store = Arc::default();
-        let answers = [whoami(), proof(), json(404, ""), json(200, "")];
+        let answers = [whoami(), proof(), problem(404), json(200, "")];
         let (account, step, http) = hosted(answers, &store);
         assert_eq!(step, Err(CoreError::NoHostedAccess));
         assert_eq!(lock(&account.view).session, SessionState::SignedOut);
@@ -1750,7 +1770,7 @@ mod tests {
         let _ = hosted([whoami(), proof(), summary(false)], &store);
         let without_billing = || [whoami(), proof(), json(503, "")];
         assert_eq!(start(without_billing()), [read_write; 2]);
-        let refused = [whoami(), proof(), json(404, "")];
+        let refused = [whoami(), proof(), problem(404)];
         assert_eq!(start(refused), [read_write, None]);
         assert_eq!(start(without_billing()), [unconfirmed; 2]);
     }

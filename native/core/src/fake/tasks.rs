@@ -4,9 +4,9 @@ use super::events::shown_at;
 use super::waiting::Edit;
 use super::{Content, FakeAccount};
 use crate::days::*;
-use crate::lists::{sort_tasks, task_group};
+use crate::lists::{sort_tasks, task_group, Search};
+use crate::task::checked;
 use crate::types::*;
-use crate::zones::resolve_time_zone;
 use crate::Result;
 
 #[derive(Clone)]
@@ -22,8 +22,14 @@ impl FakeAccount {
         self.lists(&self.task_lists)
     }
 
-    pub(crate) fn tasks(&self, today: CivilDate, display_zone: &str) -> Result<Vec<TaskEntry>> {
+    pub(crate) fn tasks(
+        &self,
+        search: &str,
+        today: CivilDate,
+        display_zone: &str,
+    ) -> Result<Vec<TaskEntry>> {
         let items = self.all()?;
+        let search = Search::new(search);
         let today = date(today)?;
         let zone = time_zone(display_zone)?;
         let mut tasks = Vec::new();
@@ -36,6 +42,9 @@ impl FakeAccount {
             else {
                 continue;
             };
+            if !search.finds_task(draft) {
+                continue;
+            }
             let due = match &draft.due {
                 Some(TaskDate::Timed { at, zone: stored }) => Some(TaskDate::Timed {
                     at: shown_at(*at, stored.as_deref(), &zone)?,
@@ -104,6 +113,9 @@ impl FakeAccount {
         self.require_writable(&draft.list_id)?;
         let replaces = self.replaced(replaces)?;
         let draft = checked(draft)?;
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(SaveResult::Conflict);
+        }
         let id = self.number();
         let task = FakeTask {
             draft,
@@ -169,6 +181,7 @@ impl FakeAccount {
             title: task.draft.title,
             content: WaitingContent::ForTask {
                 task_id: Some(task_id.to_owned()),
+                revision: None,
                 draft: None,
             },
         };
@@ -182,33 +195,9 @@ fn edit(item: u32, task_id: Option<&str>, task: FakeTask) -> Edit {
         title: task.draft.title.clone(),
         content: WaitingContent::ForTask {
             task_id: task_id.map(str::to_owned),
+            revision: None,
             draft: Some(task.draft.clone()),
         },
         after: Some(Content::Task(task)),
     }
-}
-
-fn checked(mut draft: TaskDraft) -> Result<TaskDraft> {
-    for on in [&draft.start, &draft.due].into_iter().flatten() {
-        match on {
-            TaskDate::Day { on } => {
-                date(*on)?;
-            }
-            TaskDate::Timed { at, zone } => {
-                date_time(*at)?;
-                if let Some(zone) = zone {
-                    resolve_time_zone(zone).ok_or_else(|| invalid("unknown time zone"))?;
-                }
-            }
-        }
-    }
-    if !(0..=100).contains(&draft.percent) {
-        return Err(invalid("the percentage must be 0 to 100"));
-    }
-    draft.percent = if draft.progress == TaskProgress::Completed {
-        100
-    } else {
-        draft.percent.min(99)
-    };
-    Ok(draft)
 }

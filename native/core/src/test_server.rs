@@ -12,13 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use crate::admission::tests::{proof, summary, whoami};
+use crate::kind::Kind;
 use crate::server::{Hosted, Server};
 use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
 use crate::sign_in::{SignIn, SignedIn};
-use crate::transport::script::{answer, Script};
+use crate::transport::script::{answer, refused, Script};
 use crate::transport::{decode, Http, NoAnswer, Request};
-
-const CALENDAR: &str = "etebase.vevent";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Revision {
@@ -85,6 +84,8 @@ pub(crate) struct TestServer {
     pub(crate) refuses: Cell<Option<(u16, &'static str)>>,
     /// Single items come in a form that nobody can read.
     pub(crate) is_broken: Cell<bool>,
+    /// A proxy in front of the server answers for single items.
+    pub(crate) has_no_route: Cell<bool>,
 }
 
 fn missing() -> Reply {
@@ -104,6 +105,7 @@ impl TestServer {
             forgotten: Cell::new(0),
             refuses: Cell::new(None),
             is_broken: Cell::new(false),
+            has_no_route: Cell::new(false),
         })
     }
 
@@ -340,7 +342,7 @@ impl Http for TestServer {
         match parts.as_slice() {
             ["authentication", "login_challenge"] => challenge(&SALT),
             ["authentication", "login"] => login(),
-            _ if self.has_ended.get() => answer(401, &[]),
+            _ if self.has_ended.get() => refused(),
             ["authentication", "logout"] => answer(200, &[]),
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
@@ -349,6 +351,7 @@ impl Http for TestServer {
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
             ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
+            ["collection", _, "item", _] if self.has_no_route.get() => answer(404, &[]),
             ["collection", calendar, "item", item] => self.item(calendar, item),
             ["collection", calendar, "item", item, "revision"] => {
                 self.revisions(calendar, item, &query)
@@ -445,21 +448,27 @@ impl Other {
     }
 
     pub(crate) fn add_calendar(&self, name: &str) -> String {
+        self.add_collection(Kind::Event, name)
+    }
+
+    pub(crate) fn add_collection(&self, kind: Kind, name: &str) -> String {
         let manager = self.0.collection_manager().unwrap();
         let mut meta = ItemMetadata::new();
         meta.set_name(Some(name));
-        let calendar = manager.create(CALENDAR, &meta, b"").unwrap();
-        manager.upload(&calendar, None).unwrap();
-        calendar.uid().to_owned()
+        let collection = manager.create(kind.collection_type(), &meta, b"");
+        let collection = collection.unwrap();
+        manager.upload(&collection, None).unwrap();
+        collection.uid().to_owned()
     }
 
     fn items(&self, calendar: &str) -> ItemManager {
         let manager = self.0.collection_manager().unwrap();
-        let list = manager.list(CALENDAR, None).unwrap();
-        let mut calendars = list.data().iter();
+        let types = Kind::ALL.map(Kind::collection_type).into_iter();
+        let list = manager.list_multi(types, None).unwrap();
+        let mut collections = list.data().iter();
         let is_it = |one: &&Collection| one.uid() == calendar;
         manager
-            .item_manager(calendars.find(is_it).unwrap())
+            .item_manager(collections.find(is_it).unwrap())
             .unwrap()
     }
 
@@ -495,8 +504,8 @@ impl Other {
         self.change(calendar, uid, |item| item.delete().unwrap());
     }
 
-    /// What is in the calendar, by UID.
-    pub(crate) fn events(&self, calendar: &str) -> BTreeMap<String, String> {
+    /// What is in the collection, by UID.
+    pub(crate) fn contents(&self, calendar: &str) -> BTreeMap<String, String> {
         let list = self.items(calendar).list(None).unwrap();
         let live = list.data().iter().filter(|item| !item.is_deleted());
         live.map(|item| {
