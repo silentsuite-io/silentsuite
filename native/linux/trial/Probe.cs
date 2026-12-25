@@ -98,7 +98,7 @@ static class Probe
         long shown = watch.ElapsedMilliseconds;
         var times = new List<long>(); var samples = new List<int[]>();
         Rectangle place = Bounds();
-        while (watch.ElapsedMilliseconds < shown + 7000)
+        while (watch.ElapsedMilliseconds < shown + 9000)
         {
             Rectangle now = Bounds();
             if (now != place) { place = now; times.Clear(); samples.Clear(); }

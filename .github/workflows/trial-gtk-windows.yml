@@ -50,6 +50,10 @@ jobs:
           "$env:GTK\bin" >> $env:GITHUB_PATH
           "PKG_CONFIG=$env:GTK\bin\pkgconf.exe" >> $env:GITHUB_ENV
           "PKG_CONFIG_PATH=$env:GTK\lib\pkgconfig" >> $env:GITHUB_ENV
+          # pkgconf leaves out the folder that it is in.
+          "INCLUDE=$env:GTK\include" >> $env:GITHUB_ENV
+          "LIB=$env:GTK\lib" >> $env:GITHUB_ENV
+          "RUSTFLAGS=-L native=$env:GTK\lib" >> $env:GITHUB_ENV
       - name: Build GTK for screen readers
         if: matrix.gtk == 'accesskit'
         timeout-minutes: 40
@@ -72,7 +76,8 @@ jobs:
           cd "$env:RUNNER_TEMP\src\gtk-4.24.2"
           meson setup build --vsenv --prefix $prefix --buildtype release --wrap-mode nodownload `
             -Daccesskit=enabled -Dintrospection=disabled -Dbuild-tests=false -Dbuild-testsuite=false -Dbuild-demos=false `
-            -Dbuild-examples=false -Dmedia-gstreamer=disabled -Dvulkan=disabled 2>&1 | Tee-Object "$env:RESULTS\gtk-setup.txt" | Select-Object -Last 70
+            -Dbuild-examples=false -Dmedia-gstreamer=disabled -Dvulkan=disabled `
+            "-Dc_args=-I$prefix/include" "-Dc_link_args=/LIBPATH:$prefix/lib" 2>&1 | Tee-Object "$env:RESULTS\gtk-setup.txt" | Select-Object -Last 70
           if ($LASTEXITCODE) { throw 'setup failed' }
           meson install -C build > "$env:RESULTS\gtk-build.txt" 2>&1
           $code = $LASTEXITCODE; Get-Content "$env:RESULTS\gtk-build.txt" -Tail 40; if ($code) { throw 'build failed' }
@@ -89,14 +94,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'the app does not build' }
           "The app took {0:0.0} minutes" -f ((Get-Date) - $began).TotalMinutes | Tee-Object "$env:RESULTS\app-time.txt"
       - name: Prepare the desktop
+        continue-on-error: true
         run: |
+          "APP=$env:GITHUB_WORKSPACE\native\linux\target\release\silentsuite.exe" >> $env:GITHUB_ENV
+          "PROBE=$env:RUNNER_TEMP\probe.exe" >> $env:GITHUB_ENV
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
           $net = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
           & "$net\csc.exe" /nologo /platform:x64 /codepage:65001 "/out:$env:RUNNER_TEMP\probe.exe" "/lib:$net,$net\WPF" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:UIAutomationProvider.dll /r:WindowsBase.dll native\linux\trial\Probe.cs
           if ($LASTEXITCODE) { throw 'the probe does not build' }
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution
-          "APP=$env:GITHUB_WORKSPACE\native\linux\target\release\silentsuite.exe" >> $env:GITHUB_ENV
-          "PROBE=$env:RUNNER_TEMP\probe.exe" >> $env:GITHUB_ENV
       - name: Everything, with the standard renderer
         continue-on-error: true
         timeout-minutes: 6
