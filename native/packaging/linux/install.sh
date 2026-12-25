@@ -30,7 +30,7 @@ if [[ ${1:-} == --remove ]]; then
   rm -f "$entry" "$service" "$icon" "$config/autostart/$id.desktop"
   rm -rf "$program" "${config:?}/$id"
   bus ReloadConfig >/dev/null || true
-  echo "SilentSuite Test is removed. Its data is still in $data/$id."
+  echo "SilentSuite Test and its settings are removed. Still there: $data/$id, and its entries in the keyring."
   exit
 fi
 
@@ -65,4 +65,4 @@ StartupNotify=true
 END
 # The desktop does not look into a folder that was not there when it started.
 bus ReloadConfig >/dev/null || true
-echo "SilentSuite Test is installed. To remove it: $program/install.sh --remove"
+echo "SilentSuite Test is installed. To remove it: \"$program/install.sh\" --remove"

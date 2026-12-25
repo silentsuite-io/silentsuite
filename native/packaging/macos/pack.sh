@@ -27,6 +27,7 @@ info="$folder/SilentSuite Test.app/Contents/Info.plist"
 [[ $(plutil -extract SilentSuiteCommit raw "$info") == "$commit" ]]
 [[ $(plutil -extract SilentSuiteDate raw "$info") == "$date" ]]
 python3 "$here/../notices.py" --source "$source" --commit "$(git -C "$source" rev-parse HEAD)" \
-  --crates "$source/native/core/Cargo.toml" aarch64-apple-darwin "$folder"
+  --crates "$source/native/core/Cargo.toml" aarch64-apple-darwin \
+  --generator 'uniffi_bindgen (MPL-2.0) https://crates.io/crates/uniffi_bindgen' "$folder"
 # Other tools lose parts of the signature.
 ditto -c -k --keepParent "$folder" "$out/SilentSuite-Test-macos-arm64.zip"

@@ -16,8 +16,9 @@ from pathlib import Path
 LICENCE = re.compile(r'(un)?licen[cs]es?|copying', re.I)
 NOTICE = re.compile(r'(un)?licen[cs]es?|copying|copyright|notices?|third[-_ ]?party[-_ ]?notices?', re.I)
 SOURCE_CODE = {'.c', '.cc', '.cs', '.go', '.h', '.js', '.json', '.pl', '.py', '.rs', '.sh', '.toml', '.xml'}
-# C code in a crate, with licences of its own.
-INSIDE = {'aws-lc-sys': 'aws-lc', 'libsodium-sys': 'libsodium', 'libsqlite3-sys': 'sqlite3'}
+# Where a crate has the C code of others, with a licence of its own. `.` is for one that names it in its own.
+INSIDE = {'aws-lc-sys': 'aws-lc', 'libsodium-sys': 'libsodium', 'libsqlite3-sys': 'sqlite3', 'ring': '.'}
+C_CODE = {'.asm', '.c', '.cc', '.cpp', '.s'}
 # For what comes without a text: by the name of the library, a file in `licences`.
 SUPPLIED = Path(__file__).parent / 'licences'
 # These only build the app and put nothing in it.
@@ -29,6 +30,14 @@ def is_named(path, names):
     word = re.split(r'[-_. ](?!party|notices)', path.name, maxsplit=1, flags=re.I)[0]
     in_folder = re.fullmatch(r'licen[cs]es', path.parent.name, re.I)
     return path.suffix.lower() not in SOURCE_CODE and bool(names.fullmatch(word) or in_folder)
+
+
+def has_licence(folder, files):
+    """Whether one of the files is its own licence, and not that of something further down."""
+    def is_own(path):
+        above = path.parent
+        return above == folder or above.parent == folder and re.fullmatch(r'licen[cs]es', above.name, re.I)
+    return any(is_own(path) and is_named(path, LICENCE) for path in files)
 
 
 def read(path):
@@ -48,11 +57,12 @@ class Notices:
 
     def add(self, name, title, folder):
         """All the texts in the folder of one library."""
-        files = [path for path in sorted(folder.rglob('*')) if path.is_file() and is_named(path, NOTICE)]
-        if not any(is_named(path, LICENCE) for path in files):
+        files = [path for path in sorted(folder.rglob('*'))
+                 if path.is_file() and is_named(path, NOTICE) and read(path)]
+        if not has_licence(folder, files):
             files += self.supplied(name, title)
         inside = INSIDE.get(name)
-        if inside and not any(is_named(path, LICENCE) and folder / inside in path.parents for path in files):
+        if inside and not has_licence(folder / inside, files):
             files += self.supplied(inside, f'{inside} in {title}')
         self.add_files(files, title)
 
@@ -103,7 +113,11 @@ def add_crates(notices, manifest, target):
         name, version = crate['name'], crate['version']
         source = f'https://crates.io/crates/{name}/{version}' if crate['source'] else crate['repository']
         title = f'{name} {version} ({crate["license"]}) {source}'
-        notices.add(name, title, Path(crate['manifest_path']).parent)
+        folder = Path(crate['manifest_path']).parent
+        notices.add(name, title, folder)
+        c_code = [path for path in folder.rglob('*') if path.suffix.lower() in C_CODE]
+        if name not in INSIDE and any('tests' not in path.relative_to(folder).parts for path in c_code):
+            notices.missing.append(f'C code in {title}, which INSIDE does not name')
 
 
 def add_packages(notices, assets):
@@ -117,9 +131,11 @@ def add_packages(notices, assets):
     for part in ('microsoft.netcore.app.runtime.', 'microsoft.windowsappsdk.winui/'):
         if not any(package.startswith(part) for package in packages):
             sys.exit(f'{part} is in the app, but not in the list of packages')
-    # The generator writes parts of its own templates into the C# code.
-    generator = 'uniffi-bindgen-cs (MPL-2.0) https://github.com/NordSecurity/uniffi-bindgen-cs'
-    notices.add_files(notices.supplied('uniffi', generator), generator)
+    # The linker puts them into the core, see native/windows/make-core.ps1.
+    runtime = 'Microsoft Visual C++ runtime, from Visual Studio 2026'
+    notices.add_files(notices.supplied('microsoft.visual-studio', runtime), runtime)
+    runtime = 'Microsoft Universal C runtime, from the Windows SDK'
+    notices.add_files(notices.supplied('microsoft.windows.sdk.net.ref', runtime), runtime)
     for package in sorted(packages):
         if package.startswith(BUILD_ONLY):
             continue
@@ -137,6 +153,7 @@ def main():
     arguments.add_argument('--commit', required=True)
     arguments.add_argument('--crates', nargs=2, required=True, metavar=('MANIFEST', 'TARGET'))
     arguments.add_argument('--packages', metavar='ASSETS', help='project.assets.json')
+    arguments.add_argument('--generator', help='what wrote the bindings of the core, with parts of UniFFI in them')
     arguments.add_argument('out', type=Path)
     given = arguments.parse_args()
 
@@ -144,6 +161,8 @@ def main():
     add_crates(notices, *given.crates)
     if given.packages:
         add_packages(notices, given.packages)
+    if given.generator:
+        notices.add_files(notices.supplied('uniffi', given.generator), given.generator)
     notices.write(given.out / 'THIRD-PARTY-NOTICES.txt')
 
     # The standard library is in each Rust program, with parts of others.
