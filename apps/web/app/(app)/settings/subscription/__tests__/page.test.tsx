@@ -160,8 +160,12 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     } })
     try {
       render(<SubscriptionPage />)
-      expect(await screen.findByText('32% of your free storage is used.')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Upgrade to Premium' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: 'Your plan' })).toBeInTheDocument()
+      expect(screen.getByRole('progressbar', { name: 'Storage' })).toHaveAttribute('aria-valuenow', '32')
+      expect(screen.getByText('32%')).toBeInTheDocument()
+      expect(screen.getByText('More storage')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(screen.queryByText(/Free includes/)).not.toBeInTheDocument()
       expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
       expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
     } finally {
@@ -180,7 +184,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     usePremiumStore.setState({ checkoutRequested: true })
     try {
       render(<SubscriptionPage />)
-      await screen.findByRole('heading', { name: 'Subscription', hidden: true })
+      await screen.findByRole('heading', { name: hostedPlan === 'free' ? 'Your plan' : 'Subscription', hidden: true })
       await waitFor(() => expect(usePremiumStore.getState().checkoutRequested).toBe(false))
       expect(screen.queryAllByRole('dialog', { name: 'Get Premium' })).toHaveLength(shown)
       expect(vi.mocked(fetch).mock.calls.some(([url]) => /activate|payment-flows\/v2/.test(String(url)))).toBe(false)
@@ -188,7 +192,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       const dialog = screen.getByRole('dialog', { name: 'Get Premium' })
       fireEvent.click(await within(dialog).findByRole('button', { name: 'Cancel' }))
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      expect(screen.getByRole('heading', { name: 'Subscription' })).toHaveFocus()
+      expect(screen.getByRole('heading', { name: 'Your plan' })).toHaveFocus()
     } finally {
       cleanup()
       seedAccount(null)

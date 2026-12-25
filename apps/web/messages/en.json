@@ -21,6 +21,8 @@
     "close": "Close"
   },
   "Premium": {
+    "yourPlan": "Your plan",
+    "storage": "Storage",
     "title": "Get more with Premium",
     "short": "Premium",
     "price": "{price} a month, billed yearly",

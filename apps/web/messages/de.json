@@ -21,6 +21,8 @@
     "close": "Schließen"
   },
   "Premium": {
+    "yourPlan": "Dein Tarif",
+    "storage": "Speicher",
     "title": "Mehr mit Premium",
     "short": "Premium",
     "price": "{price} im Monat, jährliche Zahlung",
