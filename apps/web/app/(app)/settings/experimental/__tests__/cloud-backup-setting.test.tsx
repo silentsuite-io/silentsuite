@@ -82,10 +82,10 @@ describe('whether the card shows', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('is off by default and shows nothing but its name and switch', async () => {
+  it('is off by default and shows only its name, switch and restore tool', async () => {
     const { container } = renderWithIntl(<CloudBackupSetting />)
     expect(await toggle()).not.toBeChecked()
-    expect(container).toHaveTextContent(/^Automatic backups$/)
+    expect(container).toHaveTextContent(/^Automatic backupsDownload restore tool$/)
   })
 
   it('shows the upgrade link instead of the form when the plan has no backups', async () => {
@@ -143,9 +143,19 @@ describe('connecting', () => {
     type('Full folder address', 'https://dav.example.test/backups')
     type('User name', 'alice')
     type('Password', SECRET)
+    expect(screen.getByText(/keeps access to your WebDAV account.*change the password there/)).toBeVisible()
+    expect(screen.queryByText(/app password/)).toBeNull()
+    server.answer['PUT '] = [400, { code: 'invalid' }]
     press('Connect')
-    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check the address and user name.')
     expect(sent[0]!.body.target).toMatchObject({ url: 'https://dav.example.test/backups', nextcloud: false })
+  })
+
+  it('asks for HTTPS where the browser has no Web Crypto', async () => {
+    vi.stubGlobal('crypto', {})
+    await openForm()
+    expect(screen.getByRole('alert')).toHaveTextContent('over HTTPS')
+    expect(screen.queryByLabelText('Cloud')).toBeNull()
   })
 
   it('asks for the 2FA code first and signs with it', async () => {
@@ -164,7 +174,7 @@ describe('connecting', () => {
   })
 
   it.each<[number, string, RegExp]>([
-    [400, 'invalid', /Check the address and user name/],
+    [400, 'invalid', /^Check the address\.$/],
     [429, 'rate_limited', /Too many attempts/],
     [400, 'wrong_target', /didn’t work/],
     [401, 'mfa_required', /6-digit code/],
@@ -195,11 +205,11 @@ describe('connected', () => {
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   })
 
-  it.each(['android', 'desktop'] as const)('has no restore tool link in the %s bundle, which does not carry the file', async (bundle) => {
+  it.each([['android', active], ['desktop', active], ['android', null], ['desktop', null]] as const)('has no restore tool link in the %s bundle, which does not carry the file', async (bundle, config) => {
     env[bundle] = true
-    server.config = active
+    server.config = config
     renderWithIntl(<CloudBackupSetting />)
-    expect(await toggle()).toBeChecked()
+    await toggle()
     expect(screen.queryByRole('link')).toBeNull()
   })
 
@@ -231,24 +241,39 @@ describe('connected', () => {
 
   it.each([
     ['unauthorized', 'refused the login'], ['not_found', 'wasn’t found'], ['forbidden', 'doesn’t allow'], ['redirect', 'leads to another'],
-    ['invalid', 'Check the address'], ['tls', 'certificate'], ['private_address', 'isn’t public'], ['full', 'is full'], ['too_large', 'too large'],
+    ['invalid', 'Check the address.'], ['tls', 'certificate'], ['private_address', 'isn’t public'], ['full', 'is full'], ['too_large', 'too large'],
     ['unreachable', 'can’t be reached'], ['timeout', 'took too long'], ['internal', 'keep trying'], ['a_later_code', 'didn’t work'],
   ])('explains %s and offers to reconnect', async (error, text) => {
     server.config = { ...active, state: 'error', error, nextRunAt: null }
     renderWithIntl(<CloudBackupSetting />)
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
-    expect(screen.getByText('Last complete backup 2 hr ago')).toBeVisible()
+    expect(screen.getByText('Last complete backup 2 hr ago · 3.2 MB')).toBeVisible()
     press('Reconnect')
     expect(screen.getByLabelText('App password')).toHaveValue('')
     press('Cancel')
     expect(screen.getByText('cloud.example.test')).toBeVisible()
   })
 
+  it('says so when a check never ends', async () => {
+    server.config = { ...active, state: 'checking', lastSuccessAt: null, nextRunAt: ago(0.5) }
+    renderWithIntl(<CloudBackupSetting />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('longer than it should')
+    expect(screen.queryByText('Checking the connection…')).toBeNull()
+  })
+
+  it('offers to resume once the plan is back', async () => {
+    server.config = { ...active, state: 'error', error: 'plan', nextRunAt: null }
+    renderWithIntl(<CloudBackupSetting />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backups are paused')
+    expect(screen.getByRole('button', { name: 'Back up now' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
+  })
+
   it('says that parts were missing without offering to reconnect', async () => {
     server.config = { ...active, state: 'error', error: 'damaged', damaged: 2 }
     renderWithIntl(<CloudBackupSetting />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Parts of some items could not be backed up.')
-    expect(screen.getByText('Last complete backup 2 hr ago')).toBeVisible()
+    expect(screen.getByText('Last complete backup 2 hr ago · 3.2 MB')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   })
 

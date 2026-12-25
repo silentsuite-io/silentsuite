@@ -26,9 +26,11 @@ const INTERVALS = [[1, 'daily'], [7, 'weekly'], [30, 'monthly']] as const
 const COPIES = [7, 14, 30, 60]
 const DEFAULTS: BackupSchedule = { intervalDays: 1, keep: 14 }
 const POLL_MS = 5000
+/** The worker ends a check after two minutes. Far beyond that, it is not running. */
+const CHECK_LIMIT_MS = 10 * 60_000
 const ERRORS = [
   'unauthorized', 'not_found', 'forbidden', 'redirect', 'invalid', 'tls', 'private_address', 'full', 'too_large',
-  'damaged', 'unreachable', 'timeout', 'internal',
+  'plan', 'damaged', 'unreachable', 'timeout', 'internal',
 ] as const
 
 const button = 'inline-flex items-center rounded-md px-3 py-1.5 text-sm max-md:min-h-[44px] disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]'
@@ -47,7 +49,8 @@ function useErrorText() {
   }
 }
 
-function useFailureText() {
+/** Why connecting or changing failed. `needsLogin` is false for a folder link, which has no user name to check. */
+function useFailureText(needsLogin = false) {
   const t = useTranslations('CloudBackup')
   const errorText = useErrorText()
   const mfaText = useMfaErrorText()
@@ -56,7 +59,8 @@ function useFailureText() {
     if (failure.mfa) return mfaText(failure.mfa) ?? t('failed')
     if (failure.status === 429) return t('tooMany')
     if (failure.code === 'plan') return t('premium')
-    return failure.code === 'invalid' ? errorText('invalid') : t('failed')
+    if (failure.code !== 'invalid') return t('failed')
+    return needsLogin ? t('invalidLogin') : errorText('invalid')
   }
 }
 
@@ -93,6 +97,8 @@ export function CloudBackupSetting() {
 
   // The server has no backups to offer, or could not be asked.
   if (!account || !status) return null
+  // Signing needs Web Crypto, which browsers leave out on a self-hosted plain http page.
+  const secure = !!globalThis.crypto?.subtle
 
   const act = async (work: () => Promise<void>) => {
     setBusy(true)
@@ -125,7 +131,8 @@ export function CloudBackupSetting() {
         )}
       </div>
       {!status.allowed && <PremiumPrompt>{t('premium')}</PremiumPrompt>}
-      {form && status.allowed ? (
+      {form && !secure && <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{t('needsHttps')}</p>}
+      {form && secure && status.allowed ? (
         <ConnectForm
           account={account}
           schedule={config ?? DEFAULTS}
@@ -149,6 +156,10 @@ export function CloudBackupSetting() {
           onRun={() => void act(() => runCloudBackup(account))}
           onReconnect={() => { setError(''); setForm(true) }}
         />
+      )}
+      {/* Also while backups are off: the files outlive the connection. The app bundles do not carry the tool. */}
+      {!form && !isAndroidBundle && !isDesktopBundle && (
+        <a href="/silentsuite-restore.html" download className={link + ' inline-block'}>{t('restoreTool')}</a>
       )}
       {error && <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{error}</p>}
       {stopping && createPortal(
@@ -185,8 +196,9 @@ function Connected({ config, pending, busy, allowed, onSchedule, onRun, onReconn
   const ago = useTranslations('SharedSync')
   const format = useFormatter()
   const errorText = useErrorText()
-  const { state, error, lastSuccessAt, lastSize } = config
+  const { state, error, lastSuccessAt, lastSize, nextRunAt } = config
   const failed = state === 'error' && !pending
+  const stuck = state === 'checking' && !!nextRunAt && Date.now() - Date.parse(nextRunAt) > CHECK_LIMIT_MS
   const when = lastSuccessAt && formatTimeAgo(new Date(lastSuccessAt), ago)
   const large = (lastSize ?? 0) >= 1e6
   const size = lastSize && format.number(lastSize / (large ? 1e6 : 1e3), {
@@ -197,26 +209,23 @@ function Connected({ config, pending, busy, allowed, onSchedule, onRun, onReconn
     <>
       <div className="space-y-1 text-sm text-[rgb(var(--muted))]">
         <p className="break-words text-[rgb(var(--foreground))]"><bdi>{config.host}</bdi></p>
-        {pending && <p role="status">{t(state === 'checking' ? 'checking' : 'running')}</p>}
+        {stuck
+          ? <p role="alert" className="text-[rgb(var(--danger-text))]">{t('checkStuck')}</p>
+          : pending && <p role="status">{t(state === 'checking' ? 'checking' : 'running')}</p>}
         {/* Without the plan, the line above already says why backups stopped. */}
         {failed && allowed && <p role="alert" className="text-[rgb(var(--danger-text))]">{errorText(error)}</p>}
-        {/* The size belongs to the last file, which after a failure may not be the last complete one. */}
-        {when && <p>{state === 'active' && size ? t('last', { when, size }) : t('lastComplete', { when })}</p>}
+        {when && size && <p>{t(state === 'active' ? 'last' : 'lastComplete', { when, size })}</p>}
       </div>
       {allowed && (
         <>
           <ScheduleFields schedule={config} disabled={busy} canDelete={config.canDelete} onChange={onSchedule} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {failed && error !== 'damaged' && (
+            {failed && error !== 'damaged' && error !== 'plan' && (
               <button type="button" className={primary} disabled={busy} onClick={onReconnect}>{t('reconnect')}</button>
             )}
             <button type="button" className={secondary} disabled={busy || pending} onClick={onRun}>{t('run')}</button>
           </div>
         </>
-      )}
-      {/* The app bundles do not carry the file. */}
-      {!isAndroidBundle && !isDesktopBundle && (
-        <a href="/silentsuite-restore.html" download className={link + ' inline-block'}>{t('restoreTool')}</a>
       )}
     </>
   )
@@ -261,7 +270,6 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
   onCancel?: () => void
 }) {
   const t = useTranslations('CloudBackup')
-  const failureText = useFailureText()
   const mfaText = useMfaErrorText()
   const [nextcloud, setNextcloud] = useState(true)
   const [address, setAddress] = useState('')
@@ -272,6 +280,7 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const folderLink = isFolderLink(address)
+  const failureText = useFailureText(!folderLink)
 
   useEffect(() => {
     let current = true
@@ -342,7 +351,7 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
         )}
       </fieldset>
       <p className="text-sm text-[rgb(var(--muted))]">
-        {t(folderLink ? 'accessFolder' : 'accessAccount')}
+        {t(folderLink ? 'accessFolder' : nextcloud ? 'accessAccount' : 'accessWebdav')}
         {/* The iOS app opens no web pages. */}
         {!isIOSStore && <>{' '}<a href={DOCS_URL} target="_blank" rel="noreferrer" className={link}>{t('learnMore')}</a></>}
       </p>

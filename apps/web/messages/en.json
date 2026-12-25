@@ -1730,7 +1730,7 @@
     "checking": "Checking the connection…",
     "running": "Backing up…",
     "last": "Last backup {when} · {size}",
-    "lastComplete": "Last complete backup {when}",
+    "lastComplete": "Last complete backup {when} · {size}",
     "stopTitle": "Switch off automatic backups?",
     "stopMessage": "We delete your cloud login. The backups in your cloud stay.",
     "stop": "Switch off",
@@ -1739,12 +1739,17 @@
     "failed": "That didn’t work. Try again.",
     "notice": "Automatic backups need your attention",
     "dismiss": "Dismiss",
+    "accessWebdav": "Our server keeps access to your WebDAV account so it can upload your encrypted backups. To remove it, switch this off and change the password there.",
+    "invalidLogin": "Check the address and user name.",
+    "checkStuck": "This is taking longer than it should. We’ll keep trying.",
+    "needsHttps": "Open SilentSuite over HTTPS to connect a cloud.",
+    "deletionBlocked": "Automatic backups couldn’t be switched off, so your account wasn’t deleted. Try again or email info@silentsuite.io.",
     "errors": {
       "unauthorized": "Your cloud refused the login.",
       "not_found": "The folder wasn’t found.",
       "forbidden": "Your cloud doesn’t allow saving there.",
       "redirect": "This address leads to another one. Enter that one.",
-      "invalid": "Check the address and user name.",
+      "invalid": "Check the address.",
       "tls": "Your cloud’s certificate isn’t valid.",
       "private_address": "This address isn’t public.",
       "full": "Your cloud is full.",
@@ -1752,7 +1757,8 @@
       "damaged": "Parts of some items could not be backed up.",
       "unreachable": "Your cloud can’t be reached. We’ll keep trying.",
       "timeout": "The backup took too long. We’ll keep trying.",
-      "internal": "The backup failed. We’ll keep trying."
+      "internal": "The backup failed. We’ll keep trying.",
+      "plan": "Backups are paused. Press “Back up now” to resume."
     }
   }
 }

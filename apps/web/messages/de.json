@@ -1730,7 +1730,7 @@
     "checking": "Verbindung wird geprüft …",
     "running": "Wird gesichert …",
     "last": "Letztes Backup {when} · {size}",
-    "lastComplete": "Letztes vollständiges Backup {when}",
+    "lastComplete": "Letztes vollständiges Backup {when} · {size}",
     "stopTitle": "Automatische Backups ausschalten?",
     "stopMessage": "Wir löschen deine Cloud-Anmeldedaten. Die Backups in deiner Cloud bleiben.",
     "stop": "Ausschalten",
@@ -1739,12 +1739,17 @@
     "failed": "Das hat nicht geklappt. Versuche es erneut.",
     "notice": "Deine automatischen Backups brauchen Aufmerksamkeit",
     "dismiss": "Ausblenden",
+    "accessWebdav": "Unser Server behält Zugriff auf dein WebDAV-Konto, um deine verschlüsselten Backups hochzuladen. Um ihn zu entfernen, schalte dies aus und ändere dort das Passwort.",
+    "invalidLogin": "Prüfe Adresse und Benutzername.",
+    "checkStuck": "Das dauert länger als üblich. Wir versuchen es weiter.",
+    "needsHttps": "Öffne SilentSuite über HTTPS, um eine Cloud zu verbinden.",
+    "deletionBlocked": "Automatische Backups konnten nicht ausgeschaltet werden, daher wurde dein Konto nicht gelöscht. Versuche es erneut oder schreibe an info@silentsuite.io.",
     "errors": {
       "unauthorized": "Deine Cloud hat die Anmeldung abgelehnt.",
       "not_found": "Der Ordner wurde nicht gefunden.",
       "forbidden": "Deine Cloud erlaubt dort kein Speichern.",
       "redirect": "Diese Adresse leitet auf eine andere weiter. Gib diese ein.",
-      "invalid": "Prüfe Adresse und Benutzername.",
+      "invalid": "Prüfe die Adresse.",
       "tls": "Das Zertifikat deiner Cloud ist ungültig.",
       "private_address": "Diese Adresse ist nicht öffentlich.",
       "full": "Deine Cloud ist voll.",
@@ -1752,7 +1757,8 @@
       "damaged": "Teile einiger Einträge konnten nicht gesichert werden.",
       "unreachable": "Deine Cloud ist nicht erreichbar. Wir versuchen es weiter.",
       "timeout": "Das Backup hat zu lange gedauert. Wir versuchen es weiter.",
-      "internal": "Das Backup ist fehlgeschlagen. Wir versuchen es weiter."
+      "internal": "Das Backup ist fehlgeschlagen. Wir versuchen es weiter.",
+      "plan": "Backups sind pausiert. Tippe auf „Jetzt sichern“, um fortzufahren."
     }
   }
 }

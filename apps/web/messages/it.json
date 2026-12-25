@@ -1730,7 +1730,7 @@
     "checking": "Verifica della connessione…",
     "running": "Backup in corso…",
     "last": "Ultimo backup {when} · {size}",
-    "lastComplete": "Ultimo backup completo {when}",
+    "lastComplete": "Ultimo backup completo {when} · {size}",
     "stopTitle": "Disattivare i backup automatici?",
     "stopMessage": "Eliminiamo le credenziali del tuo cloud. I backup nel tuo cloud restano.",
     "stop": "Disattiva",
@@ -1739,12 +1739,17 @@
     "failed": "Non ha funzionato. Riprova.",
     "notice": "I backup automatici richiedono la tua attenzione",
     "dismiss": "Nascondi",
+    "accessWebdav": "Il nostro server mantiene l’accesso al tuo account WebDAV per caricare i tuoi backup cifrati. Per rimuoverlo, disattiva questa opzione e cambia lì la password.",
+    "invalidLogin": "Controlla l’indirizzo e il nome utente.",
+    "checkStuck": "Ci sta mettendo più del previsto. Continueremo a provare.",
+    "needsHttps": "Apri SilentSuite tramite HTTPS per connettere un cloud.",
+    "deletionBlocked": "Non è stato possibile disattivare i backup automatici, quindi il tuo account non è stato eliminato. Riprova o scrivi a info@silentsuite.io.",
     "errors": {
       "unauthorized": "Il tuo cloud ha rifiutato l’accesso.",
       "not_found": "Cartella non trovata.",
       "forbidden": "Il tuo cloud non consente di salvare lì.",
       "redirect": "Questo indirizzo rimanda a un altro. Inserisci quello.",
-      "invalid": "Controlla l’indirizzo e il nome utente.",
+      "invalid": "Controlla l’indirizzo.",
       "tls": "Il certificato del tuo cloud non è valido.",
       "private_address": "Questo indirizzo non è pubblico.",
       "full": "Il tuo cloud è pieno.",
@@ -1752,7 +1757,8 @@
       "damaged": "Non è stato possibile salvare parti di alcuni elementi.",
       "unreachable": "Il tuo cloud non è raggiungibile. Continueremo a provare.",
       "timeout": "Il backup ha richiesto troppo tempo. Continueremo a provare.",
-      "internal": "Il backup non è riuscito. Continueremo a provare."
+      "internal": "Il backup non è riuscito. Continueremo a provare.",
+      "plan": "I backup sono in pausa. Premi “Esegui ora” per riprendere."
     }
   }
 }

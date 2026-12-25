@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
     isMfaRequiredError: vi.fn(() => false),
     logout: vi.fn(),
     changePassword: vi.fn(),
+    decodeMfaResponse: vi.fn(),
     saveSession: vi.fn(),
   }
   const secureStorage = {
@@ -103,7 +104,10 @@ function billingAccountDeleteCalls() {
     url === 'https://api.silentsuite.io/account' && (init as RequestInit | undefined)?.method === 'DELETE')
 }
 
+/** Every request but those to the sync server. */
 let fetchMock: ReturnType<typeof vi.fn>
+/** The sync server's answer to switching automatic backups off; by default it has none. */
+let backup: () => Promise<Response>
 
 beforeEach(() => {
   mocks.android = false
@@ -120,10 +124,15 @@ beforeEach(() => {
   mocks.push.mockReset()
   mocks.localOnly.count = 0
   authStore.setState({ user: HOSTED_USER, logout: mocks.logout })
-  mocks.etebaseState.account = null
+  mocks.etebaseState.account = { authToken: 'token', serverUrl: 'https://server.silentsuite.io' }
   for (const fn of [...Object.values(mocks.core), ...Object.values(mocks.secureStorage)]) fn.mockReset()
   fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
+  backup = async () => new Response(null, { status: 404 })
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith('/api/v1/cloud-backup/')) return backup()
+    if (url.endsWith('/mfa/status/')) return Promise.resolve(new Response(null, { status: 503 }))
+    return fetchMock(url, init)
+  }))
 })
 
 it('keeps password changes and Android removal separate from hosted deletion in the bundle', () => {
@@ -265,8 +274,55 @@ describe('Security page account action when self-hosted', () => {
 })
 
 describe('Security page account action when hosted (control)', () => {
+  const backupCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/v1/cloud-backup/'))
+  const confirmDelete = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }))
+    fireEvent.change(screen.getByPlaceholderText('Type DELETE'), { target: { value: 'DELETE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
+  }
+
   beforeEach(() => {
     mocks.selfHosted = false
+  })
+
+  it.each([204, 404])('switches automatic backups off first (%s)', async (status) => {
+    const order: string[] = []
+    backup = async () => { order.push('backups'); return new Response(null, { status }) }
+    fetchMock.mockImplementation(async () => { order.push('account'); return { ok: true, json: async () => ({}) } })
+    renderWithIntl(<SecurityPage />)
+    confirmDelete()
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+    expect(order).toEqual(['backups', 'account'])
+    expect(backupCalls()[0]![1]).toMatchObject({ method: 'DELETE', headers: { Authorization: 'Token token' } })
+  })
+
+  it.each<[string, () => void]>([
+    ['the server fails', () => { backup = async () => new Response(null, { status: 503 }) }],
+    ['there is no answer', () => { backup = () => Promise.reject(new TypeError('offline')) }],
+    ['this tab has no sync session', () => { mocks.etebaseState.account = null }],
+  ])('keeps the account when backups cannot be switched off because %s, and lets the user try again', async (_case, fail) => {
+    fail()
+    renderWithIntl(<SecurityPage />)
+    confirmDelete()
+    expect(await screen.findByText(/Automatic backups couldn’t be switched off, so your account wasn’t deleted/)).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.logout).not.toHaveBeenCalled()
+
+    backup = async () => new Response(null, { status: 204 })
+    mocks.etebaseState.account = { authToken: 'token', serverUrl: 'https://server.silentsuite.io' }
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
+  })
+
+  it('deletes nothing when another account signs in while backups are switched off', async () => {
+    backup = async () => { authStore.setState({ user: { ...HOSTED_USER, id: 'hosted-user-2' } }); return new Response(null, { status: 204 }) }
+    renderWithIntl(<SecurityPage />)
+    confirmDelete()
+    await waitFor(() => expect(backupCalls()).toHaveLength(1))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.logout).not.toHaveBeenCalled()
   })
 
   it('explains what account deletion leaves behind and keeps typed DELETE confirmation', () => {
@@ -686,7 +742,7 @@ describe('Security page account action across account boundaries', () => {
     openAndConfirmReady(ACTION_MODES[1])
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
 
-    expect(billingAccountDeleteCalls()).toHaveLength(1)
+    await waitFor(() => expect(billingAccountDeleteCalls()).toHaveLength(1))
     act(() => { bumpAccountEpoch(); authStore.setState({ user: OTHER_HOSTED_USER }) })
     await act(async () => pendingDelete.resolve({ ok: true, json: async () => ({}) }))
 
@@ -700,7 +756,7 @@ describe('Security page account action across account boundaries', () => {
     openAndConfirmReady(ACTION_MODES[1])
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }))
 
-    expect(billingAccountDeleteCalls()).toHaveLength(1)
+    await waitFor(() => expect(billingAccountDeleteCalls()).toHaveLength(1))
     const pendingButton = screen.getByRole('button', { name: 'Deleting...' })
     // Same id and mode: the section stays mounted with its request still pending.
     act(() => { authStore.setState({ user: { ...HOSTED_USER } }) })
