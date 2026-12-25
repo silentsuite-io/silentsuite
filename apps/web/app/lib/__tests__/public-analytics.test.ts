@@ -6,8 +6,6 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildPlanSelectedPayload,
   buildSubscriptionManagementEntryPayload,
-  CAMPAIGN_NAMES,
-  CAMPAIGN_SOURCES,
   canonicalizeReferrer,
   completedPlanStep,
   sanitizedSignupPageUrl,
@@ -35,18 +33,18 @@ describe('public analytics privacy contract', () => {
     ['?utm_source=x&utm_campaign=beta-2026-q2', '?utm_source=twitter&utm_campaign=beta-2026-q2'],
     ['?utm_source=selfhst', '?utm_source=selfhst'],
     ['?utm_campaign=c01', '?utm_campaign=c01'],
+    ['?utm_source=OpenAlternative.co&utm_campaign=Spring_Issue', '?utm_source=openalternative.co&utm_campaign=spring_issue'],
     // A bad value is dropped without taking the good one with it.
-    ['?utm_source=conference&utm_campaign=c01', '?utm_campaign=c01'],
-  ])('keeps only the published labels of %s', (search, kept) => {
+    ['?utm_source=user%40example.com&utm_campaign=c01', '?utm_campaign=c01'],
+  ])('keeps only the source and link labels of %s', (search, kept) => {
     expect(sanitizedSignupPageUrl(signup + search)).toBe(signup + kept)
   })
 
   it.each([
-    '?utm_source=Mastodon', '?utm_source=mastodon.social', '?utm_source=mastodon%20', '?utm_source=mastodon&utm_source=mastodon',
-    '?utm_campaign=C07', '?utm_campaign=c7', '?utm_campaign=c61', '?utm_campaign=c07&utm_campaign=c08', '?utm_campaign=my-post',
+    '?utm_source=mastodon%20', '?utm_source=two%20words', '?utm_source=mastodon&utm_source=mastodon', '?utm_campaign=c07&utm_campaign=c08',
     '?utm_source=user%40example.com&utm_campaign=550e8400-e29b-41d4-a716-446655440000', '?utm_source=soc%EF%BD%89al', '?utm_medium=social',
-    '?utm_source=toString&utm_campaign=__proto__',
-  ])('drops unlisted, repeated, cased and identity-shaped labels in %s', (search) => {
+    `?utm_source=${'a'.repeat(65)}&utm_campaign=__proto__`,
+  ])('drops repeated, free-text and identity-shaped labels in %s', (search) => {
     expect(sanitizedSignupPageUrl(signup + search)).toBe(signup)
   })
 
@@ -55,18 +53,10 @@ describe('public analytics privacy contract', () => {
     expect(sanitizedSignupPageUrl('https://example.test/signup?utm_source=mastodon&utm_campaign=c07')).toBe(signup)
   })
 
-  it('sends a tagged pageview without a referrer', () => {
+  it('sends a tagged pageview with the site it came from', () => {
     expect(buildSignupPageviewPayload(`${signup}?utm_source=reddit&utm_campaign=c02`, 'https://www.reddit.com/r/x')).toEqual({
-      domain: 'app.silentsuite.io', name: 'pageview', url: `${signup}?utm_source=reddit&utm_campaign=c02`,
+      domain: 'app.silentsuite.io', name: 'pageview', url: `${signup}?utm_source=reddit&utm_campaign=c02`, referrer: 'https://www.reddit.com/',
     })
-  })
-
-  it('publishes unique plain labels', () => {
-    for (const list of [CAMPAIGN_SOURCES, CAMPAIGN_NAMES] as readonly (readonly string[])[]) {
-      expect(new Set(list).size).toBe(list.length)
-      for (const value of list) expect(value).toMatch(/^[a-z0-9-]{1,20}$/)
-    }
-    expect(CAMPAIGN_NAMES).toHaveLength(61)
   })
 
   it.each([
@@ -86,12 +76,12 @@ describe('public analytics privacy contract', () => {
     for (const pending of [null, undefined, {}, { provisionedSubscriptionStatus: 'active' }]) expect(completedPlanStep(pending)).toBeNull()
   })
 
-  it('strips all query and fragment data from signup page URLs', () => {
+  it('strips all other query and fragment data from signup page URLs', () => {
     expect(
       sanitizedSignupPageUrl(
-        'https://app.silentsuite.io/signup?utm_source=github&utm_medium=referral&utm_content=email@example.com&returnTo=%2Fcalendar',
+        'https://app.silentsuite.io/signup?utm_source=github&utm_medium=referral&utm_content=email@example.com&returnTo=%2Fcalendar#private',
       ),
-    ).toBe('https://app.silentsuite.io/signup')
+    ).toBe('https://app.silentsuite.io/signup?utm_source=github')
   })
 
   it('uses the fixed signup registry URL instead of an arbitrary origin or nested path', () => {
@@ -105,7 +95,7 @@ describe('public analytics privacy contract', () => {
 
   it('builds the exact identity-free signup pageview payload without custom properties', () => {
     const payload = buildSignupPageviewPayload(
-      'https://app.silentsuite.io/signup?utm_source=github&utm_content=user@example.com&returnTo=/calendar',
+      'https://app.silentsuite.io/signup?utm_content=user@example.com&returnTo=/calendar',
       'https://github.com/silent-suite/silentsuite/issues/123?token=secret',
     )
 
@@ -117,6 +107,10 @@ describe('public analytics privacy contract', () => {
     })
     expect(payload).not.toHaveProperty('props')
     expect(Object.keys(payload)).toEqual(['domain', 'name', 'url', 'referrer'])
+  })
+
+  it('reports no source for a return from a payment provider', () => {
+    expect(buildSignupPageviewPayload(`${signup}/success`, 'https://pay.example/session')).not.toHaveProperty('referrer')
   })
 
   it('sends the fixed Google referrer for a recognized regional Google source', () => {
@@ -160,19 +154,27 @@ describe('public analytics privacy contract', () => {
   })
 
   it.each([
-    '', 'not a url', 'https://google.com.evil.example/search', 'https://google.zip/search',
-    'https://google.dev/search', 'https://google.co.io/search', 'https://google.ab.cd/search',
-    'https://x.com.evil.example/post',
-    'https://reddit.com.evil.example/r/privacy', 'https://gοogle.com/search', 'https://ｇoogle.com/search',
-    'https://google。com/search', 'https://google%E3%80%82com/search', 'https://google%2ecom/search', 'https://xn--googl-fsa.com/search',
+    ['https://forum.example/thread/1?email=user@example.com#private', 'https://forum.example/'],
+    ['http://www.LinuxNews.de/2026/12/post', 'https://www.linuxnews.de/'],
+    ['https://google.com.evil.example/search', 'https://google.com.evil.example/'],
+    ['https://xn--googl-fsa.com/search', 'https://xn--googl-fsa.com/'],
+    ['android-app://com.example.reader', 'android-app://com.example.reader/'],
+  ])('reports any other source %s as its bare origin or package', (raw, referrer) => {
+    expect(canonicalizeReferrer(raw)).toBe(referrer)
+    expect(canonicalizeReferrer(referrer)).toBe(referrer)
+  })
+
+  it.each([
+    '', 'not a url', 'https://gοogle.com/search', 'https://ｇoogle.com/search',
+    'https://google。com/search', 'https://google%E3%80%82com/search', 'https://google%2ecom/search',
     'https:///google%2ecom/search', 'https:////google%2ecom/search',
     'https:google%2ecom/search', 'https:google%E3%80%82com/search', 'https:github.com:443/private',
     'https://.github.com/private', 'https://a..github.com/private',
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
-    'https://localhost/private', 'ftp://github.com/private', 'javascript://github.com/private',
-  ])('omits a standard referrer for unsafe or unrecognized input %s', (raw) => {
+    'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'https://router.lan/', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
+  ])('omits the referrer for malformed input, ports, credentials and IPs %s', (raw) => {
     expect(canonicalizeReferrer(raw)).toBeUndefined()
     expect(buildSignupPageviewPayload('https://app.silentsuite.io/signup', raw)).not.toHaveProperty('referrer')
   })

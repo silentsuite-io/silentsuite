@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "PastDueCancel": {
+    "endsNow": "Your subscription ends now and nothing more is charged.",
+    "cancelled": "Your subscription was cancelled."
+  },
   "NowFree": {
     "title": "SilentSuite is now free",
     "keep": "Keep using SilentSuite on the Free plan. No card and no time limit.",
@@ -166,8 +170,7 @@
     "attention": "Needs attention",
     "syncFailed": "Sync failed",
     "off": "Off",
-    "editMenu": "Edit menu",
-    "finishMenu": "Done",
+    "syncOverview": "Sync overview",
     "webOnly": "In app",
     "androidOnly": "External app",
     "both": "Both",
@@ -571,7 +574,7 @@
     },
     "syncNow": "Sync now",
     "permissions": "Check permissions",
-    "lastSuccess": "Last successful sync · {time}",
+    "lastSuccess": "Last synced · {time}",
     "allTypes": "All synced types",
     "noApp": "Couldn’t open a compatible app.",
     "loadFailed": "Sync information is unavailable.",
@@ -1007,6 +1010,8 @@
   "CalendarViewsConnected": {
     "label": "Connected calendars",
     "unavailable": "Connected calendars could not be refreshed.",
+    "unrestoredDraft": "An unconfirmed calendar change could not be restored. Check this calendar before creating another event.",
+    "dismissError": "Could not dismiss this draft. Sync and try again.",
     "lastConfirmed": "Last confirmed exchange {date}",
     "awaitingFirst": "Awaiting first exchange",
     "controlStates": {

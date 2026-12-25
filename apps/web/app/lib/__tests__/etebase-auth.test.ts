@@ -162,6 +162,15 @@ describe('issueBillingLinkProof retry boundary', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('passes the caller\'s limit to the request and does not retry once it is reached', async () => {
+    const limit = new AbortController()
+    vi.mocked(fetch).mockImplementation(async () => { limit.abort(); throw new DOMException('aborted', 'AbortError') })
+
+    await expect(issueBillingLinkProof('saved-session', undefined, limit.signal)).rejects.toThrow('Could not establish billing identity')
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBe(limit.signal)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('honors Retry-After and retries once after issuance throttling', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '1' } }))

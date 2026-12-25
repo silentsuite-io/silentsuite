@@ -1562,6 +1562,13 @@ jobs:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
 
+      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
+      - name: Download test-only sync core libraries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
+        with:
+          name: sync-core-test-only-${{ github.sha }}
+          path: android/app/src/androidTest/jniLibs
+
       - name: Download same-run Etebase 16 KB AAR
         if: steps.image.outputs.available == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1

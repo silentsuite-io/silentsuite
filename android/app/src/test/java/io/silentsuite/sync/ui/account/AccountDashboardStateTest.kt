@@ -1,6 +1,8 @@
 package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.ui.webapp.reduceWebHomeState
+import io.silentsuite.sync.ui.webapp.webHomePresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,6 +62,23 @@ class AccountDashboardStateTest {
             reduceAccountDashboardState(input(status = historicalFailure, pending = true)).state)
         assertEquals(AccountDashboardState.QUEUED,
             reduceAccountDashboardState(input(status = SyncStatusStore.Status(), pending = true)).state)
+    }
+
+    @Test fun `work that only waits keeps the last result on the web home`() {
+        val failed = SyncStatusStore.Status(lastSuccessAt = 1, lastFailureAt = 2,
+            lastFailureCategory = SyncStatusStore.FailureCategory.NETWORK)
+        val request = failed.copy(activeRequestId = "request", requestedAt = 3)
+        for (waiting in listOf(input(status = failed, pending = true), input(status = request),
+            input(status = request, pending = true)))
+            assertEquals(SyncStatusStore.FailureCategory.NETWORK, reduceWebHomeState(waiting).failure)
+        val synced = SyncStatusStore.Status(lastSuccessAt = 1)
+        assertEquals(AccountDashboardState.SUCCESS, reduceWebHomeState(input(status = synced, pending = true)).state)
+        assertEquals(AccountDashboardState.REQUESTED,
+            reduceWebHomeState(input(status = synced.copy(activeRequestId = "request", requestedAt = 3))).state)
+        assertEquals(AccountDashboardState.QUEUED,
+            reduceWebHomeState(input(status = SyncStatusStore.Status(), pending = true)).state)
+        assertEquals(AccountDashboardState.RUNNING,
+            reduceWebHomeState(input(status = failed, pending = true, running = true)).state)
     }
 
     @Test fun `v1 incomplete contact evidence is interruption not generic failure`() {
@@ -403,6 +422,16 @@ class AccountDashboardStateTest {
             assertEquals(AccountDashboardState.RUNNING, aggregate.state)
             assertTrue(aggregate.secondaryIssues.any { it.state == sibling.state && it.category == sibling.failure && it.blockedBy == sibling.blockedBy })
         } }
+    }
+
+    @Test fun `web home keeps a problem visible while another service syncs`() {
+        val settling = AccountDashboardModel(AccountDashboardState.SETTLING)
+        val permission = AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.PERMISSION)
+        val shown = webHomePresentation(listOf(settling, permission))
+        assertEquals(AccountDashboardLabel.PERMISSION_NEEDED, shown.label)
+        assertEquals(AccountDashboardAction.FIX_PERMISSIONS, shown.action)
+        assertEquals(AccountDashboardLabel.SETTLING, webHomePresentation(listOf(settling)).label)
+        assertEquals(AccountDashboardLabel.CHECKING, webHomePresentation(emptyList()).label)
     }
 
     @Test fun `an optional fourth service only shapes the aggregate while it is supplied`() {

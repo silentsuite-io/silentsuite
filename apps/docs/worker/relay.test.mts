@@ -107,6 +107,12 @@ test('admits a canonical pageview and rebuilds it server-side', async () => {
   })
 })
 
+test('admits any bare site origin as the referrer', async () => {
+  const relay = harness()
+  await relay.send(relayRequest(PAGEVIEW.replace('https://twitter.com/', 'https://forum.example/')))
+  assert.equal((await forwardedBody(relay.upstreamCalls)).referrer, 'https://forum.example/')
+})
+
 test('rebuilds referrer-free pageviews without any property payload', async () => {
   const relay = harness()
 
@@ -162,7 +168,7 @@ test('never forwards client-supplied domain, url, referrer, name, or property in
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/user-guide/faq?q=private' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/user-guide/faq#secret' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/user-guide/faq/' },
-    // Raw or unregistered referrers.
+    // Referrers that are not a bare site origin.
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://evil.example/campaign' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://www.google.com/search?q=private' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://x.com/' },

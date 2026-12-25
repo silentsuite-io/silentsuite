@@ -1120,6 +1120,77 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
       .toHaveAttribute('href', '/settings/report?code=subscription_failed')
   })
 
+  describe('after a failed renewal', () => {
+    const pastDue = { ...baseSubscription, status: 'past_due', capabilities: { ...baseSubscription.capabilities, canCancelNow: true } }
+    const ended = { ...pastDue, status: 'cancelled', capabilities: { ...baseSubscription.capabilities, canReactivate: true, canCancelNow: false } }
+
+    it('says that the subscription ends now, without promising access until the unpaid period ends', async () => {
+      routeBilling([() => json(pastDue)])
+      render(<SubscriptionPage />)
+      fireEvent.click(await screen.findByRole('button', { name: /^cancel subscription$/i }))
+      const dialog = await screen.findByRole('dialog', { name: /cancel your subscription/i })
+      expect(within(dialog).getByText('Your subscription ends now and nothing more is charged.', { selector: '.space-y-2 p' })).toBeInTheDocument()
+      expect(dialog).not.toHaveTextContent(/access continues/i)
+      expect(dialog).toHaveAccessibleDescription('Your subscription ends now and nothing more is charged.')
+    })
+
+    it.each([
+      ['an older API does not offer it', { ...pastDue, capabilities: baseSubscription.capabilities }],
+      ['Billing refuses it', { ...pastDue, capabilities: { ...pastDue.capabilities, canCancelNow: false } }],
+    ])('shows no cancel button when %s', async (_label, subscription) => {
+      routeBilling([() => json(subscription)])
+      render(<SubscriptionPage />)
+      expect(await screen.findByText(/last payment didn.t go through/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /cancel subscription/i })).not.toBeInTheDocument()
+    })
+
+    it('waits for Billing to record the end and then shows the cancelled account', async () => {
+      vi.useFakeTimers()
+      seedAccount(ACCOUNT_A)
+      useAuthStore.setState({ subscriptionStatus: 'past_due' } as unknown as Partial<AuthStoreState>)
+      const calls = routeBilling([() => json(pastDue), () => json(pastDue), () => json(ended)], () => json({}))
+      render(<SubscriptionPage />)
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: /^cancel subscription$/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+      await settle()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      await settle(1000)
+      expect(calls.cancels).toBe(1)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Cancelled')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^cancel subscription$/i })).not.toBeInTheDocument()
+      // The rest of the app follows without a reload.
+      expect(useAuthStore.getState().subscriptionStatus).toBe('cancelled')
+    })
+
+    it('confirms the cancellation and offers no second one while Billing is still catching up', async () => {
+      vi.useFakeTimers()
+      routeBilling([() => json(pastDue)], () => json({}))
+      render(<SubscriptionPage />)
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: /^cancel subscription$/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+      await settle()
+      for (const delay of [1000, 2000, 4000]) await settle(delay)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Your subscription was cancelled.')).toBeInTheDocument()
+      expect(screen.queryByText(/last payment didn.t go through/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^cancel subscription$/i })).not.toBeInTheDocument()
+    })
+
+    it.each([409, 502])('keeps the dialog open with the reason and allows another try after HTTP %i', async (status) => {
+      const calls = routeBilling([() => json(pastDue)], () => ({ ok: false, status, json: async () => ({ detail: 'Please try again shortly.' }) }))
+      render(<SubscriptionPage />)
+      await confirmCancellation()
+      const dialog = screen.getByRole('dialog')
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Please try again shortly.')
+      fireEvent.click(within(dialog).getByRole('button', { name: /^cancel subscription$/i }))
+      await waitFor(() => expect(calls.cancels).toBe(2))
+      expect(screen.queryByText('Your subscription was cancelled.')).not.toBeInTheDocument()
+    })
+  })
+
   it('clears cancellation errors before retry and keeps the existing success refresh', async () => {
     const retry = gate(json({}))
     let attempts = 0

@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Das Schließen konnte nicht synchronisiert werden. Auf einem anderen Gerät siehst du diese Hinweise möglicherweise erneut."
   },
+  "PastDueCancel": {
+    "endsNow": "Dein Abo endet jetzt und es wird nichts mehr abgebucht.",
+    "cancelled": "Dein Abo wurde gekündigt."
+  },
   "NowFree": {
     "title": "SilentSuite ist jetzt kostenlos",
     "keep": "Nutze SilentSuite im Free-Plan weiter. Ohne Karte und ohne Zeitlimit.",
@@ -166,8 +170,7 @@
     "attention": "Prüfung nötig",
     "syncFailed": "Sync fehlgeschlagen",
     "off": "Aus",
-    "editMenu": "Menü bearbeiten",
-    "finishMenu": "Fertig",
+    "syncOverview": "Synchronisierungsübersicht",
     "webOnly": "In der App",
     "androidOnly": "Externe App",
     "both": "Beide",
@@ -571,7 +574,7 @@
     },
     "syncNow": "Jetzt synchronisieren",
     "permissions": "Berechtigungen prüfen",
-    "lastSuccess": "Zuletzt erfolgreich synchronisiert · {time}",
+    "lastSuccess": "Zuletzt synchronisiert · {time}",
     "allTypes": "Alle synchronisierten Datentypen",
     "noApp": "Keine passende App konnte geöffnet werden.",
     "loadFailed": "Synchronisierungsdaten nicht verfügbar.",
@@ -1007,6 +1010,8 @@
   "CalendarViewsConnected": {
     "label": "Verbundene Kalender",
     "unavailable": "Verbundene Kalender konnten nicht aktualisiert werden.",
+    "unrestoredDraft": "Eine nicht bestätigte Kalenderänderung konnte nicht wiederhergestellt werden. Prüfen Sie diesen Kalender, bevor Sie einen weiteren Termin erstellen.",
+    "dismissError": "Der Entwurf konnte nicht verworfen werden. Synchronisieren Sie und versuchen Sie es erneut.",
     "lastConfirmed": "Letzter bestätigter Austausch {date}",
     "awaitingFirst": "Warte auf ersten Austausch",
     "controlStates": {

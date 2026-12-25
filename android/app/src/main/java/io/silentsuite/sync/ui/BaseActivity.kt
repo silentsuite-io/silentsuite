@@ -1,6 +1,8 @@
 package io.silentsuite.sync.ui
 
+import android.content.Context
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -65,18 +67,25 @@ open class BaseActivity : AppCompatActivity() {
     /** First-run screens have no navy bar: their status bar takes the page colour. */
     protected open val statusBarMatchesPage: Boolean get() = false
 
+    /** Resolves colours for the bundled page, whose light or dark choice can differ from Android's. */
+    internal fun pageColors(dark: Boolean): Context =
+        createConfigurationContext(Configuration(resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+        })
+
     private fun applyReadableSystemBars() {
         val webDark = webDarkTheme
-        val statusColor = ContextCompat.getColor(this,
-            when {
-                webDark == false -> R.color.semantic_on_system_bar
-                webDark == null && statusBarMatchesPage -> R.color.semantic_background
-                else -> R.color.semantic_system_bar
-            })
-        val navigationColor = if (webDark != null) statusColor else ContextCompat.getColor(this, R.color.semantic_background)
+        // The bars take the page's exact colour: plain white beside the off-white page shows as a band.
+        val pageColor = ContextCompat.getColor(webDark?.let(::pageColors) ?: this, R.color.semantic_background)
+        val statusColor = if (webDark != null || statusBarMatchesPage) pageColor
+            else ContextCompat.getColor(this, R.color.semantic_system_bar)
+        val navigationColor = pageColor
         val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
+        // Display cutouts and the space behind an opening keyboard show the window itself.
+        if (webDark != null) window.setBackgroundDrawable(ColorDrawable(pageColor))
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
