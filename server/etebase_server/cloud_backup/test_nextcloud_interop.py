@@ -50,9 +50,9 @@ class Nextcloud:
         with urllib.request.urlopen(urllib.request.Request(url, data, headers, method=method), timeout=60) as answer:
             return answer.read()
 
-    def ocs(self, method, path, login, **fields):
+    def ocs(self, method, endpoint, login, **fields):
         data = urllib.parse.urlencode(fields).encode() or None
-        return json.loads(self.call(method, f"{self.url}/ocs/v2.php/{path}", login, data))["ocs"]["data"]
+        return json.loads(self.call(method, f"{self.url}/ocs/v2.php/{endpoint}", login, data))["ocs"]["data"]
 
     def quota(self, value):
         self.ocs("PUT", f"cloud/users/{self.user[0]}", self.admin, key="quota", value=value)
