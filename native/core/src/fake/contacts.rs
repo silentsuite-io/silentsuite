@@ -70,6 +70,15 @@ impl FakeAccount {
         Ok(contact.photo.clone())
     }
 
+    fn kept_contact(&self, change_id: Option<&str>) -> Option<&ContactDraft> {
+        let mut changes = self.changes.iter().map(|change| &change.shown);
+        let kept = changes.find(|kept| Some(kept.change_id.as_str()) == change_id)?;
+        match &kept.content {
+            WaitingContent::ForContact { draft, .. } => draft.as_ref(),
+            _ => None,
+        }
+    }
+
     fn can_change(&self, contact: &FakeContact) -> bool {
         !contact.is_group && contact.can_change && self.can_write(&contact.draft.book_id)
     }
@@ -109,7 +118,8 @@ impl FakeAccount {
     ) -> Result<SaveResult> {
         self.require_writable(&draft.book_id)?;
         let replaces = self.replaced(replaces)?;
-        let typed = checked(draft, None)?;
+        let kept = self.kept_contact(replaces.as_deref());
+        let typed = checked(draft, None, kept)?;
         let contact = FakeContact {
             photo: new_photo(&photo, None)?,
             draft: numbered(&typed),
@@ -134,7 +144,8 @@ impl FakeAccount {
         let Some((id, mut contact)) = found else {
             return Ok(SaveResult::Conflict);
         };
-        let typed = checked(draft, Some(&contact.draft))?;
+        let kept = self.kept_contact(replaces.as_deref());
+        let typed = checked(draft, Some(&contact.draft), kept)?;
         if typed.book_id != contact.draft.book_id {
             return Err(CoreError::Unsupported {
                 detail: "a contact cannot move to another address book yet".to_owned(),

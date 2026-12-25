@@ -12,7 +12,7 @@ use crate::test_server::{Loses, Other};
 
 pub(super) const ALL: EditScope = EditScope::AllOccurrences;
 const ONE: EditScope = EditScope::ThisOccurrence;
-const SAVED: Result<SaveResult> = Ok(SaveResult::Saved);
+pub(super) const SAVED: Result<SaveResult> = Ok(SaveResult::Saved);
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// Everything in June.
@@ -84,7 +84,7 @@ impl Kept {
     }
 }
 
-fn states(account: &RealAccount) -> Vec<WaitingState> {
+pub(super) fn states(account: &RealAccount) -> Vec<WaitingState> {
     entries(account).iter().map(|entry| entry.state).collect()
 }
 
@@ -136,7 +136,7 @@ pub(super) fn rename(account: &mut RealAccount, title: &str, new: &str) -> Resul
     })
 }
 
-fn waits(result: Result<SaveResult>) -> String {
+pub(super) fn waits(result: Result<SaveResult>) -> String {
     match result {
         Ok(SaveResult::Waiting { change_id }) => change_id,
         other => panic!("{other:?}"),
@@ -144,7 +144,7 @@ fn waits(result: Result<SaveResult>) -> String {
 }
 
 pub(super) fn on_server(device: &Device) -> Vec<String> {
-    let events = device.other.events(&device.calendar);
+    let events = device.other.contents(&device.calendar);
     let title = |content: &String| {
         let mut lines = content.lines();
         let line = lines.find_map(|line| line.strip_prefix("SUMMARY:"));
@@ -156,7 +156,7 @@ pub(super) fn on_server(device: &Device) -> Vec<String> {
 }
 
 /// Signed in and up to date.
-fn started(device: &Device) -> RealAccount {
+pub(super) fn started(device: &Device) -> RealAccount {
     device.line.loses.set(Loses::Nothing);
     let mut account = device.start();
     assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -470,7 +470,7 @@ fn what_was_typed_for_a_lost_calendar_can_be_saved_in_another() {
             ..kept.draft
         };
         // As long as it is not known whether the event is still there, nothing is made.
-        let home = lock(&account.view).calendars.remove(&device.calendar);
+        let home = lock(&account.view).collections.remove(&device.calendar);
         let behind = |account: &RealAccount| lock(&account.view).behind.clone().unwrap();
         let known = behind(&account);
         lock(&account.view).behind = Some([device.calendar.clone()].into());
@@ -479,13 +479,13 @@ fn what_was_typed_for_a_lost_calendar_can_be_saved_in_another() {
         assert_eq!(entries(&account).len(), 1);
         let mut view = lock(&account.view);
         view.behind = Some(known);
-        view.calendars
+        view.collections
             .extend(home.map(|home| (device.calendar.clone(), home)));
         drop(view);
 
         assert_eq!(account.create_event(&draft, Some(&kept.change)), SAVED);
         assert!(entries(&account).is_empty());
-        assert_eq!(device.other.events(&work).len(), 1);
+        assert_eq!(device.other.contents(&work).len(), 1);
     }
 }
 

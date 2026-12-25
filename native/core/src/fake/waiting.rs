@@ -480,7 +480,11 @@ impl FakeAccount {
                 revision,
                 draft,
             } => {
-                let version = change.after.as_ref().filter(|_| change.is_waiting()).or(now);
+                let version = change
+                    .after
+                    .as_ref()
+                    .filter(|_| change.is_waiting())
+                    .or(now);
                 let Some(Content::Task(task)) = version.map(|item| &item.content) else {
                     return Ok(());
                 };

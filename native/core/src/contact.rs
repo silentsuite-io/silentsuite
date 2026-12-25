@@ -49,7 +49,8 @@ const NO_YEAR: i32 = 1604;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Contact {
-    draft: ContactDraft,
+    /// Without an address book.
+    pub(crate) draft: ContactDraft,
     pub(crate) has_photo: bool,
     pub(crate) is_group: bool,
     /// False if a change could lose something, and for a group.
@@ -73,8 +74,14 @@ impl Contact {
             company: String::new(),
             job_title: String::new(),
             notes: String::new(),
-            phones: stored_phones(card).into_iter().map(|(_, row)| row).collect(),
-            emails: stored_emails(card).into_iter().map(|(_, row)| row).collect(),
+            phones: stored_phones(card)
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect(),
+            emails: stored_emails(card)
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect(),
             addresses: stored_addresses(card)
                 .into_iter()
                 .map(|(_, row)| row)
@@ -147,6 +154,27 @@ impl Contact {
 /// A photo that is only linked is never loaded.
 pub(crate) fn photo(content: &str) -> Option<Vec<u8>> {
     photo_of(&Card::read(content)?)
+}
+
+/// What the user has done to the photo. Without `base` it is a new contact.
+pub(crate) fn photo_edit(base: Option<&str>, left: &str) -> PhotoEdit {
+    // A photo that is only linked can have been removed, too.
+    let written = |content: &str| {
+        let card = Card::read(content)?;
+        let photo = card.last("PHOTO");
+        photo.map(|(_, photo)| photo.value.to_owned())
+    };
+    let is_same = base.is_some_and(|base| written(base) == written(left));
+    match photo(left) {
+        _ if is_same => PhotoEdit::Keep,
+        None if base.is_some() => PhotoEdit::Remove,
+        None => PhotoEdit::Keep,
+        Some(jpeg) => {
+            // Another client can have put another kind of picture there, which cannot be saved anew.
+            let new = PhotoEdit::Replace { jpeg };
+            check_photo(&new).map_or(PhotoEdit::Keep, |()| new)
+        }
+    }
 }
 
 fn photo_of(card: &Card) -> Option<Vec<u8>> {
@@ -349,10 +377,12 @@ fn name_of(draft: &ContactDraft) -> String {
 }
 
 /// What the user typed, if it can be saved: without empty rows, and with those of the card first and
-/// in their order. `before` is the contact that is changed.
+/// in their order. `before` is the contact that is changed. `kept` is the draft of an entry that this
+/// one replaces: a label in it can be of a row that the contact does not have any more.
 pub(crate) fn checked(
     mut draft: ContactDraft,
     before: Option<&ContactDraft>,
+    kept: Option<&ContactDraft>,
 ) -> Result<ContactDraft> {
     if draft.shown_name.trim().is_empty() {
         draft.shown_name = name_of(&draft);
@@ -365,17 +395,18 @@ pub(crate) fn checked(
     }
     let labels = std::mem::take(&mut draft.labels);
     add_labels(&mut draft.labels, labels);
-    let (phones, emails, addresses) = match before {
-        Some(before) => (
-            before.phones.as_slice(),
-            before.emails.as_slice(),
-            before.addresses.as_slice(),
+    let rows = |contact: Option<&ContactDraft>| match contact {
+        Some(contact) => (
+            contact.phones.clone(),
+            contact.emails.clone(),
+            contact.addresses.clone(),
         ),
-        None => (&[][..], &[][..], &[][..]),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
-    rows::check(&mut draft.phones, phones, PHONES)?;
-    rows::check(&mut draft.emails, emails, PLACES)?;
-    rows::check(&mut draft.addresses, addresses, PLACES)?;
+    let (before, kept) = (rows(before), rows(kept));
+    rows::check(&mut draft.phones, &before.0, &kept.0, PHONES)?;
+    rows::check(&mut draft.emails, &before.1, &kept.1, PLACES)?;
+    rows::check(&mut draft.addresses, &before.2, &kept.2, PLACES)?;
     Ok(draft)
 }
 
@@ -408,12 +439,7 @@ pub(crate) fn update(
     write(card, typed, photo, stamp)
 }
 
-fn write(
-    mut card: Card,
-    typed: &ContactDraft,
-    photo: &PhotoEdit,
-    stamp: &Stamp,
-) -> Result<String> {
+fn write(mut card: Card, typed: &ContactDraft, photo: &PhotoEdit, stamp: &Stamp) -> Result<String> {
     let old = Contact::of(&card).draft;
     for (name, old, new) in [
         ("FN", &old.shown_name, &typed.shown_name),
@@ -435,12 +461,7 @@ fn write(
         ],
         5,
     );
-    set_parts(
-        &mut card,
-        "ORG",
-        &[(0, &old.company, &typed.company)],
-        1,
-    );
+    set_parts(&mut card, "ORG", &[(0, &old.company, &typed.company)], 1);
     if old.born != typed.born {
         match &typed.born {
             Some(born) => {
@@ -519,12 +540,7 @@ fn set_parts(card: &mut Card, name: &str, parts: &[(usize, &String, &String)], c
     }
 }
 
-fn set_rows<R: Row>(
-    card: &mut Card,
-    name: &str,
-    stored: fn(&Card) -> Stored<R>,
-    typed: &[R],
-) {
+fn set_rows<R: Row>(card: &mut Card, name: &str, stored: fn(&Card) -> Stored<R>, typed: &[R]) {
     let stored = stored(card);
     // From the last to the first, because a new label moves the lines behind it.
     for (place, (at, old)) in stored.iter().enumerate().rev() {

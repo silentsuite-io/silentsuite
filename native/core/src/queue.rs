@@ -11,7 +11,9 @@ use jiff::tz::TimeZone;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::contact::rows::Origins;
 use crate::event::{kept, Event};
+use crate::kind::Kind;
 use crate::types::*;
 
 const CHANGE_ID: &str = "change-";
@@ -76,20 +78,27 @@ impl ItemChange {
 pub(crate) struct Change {
     /// The ID of the app's entry is made of it. In the order they were made.
     pub(crate) id: u32,
+    #[serde(default)]
+    pub(crate) kind: Kind,
+    /// Or the task list or the address book.
     pub(crate) calendar: String,
     pub(crate) title: String,
-    /// The occurrence the user opened. `None` for a new event.
+    /// The occurrence, the task or the contact the user opened. `None` for something new.
     pub(crate) opened: Option<String>,
     /// Where that occurrence is after a change of all of them.
     pub(crate) moved_to: Option<String>,
     pub(crate) scope: EditScope,
-    /// What the user typed. `None` for a deletion.
+    /// What the user typed. `None` for a deletion, and for tasks and contacts, where the text has
+    /// all of it.
     pub(crate) draft: Option<EventDraft>,
+    /// Where the rows of a contact came from: places in the version the user has edited.
+    #[serde(default)]
+    pub(crate) origins: Origins,
     /// The version the user has edited, if an older change was in it.
     pub(crate) edited: Option<String>,
     /// The event, and the occurrence that leaves its series and becomes an event of its own.
     pub(crate) items: Vec<ItemChange>,
-    /// The change to the same event that has to be saved first.
+    /// The change to the same item that has to be saved first.
     pub(crate) after: Option<u32>,
     pub(crate) state: WaitingState,
     /// The entry whose kept draft this is. It goes when this one is stored or saved.
@@ -107,12 +116,14 @@ impl Change {
     pub(crate) fn unreadable(id: u32) -> Self {
         Self {
             id,
+            kind: Kind::Event,
             calendar: String::new(),
             title: String::new(),
             opened: None,
             moved_to: None,
             scope: EditScope::AllOccurrences,
             draft: None,
+            origins: Origins::default(),
             edited: None,
             items: Vec::new(),
             after: None,
@@ -130,12 +141,12 @@ impl Change {
         format!("{CHANGE_ID}{}", self.id)
     }
 
-    /// The event as the user left it. `None` for a deletion.
+    /// The item as the user left it. `None` for a deletion.
     pub(crate) fn left(&self) -> Option<&str> {
         self.items.first()?.text.as_deref()
     }
 
-    /// The server's version of the event that the user's edits go back to. If the change before this
+    /// The server's version of the item that the user's edits go back to. If the change before this
     /// one cannot be read, it is only known what that one had made of it.
     pub(crate) fn base(&self) -> Option<&str> {
         let base = self.items.first()?.base.as_ref();
@@ -151,7 +162,7 @@ impl Change {
         }
     }
 
-    /// Names the version of the event that this change makes, until the server has it.
+    /// Names the version of the item that this change makes, until the server has it.
     pub(crate) fn revision(&self) -> String {
         format!("waiting-{}-{}", self.id, self.edits)
     }
@@ -192,7 +203,7 @@ fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
     both.is_stored = false;
     let is_separate = at == 1;
     let Some(text) = &edit.text else {
-        // The event is deleted.
+        // The item is deleted.
         if is_separate {
             // The occurrence was changed first and then deleted.
             both.items.remove(at);
@@ -205,8 +216,15 @@ fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
             both.scope = EditScope::AllOccurrences;
         }
         both.draft = None;
+        both.origins = Origins::default();
         return Some(Folded::Into(Box::new(both)));
     };
+    if newer.kind != Kind::Event {
+        both.origins.clone_from(&newer.origins);
+        both.origins.go_back(&older.origins);
+        both.items[at].text = Some(text.clone());
+        return Some(Folded::Into(Box::new(both)));
+    }
     let mut draft = newer.draft.clone()?;
     if newer.scope != EditScope::AllOccurrences || newer.items.len() > 1 {
         return None;
@@ -326,7 +344,7 @@ impl Queue {
         self.changes.values().filter(|change| change.is_waiting())
     }
 
-    /// The change that decides what the user sees of an event.
+    /// The change that decides what the user sees of an item.
     pub(crate) fn last_waiting(&self, calendar: &str, uid: &str) -> Option<&Change> {
         let is_it = |change: &&Change| change.calendar == calendar && change.item(uid).is_some();
         self.waiting().rfind(is_it)
@@ -363,7 +381,7 @@ impl Queue {
         self.changes.insert(id, Change::unreadable(id));
     }
 
-    /// Lets the older change to the same event take this one in, if nothing of that was ever sent. The
+    /// Lets the older change to the same item take this one in, if nothing of that was ever sent. The
     /// ID of the older one, if it did. The older one may be gone after that.
     pub(crate) fn fold_in(&mut self, change: &Change, host: &TimeZone) -> Option<u32> {
         let id = change.after?;
@@ -411,7 +429,13 @@ impl Queue {
 
     /// What it is based on is gone or cannot be read.
     fn lose_base(&mut self, id: u32) {
+        let older = self.get(id).and_then(|change| self.get(change.after?));
+        let older = older.map(|older| older.origins.clone());
         if let Some(change) = self.edit(id) {
+            if change.items.first().is_some_and(|item| item.base.is_some()) {
+                // It failed with the older one, so this is the base of that.
+                change.origins.go_back(&older.unwrap_or_default());
+            }
             change.after = None;
             change.state = WaitingState::Conflict;
         }
@@ -445,8 +469,8 @@ impl Queue {
     /// The server did not take it. What is based on it fails with it, and goes back to the version
     /// that this one goes back to. `is_unsaved` says that nothing of it can be on the server.
     ///
-    /// If the event itself was never there, an edit of it is taken in. Otherwise the user would have
-    /// two entries for one new event.
+    /// If the item itself was never there, an edit of it is taken in. Otherwise the user would have
+    /// two entries for one new item.
     pub(crate) fn fail(&mut self, id: u32, state: WaitingState, is_unsaved: bool, host: &TimeZone) {
         let followers = self.followers(id);
         let Some(change) = self.edit(id) else {
@@ -983,7 +1007,19 @@ mod tests {
     #[test]
     fn the_stored_form_stays() {
         let stored = r#"{"id":3,"calendar":"home","title":"Lunch","opened":"home/item/5","moved_to":null,"scope":"AllOccurrences","draft":{"calendar_id":"home","title":"Lunch","location":"","description":"","span":{"Timed":{"start":{"date":{"year":2026,"month":6,"day":1},"hour":10,"minute":0,"second":0},"end":{"date":{"year":2026,"month":6,"day":1},"hour":11,"minute":0,"second":0},"zone":"Europe/Berlin"}},"repeat":{"Every":{"frequency":"Weekly","interval":1,"weekdays":["Monday"],"ends":{"AfterCount":{"count":3}}}}},"edited":null,"items":[{"uid":"item","base":{"record":"AQID","revision":"r1","text":"old"},"text":"new","sent":"BwgJ"}],"after":2,"state":{"Refused":{"reason":"PlanLimit"}},"replaces":1,"edits":4,"tries":2}"#;
+        // The first version knew only events.
         let change: Change = serde_json::from_str(stored).unwrap();
+        let origins = r#""origins":{"phones":[null,1],"emails":[],"addresses":[]},"edited""#;
+        let stored = stored.replace(r#""id":3,"#, r#""id":3,"kind":"Contact","#);
+        let stored = stored.replace(r#""edited""#, origins);
+        assert_eq!(change.kind, Kind::Event);
+        let change = Change {
+            kind: Kind::Contact,
+            origins: serde_json::from_str(r#"{"phones":[null,1],"emails":[],"addresses":[]}"#)
+                .unwrap(),
+            ..change
+        };
+        assert_eq!(serde_json::from_str::<Change>(&stored).unwrap(), change);
         assert_eq!(change.items[0].sent, Some(Record(vec![7, 8, 9])));
         assert_eq!(
             (change.after, change.replaces, change.is_stored),

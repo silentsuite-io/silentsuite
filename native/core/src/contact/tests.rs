@@ -49,7 +49,7 @@ fn new_row(kind: &str, value: &str) -> ContactRow {
 }
 
 fn saved(content: &str, typed: ContactDraft, photo: &PhotoEdit) -> String {
-    let typed = checked(typed, Some(&draft(content))).unwrap();
+    let typed = checked(typed, Some(&draft(content)), None).unwrap();
     let host = TimeZone::UTC;
     let stamp = Stamp {
         uid: "",
@@ -121,7 +121,7 @@ fn created(typed: &ContactDraft, photo: &PhotoEdit) -> String {
         now: NOW,
         host: &host,
     };
-    let typed = checked(typed.clone(), None).unwrap();
+    let typed = checked(typed.clone(), None, None).unwrap();
     create(&typed, photo, &stamp).unwrap()
 }
 
@@ -156,7 +156,7 @@ fn a_new_contact_is_read_as_it_was_typed() {
 fn a_contact_can_be_only_a_company() {
     let empty = draft(&with_version("3.0", &[]));
     assert_eq!(read(&with_version("3.0", &[])).name(), "Untitled");
-    let nameless = checked(empty.clone(), None);
+    let nameless = checked(empty.clone(), None, None);
     assert!(matches!(nameless, Err(CoreError::InvalidInput { .. })));
     let company = ContactDraft {
         company: "Acme".to_owned(),
@@ -328,7 +328,10 @@ fn parts_that_are_not_shown_stay() {
     ] {
         let content = with_parts(name, address);
         let read = draft(&content);
-        assert_eq!((read.family.as_str(), read.given.as_str()), ("Public", "John"));
+        assert_eq!(
+            (read.family.as_str(), read.given.as_str()),
+            ("Public", "John")
+        );
         let saved = rename(&content);
         assert!(saved.contains(&format!("N:{name}\r\n")));
         assert!(saved.contains(&format!("ADR;TYPE=home:{address}\r\n")));
@@ -337,7 +340,10 @@ fn parts_that_are_not_shown_stay() {
             draft.addresses[0].city = "New, Town".to_owned();
         });
         assert!(saved.contains(&format!("N:{new_name}\r\n")), "{saved}");
-        assert!(saved.contains(&format!("ADR;TYPE=home:{new_address}\r\n")), "{saved}");
+        assert!(
+            saved.contains(&format!("ADR;TYPE=home:{new_address}\r\n")),
+            "{saved}"
+        );
     }
     let longer = edit(&card(&["N:Public;John;Q\\"]), |draft| {
         draft.suffix = "Esq.".to_owned();
@@ -401,7 +407,10 @@ fn the_kind_of_a_number_is_read_from_types_and_labels() {
             vec!["item1.X-ABLabel:Desk: west; \"A\"", "item1.TEL;HOME:1"],
         ),
         ("home", vec!["ITEM2.TEL:1", "item2.X-ABLabel:_$!<Home>!$_"]),
-        ("Desk West", vec!["a.TEL:1", "a.X-ABLabel:_$!<Desk West>!$_"]),
+        (
+            "Desk West",
+            vec!["a.TEL:1", "a.X-ABLabel:_$!<Desk West>!$_"],
+        ),
         ("X-Mary", vec!["a.TEL:1", "a.X-ABLabel:X-Mary"]),
     ] {
         let content = card(&lines);
@@ -425,7 +434,11 @@ fn rows_are_changed_added_and_deleted_one_by_one() {
         "item2.X-ABLabel:Club",
     ]);
     let read = draft(&content);
-    let phones = [row(0, "home", "111"), row(1, "Boat", "222"), row(2, "work", "333")];
+    let phones = [
+        row(0, "home", "111"),
+        row(1, "Boat", "222"),
+        row(2, "work", "333"),
+    ];
     assert_eq!(read.phones, phones);
 
     let changed = edit(&content, |draft| {
@@ -465,9 +478,10 @@ fn rows_are_changed_added_and_deleted_one_by_one() {
     // Someone else's label can come from a kept draft.
     let mut typed = read;
     typed.phones[2].kind = "Boat".to_owned();
-    assert!(checked(typed.clone(), Some(&draft(&content))).is_err());
+    assert!(checked(typed.clone(), Some(&draft(&content)), None).is_err());
+    assert!(checked(typed.clone(), Some(&draft(&content)), Some(&typed)).is_ok());
     typed.phones[2].stored_row = Some(1);
-    assert!(checked(typed, Some(&draft(&content))).is_err());
+    assert!(checked(typed, Some(&draft(&content)), None).is_err());
 }
 
 #[test]
@@ -505,7 +519,7 @@ fn line_ends_in_a_value_stay_in_it() {
         now: NOW,
         host: &host,
     };
-    let typed = checked(typed, None).unwrap();
+    let typed = checked(typed, None, None).unwrap();
     let content = create(&typed, &PhotoEdit::Keep, &stamp).unwrap();
     let read = draft(&content);
     let expected = "a\nX-SILENTSUITE-FAVORITE:1\ntail\nnext";
@@ -539,7 +553,16 @@ fn birthdays_are_read_in_every_form() {
         assert_eq!(draft(&card(&[line])).born, Some(expected), "{line}");
         assert!(rename(&card(&[line])).contains(&format!("{line}\r\n")));
     }
-    for text in ["--0230", "--1301", "--04", "---16", "2023-02-30", "--04-1", "1990", "é"] {
+    for text in [
+        "--0230",
+        "--1301",
+        "--04",
+        "---16",
+        "2023-02-30",
+        "--04-1",
+        "1990",
+        "é",
+    ] {
         let words = text.to_owned();
         let read = draft(&card(&[&format!("BDAY:{text}")])).born;
         assert_eq!(read, Some(Birthday::Text { words }));
@@ -560,7 +583,10 @@ fn a_birthday_is_written_as_the_version_allows() {
         let saved = edit(&content, |draft| draft.born = day);
         lines(&saved)[1..].join("|")
     };
-    assert_eq!(write("3.0", Some(born(Some(1990), 4, 16))), "BDAY:1990-04-16");
+    assert_eq!(
+        write("3.0", Some(born(Some(1990), 4, 16))),
+        "BDAY:1990-04-16"
+    );
     let marked = "BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-29";
     assert_eq!(write("3.0", Some(born(None, 2, 29))), marked);
     assert_eq!(write("4.0", Some(born(Some(1990), 4, 16))), "BDAY:19900416");
@@ -568,7 +594,7 @@ fn a_birthday_is_written_as_the_version_allows() {
     assert_eq!(write("3.0", None), "");
     let mut typed = full();
     typed.born = Some(born(None, 2, 30));
-    assert!(checked(typed, None).is_err());
+    assert!(checked(typed, None, None).is_err());
 }
 
 // Photos.
@@ -578,9 +604,18 @@ fn only_a_photo_in_the_card_is_shown() {
     let long = format!("PHOTO:{}", STANDARD.encode([7; 90]));
     for (line, expected) in [
         ("PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AE=", Some(JPEG.to_vec())),
-        ("PHOTO;ENCODING=BASE64;JPEG:/9j/\r\n 4AE", Some(JPEG.to_vec())),
-        ("PHOTO:data:image/jpeg;base64\\,/9j/4AE=", Some(JPEG.to_vec())),
-        ("PHOTO;VALUE=uri:data:image/png;base64,/9j/4AE=", Some(JPEG.to_vec())),
+        (
+            "PHOTO;ENCODING=BASE64;JPEG:/9j/\r\n 4AE",
+            Some(JPEG.to_vec()),
+        ),
+        (
+            "PHOTO:data:image/jpeg;base64\\,/9j/4AE=",
+            Some(JPEG.to_vec()),
+        ),
+        (
+            "PHOTO;VALUE=uri:data:image/png;base64,/9j/4AE=",
+            Some(JPEG.to_vec()),
+        ),
         (long.as_str(), Some(vec![7; 90])),
         ("PHOTO:data:text/html;base64,/9j/4AE=", None),
         ("PHOTO;VALUE=URI:icons/me", None),
@@ -597,7 +632,11 @@ fn only_a_photo_in_the_card_is_shown() {
 
 #[test]
 fn a_photo_can_be_replaced_and_removed() {
-    let content = card(&["PHOTO;VALUE=URI:https://example.invalid/a", "PHOTO:b", "NOTE:n"]);
+    let content = card(&[
+        "PHOTO;VALUE=URI:https://example.invalid/a",
+        "PHOTO:b",
+        "NOTE:n",
+    ]);
     let none = saved(&content, draft(&content), &PhotoEdit::Remove);
     assert_eq!(lines(&none), ["FN:Example", "NOTE:n"]);
     let replace = PhotoEdit::Replace {
@@ -709,7 +748,10 @@ fn lines_are_unfolded_as_in_the_web_app() {
     assert_eq!(unfolded("NOTE:a=\r\n b=\r\nc:d"), ["note=a=b=", "c=d"]);
     for boundary in [" BEGIN:VCARD", " END:VCARD", "\tEND:VCARD"] {
         let lines = format!("NOTE;{qp}:a=\r\n{boundary}\r\nFN:x");
-        assert_eq!(unfolded(&lines), [format!("note=a{boundary}"), "fn=x".to_owned()]);
+        assert_eq!(
+            unfolded(&lines),
+            [format!("note=a{boundary}"), "fn=x".to_owned()]
+        );
     }
 }
 
@@ -722,10 +764,16 @@ fn a_huge_card_is_read_in_bounded_time() {
     let started = Instant::now();
     for line in [
         format!("NOTE:{}end", note.repeat(54_000)),
-        format!("NOTE;ENCODING=QUOTED-PRINTABLE:{}41", encoded.repeat(54_000)),
+        format!(
+            "NOTE;ENCODING=QUOTED-PRINTABLE:{}41",
+            encoded.repeat(54_000)
+        ),
         format!("X-A;X-P={header}:v"),
         format!("X-A;ENCODING=QUOTED-PRINTABLE;X-P={soft_header}:v"),
-        format!("CATEGORIES;ENCODING=QUOTED-PRINTABLE:{}", "a,".repeat(100_000)),
+        format!(
+            "CATEGORIES;ENCODING=QUOTED-PRINTABLE:{}",
+            "a,".repeat(100_000)
+        ),
     ] {
         Contact::read(&card(&[&line])).unwrap();
     }

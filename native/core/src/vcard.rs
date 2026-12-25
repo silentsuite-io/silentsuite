@@ -309,7 +309,9 @@ impl Card {
         let kinds: Vec<String> = kinds
             .map(|kind| {
                 // An exporter marks a kind of its own with one `X-`.
-                let own = kind.get(..2).filter(|start| start.eq_ignore_ascii_case("x-"));
+                let own = kind
+                    .get(..2)
+                    .filter(|start| start.eq_ignore_ascii_case("x-"));
                 match own.map(|_| &kind[2..]) {
                     None | Some("") => kind.to_lowercase(),
                     Some(own) if own.eq_ignore_ascii_case("callback") => own.to_lowercase(),
@@ -370,7 +372,9 @@ impl Card {
 
     /// One line in the place of all of this name.
     pub(crate) fn set(&mut self, name: &str, line: String) {
-        let first = self.properties().find(|(_, property)| property.name == name);
+        let first = self
+            .properties()
+            .find(|(_, property)| property.name == name);
         match first.map(|(at, _)| at) {
             Some(at) => {
                 self.remove(name);
@@ -474,10 +478,7 @@ impl Card {
         match type_of(kind) {
             Some(kind) => {
                 let group = prefix(group);
-                self.replace(
-                    at,
-                    format!("{group}{name}{parameters};TYPE={kind}:{value}"),
-                );
+                self.replace(at, format!("{group}{name}{parameters};TYPE={kind}:{value}"));
             }
             None => {
                 let group = match group {

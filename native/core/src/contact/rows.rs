@@ -1,6 +1,8 @@
 //! Phone numbers, email and postal addresses. A row the user edits names its place among those of
 //! the contact that was opened, so that what is not shown of it can stay.
 
+use serde::{Deserialize, Serialize};
+
 use crate::days::invalid;
 use crate::ical::escape;
 use crate::types::{AddressRow, ContactDraft, ContactRow};
@@ -8,7 +10,12 @@ use crate::vcard::Card;
 use crate::Result;
 
 /// Leaves out empty rows. Those that were there before come first, in their order.
-pub(super) fn check<R: Row>(rows: &mut Vec<R>, before: &[R], kinds: &[&str]) -> Result<()> {
+pub(super) fn check<R: Row>(
+    rows: &mut Vec<R>,
+    before: &[R],
+    kept: &[R],
+    kinds: &[&str],
+) -> Result<()> {
     rows.retain(|row| !row.is_empty());
     let mut used = vec![false; before.len()];
     for row in rows.iter() {
@@ -20,10 +27,9 @@ pub(super) fn check<R: Row>(rows: &mut Vec<R>, before: &[R], kinds: &[&str]) -> 
         if place.is_some_and(|place| std::mem::replace(&mut used[place], true)) {
             return Err(invalid("two rows came from the same one"));
         }
-        let is_kept = stored
-            .flatten()
-            .is_some_and(|stored| stored.kind() == row.kind());
-        if !is_kept && !kinds.contains(&row.kind()) {
+        let mut known = stored.flatten().into_iter().chain(kept);
+        let is_known = known.any(|known| known.kind() == row.kind());
+        if !is_known && !kinds.contains(&row.kind()) {
             return Err(invalid("unknown kind of row"));
         }
     }
@@ -43,6 +49,51 @@ pub(crate) fn numbered(draft: &ContactDraft) -> ContactDraft {
     number(&mut draft.emails);
     number(&mut draft.addresses);
     draft
+}
+
+/// For each row of a changed contact, its place in the version the user had opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Origins {
+    phones: Vec<Option<usize>>,
+    emails: Vec<Option<usize>>,
+    addresses: Vec<Option<usize>>,
+}
+
+impl Origins {
+    pub(crate) fn of(typed: &ContactDraft) -> Self {
+        fn places<R: Row>(rows: &[R]) -> Vec<Option<usize>> {
+            rows.iter().map(R::place).collect()
+        }
+        Self {
+            phones: places(&typed.phones),
+            emails: places(&typed.emails),
+            addresses: places(&typed.addresses),
+        }
+    }
+
+    /// The version these are places in was made by a change with `older`. Afterwards they are places in
+    /// the version before that change.
+    pub(crate) fn go_back(&mut self, older: &Self) {
+        fn trace(places: &mut [Option<usize>], older: &[Option<usize>]) {
+            for place in places {
+                *place = place.and_then(|place| *older.get(place)?);
+            }
+        }
+        trace(&mut self.phones, &older.phones);
+        trace(&mut self.emails, &older.emails);
+        trace(&mut self.addresses, &older.addresses);
+    }
+
+    pub(crate) fn apply(&self, draft: &mut ContactDraft) {
+        fn set<R: Row>(rows: &mut [R], places: &[Option<usize>]) {
+            for (index, row) in rows.iter_mut().enumerate() {
+                row.set_place(places.get(index).copied().flatten());
+            }
+        }
+        set(&mut draft.phones, &self.phones);
+        set(&mut draft.emails, &self.emails);
+        set(&mut draft.addresses, &self.addresses);
+    }
 }
 
 /// Something new has no rows yet.
@@ -68,9 +119,7 @@ pub(super) fn fit<R: Row>(rows: &mut Vec<R>, base: &[R], now: &[R]) {
         })
         .collect();
     rows.retain(|row| {
-        let is_gone = |old: usize| {
-            places.get(old) == Some(&None) && base[old].is_same(row)
-        };
+        let is_gone = |old: usize| places.get(old) == Some(&None) && base[old].is_same(row);
         !row.place().is_some_and(is_gone)
     });
     for row in rows.iter_mut() {

@@ -16,8 +16,8 @@ const TODO: &str = "VTODO";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Task {
-    /// With the dates as they are written.
-    draft: TaskDraft,
+    /// With the dates as they are written, and no list.
+    pub(crate) draft: TaskDraft,
     due: Option<When>,
     start: Option<When>,
     pub(crate) repeats: bool,
@@ -68,7 +68,9 @@ impl Task {
                 "COMPLETED" => has_ended = true,
                 "CATEGORIES" => {
                     let labels = property.texts().map(|label| label.trim().to_owned());
-                    draft.labels.extend(labels.filter(|label| !label.is_empty()));
+                    draft
+                        .labels
+                        .extend(labels.filter(|label| !label.is_empty()));
                 }
                 "RRULE" | "RDATE" => repeats |= !property.value.is_empty(),
                 _ => {}
