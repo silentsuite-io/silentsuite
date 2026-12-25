@@ -50,8 +50,7 @@ def test_the_app_reaches_the_rust_sync_only_through_its_switch():
     seams = [(name, line.strip()) for name, text in sources.items() for line in text.splitlines()
              if re.search(r"\b(remoteSyncOverride\b.*=|NewSync\.engine\b)", line)]
     assert seams == [("SyncManager.kt",
-        "@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null"),
-        ("SyncManager.kt", "val retry = remoteSyncOverride?.invoke(RemoteSync(sharedToken, rebuild))")]
+        "@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null")]
 
 
 def test_script_signs_with_a_key_that_is_deleted_with_its_work_folder():
