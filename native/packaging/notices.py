@@ -76,6 +76,7 @@ class Notices:
         parts = ['SilentSuite contains these libraries. Each text applies to those named above it.']
         for text, titles in self.texts.items():
             parts.append('\n'.join(titles) + '\n' + '-' * 80 + '\n' + text)
+        print('\n'.join(sorted({title for titles in self.texts.values() for title in titles})))
         path.write_text(('\n\n' + '=' * 80 + '\n').join(parts) + '\n', encoding='utf-8')
 
 
@@ -113,6 +114,9 @@ def add_packages(notices, assets):
         for item in framework.get('downloadDependencies', []):
             version = item['version'].strip('[]').split(',')[0].strip()
             packages.add(f'{item["name"]}/{version}'.lower())
+    for part in ('microsoft.netcore.app.runtime.', 'microsoft.windowsappsdk.winui/'):
+        if not any(package.startswith(part) for package in packages):
+            sys.exit(f'{part} is in the app, but not in the list of packages')
     # The generator writes parts of its own templates into the C# code.
     generator = 'uniffi-bindgen-cs (MPL-2.0) https://github.com/NordSecurity/uniffi-bindgen-cs'
     notices.add_files(notices.supplied('uniffi', generator), generator)
