@@ -32,8 +32,12 @@ final class ReminderTests: AppTestCase {
     private func turnRemindersOn(_ app: XCUIApplication) {
         openSettings(app)
         set("reminders", to: true, in: app)
+        // The first time macOS asks the user.
+        XCTAssertTrue(text(off, in: app).waitForNonExistence(timeout: 60), app.debugDescription)
         closeSettings(app)
     }
+
+    private let off = "Notifications are off for this app."
 
     private func wait(_ problem: String, for seconds: TimeInterval = 10, in app: XCUIApplication,
                       until isTrue: () -> Bool) {
@@ -61,7 +65,17 @@ final class ReminderTests: AppTestCase {
 
     private func hideWindow(_ app: XCUIApplication) {
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(event("Stand-up", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// The first test by name, because macOS asks only once. An app that ends before the answer takes the
+    /// question with it, and macOS does not show it again. So the window stays open here.
+    func testBeforeTheAnswer() throws {
+        let app = launchDemo()
+        openSettings(app)
+        set("reminders", to: true, in: app)
+        guard text(off, in: app).exists else { throw XCTSkip("The user has answered before.") }
+        XCTAssertTrue(text(off, in: app).waitForNonExistence(timeout: 60), app.debugDescription)
     }
 
     func testClickOpensTheItem() {
@@ -126,6 +140,46 @@ final class ReminderTests: AppTestCase {
                 XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
             }
         }
+    }
+
+    func testWindowComesBackForEachReason() {
+        let app = launchDemo()
+        turnRemindersOn(app)
+        create("locked and ended later", in: app)
+        save(in: app)
+        for shows in ["Try Again", "Sign In"] {
+            hideWindow(app)
+            XCTAssertTrue(app.buttons[shows].waitForExistence(timeout: 20), app.debugDescription)
+        }
+    }
+
+    func testWindowComesBackWithoutReminders() {
+        let app = launchDemo()
+        turnRemindersOn(app)
+        hideWindow(app)
+        openSettings(app)
+        set("reminders", to: false, in: app)
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        closeSettings(app)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    func testWindowComesBackAtTheNextStart() {
+        let app = launchDemo()
+        turnRemindersOn(app)
+        hideWindow(app)
+        // As a second copy does, before it ends.
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("io.silentsuite.macos.test.second-copy"), object: nil, userInfo: nil,
+            deliverImmediately: true)
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+
+        // macOS itself would start without it if it was hidden at the end.
+        hideWindow(app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        _ = launchDemo()
     }
 
     func testSettings() {

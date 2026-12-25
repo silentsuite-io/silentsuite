@@ -30,6 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// If the window was hidden at the end, macOS starts the app without one.
     func applicationDidFinishLaunching(_ notification: Notification) {
         if NSApp.windows.isEmpty { openWindow() }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(secondCopyStarted), name: .secondCopy, object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func secondCopyStarted() {
+        showWindow()
+        NSApp.activate()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -41,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A click in the Dock, or opening the app again.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard isHidden else { return true }
+        guard let window, !window.isVisible, !window.isMiniaturized else { return true }
         showWindow()
         return false
     }
@@ -49,13 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The settings are a window as well. They may be the last one while the main one is hidden.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model == nil }
 
-    private var isHidden: Bool {
-        guard let window else { return false }
-        return !window.isVisible && !window.isMiniaturized
-    }
-
     func showWindow() {
-        guard isHidden, let window else { return }
+        guard let window, !window.isVisible else { return }
+        // Command-H, or the yellow button.
+        NSApp.unhideWithoutActivation()
+        window.deminiaturize(nil)
         state?.today = .now
         window.makeKeyAndOrderFront(nil)
         // Also if another app is in front.

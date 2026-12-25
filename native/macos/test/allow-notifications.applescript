@@ -16,6 +16,8 @@ on allow(element)
 		try
 			repeat with act in actions of element
 				if description of act is "Allow" then
+					-- One of the tests looks at the time before the answer.
+					delay 8
 					perform act
 					return true
 				end if

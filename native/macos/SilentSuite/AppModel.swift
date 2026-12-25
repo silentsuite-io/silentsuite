@@ -28,8 +28,9 @@ final class AppModel {
     let reminders: Reminders
     /// The app shows a hidden window with it.
     @ObservationIgnored var showWindow: () -> Void = {}
-    /// Whether there is something that a hidden window would keep from the user.
-    @ObservationIgnored private var needsUser = false
+    /// What a hidden window would keep from the user. There can be more than one, and each is news.
+    @ObservationIgnored private var needs: Set<Need> = []
+    private enum Need { case signedOut, ended, locked, noReminders }
     @ObservationIgnored private var isListening = false
 
     @ObservationIgnored let client: CoreClient
@@ -85,7 +86,8 @@ final class AppModel {
     func start() {
         guard !isListening else { return }
         isListening = true
-        reminders.blockedChanged = { [weak self] in self?.comeUp() }
+        reminders.changed = { [weak self] in self?.comeUp() }
+        Task { await reminders.showDue() }
         Task { await listen() }
     }
 
@@ -131,13 +133,17 @@ final class AppModel {
 
     /// Shows a hidden window as soon as there would be no more reminders, or nothing new for them.
     private func comeUp() {
-        let before = needsUser
-        needsUser = switch session {
-        case .signedOut, .ended: true
-        case .signedIn: isLocked || reminders.isOn && reminders.isBlocked
-        case .opening, nil: false
+        let before = needs
+        needs = switch session {
+        case .signedOut: [.signedOut]
+        case .ended: [.ended]
+        case .signedIn, .opening, nil: []
         }
-        if needsUser && !before { showWindow() }
+        if username != nil {
+            if isLocked { needs.insert(.locked) }
+            if !reminders.areShown { needs.insert(.noReminders) }
+        }
+        if !needs.isSubset(of: before) { showWindow() }
     }
 
     private func readSync() async {
