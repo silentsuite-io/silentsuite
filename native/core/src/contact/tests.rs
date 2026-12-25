@@ -658,9 +658,10 @@ fn a_photo_can_be_replaced_and_removed() {
     };
     assert_eq!(check_photo(&large(LARGEST_PHOTO)), Ok(()));
     assert!(check_photo(&large(LARGEST_PHOTO + 1)).is_err());
-    let content = card(&[]);
-    let largest = saved(&content, draft(&content), &large(LARGEST_PHOTO));
-    assert_eq!(photo(&largest).unwrap().len(), LARGEST_PHOTO);
+    for content in [card(&[]), with_version("4.0", &["FN:Example"])] {
+        let largest = saved(&content, draft(&content), &large(LARGEST_PHOTO));
+        assert_eq!(photo(&largest).unwrap().len(), LARGEST_PHOTO);
+    }
 }
 
 /// It is not shown, but it stays.
@@ -761,6 +762,7 @@ fn a_huge_card_is_read_in_bounded_time() {
     let encoded = "=41".repeat(24) + "=\r\n";
     let header = "\r\n a=".repeat(50_000);
     let soft_header = "\r\na=".repeat(50_000);
+    let labeled = (0..100_000).map(|at| format!("i{at}.TEL:{at}\r\ni{at}.X-ABLabel:l{at}"));
     let started = Instant::now();
     for line in [
         format!("NOTE:{}end", note.repeat(54_000)),
@@ -774,6 +776,7 @@ fn a_huge_card_is_read_in_bounded_time() {
             "CATEGORIES;ENCODING=QUOTED-PRINTABLE:{}",
             "a,".repeat(100_000)
         ),
+        labeled.collect::<Vec<_>>().join("\r\n"),
     ] {
         Contact::read(&card(&[&line])).unwrap();
     }

@@ -566,6 +566,26 @@ fn an_event_that_may_be_saved_is_not_made_twice() {
 }
 
 #[test]
+fn an_event_that_is_gone_is_made_anew_although_it_alone_cannot_be_read() {
+    let (device, lunch) = with_lunch();
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Requests);
+    let id = waits(rename(&mut account, "Lunch", "Mine"));
+    device.line.loses.set(Loses::Nothing);
+    device.server.is_broken.set(true);
+    for _ in 0..3 {
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+    }
+    let draft = entry(&account).draft;
+    device.server.is_broken.set(false);
+    device.other.delete(&device.calendar, &lunch);
+    device.server.is_broken.set(true);
+    assert_eq!(account.create_event(&draft, Some(&id)), SAVED);
+    assert!(entries(&account).is_empty());
+    assert_eq!(on_server(&device), ["Mine"]);
+}
+
+#[test]
 fn an_event_that_was_not_saved_is_made_from_its_entry() {
     let device = Device::new(false);
     let mut account = started(&device);

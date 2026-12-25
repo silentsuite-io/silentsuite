@@ -407,7 +407,8 @@ fn drop_what_does_not_fit(document: &mut Document, new_start: bool) {
         } else if names("RELATED", "END") {
             has_end
         } else {
-            start.is_some()
+            // Without a start it never rang, but other apps may do so before the due date.
+            !new_start || start.is_some()
         }
     });
     if new_start {

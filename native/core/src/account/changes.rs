@@ -542,6 +542,7 @@ impl Open {
         let (uid, is_new) = (item.uid.clone(), item.is_new());
         self.list_collections(view)?;
         while !self.next_page(&collection, view)?.done {}
+        lock(view).was_read(&collection);
         let synced = self.collections.get(&collection);
         if is_new && synced.is_some_and(|synced| synced.items.contains_key(&uid)) {
             // Someone may have changed it since, so nothing goes on from what was sent.

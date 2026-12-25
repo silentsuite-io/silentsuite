@@ -65,6 +65,8 @@ pub(crate) struct StoredItem {
     revision: String,
     content: String,
     parsed: Parsed,
+    /// Some of its bytes are not text. A change would lose them.
+    pub(crate) is_damaged: bool,
 }
 
 impl StoredItem {
@@ -74,6 +76,7 @@ impl StoredItem {
             parsed: Parsed::read(kind, &content)?,
             revision,
             content,
+            is_damaged: false,
         })
     }
 }
@@ -152,6 +155,17 @@ impl View {
                 AccountAccess::ReadOnly => Err(CoreError::ReadOnly),
                 AccountAccess::Unconfirmed => Err(CoreError::AccessUnconfirmed),
             },
+        }
+    }
+
+    fn can_change(&self, collection: &CollectionView, item: &StoredItem) -> bool {
+        self.can_write(collection) && !item.is_damaged
+    }
+
+    /// All of the collection was read.
+    pub(crate) fn was_read(&mut self, collection_id: &str) {
+        if let Some(behind) = &mut self.behind {
+            behind.remove(collection_id);
         }
     }
 
@@ -445,7 +459,7 @@ impl View {
             };
         }
 
-        let can_write = self.can_write(shown_calendar);
+        let can_write = self.can_change(shown_calendar, stored);
         let base = change.base().and_then(Event::read);
         if !is_whole {
             let exists = now.occurrence(key, host).is_some();
@@ -522,7 +536,7 @@ impl View {
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
             repeats: event.repeats(),
-            can_write: self.can_write(calendar),
+            can_write: self.can_change(calendar, stored),
             draft: occurrence.draft(calendar_id, device),
         })
     }

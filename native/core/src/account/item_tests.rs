@@ -219,6 +219,24 @@ fn tasks_and_contacts_are_read_beside_the_events() {
 }
 
 #[test]
+fn what_is_not_text_is_shown_and_not_changed() {
+    let lists = lists();
+    let add = |collection: &str, content: String| {
+        let (before, after) = content.split_once("Broken").unwrap();
+        let content = [before.as_bytes(), b"Br\xf6ken", after.as_bytes()].concat();
+        lists.device.other.add(collection, content);
+    };
+    add(&lists.device.calendar, event("Broken"));
+    add(&lists.list, task("SUMMARY:Broken"));
+    let account = started(&lists.device);
+    let broken = "Br\u{fffd}ken";
+    let opened = shown(&account, broken);
+    assert!(!details(&account, &opened.id).unwrap().can_write);
+    let found = tasks(&account, "ken");
+    assert_eq!((found[0].title.as_str(), found[0].can_write), (broken, false));
+}
+
+#[test]
 fn changes_of_tasks_reach_the_server() {
     let lists = lists();
     let mut account = started(&lists.device);

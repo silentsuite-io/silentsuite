@@ -524,7 +524,7 @@ pub struct ContactDetails {
 pub enum PhotoEdit {
     Keep,
     Remove,
-    /// At most 750,000 bytes. Scale it down to 256 pixels first, as the web app does.
+    /// At most 749,980 bytes. Scale it down to 256 pixels first, as the web app does.
     Replace {
         jpeg: Vec<u8>,
     },

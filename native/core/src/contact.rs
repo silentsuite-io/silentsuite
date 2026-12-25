@@ -41,8 +41,9 @@ const PHONES: &[&str] = &[
     "other",
 ];
 const PLACES: &[&str] = &["home", "work", "other"];
-const LARGEST_PHOTO: usize = 750_000;
-/// In base64, as in the web app.
+/// Still shown when a vCard 4.0 has it as a `data:` address.
+const LARGEST_PHOTO: usize = 749_980;
+/// In base64 and with the start of such an address, as in the web app.
 const LONGEST_PHOTO: usize = 1_000_000;
 /// The year some apps write for a birthday without one. It has a 29th of February.
 const NO_YEAR: i32 = 1604;

@@ -4,6 +4,7 @@
 //! whole sync. A step is one answer from the server, or one check of a hosted account, which takes a
 //! few short requests.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -659,9 +660,7 @@ impl RealAccount {
         match page {
             Ok(Page { done: false, .. }) => {}
             Ok(_) => {
-                if let Some(behind) = &mut lock(&self.view).behind {
-                    behind.remove(uid);
-                }
+                lock(&self.view).was_read(uid);
                 round.left.pop();
             }
             Err(Failure::Other) => {
@@ -1168,10 +1167,13 @@ fn take_in(item: &Item, synced: &mut Synced, shown: &mut CollectionView) -> bool
         return shown.items.remove(uid).is_some();
     };
     synced.items.insert(uid.to_owned(), item.clone());
-    let content = String::from_utf8_lossy(&content).into_owned();
-    let Some(stored) = StoredItem::read(shown.kind, item.etag().to_owned(), content) else {
+    let content = String::from_utf8_lossy(&content);
+    let is_damaged = matches!(content, Cow::Owned(_));
+    let stored = StoredItem::read(shown.kind, item.etag().to_owned(), content.into_owned());
+    let Some(mut stored) = stored else {
         return shown.items.remove(uid).is_some();
     };
+    stored.is_damaged = is_damaged;
     shown.items.insert(uid.to_owned(), stored);
     true
 }
