@@ -4,6 +4,12 @@ set -euo pipefail
 
 seed="${SEED:-$((GITHUB_RUN_NUMBER * 100000))}"
 seed=$((seed + OFFSET * 10000))
+if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 29 ]]; then
+  # Android 10 may start with a 16 MB heap; start it again with the emulator's settings.
+  timeout 120 adb shell 'old=$(pidof zygote); su 0 setprop sys.boot_completed 0; su 0 setprop ctl.restart zygote
+    until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done; echo "zygote $old -> $(pidof zygote)"; input keyevent 82'
+  sleep 10
+fi
 find apks -name '*.apk' -print0 | xargs -0 -n1 adb install -r -t
 adb logcat -G 8M
 adb logcat -c

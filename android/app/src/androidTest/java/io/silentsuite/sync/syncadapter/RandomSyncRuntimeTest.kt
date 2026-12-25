@@ -167,9 +167,9 @@ class RandomSyncRuntimeTest {
         val calm = List(3) { round() }
         val brokenThenEdited = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2)), round(Op(Do.P_EDIT, 1, 3)),
             round(Op(Do.S_EDIT, 1, 4))) + calm
-        val editedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+        val editedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1)),
             round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_EDIT, 1, 2)))))) + calm
-        val deletedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+        val deletedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1)),
             round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_DELETE, 1, 2)))))) + calm
         val oneBroken = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2), Op(Do.S_NEW, 2, 3), Op(Do.P_NEW, 3, 4))) + calm +
             round(Op(Do.S_EDIT, 1, 5)) + calm
@@ -188,6 +188,9 @@ class RandomSyncRuntimeTest {
                 listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3), Op(Do.S_EDIT, 2, 4))),
             "a contact joins a group while another device deletes the contact" to
                 listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3), Op(Do.S_DELETE, 2, 4))),
+            "a group is renamed during the listing that returns its earlier upload" to
+                (listOf(round(), round(group.copy(what = Do.P_NEW)),
+                    round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(group.copy(what = Do.P_EDIT, v = 2)))))) + calm),
             "a deleted member comes back" to listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3)), round(Op(Do.P_DELETE, 2, 4)),
                 round(Op(Do.S_UNDELETE, 2, 5))) + calm,
         )
@@ -251,6 +254,9 @@ class RandomSyncRuntimeTest {
 
     /** The [nth] request of that kind, or for WRITE the nth item that the listing stores on the phone. */
     private enum class Where { ANY, UPLOAD, LIST, WRITE }
+
+    /** When a change is made: between syncs, during one, or while its listing writes that very item. */
+    private enum class Moment { BETWEEN, DURING, WRITING }
 
     private data class Fault(val what: Trouble, val where: Where, val nth: Int, val ops: List<Op> = emptyList()) {
         override fun toString() = "$what@$where#$nth" + if (ops.isEmpty()) "" else ops.toString()
@@ -365,7 +371,7 @@ class RandomSyncRuntimeTest {
         var apart = 0
         val outcomes = TreeMap<String, Int>()
         override fun toString() = "rounds=$rounds syncs=$syncs operations=$ops left-out=$skipped faults-hit=$faults " +
-            "waiting-for-ever=$stuck returned-without-group=$lostMembers cancelled-apart=$apart lost-in-the-write-window=$racedLosses most-syncs-to-settle=$mostSettling outcomes=$outcomes"
+            "waiting-for-ever=$stuck returned-without-group=$lostMembers cancelled-apart=$apart lost-during-a-sync=$racedLosses most-syncs-to-settle=$mostSettling outcomes=$outcomes"
     }
 
     private fun say(text: String) = text.chunked(3500).forEach { Log.i(TAG, it) }
@@ -438,6 +444,7 @@ class RandomSyncRuntimeTest {
     private fun play(script: List<Round>, newSide: (Boolean) -> Side, clear: (Account) -> Unit, counts: Counts): Problem? {
         fixture = RustSyncFixture()
         HttpClient.testInterceptor = chaos
+        loose = false
         try {
             val sides = listOf(newSide(false), newSide(true))
             for ((index, round) in script.withIndex()) {
@@ -475,7 +482,10 @@ class RandomSyncRuntimeTest {
         if (broken.isNotEmpty()) return Problem(
             broken.joinToString(" + ") { (label, it) -> "$label ${it.kind}" },
             broken.joinToString("\n") { (label, it) -> "$label: ${it.text}" } + "\nKotlin: ${kotlin.fields}\nRust: ${rust.fields}")
-        if (different.isNotEmpty() && kotlin.cancelled) {
+        if (kotlin.cancelled) loose = true
+        if (different.isEmpty() && sides.all { it.quiet() }) loose = false
+        if (different.isNotEmpty() && loose) {
+            loose = false
             // Rust looks for a cancellation at more places, so either may have got further. Both must catch up.
             counts.apart++
             repeat(3) {
@@ -557,6 +567,17 @@ class RandomSyncRuntimeTest {
         val hit get() = used.count { it }
         val cancelled get() = faults.indices.any { used[it] && faults[it].what in setOf(Trouble.CANCEL, Trouble.CANCEL_AFTER) }
         var error: Throwable? = null
+        /** The uids of the items this sync has uploaded. */
+        val uploaded = HashSet<String>()
+
+        /** Lets the server answer. */
+        private fun pass(chain: Interceptor.Chain): Response {
+            if (chain.request().method != "POST") return fake.intercept(chain)
+            val before = fake.revisions(side.remote.uid)
+            return fake.intercept(chain).also {
+                uploaded += fake.revisions(side.remote.uid).filter { (uid, revision) -> before[uid] != revision }.keys
+            }
+        }
 
         private fun due(kinds: Set<Where>): Fault? {
             var found: Fault? = null
@@ -570,12 +591,12 @@ class RandomSyncRuntimeTest {
             return found
         }
 
-        private fun act(ops: List<Op>, raced: Boolean) {
+        private fun act(ops: List<Op>, moment: Moment) {
             // Android delivers a cancelled sync's interrupt to the sync, not to the app that makes the change.
             val interrupted = Thread.interrupted()
             running = null
             try {
-                for (op in ops) side.act(op, raced)
+                for (op in ops) side.act(op, moment)
             } catch (e: Throwable) {
                 error = error ?: e
             } finally {
@@ -593,30 +614,30 @@ class RandomSyncRuntimeTest {
                 request.method == "GET" && path.endsWith("/item/") -> setOf(Where.ANY, Where.LIST)
                 else -> setOf(Where.ANY)
             }
-            val fault = due(kinds) ?: return fake.intercept(chain)
+            val fault = due(kinds) ?: return pass(chain)
             return when (fault.what) {
                 Trouble.DROP -> throw IOException("the connection was refused")
                 Trouble.TIMEOUT -> throw SocketTimeoutException("no answer in time")
-                Trouble.LOSE -> fake.intercept(chain).let { throw IOException("the answer was lost") }
-                Trouble.LATE_TIMEOUT -> fake.intercept(chain).let { throw SocketTimeoutException("no answer in time") }
+                Trouble.LOSE -> pass(chain).let { throw IOException("the answer was lost") }
+                Trouble.LATE_TIMEOUT -> pass(chain).let { throw SocketTimeoutException("no answer in time") }
                 Trouble.E409, Trouble.E429, Trouble.E500, Trouble.E502, Trouble.E503 -> Response.Builder().request(request)
                     .protocol(Protocol.HTTP_1_1).code(fault.what.name.drop(1).toInt()).message("Error")
                     .body(TestMsgPack.encode(linkedMapOf("code" to "scripted", "detail" to "scripted"))
                         .toResponseBody("application/msgpack".toMediaType())).build()
-                Trouble.CUT -> fake.intercept(chain).let { whole ->
+                Trouble.CUT -> pass(chain).let { whole ->
                     val bytes = checkNotNull(whole.body).bytes()
                     whole.newBuilder().body(bytes.copyOf(bytes.size / 2).toResponseBody("application/msgpack".toMediaType())).build()
                 }
                 Trouble.CANCEL -> {
                     Thread.currentThread().interrupt()
-                    fake.intercept(chain)
+                    pass(chain)
                 }
-                Trouble.CANCEL_AFTER -> fake.intercept(chain).also { Thread.currentThread().interrupt() }
+                Trouble.CANCEL_AFTER -> pass(chain).also { Thread.currentThread().interrupt() }
                 Trouble.EDIT -> {
-                    act(fault.ops, raced = false)
-                    fake.intercept(chain)
+                    act(fault.ops, Moment.DURING)
+                    pass(chain)
                 }
-                Trouble.EDIT_AFTER -> fake.intercept(chain).also { act(fault.ops, raced = false) }
+                Trouble.EDIT_AFTER -> pass(chain).also { act(fault.ops, Moment.DURING) }
             }
         }
 
@@ -625,12 +646,15 @@ class RandomSyncRuntimeTest {
             val fault = due(setOf(Where.WRITE)) ?: return
             if (fault.what == Trouble.CANCEL) Thread.currentThread().interrupt()
             // The item being stored right now was looked at a moment ago, so a change of just that one is written over.
-            else act(fault.ops, raced = true)
+            else act(fault.ops, Moment.WRITING)
         }
 
         override fun flush() = Unit
         override fun close() = Unit
     }
+
+    /** After a cancellation, how far each side got may show only later. */
+    private var loose = false
 
     @Volatile private var running: Running? = null
 
@@ -776,10 +800,13 @@ class RandomSyncRuntimeTest {
 
         // ---- changes
 
-        fun act(op: Op): Boolean = act(op, raced = false)
+        fun act(op: Op): Boolean = act(op, Moment.BETWEEN)
 
-        fun act(op: Op, raced: Boolean): Boolean = when {
-            op.what == Do.FORGET_LISTING -> true.also { forgetListing() }
+        fun act(op: Op, moment: Moment): Boolean = when {
+            op.what == Do.FORGET_LISTING -> true.also {
+                forgetListing()
+                listsFromStart = true
+            }
             op.what == Do.FORGET_TOKEN ->
                 File(context.filesDir, "${account.name}/cols/${remote.uid}/stoken").let { it.delete() }.also {
                     check(synchronized(cache) { cache.collectionLoadStoken(remote.uid) } == null) { "the token is still there" }
@@ -788,6 +815,8 @@ class RandomSyncRuntimeTest {
                 val before = served()
                 onServer(op).also {
                     val after = served()
+                    // A deleted contact is not shown in its groups either, though nobody changed those.
+                    gone += before.keys - after.keys
                     for (name in before.keys + after.keys) if (before[name] != after[name]) track(name).apply {
                         server = after[name]
                         serverChanged = true
@@ -804,7 +833,13 @@ class RandomSyncRuntimeTest {
                     val touched = lookAfter.waiting - lookBefore.waiting
                     noteGone(after)
                     for (name in before.keys + after.keys) if (before[name] != after[name] || name in touched) track(name).apply {
-                        if (raced) this.raced += allowed() + before[name]
+                        val replaced = allowed() + before[name] + (if (moment == Moment.DURING) listOf(base) else emptyList())
+                        if (moment == Moment.WRITING) raced += replaced
+                        // Known, in both: outside a listing from the start, a listed item replaces a change made since
+                        // the uploads. Only a contact at the listed revision is safe, and what this sync uploads.
+                        else if (moment == Moment.DURING && (type != Type.CONTACTS || name.startsWith("G") ||
+                                    lookBefore.uids[name].let { lookBefore.revisions[it] != storedRevisions()[it] }))
+                            during += name to replaced
                         phone = after[name]
                         phoneChanged = true
                     }
@@ -825,6 +860,9 @@ class RandomSyncRuntimeTest {
         fun withoutReturned(shown: Map<String, Shown>): Map<String, Shown> =
             if (type != Type.CONTACTS) shown else shown.mapValues { (_, item) -> item.filterKeys { it.removePrefix("member ") !in gone || !it.startsWith("member ") } }
 
+        private var listsFromStart = true
+        private val during = ArrayList<Pair<String, List<Shown?>>>()
+
         private fun track(name: String) = tracks.getOrPut(name) { Track(null) }
 
         fun repair() {
@@ -838,6 +876,8 @@ class RandomSyncRuntimeTest {
             // As a real sync does first, so the run knows the collection's newest token.
             if (refresh) fixture.refreshCollections(account, settings)
             val uploads = fake.uploadSizes.size
+            val fromStart = listsFromStart || synchronized(cache) { cache.failedItems(remote.uid) }.isNotEmpty()
+            listsFromStart = false
             val run = Running(this, faults)
             val result = SyncResult()
             lastResult = result
@@ -860,6 +900,10 @@ class RandomSyncRuntimeTest {
             val look = look()
             val failed = synchronized(cache) { cache.failedItems(remote.uid) }
             val stored = stored()
+            if (outcome != SyncManager.ProviderOutcome.SUCCESS && fromStart) listsFromStart = true
+            val uploaded = run.uploaded.mapNotNull { names[it] }
+            for ((name, replaced) in during) if (!fromStart && name !in uploaded) track(name).raced += replaced
+            during.clear()
             val owner = account.name
             last = Synced(linkedMapOf(
                 "outcome" to outcome,
