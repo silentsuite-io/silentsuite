@@ -946,6 +946,8 @@ class ContactTests(AppTestCase):
                   'the editor does not have what was typed')
         self.press('Save')
         self.contact_closes()
+        key('alt+3')
+        self.see('New Contact')
         self.select('Ada Lovelace', 'Call +49 30 23125 199')
         self.see('Call +49 30 23125 107')
 
