@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
+import { resolveTimeZone, serializeCalendarEvent, serializeTask, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
 import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -168,10 +168,11 @@ function isFullerDefinition(text: string, existing: string, zone: string): boole
   return zoneOffsetMs(zone, Date.UTC(year, 0, 1)) !== zoneOffsetMs(zone, Date.UTC(year, 6, 1))
 }
 
-function serializeEvents(events: CalendarEvent[]) {
+/** Each item with its changed dates, after one definition per time zone for the whole file. */
+function serializeCalendarItems<T>(items: T[], serialize: (item: T) => string, type: 'VEVENT' | 'VTODO') {
   const definitions = new Map<string, string>()
-  const { vcomponents, skipped } = serializeAll(events, (event) => {
-    const parts = splitCalendarItem(serializeCalendarEvent(event))
+  const { vcomponents, skipped } = serializeAll(items, (item) => {
+    const parts = splitCalendarItem(serialize(item), type)
     if (!parts) throw new Error('Invalid calendar item')
     const main = parts.main.split('\r\n').map(foldRetainedLine).join('\r\n')
     const pending = new Map<string, string>()
@@ -192,14 +193,18 @@ function serializeEvents(events: CalendarEvent[]) {
     }
     // Register definitions only after the entire item passes the collision check.
     for (const [id, text] of pending) definitions.set(id, text)
-    return [main, ...parts.overrides.map(block => generateRetainedComponent(block, 'VEVENT'))].join('\r\n')
+    return [main, ...parts.overrides.map(block => generateRetainedComponent(block, type))].join('\r\n')
   })
-  // Definitions go first: a later event can still replace the one an earlier event brought.
+  // Definitions go first: a later item can still replace the one an earlier item brought.
   return { vcomponents: [...definitions.values(), ...vcomponents], skipped }
 }
 
+function serializeEvents(events: CalendarEvent[]) {
+  return serializeCalendarItems(events, serializeCalendarEvent, 'VEVENT')
+}
+
 function serializeTasks(tasks: Task[]) {
-  return serializeAll(tasks, toVTodo)
+  return serializeCalendarItems(tasks, serializeTask, 'VTODO')
 }
 
 function serializeContacts(contacts: Contact[]) {

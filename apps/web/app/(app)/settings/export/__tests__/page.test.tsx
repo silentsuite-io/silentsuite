@@ -5,7 +5,7 @@ import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { act, screen, fireEvent } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
-import { serializeCalendarEvent, deserializeCalendarEvent, parseVCalendar, toVTodo, toVCard, type CalendarEvent } from '@silentsuite/core'
+import { serializeCalendarEvent, deserializeCalendarEvent, deserializeTask, parseVCalendar, serializeTask, toVCard, type CalendarEvent } from '@silentsuite/core'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import JSZip from 'jszip'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -136,7 +136,7 @@ vi.mock('@silentsuite/core', async (importOriginal) => {
   return {
     ...actual,
     serializeCalendarEvent: vi.fn(actual.serializeCalendarEvent),
-    toVTodo: vi.fn(() => 'BEGIN:VTODO\r\nSUMMARY:Test task\r\nEND:VTODO'),
+    serializeTask: vi.fn(actual.serializeTask),
     toVCard: vi.fn(actual.toVCard),
     listCollections: vi.fn(async (_account: unknown, collectionType: string) => {
       if (collectionType !== actual.COLLECTION_TYPE_NOTES) throw new Error(`unexpected type ${collectionType}`)
@@ -457,6 +457,25 @@ describe('ExportPage', () => {
     const entry = zip.file.mock.calls.find((call: unknown[]) => call[0] === 'silentsuite-calendar.ics')![1] as Uint8Array
     expect(new TextDecoder().decode(entry)).toBe(text)
     expect(expandEventsForRange([restored], { start: new Date('2026-11-17Z'), end: new Date('2026-11-20Z') }).map(e => e.startDate.toISOString())).toEqual(['2026-11-17T09:00:00.000Z', '2026-11-18T11:00:00.000Z'])
+  })
+
+  it('exports changed dates of repeating tasks and one definition per time zone', async () => {
+    const task = (uid: string) => deserializeTask(['BEGIN:VCALENDAR', 'BEGIN:VTIMEZONE', 'TZID:Europe/Berlin', 'END:VTIMEZONE',
+      'BEGIN:VTODO', `UID:${uid}`, 'SUMMARY:Series', 'DTSTART;TZID=Europe/Berlin:20261117T100000', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VTODO',
+      'BEGIN:VTODO', `UID:${uid}`, 'RECURRENCE-ID;TZID=Europe/Berlin:20261118T100000', 'DTSTART;TZID=Europe/Berlin:20261118T120000', 'SUMMARY:Moved', 'END:VTODO', 'END:VCALENDAR'].join('\r\n'))
+    mockData.tasks = [task('one'), task('two')] as unknown as typeof mockData.tasks
+    render(<ExportPage />)
+    fireEvent.click(screen.getByText(/Export Tasks/))
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.readAsText(blob)
+    })
+    expect(text.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
+    expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+    expect(text.indexOf('BEGIN:VTIMEZONE')).toBeLessThan(text.indexOf('BEGIN:VTODO'))
+    expect(text.match(/SUMMARY:Moved/g)).toHaveLength(2)
   })
 
   it('folds the exported master without changing its logical property text', async () => {
@@ -791,8 +810,8 @@ describe('ExportPage', () => {
     })
     fireEvent.click(screen.getByText(/Export Tasks/))
 
-    expect(vi.mocked(toVTodo)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(toVTodo)).toHaveBeenCalledWith(expect.objectContaining({ id: '2' }))
+    expect(vi.mocked(serializeTask)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(serializeTask)).toHaveBeenCalledWith(expect.objectContaining({ id: '2' }))
     expect(clickedLink).not.toBeNull()
     expect(clickedLink!.download).toBe('silentsuite-tasks-groceries.ics')
   })
