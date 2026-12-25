@@ -130,7 +130,9 @@ you sign in. Remove it under Settings > Apps. It isn't signed, so Windows warns
 before it runs.
 
 The Linux download also holds a .deb package for Debian and Ubuntu made from the
-same program folder. It adds a menu entry. Installing or removing it closes a
-running app. Open the app again after an update. On systems with AppArmor 4 it
+same program folder. It adds a menu entry. Updating or removing it closes the
+installed app. Open the app again after an update. If you turned on start at
+login, turn it off before removing the package; otherwise an unused entry stays
+in ~/.config/autostart. On systems with AppArmor 4 it
 also installs a small profile, so the browser sandbox works fully. The package
 isn't signed.

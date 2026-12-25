@@ -250,7 +250,7 @@ jobs:
               find . -type f \( -name "*.so*" -o -name QtWebEngineProcess \) \
                 -exec env LD_LIBRARY_PATH="$PWD" ldd {} + > /tmp/libraries.txt 2>&1 || true
               grep -q "libc.so.6 =>" /tmp/libraries.txt
-              if grep "not found" /tmp/libraries.txt | sort -u; then echo "missing libraries"; exit 1; fi
+              if grep "not found" /tmp/libraries.txt; then echo "missing libraries"; exit 1; fi
               dpkg --purge silentsuite-bridge-desktop > /dev/null
               test ! -e /opt/silentsuite-bridge'
           done
