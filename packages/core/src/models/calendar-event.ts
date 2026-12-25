@@ -656,7 +656,7 @@ export function parseAlarmTriggerMinutes(trigger: string): number | null {
 /** The form of an event's DTSTART value, which RECURRENCE-ID values of its overrides share. */
 export type StartForm = 'date' | 'utc' | 'floating' | 'tzid';
 
-function startForm(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating'>): StartForm {
+export function startForm(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating'>): StartForm {
   if (event.allDay) return 'date';
   // A UTC zone is stored in the UTC form, see inUtcForm.
   if (event.timezone) return isUtcTimeZone(event.timezone) ? 'utc' : 'tzid';
@@ -767,19 +767,31 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
   const index = propertyIndex(block, 'RECURRENCE-ID');
   const at = overrideInstant(block, zone);
   if (index === -1 || at === null) return null;
-  const date = new Date(at);
-  const rid = topLevelProperty(block, 'RECURRENCE-ID')!;
-  const params = Object.entries(rid.params)
+  const next = [...block];
+  next[index] = recurrenceIdLine(block, new Date(at), event);
+  return next;
+}
+
+/** The RECURRENCE-ID line of `block` naming `date` in `event`'s DTSTART form. Other parameters (RANGE) stay. */
+function recurrenceIdLine(block: readonly string[], date: Date, event: CalendarEvent): string {
+  const form = startForm(event);
+  const params = Object.entries(topLevelProperty(block, 'RECURRENCE-ID')!.params)
     .filter(([name]) => name !== 'TZID' && name !== 'VALUE')
     .map(([name, value]) => `;${name}=${value}`);
-  const value = to === 'tzid'
+  if (form === 'date') params.push(';VALUE=DATE');
+  if (form === 'tzid') params.push(`;TZID=${encodeTimeZone(event.timezone!)}`);
+  const value = form === 'tzid'
     ? formatICalDateTimeLocal(date, event.timezone!)
-    : to === 'floating'
+    : form === 'floating'
       ? formatICalDateTimeFloating(date)
-      : formatICalDateTime(date);
-  if (to === 'tzid') params.push(`;TZID=${encodeTimeZone(event.timezone!)}`);
+      : formatICalDate(date, form === 'date');
+  return `RECURRENCE-ID${params.join('')}:${value}`;
+}
+
+/** `block` moved to the slot at `date` of `event`, whose overrides then have its DTSTART form. */
+export function overrideAt(block: readonly string[], date: Date, event: CalendarEvent): string[] {
   const next = [...block];
-  next[index] = `RECURRENCE-ID${params.join('')}:${value}`;
+  next[propertyIndex(block, 'RECURRENCE-ID')] = recurrenceIdLine(block, date, event);
   return next;
 }
 

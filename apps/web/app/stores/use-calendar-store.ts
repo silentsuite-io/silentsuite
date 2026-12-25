@@ -926,10 +926,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         if (!('exceptions' in patch)) {
           updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions, move)
         }
-        // The changed dates of an invited series, or of one moved to another day, move with it, as
-        // its EXDATEs do: a date's own guests (or emptied list) stay with that date. Otherwise the
-        // overrides stay as they were.
-        if (isInvitedEvent(master) || move) Object.assign(updated, overridesMovedWith(master, updated, move))
+        // The changed and cancelled dates move with the series, as its EXDATEs do. Left at the old
+        // slot they would replace nothing: the series' own date would show beside or despite them.
+        Object.assign(updated, overridesMovedWith(master, updated, move))
         if (move) Object.assign(updated, movedSeriesTimes(updated, move))
         const next = [...events]
         next[masterIndex] = updated

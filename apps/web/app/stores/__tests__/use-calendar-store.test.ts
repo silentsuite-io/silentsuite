@@ -1849,7 +1849,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
     expect(uploaded).toContain(OVERRIDE.join('\r\n'))
   })
 
-  it('an "all events" start-time edit keeps the override as it is', async () => {
+  it('an "all events" start-time edit keeps the override for its date, at its own time', async () => {
     const event = seedRemote(ITEM)
     await useCalendarStore.getState().updateRecurringEvent(event.id, {
       startDate: new Date('2027-03-01T10:00:00Z'),
@@ -1858,7 +1858,53 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
 
     const uploaded = lastUpdated()
     expect(uploaded).toContain(VTIMEZONE.join('\r\n'))
-    expect(uploaded).toContain(OVERRIDE.join('\r\n'))
+    expect(uploaded).toContain(OVERRIDE.join('\r\n').replace('RECURRENCE-ID;TZID=Europe/Berlin:20270315T100000', 'RECURRENCE-ID;TZID=Europe/Berlin:20270315T110000'))
+  })
+
+  describe('a series with a moved and a cancelled date', () => {
+    /** Weekly at 10:00 from 1 March 2027: the 15th is moved to the 17th at 15:00, the 22nd is cancelled. */
+    const item = (tzid: string) => {
+      const at = (name: string, value: string) => (tzid ? `${name};TZID=${tzid}:${value}` : `${name}:${value}`)
+      return [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('DTSTART', '20270301T100000'), at('DTEND', '20270301T110000'),
+        'RRULE:FREQ=WEEKLY;COUNT=5', 'SUMMARY:Weekly', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('RECURRENCE-ID', '20270315T100000'),
+        at('DTSTART', '20270317T150000'), at('DTEND', '20270317T160000'), 'SUMMARY:Moved', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('RECURRENCE-ID', '20270322T100000'),
+        at('DTSTART', '20270322T100000'), 'STATUS:CANCELLED', 'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n')
+    }
+    const HOUR = 3_600_000
+    const shown = (...contents: string[]) => expandEventsForRange(
+      contents.map((content) => deserializeCalendarEvent(content)), { start: new Date(2027, 1, 1), end: new Date(2027, 4, 1) },
+    ).sort((a, b) => +a.startDate - +b.startDate)
+    const days = (events: ReturnType<typeof shown>, timeZone = 'Europe/Berlin') =>
+      events.map((entry) => Number(entry.startDate.toLocaleDateString('en-US', { day: 'numeric', timeZone })))
+
+    it.each([['zoned', 'Europe/Berlin'], ['Windows zone', 'W. Europe Standard Time'], ['floating', '']])('all events, %s: a new time keeps both', async (_name, tzid) => {
+      const event = seedRemote(item(tzid))
+      const zone = tzid ? 'Europe/Berlin' : Intl.DateTimeFormat().resolvedOptions().timeZone
+      expect(days(shown(item(tzid)), zone)).toEqual([1, 8, 17, 29])
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate: new Date(+event.startDate + HOUR), endDate: new Date(+event.endDate + HOUR),
+      }, 'all', event.startDate)
+
+      const after = shown(lastUpdated())
+      expect(days(after, zone)).toEqual([1, 8, 17, 29])
+      expect(+after[2]!.startDate).toBe(+shown(item(tzid))[2]!.startDate)
+    })
+
+    it('all events: a new time zone keeps both', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        timezone: 'America/New_York', startDate: new Date('2027-03-01T15:00:00Z'), endDate: new Date('2027-03-01T16:00:00Z'),
+      }, 'all', event.startDate)
+
+      expect(shown(lastUpdated()).map((entry) => entry.startDate.toISOString().slice(0, 16)))
+        .toEqual(['2027-03-01T15:00', '2027-03-08T15:00', '2027-03-17T14:00', '2027-03-29T14:00'])
+    })
   })
 
   it('deleting the overridden occurrence ("this") removes its override; another occurrence keeps it', async () => {
