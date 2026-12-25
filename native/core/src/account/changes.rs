@@ -1,0 +1,826 @@
+//! What the user does to events: from the call of the app to the answer of the server.
+//!
+//! A change is stored before it is sent, and as sent before the server can have it. So a crash
+//! leaves either nothing or a change that looks for itself on the server before it is sent again.
+
+use super::*;
+use crate::event::kept;
+use crate::queue::{read_name, ItemChange, Record, Version};
+
+/// The type of the local collection that seals a waiting change. It is never uploaded.
+const SEALED_CHANGE: &str = "silentsuite.native-change.v1";
+/// After that many answers that cannot be used the user is told, as in the web app.
+const MOST_TRIES: u32 = 3;
+const MOST_REVISION_PAGES: usize = 1000;
+
+/// What the server made of a change.
+enum Sent {
+    Saved,
+    Conflict,
+    Refused(RefusalReason),
+    /// It may have been saved.
+    Unanswered,
+    NotSent,
+}
+
+/// What became of a change that was sent before.
+enum Found {
+    /// The items as they were saved.
+    Saved(Vec<Item>),
+    NotSaved,
+    /// Someone else has changed the event since.
+    Overtaken,
+}
+
+/// An event as the user has opened it.
+struct Opened {
+    text: String,
+    /// `None` if a waiting change made this version.
+    base: Option<Version>,
+    after: Option<u32>,
+}
+
+impl RealAccount {
+    pub(crate) fn create_event(
+        &mut self,
+        draft: &EventDraft,
+        change_id: Option<&str>,
+    ) -> Result<SaveResult> {
+        check(draft)?;
+        lock(&self.view).require_writable(&draft.calendar_id)?;
+        let replaces = self.replaced(change_id)?;
+        if let Some(id) = change_id {
+            // If the whole event is still there, another one would be a second series.
+            if lock(&self.view).is_still_there(id)? {
+                return Ok(self.conflict());
+            }
+        }
+        let content = with_stamp(|stamp| edit::create(draft, stamp))?;
+        let item = self.opened()?.new_item(&draft.calendar_id, content)?;
+        self.save(Change {
+            calendar: draft.calendar_id.clone(),
+            title: draft.title.clone(),
+            draft: Some(draft.clone()),
+            items: vec![item],
+            replaces,
+            ..new_change()
+        })
+    }
+
+    pub(crate) fn update_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        draft: &EventDraft,
+        scope: EditScope,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        check(draft)?;
+        let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
+        lock(&self.view).require_writable(calendar)?;
+        let replaces = self.replaced(replaces)?;
+        let scope = scope_of(key, scope);
+        let mut draft = draft.clone();
+        if replaces.is_some() && scope == EditScope::ThisOccurrence {
+            // The rule can have changed after the app read the kept draft.
+            let now = lock(&self.view).event_details(occurrence_id, &TimeZone::system())?;
+            draft.repeat = now.draft.repeat;
+        }
+        if draft.calendar_id != calendar {
+            lock(&self.view).require_writable(&draft.calendar_id)?;
+            return Err(CoreError::Unsupported {
+                detail: "an event cannot move to another calendar yet".to_owned(),
+            });
+        }
+        let open = self.opened()?;
+        let Some(opened) = open.version_at(&self.view, calendar, uid, revision)? else {
+            return Ok(self.conflict());
+        };
+        let edited = with_stamp(|stamp| edit::update(&opened.text, key, &draft, scope, stamp))?;
+        let (content, separate) = match edited {
+            Edited::Content(content, separate) => (content, separate),
+            Edited::Refused(reason) => {
+                return Ok(SaveResult::Refused {
+                    reason,
+                    detail: "the repeat rule names the days".to_owned(),
+                })
+            }
+        };
+        let moved_to = match (Event::read(&opened.text), Event::read(&content)) {
+            (Some(before), Some(after)) if scope == EditScope::AllOccurrences => {
+                let key = edit::moved_key(&before, &after, key, &TimeZone::system());
+                Some(occurrence_id(calendar, uid, key))
+            }
+            _ => None,
+        };
+        let separate = separate.map(|content| open.new_item(calendar, content));
+        let separate = separate.transpose()?;
+        let mut items = vec![change_of(uid, &opened, Some(content))];
+        items.extend(separate);
+        self.save(Change {
+            calendar: calendar.to_owned(),
+            title: draft.title.clone(),
+            opened: Some(occurrence_id.to_owned()),
+            moved_to,
+            scope,
+            draft: Some(draft),
+            edited: opened.after.map(|_| opened.text),
+            items,
+            after: opened.after,
+            replaces,
+            ..new_change()
+        })
+    }
+
+    pub(crate) fn delete_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        scope: EditScope,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
+        lock(&self.view).require_writable(calendar)?;
+        let replaces = self.replaced(replaces)?;
+        let scope = scope_of(key, scope);
+        let title = lock(&self.view)
+            .event_details(occurrence_id, &TimeZone::system())
+            .map(|details| details.draft.title);
+        let open = self.opened()?;
+        let Some(opened) = open.version_at(&self.view, calendar, uid, revision)? else {
+            return Ok(self.conflict());
+        };
+        let content = match key.filter(|_| scope == EditScope::ThisOccurrence) {
+            Some(key) => Some(with_stamp(|stamp| {
+                edit::exclude(&opened.text, key, stamp)
+            })?),
+            None => None,
+        };
+        self.save(Change {
+            calendar: calendar.to_owned(),
+            title: title?,
+            opened: Some(occurrence_id.to_owned()),
+            scope,
+            items: vec![change_of(uid, &opened, content)],
+            edited: opened.after.map(|_| opened.text),
+            after: opened.after,
+            replaces,
+            ..new_change()
+        })
+    }
+
+    pub(crate) fn retry_change(&mut self, change_id: &str) -> Result<SaveResult> {
+        let id = read_change_id(change_id)?;
+        let change = self.opened()?.queue.find(id).ok_or(CoreError::NotFound)?;
+        if change.state == WaitingState::Unreadable {
+            return Err(invalid("this change cannot be read"));
+        }
+        lock(&self.view).require_access()?;
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        let result = open.retry(id, &self.view);
+        self.settled(result)
+    }
+
+    pub(crate) fn discard_change(&mut self, change_id: &str) -> Result<()> {
+        let id = read_change_id(change_id)?;
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        let change = open.queue.find(id).ok_or(CoreError::NotFound)?;
+        if lock(&self.view).is_locked {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let followers = open.queue.followers(id).len();
+        if change.is_waiting() && followers > 0 {
+            return Err(CoreError::WaitingChanges {
+                count: i32::try_from(followers).unwrap_or(i32::MAX),
+            });
+        }
+        open.queue.remove(id);
+        open.store_queue("", &[]);
+        self.show_waiting();
+        Ok(())
+    }
+
+    /// The entry whose kept draft is being saved.
+    fn replaced(&self, change_id: Option<&str>) -> Result<Option<u32>> {
+        let Some(id) = change_id.map(read_change_id).transpose()? else {
+            return Ok(None);
+        };
+        let change = self.opened()?.queue.find(id).ok_or(CoreError::NotFound)?;
+        if change.is_waiting() {
+            return Err(invalid("this change is still waiting"));
+        }
+        Ok(Some(id))
+    }
+
+    fn save(&mut self, change: Change) -> Result<SaveResult> {
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        let result = open.save(change, &self.view);
+        self.settled(result)
+    }
+
+    /// What the app hears, and what is to be done next.
+    fn settled(&mut self, result: Attempt<SaveResult>) -> Result<SaveResult> {
+        if let Some(open) = &mut self.open {
+            // Either a change waits, or the next sync brings what is on the server now.
+            if !matches!(result, Ok(SaveResult::Saved)) {
+                open.hurry();
+            }
+        }
+        let result = result.map_err(|failure| self.report(&failure));
+        self.show_waiting();
+        result
+    }
+
+    /// The editor's version is out of date, so the next sync comes right away.
+    fn conflict(&mut self) -> SaveResult {
+        if let Some(open) = &mut self.open {
+            open.hurry();
+        }
+        SaveResult::Conflict
+    }
+
+    /// The error for a change that was not made.
+    fn report(&mut self, failure: &Failure) -> CoreError {
+        match failure {
+            Failure::SessionEnded => {
+                self.stop(failure);
+                CoreError::SessionEnded
+            }
+            Failure::Offline => CoreError::ServerUnreachable {
+                detail: "the server cannot be reached".to_owned(),
+            },
+            Failure::Other => internal("the change cannot be encrypted"),
+        }
+    }
+}
+
+impl Open {
+    /// The next sync comes right away, or right after the one that goes on.
+    fn hurry(&mut self) {
+        if self.due.is_some() {
+            self.due = Some(Instant::now());
+            self.has_new = true;
+        }
+    }
+
+    fn save(&mut self, change: Change, view: &SharedView) -> Attempt<SaveResult> {
+        let host = TimeZone::system();
+        let before = self.queue.clone();
+        // It has to wait for the one it is based on, so it may as well become a part of that.
+        if let Some(id) = self.queue.fold_in(&change, &host) {
+            if !self.store_queue("", &[]) && self.copy.has_store() {
+                return Ok(self.not_stored(before));
+            }
+            return Ok(self.result(id));
+        }
+        let (calendar, has_older) = (change.calendar.clone(), change.after.is_some());
+        let id = self.queue.add(change);
+        if has_older || !self.is_connected {
+            // The next sync sends it.
+            self.queue.drop_replaced(id);
+            if !self.store_queue("", &[]) && self.copy.has_store() {
+                return Ok(self.not_stored(before));
+            }
+            return Ok(self.result(id));
+        }
+
+        let Some(items) = self.make(id) else {
+            self.queue.remove(id);
+            return Err(Failure::Other);
+        };
+        // On a full disk it is sent from memory.
+        let is_stored = self.store_queue("", &[]);
+        let sent = self.send(&calendar, &items);
+        let is_refused = match &sent {
+            Ok(Sent::Conflict | Sent::Refused(_)) | Err(_) => true,
+            Ok(Sent::NotSent) => !is_stored && self.copy.has_store(),
+            Ok(Sent::Saved | Sent::Unanswered) => false,
+        };
+        if is_refused {
+            // The editor still has what the user typed. The entry this was to replace stays.
+            self.queue.remove(id);
+            self.store_queue("", &[]);
+        }
+        match sent? {
+            Sent::Saved => {
+                self.accept(id, &items, &items, view);
+                return Ok(SaveResult::Saved);
+            }
+            Sent::Conflict => return Ok(SaveResult::Conflict),
+            Sent::Refused(reason) => return Ok(refused(reason)),
+            Sent::NotSent if is_refused => return Ok(refused(RefusalReason::NotStored)),
+            Sent::NotSent => self.queue.unsend(id),
+            Sent::Unanswered => {}
+        }
+        // If it is only in memory, the entry it replaces is still needed when the app closes.
+        if is_stored || !self.copy.has_store() {
+            self.queue.drop_replaced(id);
+            self.store_queue("", &[]);
+        }
+        Ok(self.result(id))
+    }
+
+    /// Nothing has changed.
+    fn not_stored(&mut self, before: Queue) -> SaveResult {
+        self.queue = before;
+        refused(RefusalReason::NotStored)
+    }
+
+    /// What the app hears of a change that was in the queue.
+    fn result(&self, id: u32) -> SaveResult {
+        let Some(change) = self.queue.get(id) else {
+            return SaveResult::Saved;
+        };
+        match change.state {
+            WaitingState::Waiting => SaveResult::Waiting {
+                change_id: change.name(),
+            },
+            WaitingState::Refused { reason } => refused(reason),
+            WaitingState::Conflict | WaitingState::Unreadable => SaveResult::Conflict,
+        }
+    }
+
+    /// Sends it again, first what it is based on.
+    fn retry(&mut self, id: u32, view: &SharedView) -> Attempt<SaveResult> {
+        let Some(change) = self.queue.get(id) else {
+            return Ok(SaveResult::Saved);
+        };
+        let state = change.state;
+        if matches!(state, WaitingState::Conflict | WaitingState::Unreadable) {
+            return Ok(SaveResult::Conflict);
+        }
+        if let Some(older) = change.after {
+            let result = self.retry(older, view)?;
+            match result {
+                SaveResult::Saved => {}
+                SaveResult::Waiting { .. } => {
+                    self.wait_again(id);
+                    return Ok(self.result(id));
+                }
+                failed => return Ok(failed),
+            }
+        }
+        self.wait_again(id);
+        if self.is_listed {
+            match self.attempt(id, view) {
+                Err(Failure::Offline) => self.is_connected = false,
+                attempted => attempted?,
+            }
+        }
+        Ok(self.result(id))
+    }
+
+    fn wait_again(&mut self, id: u32) {
+        if self.queue.get(id).is_some_and(|change| !change.is_waiting()) {
+            if let Some(change) = self.queue.edit(id) {
+                change.state = WaitingState::Waiting;
+            }
+            self.store_queue("", &[]);
+        }
+    }
+
+    /// Sends one that waits, if that can be done now. What becomes of it is in the queue then. An
+    /// error is only about the connection or the session.
+    pub(super) fn attempt(&mut self, id: u32, view: &SharedView) -> Attempt<()> {
+        let Some(change) = self.queue.get(id) else {
+            return Ok(());
+        };
+        if !change.is_waiting() || change.after.is_some() {
+            return Ok(());
+        }
+        let calendar = change.calendar.clone();
+        let was_sent = change.was_sent();
+        let not_writable = WaitingState::Refused {
+            reason: RefusalReason::NotWritable,
+        };
+        if !self.calendars.contains_key(&calendar) {
+            self.fail(id, not_writable, !was_sent);
+            return Ok(());
+        }
+        if was_sent && !self.look_for(id, view)? {
+            return Ok(());
+        }
+        let can_write = {
+            let view = lock(view);
+            if view.require_access().is_err() {
+                return Ok(());
+            }
+            let calendar = view.calendars.get(&calendar);
+            calendar.is_some_and(|calendar| calendar.can_write)
+        };
+        if !can_write {
+            self.fail(id, not_writable, true);
+            return Ok(());
+        }
+        let Some(items) = self.make(id) else {
+            self.count_try(id);
+            return Ok(());
+        };
+        let is_in_file = self.queue.get(id).is_some_and(|change| change.is_stored);
+        if !was_sent && !self.store_queue("", &[]) && is_in_file {
+            // After a crash nobody would know that the server may have it.
+            self.queue.unsend(id);
+            return Ok(());
+        }
+        let conflict = WaitingState::Conflict;
+        match self.send(&calendar, &items)? {
+            Sent::Saved => self.accept(id, &items, &items, view),
+            Sent::Conflict if was_sent => {
+                // The first request may have arrived after all.
+                if self.look_for(id, view)? {
+                    self.fail(id, conflict, true);
+                }
+            }
+            Sent::Conflict => self.fail(id, conflict, true),
+            Sent::Refused(reason) => self.fail(id, WaitingState::Refused { reason }, true),
+            Sent::Unanswered if self.is_connected => {}
+            Sent::Unanswered => return Err(Failure::Offline),
+            Sent::NotSent => {
+                if !was_sent {
+                    self.queue.unsend(id);
+                    self.store_queue("", &[]);
+                }
+                return Err(Failure::Offline);
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds out what became of a change that was sent. True if it was not saved and can be sent
+    /// again. Otherwise it is settled, or there was no answer that says so.
+    fn look_for(&mut self, id: u32, view: &SharedView) -> Attempt<bool> {
+        let mut current = Vec::new();
+        let found = match self.find(id, &mut current) {
+            Err(Failure::Other) => {
+                self.count_try(id);
+                return Ok(false);
+            }
+            found => found?,
+        };
+        match found {
+            Found::Saved(saved) => self.accept(id, &saved, &current, view),
+            Found::NotSaved => return Ok(true),
+            Found::Overtaken => {
+                self.fail(id, WaitingState::Conflict, true);
+                let calendar = self.queue.get(id).map(|change| change.calendar.clone());
+                self.show_items(&calendar.unwrap_or_default(), &current, view);
+            }
+        }
+        Ok(false)
+    }
+
+    /// An answer that cannot be used. It may be right the next time, but not forever.
+    pub(super) fn count_try(&mut self, id: u32) {
+        let Some(change) = self.queue.edit(id) else {
+            return;
+        };
+        change.tries += 1;
+        if change.tries >= MOST_TRIES {
+            let reason = RefusalReason::Server;
+            self.fail(id, WaitingState::Refused { reason }, false);
+        } else {
+            self.store_queue("", &[]);
+        }
+    }
+
+    fn fail(&mut self, id: u32, state: WaitingState, is_unsaved: bool) {
+        self.queue.fail(id, state, is_unsaved, &TimeZone::system());
+        self.store_queue("", &[]);
+    }
+
+    /// The server has the change. `saved` are its items as they were saved, `current` as they are
+    /// now.
+    fn accept(&mut self, id: u32, saved: &[Item], current: &[Item], view: &SharedView) {
+        let Some(change) = self.queue.get(id) else {
+            return;
+        };
+        let calendar = change.calendar.clone();
+        let mut versions = Vec::new();
+        for item in saved {
+            let text = change.items.iter().find(|one| one.uid == item.uid());
+            let text = text.and_then(|one| one.text.clone());
+            let name = (item.uid().to_owned(), change.revision());
+            self.accepted.insert(name, item.etag().to_owned());
+            let record = self
+                .items_of(&calendar)
+                .ok()
+                .and_then(|items| items.cache_save_with_content(item).ok());
+            if let (Some(text), Some(record)) = (text, record) {
+                let version = Version {
+                    record: Record(record),
+                    revision: Some(item.etag().to_owned()),
+                    text,
+                };
+                versions.push((item.uid().to_owned(), version));
+            }
+        }
+        self.queue.accept(id, &versions);
+        self.show_items(&calendar, current, view);
+    }
+
+    /// Takes over what the server has now. What the queue says of it is stored in the same step.
+    fn show_items(&mut self, calendar: &str, items: &[Item], view: &SharedView) {
+        let mut view = lock(view);
+        let synced = self.calendars.get_mut(calendar);
+        if let Some((synced, shown)) = synced.zip(view.calendars.get_mut(calendar)) {
+            for item in items {
+                take_in(item, synced, shown);
+            }
+        }
+        drop(view);
+        self.store_queue(calendar, items);
+    }
+
+    /// Makes the items to send, or takes those that were sent before.
+    fn make(&mut self, id: u32) -> Option<Vec<Item>> {
+        let change = self.queue.get(id)?;
+        let manager = self.items_of(&change.calendar).ok()?;
+        let make = |change: &ItemChange| {
+            if let Some(sent) = &change.sent {
+                return manager.cache_load(&sent.0).ok();
+            }
+            let mut item = manager.cache_load(&change.base.as_ref()?.record.0).ok()?;
+            match &change.text {
+                Some(text) => item.set_content(text.as_bytes()).ok()?,
+                None => item.delete().ok()?,
+            }
+            Some(item)
+        };
+        let items: Option<Vec<Item>> = change.items.iter().map(make).collect();
+        let items = items?;
+        let records = items.iter().map(|item| {
+            let record = manager.cache_save_with_content(item).ok()?;
+            Some(Record(record))
+        });
+        let records: Vec<Record> = records.collect::<Option<_>>()?;
+        if let Some(change) = self.queue.edit(id) {
+            for (item, record) in change.items.iter_mut().zip(records) {
+                item.sent = Some(record);
+            }
+        }
+        Some(items)
+    }
+
+    /// The server takes all items or none, and only if each is still at the revision it is based
+    /// on. An error is only the end of the session.
+    fn send(&mut self, calendar: &str, items: &[Item]) -> Attempt<Sent> {
+        let manager = self.items_of(calendar).map_err(|_| Failure::Other)?;
+        let Err(error) = manager.transaction(items.iter(), None) else {
+            return Ok(Sent::Saved);
+        };
+        let failure = self.failure(&error);
+        if matches!(failure, Failure::SessionEnded) {
+            return Err(failure);
+        }
+        if matches!(failure, Failure::Offline) {
+            self.is_connected = false;
+        }
+        if self.session.last_was_unanswered() {
+            return Ok(Sent::Unanswered);
+        }
+        Ok(match (failure, error) {
+            (Failure::Offline, _) => Sent::NotSent,
+            (_, SdkError::Conflict(_)) => Sent::Conflict,
+            (_, SdkError::NotFound(_)) => Sent::Refused(RefusalReason::NotWritable),
+            _ => Sent::Refused(match self.session.refusal().as_deref() {
+                Some("hosted_limit") => RefusalReason::PlanLimit,
+                Some("no_write_access") => RefusalReason::NotWritable,
+                _ => RefusalReason::Server,
+            }),
+        })
+    }
+
+    /// Looks for what was sent. `current` gets the items as they are on the server now.
+    fn find(&self, id: u32, current: &mut Vec<Item>) -> Attempt<Found> {
+        let change = self.queue.get(id).ok_or(Failure::Other)?;
+        let manager = self.items_of(&change.calendar);
+        let manager = manager.map_err(|_| Failure::Other)?;
+        let (mut saved, mut is_overtaken) = (Vec::new(), false);
+        for item in &change.items {
+            let sent = item.sent.as_ref().ok_or(Failure::Other)?;
+            let sent = manager.cache_load(&sent.0).map_err(|_| Failure::Other)?;
+            let base = item.base.as_ref().and_then(|base| base.revision.as_deref());
+            let now = match manager.fetch(&item.uid, None) {
+                Err(SdkError::NotFound(_)) if base.is_none() => continue,
+                Err(SdkError::NotFound(_)) => {
+                    // Someone has deleted it for good.
+                    is_overtaken |= item.text.is_some();
+                    continue;
+                }
+                now => now.map_err(|error| self.failure(&error))?,
+            };
+            let is_deleted = item.text.is_none() && now.is_deleted();
+            if now.etag() == sent.etag() || is_deleted {
+                saved.push(now.clone());
+            } else if Some(now.etag()) != base {
+                // It may have been saved and then changed again.
+                match self.older(&manager, &now, sent.etag(), base)? {
+                    Some(old) => saved.push(old),
+                    None => is_overtaken = true,
+                }
+            }
+            current.push(now);
+        }
+        let is_gone = current.is_empty() && change.items[0].text.is_none();
+        Ok(if !saved.is_empty() || is_gone {
+            Found::Saved(saved)
+        } else if is_overtaken {
+            Found::Overtaken
+        } else {
+            Found::NotSaved
+        })
+    }
+
+    /// The revision of an item that was sent, looked for from the newest one back to its base.
+    fn older(
+        &self,
+        manager: &ItemManager,
+        item: &Item,
+        sent: &str,
+        base: Option<&str>,
+    ) -> Attempt<Option<Item>> {
+        let mut last: Option<String> = None;
+        for _ in 0..MOST_REVISION_PAGES {
+            let options = FetchOptions::new().iterator(last.as_deref());
+            let page = manager.item_revisions(item, Some(&options));
+            let page = page.map_err(|error| self.failure(&error))?;
+            for old in page.data() {
+                if old.etag() == sent {
+                    return Ok(Some(old.clone()));
+                }
+                if Some(old.etag()) == base {
+                    return Ok(None);
+                }
+            }
+            if page.done() {
+                return Ok(None);
+            }
+            let next = page.iterator().map(str::to_owned);
+            if next.is_none() || next == last {
+                break;
+            }
+            last = next;
+        }
+        Err(Failure::Other)
+    }
+
+    /// What the editor read. `None` if it has changed since. The change is made to this version and
+    /// never to a fresh copy from the server, which would hide a conflict.
+    fn version_at(
+        &self,
+        view: &SharedView,
+        calendar: &str,
+        uid: &str,
+        revision: &str,
+    ) -> Result<Option<Opened>> {
+        if let Some(change) = self.queue.last_waiting(calendar, uid) {
+            let mut items = change.items.iter();
+            let text = items.find(|item| item.uid == uid).and_then(|item| item.text.clone());
+            let text = text.ok_or(CoreError::NotFound)?;
+            return Ok((change.revision() == revision).then_some(Opened {
+                text,
+                base: None,
+                after: Some(change.id),
+            }));
+        }
+        let synced = self.calendars.get(calendar);
+        let item = synced.and_then(|synced| synced.items.get(uid));
+        let item = item.ok_or_else(|| lock(view).absent(calendar))?;
+        let name = (uid.to_owned(), revision.to_owned());
+        // The editor was opened while the change that made this version was still waiting.
+        let accepted = self.accepted.get(&name).map(String::as_str);
+        if item.etag() != revision && Some(item.etag()) != accepted {
+            return Ok(None);
+        }
+        let text = content_of(item)
+            .and_then(|content| String::from_utf8(content).ok())
+            .ok_or_else(|| internal("the event cannot be read"))?;
+        let record = self.items_of(calendar)?.cache_save_with_content(item);
+        let record = record.map_err(|_| internal("the event cannot be stored"))?;
+        Ok(Some(Opened {
+            text: text.clone(),
+            base: Some(Version {
+                record: Record(record),
+                revision: Some(item.etag().to_owned()),
+                text,
+            }),
+            after: None,
+        }))
+    }
+
+    fn new_item(&self, calendar: &str, content: String) -> Result<ItemChange> {
+        let cannot = |_| internal("the event cannot be encrypted");
+        let items = self.items_of(calendar)?;
+        let mut meta = ItemMetadata::new();
+        let mut item = items.create(&meta, content.as_bytes()).map_err(cannot)?;
+        // As the web app does. Other clients expect a name.
+        meta.set_name(Some(item.uid()));
+        meta.set_mtime(Some(now()));
+        item.set_meta(&meta).map_err(cannot)?;
+        let record = items.cache_save_with_content(&item).map_err(cannot)?;
+        Ok(ItemChange {
+            uid: item.uid().to_owned(),
+            base: Some(Version {
+                record: Record(record),
+                revision: None,
+                text: String::new(),
+            }),
+            text: Some(content),
+            sent: None,
+        })
+    }
+
+    /// Writes what is new in the queue, and in the same step what is here now of these items of a
+    /// calendar. False if the queue could not be stored.
+    pub(super) fn store_queue(&mut self, calendar: &str, items: &[Item]) -> bool {
+        let sealed = self.queue.unwritten().map(|(id, change)| match change {
+            Some(change) => Some((id, Some(seal(&self.account, change)?))),
+            None => Some((id, None)),
+        });
+        let sealed: Option<Vec<(u32, Option<Vec<u8>>)>> = sealed.collect();
+        let changes = |copy: &Writer| -> rusqlite::Result<()> {
+            for (id, sealed) in sealed.iter().flatten() {
+                match sealed {
+                    Some(sealed) => copy.put_change(*id, sealed)?,
+                    None => copy.remove_change(*id)?,
+                }
+            }
+            Ok(())
+        };
+        let synced = self.calendars.get(calendar).zip(self.items_of(calendar).ok());
+        let copied = |copy: &Writer| -> rusqlite::Result<()> {
+            match &synced {
+            Some((synced, manager)) => {
+                    write_items(copy, manager, synced, items.iter().map(Item::uid))
+                }
+                None => Ok(()),
+            }
+        };
+        let is_stored = self.copy.write_both(changes, copied) && sealed.is_some();
+        if is_stored {
+            self.queue.set_written();
+        }
+        if self.queue.is_empty() {
+            self.copy.close_if_unused();
+        }
+        is_stored
+    }
+}
+
+/// `None` if it cannot be encrypted.
+fn seal(account: &etebase::Account, change: &Change) -> Option<Vec<u8>> {
+    let content = serde_json::to_vec(change).ok()?;
+    let manager = account.collection_manager().ok()?;
+    let sealed = manager.create_raw(SEALED_CHANGE, &[], &content).ok()?;
+    manager.cache_save_with_content(&sealed).ok()
+}
+
+/// `None` if this account has not sealed it.
+pub(super) fn unseal(account: &etebase::Account, sealed: &[u8]) -> Option<Change> {
+    let open = || {
+        let manager = account.collection_manager().ok()?;
+        let sealed = manager.cache_load(sealed).ok()?;
+        let is_whole = matches!(sealed.verify(), Ok(true));
+        let is_change = sealed.collection_type().is_ok_and(|kind| kind == SEALED_CHANGE);
+        let content = (is_whole && is_change).then(|| sealed.content().ok())??;
+        serde_json::from_slice(&content).ok()
+    };
+    contained(open).flatten()
+}
+
+fn new_change() -> Change {
+    Change {
+        state: WaitingState::Waiting,
+        is_stored: false,
+        ..Change::unreadable(0)
+    }
+}
+
+fn change_of(uid: &str, opened: &Opened, text: Option<String>) -> ItemChange {
+    ItemChange {
+        uid: uid.to_owned(),
+        base: opened.base.clone(),
+        text,
+        sent: None,
+    }
+}
+
+/// An event that does not repeat is always meant as a whole.
+fn scope_of(key: Option<i64>, scope: EditScope) -> EditScope {
+    if key.is_some() {
+        scope
+    } else {
+        EditScope::AllOccurrences
+    }
+}
+
+fn refused(reason: RefusalReason) -> SaveResult {
+    SaveResult::Refused {
+        reason,
+        detail: "the server refused the change".to_owned(),
+    }
+}
+
+fn read_change_id(id: &str) -> Result<u32> {
+    read_name(id).ok_or(CoreError::NotFound)
+}

@@ -23,6 +23,8 @@ pub(crate) struct LocalCopy {
     /// next start goes on from what is there.
     has_failed: bool,
     synced: Option<Instant>,
+    /// There is a file that cannot be used, so nobody can say whether changes wait in it.
+    is_unread: bool,
 }
 
 impl LocalCopy {
@@ -33,12 +35,14 @@ impl LocalCopy {
             is_complete: false,
             has_failed: false,
             synced: None,
+            is_unread: false,
         }
     }
 
     /// Opens the file. `is_remembered` says that the session, and with it the key, is stored. Without
     /// it only changes that wait stay on the device, which the user would lose otherwise.
     pub(crate) fn open(&mut self, is_remembered: bool) -> Contents {
+        let is_unread = self.is_unread;
         *self = Self::none(std::mem::take(&mut self.file));
         self.is_complete = KEEP_A_COPY && is_remembered;
         // A sign-out that could not delete it is still to be finished.
@@ -54,7 +58,15 @@ impl LocalCopy {
             Wipes::delete(&self.file);
             return Contents::default();
         }
+        if is_unread {
+            // It is tried again at the next start. Until then new changes have IDs that can also be in
+            // the file.
+            self.is_unread = true;
+            self.has_failed = true;
+            return Contents::default();
+        }
         let Ok((mut store, mut contents)) = Store::open(&self.file) else {
+            self.is_unread = has_file;
             self.has_failed = self.is_complete || has_file;
             return Contents::default();
         };
@@ -71,6 +83,51 @@ impl LocalCopy {
 
     pub(crate) fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// Called before opening it, if the same account was here before in this run.
+    pub(crate) fn take_over(&mut self, before: &Self) {
+        self.is_unread = before.is_unread;
+    }
+
+    pub(crate) fn is_unread(&self) -> bool {
+        self.is_unread
+    }
+
+    /// Whether there is a file for changes that wait. It can still be full.
+    pub(crate) fn has_store(&self) -> bool {
+        self.store.is_some()
+    }
+
+    /// Stores changes that wait and, in the same step, what the server sent. If that cannot be, at
+    /// least the changes. Says whether those are stored.
+    pub(crate) fn write_both(
+        &mut self,
+        changes: impl Fn(&Writer) -> rusqlite::Result<()>,
+        sent: impl Fn(&Writer) -> rusqlite::Result<()>,
+    ) -> bool {
+        let is_written = self.is_written();
+        let Some(store) = &mut self.store else {
+            return false;
+        };
+        if is_written {
+            let both = store.write(|copy| {
+                changes(copy)?;
+                sent(copy)
+            });
+            if both.is_ok() {
+                return true;
+            }
+            self.has_failed = true;
+        }
+        store.write(changes).is_ok()
+    }
+
+    /// No change waits any more. A file that was only there for them goes.
+    pub(crate) fn close_if_unused(&mut self) {
+        if !self.is_complete && self.store.take().is_some() {
+            Wipes::delete(&self.file);
+        }
     }
 
     pub(crate) fn state(&self) -> OfflineCopy {
