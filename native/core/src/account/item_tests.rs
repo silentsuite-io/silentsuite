@@ -106,7 +106,9 @@ impl Lists {
         let replaces = Some(kept.change.as_str());
         let saved = account.update_contact(&id, &revision, draft, &photo, replaces);
         assert_eq!(saved, SAVED);
-        assert!(entries(account).iter().all(|one| one.change_id != kept.change));
+        assert!(entries(account)
+            .iter()
+            .all(|one| one.change_id != kept.change));
     }
 }
 
@@ -187,7 +189,10 @@ fn add_number(draft: &mut ContactDraft, value: &str) {
 #[test]
 fn tasks_and_contacts_are_read_beside_the_events() {
     let lists = lists();
-    lists.device.other.add(&lists.device.calendar, &event("Lunch"));
+    lists
+        .device
+        .other
+        .add(&lists.device.calendar, &event("Lunch"));
     // Something that is not for this list.
     lists.device.other.add(&lists.list, &event("Lunch"));
     let is_shown = |account: &RealAccount| {
@@ -242,7 +247,10 @@ fn changes_of_tasks_reach_the_server() {
     drop(account);
     let account = lists.device.start_offline();
     let shown = tasks(&account, "");
-    let shown: Vec<_> = shown.iter().map(|one| (one.title.as_str(), one.waiting)).collect();
+    let shown: Vec<_> = shown
+        .iter()
+        .map(|one| (one.title.as_str(), one.waiting))
+        .collect();
     assert_eq!(shown, [("Bread", true), ("Tea", true)]);
     let waiting = entries(&account);
     let ids = [&waiting[0].change_id, &waiting[1].change_id];
@@ -317,12 +325,19 @@ fn what_cannot_be_changed_is_refused() {
     let opened = contact_now(&account, &id).unwrap();
     assert!(!opened.can_write && contacts(&account, "team")[0].is_group);
     let revision = opened.revision.as_str();
-    assert!(is_unsupported(account.set_contact_favorite(&id, revision, true)));
+    assert!(is_unsupported(
+        account.set_contact_favorite(&id, revision, true)
+    ));
     assert!(is_unsupported(account.delete_contact(&id, revision, None)));
     let id = lists.task_id();
     let opened = task_now(&account, &id).unwrap();
     let moved = new_task(&work, "Milk");
-    assert!(is_unsupported(account.update_task(&id, &opened.revision, moved, None)));
+    assert!(is_unsupported(account.update_task(
+        &id,
+        &opened.revision,
+        moved,
+        None
+    )));
 
     // An ID or a list of another kind.
     let gone = Err(CoreError::NotFound);
@@ -331,7 +346,10 @@ fn what_cannot_be_changed_is_refused() {
     assert_eq!(account.delete_task(&contact, "1", None), gone);
     assert_eq!(account.delete_contact(&id, &opened.revision, None), gone);
     assert_eq!(account.create_task(new_task(book, "A"), None), gone);
-    assert_eq!(account.create_contact(new_contact(list, "A"), &KEEP, None), gone);
+    assert_eq!(
+        account.create_contact(new_contact(list, "A"), &KEEP, None),
+        gone
+    );
     let calendar = &lists.device.calendar;
     assert_eq!(account.create_task(new_task(calendar, "A"), None), gone);
     assert!(entries(&account).is_empty());
@@ -363,7 +381,10 @@ fn a_kept_task_takes_over_what_the_other_client_did() {
     else {
         panic!("{:?}", entry.content);
     };
-    assert_eq!((draft.title.as_str(), draft.place.as_str()), ("Mine", "Mill"));
+    assert_eq!(
+        (draft.title.as_str(), draft.place.as_str()),
+        ("Mine", "Mill")
+    );
     assert_eq!(draft.priority, Some(TaskPriority::Urgent));
     // It is still there, so it cannot become a second one.
     let kept = Some(entry.change_id.as_str());
@@ -533,7 +554,10 @@ fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     let lists = lists();
     let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat";
     let content = ada(custom, HOME);
-    lists.device.other.edit(&lists.book, &lists.contact, &content);
+    lists
+        .device
+        .other
+        .edit(&lists.book, &lists.contact, &content);
     lists.device.sync_once();
     let mut account = lists.device.start_offline();
     lists.change(&mut account, |draft| draft.job_title = "Poet".to_owned());
@@ -541,7 +565,10 @@ fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     drop(account);
     let mut account = started(&lists.device);
     let kept = kept_contacts(&account).remove(0);
-    assert_eq!((kept.contact_id, kept.revision), (Some(lists.contact_id()), None));
+    assert_eq!(
+        (kept.contact_id, kept.revision),
+        (Some(lists.contact_id()), None)
+    );
     let draft = kept.draft.unwrap();
     // No new row can have this label by itself.
     assert_eq!(

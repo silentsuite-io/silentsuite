@@ -221,30 +221,29 @@ impl RealAccount {
     /// it was saved; then the entry is gone.
     fn is_unsaved(&mut self, id: u32) -> Result<bool> {
         let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
-        let kind = open.queue.get(id).map(|change| change.kind);
-        let was_sent = |open: &Open| {
-            let change = open.queue.get(id).filter(|change| change.was_sent());
-            // Without its calendar nobody sees the old one.
-            change.is_some_and(|change| open.collections.contains_key(&change.calendar))
-        };
-        if !was_sent(open) {
+        // Those based on another one were never sent, but the first one may have made the item.
+        let mut first = id;
+        while let Some(older) = open.queue.get(first).and_then(|change| change.after) {
+            first = older;
+        }
+        let sent = open.queue.get(first).filter(|change| change.was_sent());
+        // Without its collection nobody sees the old one.
+        if !sent.is_some_and(|change| open.collections.contains_key(&change.calendar)) {
             return Ok(true);
         }
-        let looked = if open.is_listed {
-            open.look_for(id, &self.view)
+        let settled = if open.is_listed {
+            open.settle(first, &self.view)
         } else {
             Err(Failure::Offline)
         };
         let is_left = open.queue.get(id).is_some();
-        let is_known = matches!(looked, Ok(true)) || !was_sent(open);
         self.show_waiting();
-        if let Some(kind) = kind.filter(|_| !is_left) {
-            self.tell(kind.changes());
-        }
-        match looked {
+        self.tell(ACCOUNT_CHANGES);
+        match settled {
+            Ok(()) => Ok(is_left),
+            // The server has answered, but nobody knows what it has.
+            Err(Failure::Other) => Err(self.report(&Failure::Offline)),
             Err(failure) => Err(self.report(&failure)),
-            Ok(_) if is_known => Ok(is_left),
-            Ok(_) => Err(self.report(&Failure::Offline)),
         }
     }
 
@@ -528,6 +527,27 @@ impl Open {
             }
         }
         Ok(false)
+    }
+
+    /// Finds out what became of a change that was sent. If the item alone cannot be read, all of its
+    /// collection is read again.
+    fn settle(&mut self, id: u32, view: &SharedView) -> Attempt<()> {
+        if self.look_for(id, view)? {
+            return Ok(());
+        }
+        let Some(change) = self.queue.get(id).filter(|change| change.was_sent()) else {
+            return Ok(());
+        };
+        let (collection, item) = (change.calendar.clone(), &change.items[0]);
+        let (uid, is_new) = (item.uid.clone(), item.is_new());
+        self.list_collections(view)?;
+        while !self.next_page(&collection, view)?.done {}
+        let synced = self.collections.get(&collection);
+        if is_new && synced.is_some_and(|synced| synced.items.contains_key(&uid)) {
+            // Someone may have changed it since, so nothing goes on from what was sent.
+            self.accept(id, &[], &Now::default(), view);
+        }
+        Ok(())
     }
 
     /// An answer that cannot be used. It may be right the next time, but not forever.

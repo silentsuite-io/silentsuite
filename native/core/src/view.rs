@@ -317,7 +317,11 @@ impl View {
         Ok((collection, item))
     }
 
-    fn event(&self, calendar_id: &str, uid: &str) -> Result<(&CollectionView, &StoredItem, &Event)> {
+    fn event(
+        &self,
+        calendar_id: &str,
+        uid: &str,
+    ) -> Result<(&CollectionView, &StoredItem, &Event)> {
         let (calendar, item) = self.item(calendar_id, uid)?;
         match &item.parsed {
             Parsed::Event(event) => Ok((calendar, item, event)),

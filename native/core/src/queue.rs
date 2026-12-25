@@ -459,7 +459,13 @@ impl Queue {
             change.after = None;
             match (change.items.first_mut(), base) {
                 (Some(item), Some((_, base))) => item.base = Some(base.clone()),
-                _ => change.state = WaitingState::Conflict,
+                (item, _) => {
+                    // Only the version the user has edited is known.
+                    if let Some(item) = item {
+                        item.base = None;
+                    }
+                    change.state = WaitingState::Conflict;
+                }
             }
         }
         self.changes.remove(&id);

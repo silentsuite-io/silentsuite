@@ -44,7 +44,7 @@ impl Kind {
 
 /// The content of an item.
 pub(crate) enum Parsed {
-    Event(Event),
+    Event(Box<Event>),
     Task(Box<Task>),
     Contact(Box<Contact>),
 }
@@ -53,7 +53,7 @@ impl Parsed {
     /// `None` for content that is not of this kind.
     pub(crate) fn read(kind: Kind, content: &str) -> Option<Self> {
         Some(match kind {
-            Kind::Event => Self::Event(Event::read(content)?),
+            Kind::Event => Self::Event(Box::new(Event::read(content)?)),
             Kind::Task => Self::Task(Box::new(Task::read(content)?)),
             Kind::Contact => Self::Contact(Box::new(Contact::read(content)?)),
         })

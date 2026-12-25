@@ -269,7 +269,7 @@ fn a_saved_event_is_there_without_another_sync() {
     let mut account = device.start();
     sync(&mut account);
     let id = lock(&account.view).collections[&device.calendar]
-        .events
+        .items
         .keys()
         .next()
         .map(|item| format!("{}/{item}", device.calendar))
