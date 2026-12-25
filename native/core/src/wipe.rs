@@ -195,9 +195,15 @@ mod tests {
     fn files_go_without_the_session() {
         let folder = Folder::new("wipe-files");
         let wipes = Wipes::new(folder.0.clone());
-        let (first, other) = (add(&folder, "first.db"), add_undeletable(&folder, "other.db"));
+        let (first, other) = (
+            add(&folder, "first.db"),
+            add_undeletable(&folder, "other.db"),
+        );
         assert_eq!(wipes.store_files().len(), 2);
-        wipes.store_files().iter().for_each(|file| Wipes::delete(file));
+        wipes
+            .store_files()
+            .iter()
+            .for_each(|file| Wipes::delete(file));
         assert!(!first.exists() && !Wipes::is_marked(&first));
         // It is tried again later.
         assert!(Wipes::is_marked(&other) && !wipes.wants_secret_deleted());

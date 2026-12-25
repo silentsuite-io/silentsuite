@@ -92,9 +92,7 @@ impl View {
             SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
             SessionState::SignedIn { access, .. } => match access {
-                _ if self.is_locked
-                    || (self.is_from_disk && !EDIT_BEFORE_THE_SERVER_ANSWERS) =>
-                {
+                _ if self.is_locked || (self.is_from_disk && !EDIT_BEFORE_THE_SERVER_ANSWERS) => {
                     Err(CoreError::AccessUnconfirmed)
                 }
                 AccountAccess::ReadWrite => Ok(()),

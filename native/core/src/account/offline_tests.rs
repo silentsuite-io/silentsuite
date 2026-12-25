@@ -69,8 +69,7 @@ impl Device {
         let folder = self.folder().to_owned();
         let (hosted, view) = (Hosted::default(), SharedView::default());
         let secrets = self.secrets.clone();
-        let account =
-            RealAccount::new(self.line.clone(), folder, hosted, secrets, view, changes);
+        let account = RealAccount::new(self.line.clone(), folder, hosted, secrets, view, changes);
         let mut account = account.unwrap();
         account.load();
         account
