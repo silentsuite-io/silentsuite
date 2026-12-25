@@ -3,6 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
+import { AndroidSettingsTopicPage } from '../topic-page'
 import {
   ANDROID_SETTINGS_BRIDGE,
   connectAndroidSettings,
@@ -16,10 +17,15 @@ import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { publishAndroidNotesOwner, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 
 const replace = vi.hoisted(() => vi.fn())
+const setTheme = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
+vi.mock('next-themes', () => ({ useTheme: () => ({ theme: 'system', setTheme }) }))
 
 const build = vi.hoisted(() => ({ android: true }))
-vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
+vi.mock('@/app/lib/android-bundle', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return build.android },
+}))
 
 const device: AndroidDeviceSettings = {
   appVersion: '0.5.26-beta', preferTasksOrg: false, notificationsAllowed: true, showChangeNotification: false, theme: 'system',
@@ -56,10 +62,10 @@ function install(bridge: FakeBridge) {
   Object.defineProperty(window, ANDROID_SETTINGS_BRIDGE, { configurable: true, value: bridge })
 }
 
-function renderSettings(experimental = false) {
+function renderSettings(topic: Parameters<typeof AndroidSettingsControls>[0]['topic'] = 'sync') {
   return render(
     <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
-      <AndroidSettingsControls experimental={experimental} />
+      <AndroidSettingsControls topic={topic} />
     </NextIntlClientProvider>,
   )
 }
@@ -113,7 +119,7 @@ describe('Android Settings', () => {
   it('keeps healthy and manual sync quiet and identifies the selected task provider', async () => {
     repairBridge(() => healthy)
     expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
-    expect(screen.getByRole('combobox', { name: 'Sync interval (all types)' })).toHaveValue('-1')
+    expect(screen.getByRole('combobox', { name: 'Sync interval' })).toHaveValue('-1')
     for (const text of ['Automatic sync off', 'Automatic sync on', 'Review', 'Turn on', 'Battery settings', 'Reset choices'])
       expect(screen.queryByText(text)).toBeNull()
   })
@@ -206,10 +212,12 @@ describe('Android Settings', () => {
   })
 
   it('keeps native controls disabled without a negotiated channel', () => {
-    renderSettings()
+    const view = renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
+    view.unmount()
+    renderSettings('account')
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
   })
 
   function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready']) {
@@ -225,30 +233,50 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings()
+    renderSettings('transfers')
     return bridge
   }
 
-  it('keeps transfers out of settings with the experimental home disabled', async () => {
-    installBirthdays(() => ({ enabled: false, blockedBy: null }))
-    renderSettings()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled())
-    expect(screen.queryByText('Import and export')).toBeNull()
+  it('asks for no transfer list with the web app home disabled', async () => {
+    const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    renderSettings('transfers')
+    expect(await screen.findByText('Unavailable')).toBeVisible()
+    expect(bridge.commands.some(command => command.operation === 'readTransfers')).toBe(false)
+  })
+
+  it('asks once for the transfer list and again only on request after a failure', async () => {
+    let fail = true
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readTransfers' && fail) return bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+      bridge.reply({ version: 1, id: command.id, ok: true, result: command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true } : { ready: [], more: false, collections: [] } })
+    })
+    install(bridge)
+    renderSettings('transfers')
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    const reads = () => bridge.commands.filter(command => command.operation === 'readTransfers').length
+    expect(reads()).toBe(1)
+    fail = false
+    fireEvent.click(retry)
+    expect(await screen.findByText(/ZIP unavailable/)).toBeVisible()
+    expect(reads()).toBe(2)
   })
 
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
     const bridge = installTransfers(['calendar'])
-    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
     expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
     expect(screen.queryByRole('button', { name: /ZIP/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(await screen.findByText('Birthdays · Calendar')).toBeVisible()
+    expect(await screen.findByRole('group', { name: 'Birthdays' })).toHaveTextContent('Calendar')
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
     expect(bridge.commands.at(-1)).toMatchObject({ operation: 'readTransfers', args: { offset: 6 } })
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
-    expect(await screen.findByText('Family · Calendar')).toBeVisible()
-    await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(screen.queryByText('Family · Calendar')).toBeNull()
+    expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByRole('group', { name: 'Birthdays' })
+    // Returning from Android rereads the list from its first page.
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
   })
 
   it.each([
@@ -259,7 +287,6 @@ describe('Android Settings', () => {
     ['Calendars, tasks and contacts (ZIP)', 'exportData', { type: 'zip' }],
   ] as const)('opens %s once with only the native selection', async (label, operation, args) => {
     const bridge = installTransfers(['calendar', 'tasks', 'contacts'])
-    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
     const button = await screen.findByRole('button', { name: label })
     await act(async () => {
       fireEvent.click(button)
@@ -268,13 +295,12 @@ describe('Android Settings', () => {
     const launches = bridge.commands.filter(command => command.operation === operation)
     expect(launches).toHaveLength(1)
     expect(launches[0].args).toEqual(args)
-    expect(screen.queryByText('Family · Calendar')).toBeNull()
   })
 
   it.each([
     ['Report a problem', 'reportProblem'],
     ['Feature request', 'requestFeature'],
-    ['View and copy debug info', 'openDebugInfo'],
+    ['Debug info', 'openDebugInfo'],
     ['Credits and licenses', 'openLicenses'],
   ])('opens %s without passing any report data', async (label, operation) => {
     const bridge = new FakeBridge(command => {
@@ -283,11 +309,16 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings()
-    expect(await screen.findByText('SilentSuite 0.5.26-beta')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Android guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
-    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
-    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    if (operation === 'openDebugInfo') renderSettings('advanced')
+    else {
+      renderSettings('help')
+      expect(await screen.findByText('0.5.26-beta')).toBeVisible()
+      expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
+      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
+      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('rel', 'noreferrer')
+      expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: label })).toBeEnabled())
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
     expect(bridge.commands[2].operation).toBe(operation)
     expect(bridge.commands[2].args).toEqual({})
@@ -303,8 +334,8 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings(true)
-    const toggle = screen.getByRole('checkbox', { name: 'Connected calendars' })
+    renderSettings('experimental')
+    const toggle = screen.getByRole('switch', { name: 'Connected calendars' })
     await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).not.toBeChecked()
     fireEvent.click(toggle)
@@ -312,14 +343,107 @@ describe('Android Settings', () => {
     expect(enabled).toBe(true)
   })
 
-  it('opens the Notes settings row without enabling the editor', () => {
-    renderSettings(true)
-    expect(screen.getByRole('group', { name: 'Notes' })).toHaveAttribute('id', 'notes')
-    expect(screen.getByRole('button', { name: 'Use web Notes editor' })).toBeDisabled()
+  it('keeps the Notes editor choice off until Android has confirmed the owner', async () => {
+    const view = renderSettings('notes')
+    expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeDisabled()
+    view.unmount()
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, notesEditor: 'transition' } }))
+    install(bridge)
+    renderSettings('notes')
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Android notes' })).toBeEnabled())
+    expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeDisabled()
+  })
+
+  it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
+    const view = renderSettings('appearance')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'light' } })
+    expect(setTheme).toHaveBeenLastCalledWith('light')
+    view.unmount()
+    const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    renderSettings('appearance')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' })).toBeEnabled())
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'dark' } })
+    expect(setTheme).toHaveBeenLastCalledWith('dark')
+    expect(bridge.commands.find(command => command.operation === 'setTheme')?.args).toEqual({ mode: 'dark' })
+  })
+
+  it('asks for a proxy address before turning the proxy on', async () => {
+    const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    renderSettings('advanced')
+    const proxy = screen.getByRole('switch', { name: 'Proxy' })
+    await waitFor(() => expect(proxy).toBeEnabled())
+    fireEvent.click(proxy)
+    expect(bridge.commands.some(command => command.operation === 'setNativeProxy')).toBe(false)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Host' }), { target: { value: 'proxy.example' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Port' }), { target: { value: '8080' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'setNativeProxy', args: { enabled: true, endpoint: { host: 'proxy.example', port: 8080 } } })
+  })
+
+  it.each([
+    ['', '/settings/'], ['#unknown', '/settings/'], ['#account', '/settings/account/'],
+    ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Notes editor'],
+  ])('opens the right place for the earlier link %s', async (hash, target) => {
+    window.history.replaceState(null, '', '/settings/android/' + hash)
+    replace.mockClear()
+    try {
+      render(
+        <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+          <AndroidSettingsTopicPage />
+        </NextIntlClientProvider>,
+      )
+      if (target.startsWith('/')) expect(replace).toHaveBeenCalledWith(target)
+      else {
+        expect(screen.getByRole('combobox', { name: target })).toBeInTheDocument()
+        expect(replace).not.toHaveBeenCalled()
+      }
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('follows a link to Notes while another topic is open, and stays quiet when the page is left', () => {
+    // Like the router: a new address without hashchange or popstate.
+    const navigation = new EventTarget()
+    vi.stubGlobal('navigation', navigation)
+    const push = (href: string) => act(() => {
+      window.history.pushState(null, '', href)
+      navigation.dispatchEvent(new Event('currententrychange'))
+    })
+    window.history.replaceState(null, '', '/settings/android/#system-sync')
+    replace.mockClear()
+    try {
+      render(
+        <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+          <AndroidSettingsTopicPage />
+        </NextIntlClientProvider>,
+      )
+      expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeInTheDocument()
+      push('/settings/android/#notes')
+      expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Calendar' })).toBeNull()
+      push('/calendar/')
+      expect(replace).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('sends the earlier Experimental link for Notes on to Notes', () => {
+    window.history.replaceState(null, '', '/settings/experimental/#notes')
+    try {
+      renderSettings('experimental')
+      expect(replace).toHaveBeenCalledWith('/settings/android/#notes')
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('returns from the Notes tab only after the switch and a verified web session', async () => {
-    window.history.replaceState(null, '', '/settings/experimental/#notes')
+    window.history.replaceState(null, '', '/settings/android/#notes')
+    replace.mockClear()
     let switched = false
     const bridge = new FakeBridge(command => {
       if (command.operation === 'beginNotesHandoff') switched = true
@@ -330,11 +454,11 @@ describe('Android Settings', () => {
     })
     install(bridge)
     try {
-      renderSettings(true)
-      const open = screen.getByRole('button', { name: 'Use web Notes editor' })
-      await waitFor(() => expect(open).toBeEnabled())
-      fireEvent.click(open)
-      await screen.findByText('Open Notes')
+      renderSettings('notes')
+      const editor = screen.getByRole('combobox', { name: 'Notes editor' })
+      await waitFor(() => expect(editor).toHaveValue('native'))
+      fireEvent.change(editor, { target: { value: 'web' } })
+      await waitFor(() => expect(editor).toHaveValue('web'))
       expect(replace).not.toHaveBeenCalled()
       act(() => publishAndroidNotesOwner('web', () => 'verified'))
       expect(replace).toHaveBeenCalledWith('/notes/')
@@ -351,10 +475,10 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings(true)
+    renderSettings('experimental')
 
-    const birthdays = screen.getByRole('checkbox', { name: 'Birthdays calendar' })
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Home screen widgets' })).toBeEnabled())
+    const birthdays = screen.getByRole('switch', { name: 'Birthdays calendar' })
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Home screen widgets' })).toBeEnabled())
     expect(birthdays).toBeDisabled()
     const request = bridge.commands.find(command => command.operation === 'readBirthdaysState')!
     bridge.reply({ version: 1, id: request.id, ok: true, result: { enabled: true, blockedBy: null } })
@@ -366,8 +490,8 @@ describe('Android Settings', () => {
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     let state: BirthdaysState = { enabled, blockedBy: code }
     const bridge = installBirthdays(() => state)
-    const view = renderSettings(true)
-    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Birthdays calendar' })
+    const view = renderSettings('experimental')
+    const toggle = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await screen.findByText(message)
     expect(toggle).toHaveAccessibleDescription(message)
     expect(toggle).toBeDisabled()
@@ -383,8 +507,8 @@ describe('Android Settings', () => {
     contacts.unmount()
 
     state = { enabled: !enabled, blockedBy: null }
-    renderSettings(true)
-    const returned = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Birthdays calendar' })
+    renderSettings('experimental')
+    const returned = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(returned).toBeEnabled())
     expect(returned.checked).toBe(!enabled)
     expect(screen.queryByText(message)).not.toBeInTheDocument()
@@ -393,8 +517,8 @@ describe('Android Settings', () => {
   it.each(birthdaysCases)('keeps the checkmark when a write races with $code', async ({ code, enabled, message }) => {
     let state: BirthdaysState = { enabled, blockedBy: null }
     const bridge = installBirthdays(() => state)
-    renderSettings(true)
-    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Birthdays calendar' })
+    renderSettings('experimental')
+    const toggle = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
     const write = bridge.commands.at(-1)!
@@ -418,8 +542,8 @@ describe('Android Settings', () => {
   it('rereads the server after a generic Birthdays failure', async () => {
     let state: BirthdaysState = { enabled: true, blockedBy: null }
     const bridge = installBirthdays(() => state)
-    renderSettings(true)
-    const toggle = screen.getByRole('checkbox', { name: 'Birthdays calendar' })
+    renderSettings('experimental')
+    const toggle = screen.getByRole('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
     const write = bridge.commands.at(-1)!
@@ -433,8 +557,8 @@ describe('Android Settings', () => {
 
   it('ignores a Birthdays refusal from the previous account', async () => {
     const bridge = installBirthdays(() => ({ enabled: true, blockedBy: null }))
-    renderSettings(true)
-    const toggle = screen.getByRole('checkbox', { name: 'Birthdays calendar' })
+    renderSettings('experimental')
+    const toggle = screen.getByRole('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
     const write = bridge.commands.at(-1)!
@@ -456,9 +580,9 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings()
+    renderSettings('appearance')
 
-    const toggle = screen.getByRole('checkbox', { name: 'Show change notifications' })
+    const toggle = screen.getByRole('switch', { name: 'Notify about changes' })
     await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).not.toBeChecked()
     fireEvent.click(toggle)
@@ -486,7 +610,8 @@ describe('Android Settings', () => {
 
     const calendar = screen.getByRole('combobox', { name: 'Calendar' })
     await waitFor(() => expect(calendar).toBeEnabled())
-    expect(screen.queryByText(/Not recommended/)).toBeNull()
+    const tasks = screen.getByRole('combobox', { name: 'Tasks' })
+    expect(tasks.querySelector('option[value="androidOnly"]')).toHaveTextContent(/^Android only$/)
     await new Promise<void>(resolve => {
       void runAndroidDomainWrite('calendar', false, () => {
         fireEvent.change(calendar, { target: { value: 'androidOnly' } })
@@ -505,7 +630,7 @@ describe('Android Settings', () => {
     // The existing dual choice stays visible until changed. Revealing it again is local UI only.
     expect(calendar.querySelector('option[value="both"]')).toBeNull()
     const commands = bridge.commands.filter(command => command.operation === 'setSystemSync').length
-    fireEvent.click(screen.getByRole('checkbox', { name: /Show advanced sync option/ }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Offer “App + Android”' }))
     expect(calendar.querySelector('option[value="both"]')).toBeTruthy()
     expect(bridge.commands.filter(command => command.operation === 'setSystemSync')).toHaveLength(commands)
     fireEvent.change(calendar, { target: { value: 'both' } })
@@ -523,7 +648,7 @@ describe('Android Settings', () => {
     install(bridge)
     renderSettings()
     await waitFor(() => expect(bridge.commands).toHaveLength(2))
-    expect(screen.getByRole('button', { name: 'Open Android sync overview' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sync overview' })).toBeDisabled()
   })
 
   it('ignores a mismatched reply and rejects replies after an account boundary change', async () => {
@@ -563,7 +688,7 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
     bridge.reply({ version: 1, id: command.id, ok: true, result })
   })
   install(bridge)
-  renderSettings(true)
+  renderSettings('experimental')
   const toggle = await screen.findByLabelText('Notify me in SilentSuite')
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
@@ -599,7 +724,7 @@ it('keeps the saved reminder switch reachable through enable and disable on the 
     bridge.reply({ version: 1, id: command.id, ok: true, result })
   })
   install(bridge)
-  renderSettings(true)
+  renderSettings('experimental')
   const label = 'Notify me in SilentSuite'
   const toggle = await screen.findByLabelText(label)
   expect(toggle).not.toBeChecked()
