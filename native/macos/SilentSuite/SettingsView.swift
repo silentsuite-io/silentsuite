@@ -12,7 +12,8 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: Binding(get: { reminders.isOn }, set: { turn(on: $0) })) {
+                Toggle(isOn: Binding(get: { reminders.isOn },
+                                     set: { if $0 { reminders.turnOn() } else { reminders.turnOff() } })) {
                     Text("Reminders")
                     Text("Keeps running when the window is closed.")
                 }
@@ -37,13 +38,5 @@ struct SettingsView: View {
         .frame(width: 420)
         .fixedSize()
         .onAppear { reminders.readLoginItem() }
-    }
-
-    private func turn(on: Bool) {
-        if on { return reminders.turnOn() }
-        let settings = NSApp.keyWindow
-        reminders.turnOff()
-        // A hidden main window has come back, over this one.
-        settings?.makeKeyAndOrderFront(nil)
     }
 }
