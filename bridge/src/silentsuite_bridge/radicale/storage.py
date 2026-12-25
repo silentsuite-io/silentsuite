@@ -167,6 +167,15 @@ class SyncThread(threading.Thread):
                 return self._requested_generation
             return self._queue_generation(owner, deadline)
 
+    def sync_after_commit(self):
+        """Request a sync that starts after a change another session just committed.
+
+        A sync that is already running may have passed the changed collection.
+        """
+        with self._generation_condition:
+            running = self._active_generation
+        return self.force_sync(after_generation=running)
+
     def _queue_generation(self, owner, deadline):
         """Queue a new generation while holding the generation condition."""
         self._next_generation += 1
@@ -466,7 +475,7 @@ class SyncThread(threading.Thread):
 
         threading.Thread(
             target=run_publisher,
-            args=(self.user, self._stop_sync, self.force_sync),
+            args=(self.user, self._stop_sync, self.sync_after_commit),
             daemon=True,
         ).start()
         while not self._stop_sync.is_set():
