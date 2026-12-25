@@ -34,6 +34,14 @@ enum WindowArea: CaseIterable {
         }
     }
 
+    var collectionsTitle: LocalizedStringResource {
+        switch self {
+        case .calendar: "Calendars"
+        case .tasks: "Task Lists"
+        case .contacts: "Address Books"
+        }
+    }
+
     var newTitle: LocalizedStringResource {
         switch self {
         case .calendar: "New Event"

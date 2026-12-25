@@ -22,6 +22,20 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testCalendarsInTheSidebar() {
+        let app = launchDemo()
+        let personal = app.checkBoxes["Personal"]
+        XCTAssertTrue(personal.waitForExistence(timeout: 5), app.debugDescription)
+        var tries = 0
+        while !controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Calendars'") }), tries < 60 {
+            app.typeKey(.tab, modifierFlags: [])
+            tries += 1
+        }
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        wait(for: [expectation(for: NSPredicate(format: "value == 0"), evaluatedWith: personal)], timeout: 5)
+    }
+
     func testEditors() throws {
         let app = launchDemo()
         var problems: [String] = []

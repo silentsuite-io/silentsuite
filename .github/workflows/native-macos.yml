@@ -77,6 +77,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
       # On their own, because notifications lie over the window of the other tests.
       - name: Test the reminders
+        if: ${{ !cancelled() }}
         timeout-minutes: 12
         run: |
           # GitHub's image has it switched off, and then macOS neither asks nor shows anything.
