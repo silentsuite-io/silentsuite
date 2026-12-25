@@ -36,6 +36,7 @@ on:
       - 'bridge/dev-build/**'
       - 'bridge/entrypoint_desktop.py'
       - 'bridge/silentsuite-bridge-desktop.spec'
+      - 'bridge/packaging/windows/**'
       - 'bridge/pyproject.toml'
       - 'bridge/tests/desktop_smoke/requirements.txt'
       - 'bridge/src/silentsuite_bridge/**'
@@ -366,6 +367,21 @@ jobs:
           PY
           fi
           (cd "$RUNNER_TEMP/pkg/out" && sha256sum "$base".* | tee SHA256SUMS)
+
+      # The same program folder, texts and source notice as the archive, as an installer.
+      - name: Build and check the Windows installer
+        id: installer
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "SilentSuite-Bridge-Setup-dev-$env:GITHUB_SHA"
+          $out = "$env:RUNNER_TEMP\pkg\out"
+          bridge\packaging\windows\build-installer.ps1 -SourceRoot "$env:RUNNER_TEMP\pkg\root" -OutDir $out -Name $name
+          bridge\tests\windows_desktop_installer_check.ps1 -Setup "$out\$name.exe" -Out "$env:RUNNER_TEMP\installer-check"
+          $hash = (Get-FileHash "$out\$name.exe" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::AppendAllText("$out\SHA256SUMS", "$hash *$name.exe`n")
 
       # Q7 on the exact archive written above (assessment.r2.md section 4). The qtbase
       # build inputs are installed only now, after the archive exists.

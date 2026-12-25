@@ -2,7 +2,7 @@ SilentSuite Bridge desktop - experimental development build
 Commit: {{GIT_SHA}}
 
 This is an experimental, unsigned development archive built by CI.
-It is not an installer. It is not a release. Don't use it with a real
+It is not a release. Don't use it with a real
 account, and don't use it in place of the Bridge you already run.
 
 SilentSuite Bridge desktop uses Qt and PySide6 under the GNU LGPL. The
@@ -120,4 +120,7 @@ archive is produced. The macOS GUI is experimental and nobody has tested it
 by hand. Don't read this build as a statement about which operating systems
 are supported.
 
-There is no installer and no code signing for this build.
+The Windows download also holds an installer made from the same program folder.
+It adds a Start menu entry and, if you leave the box ticked, starts the app when
+you sign in. Remove it under Settings > Apps. It isn't signed, so Windows warns
+before it runs. There is no installer for Linux and no code signing.

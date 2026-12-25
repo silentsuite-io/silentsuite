@@ -4,9 +4,10 @@ name: Test Bridge desktop frozen startup (non-publishing)
 # present) as a PyInstaller onedir app and launches that unmodified executable
 # with a synthetic data directory, home and loopback port. A bundler/runtime
 # control first freezes the non-product T0 probe in the same environment.
-# Nothing is signed, notarized, installed, released or uploaded except the
-# test receipts and build logs below. No credentials, accounts, services,
-# start-at-login entries, /opt or HKCU writes are involved.
+# Nothing is signed, notarized, released or uploaded except the test receipts
+# and build logs below. No credentials, accounts or services are involved. On
+# Windows the installer built from this bundle is installed, updated and
+# removed again on the throwaway runner.
 
 on:
   push:
@@ -18,6 +19,8 @@ on:
       - 'bridge/dev-build/notices/*.json'
       - 'bridge/entrypoint_desktop.py'
       - 'bridge/silentsuite-bridge-desktop.spec'
+      - 'bridge/packaging/windows/**'
+      - 'bridge/tests/windows_desktop_installer_check.ps1'
       - 'bridge/src/silentsuite_bridge/**'
       - 'bridge/pyproject.toml'
       - 'bridge/tests/test_desktop_frozen.py'
@@ -195,6 +198,24 @@ jobs:
           echo "pytest exit status: $status" | tee -a "$RUNNER_TEMP/t4-frozen/pytest.txt"
           exit "$status"
 
+      # The licence texts are the ones in the repository; the package job builds the
+      # real installer from its gated folder with the same script.
+      - name: Install, update and uninstall with the Windows installer
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "$env:RUNNER_TEMP\installer-root"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item -Recurse "$env:RUNNER_TEMP\frozen\dist\SilentSuite Bridge" "$root\SilentSuite Bridge"
+          Copy-Item -Recurse bridge\dev-build\notices\NOTICES "$root\NOTICES"
+          Copy-Item bridge\dev-build\README-dev-build.txt $root
+          Set-Content "$root\SOURCE.txt" "Test build. See the package job."
+          bridge\packaging\windows\build-installer.ps1 -SourceRoot $root -OutDir "$env:RUNNER_TEMP\installer" -Name setup
+          bridge\tests\windows_desktop_installer_check.ps1 -Setup "$env:RUNNER_TEMP\installer\setup.exe" `
+            -Out "$env:RUNNER_TEMP\t4-frozen"
+
       # Receipts and logs only; no bundle or binary is uploaded.
       - name: Upload frozen startup receipt
         if: ${{ always() }}
@@ -204,6 +225,7 @@ jobs:
           path: |
             ${{ runner.temp }}/t4-frozen/junit.xml
             ${{ runner.temp }}/t4-frozen/pytest.txt
+            ${{ runner.temp }}/t4-frozen/installer-*.log
             ${{ runner.temp }}/frozen/*.txt
             ${{ runner.temp }}/frozen/*.rc
             ${{ runner.temp }}/frozen/*.log

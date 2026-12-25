@@ -1,0 +1,130 @@
+; Windows installer for the SilentSuite Bridge desktop app (#171), built with Inno Setup 6.7.
+;
+;   ISCC /DAppVersion=<version> /DSourceRoot=<dir> /O<out> /F<name> installer.iss
+;
+; SourceRoot holds the unchanged PyInstaller folder "SilentSuite Bridge", NOTICES,
+; SOURCE.txt and README-dev-build.txt. The app goes into this user's Programs folder, which needs no administrator
+; rights and is the place desktop_autostart.py accepts for start at sign-in.
+
+#ifndef AppVersion
+  #error AppVersion is required
+#endif
+#ifndef SourceRoot
+  #error SourceRoot is required
+#endif
+#define AppName "SilentSuite Bridge"
+#define AppExe "SilentSuite Bridge.exe"
+; The same entry the app's own setting writes (desktop_autostart.DESKTOP_RUN_VALUE).
+#define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
+#define RunValue "SilentSuiteBridgeDesktop"
+
+[Setup]
+; Never change AppId: Windows uses it to recognise an update.
+AppId={{40CB4181-4C08-4825-BDCA-A36988DB2A56}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName}
+AppPublisher=SilentSuite
+AppPublisherURL=https://silentsuite.io
+AppSupportURL=https://docs.silentsuite.io
+DefaultDirName={localappdata}\Programs\{#AppName}
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+DisableWelcomePage=yes
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+; The code below closes the app. The dialog Inno would show has nothing to choose.
+CloseApplications=no
+WizardStyle=modern dynamic
+WizardSmallImageFile=wizard.png
+SetupIconFile=silentsuite-bridge.ico
+UninstallDisplayIcon={app}\{#AppExe}
+Compression=lzma2/max
+SolidCompression=yes
+
+[Tasks]
+; Only on the first installation: later the app's own setting decides.
+Name: startup; Description: "Start automatically when I sign in to Windows"; GroupDescription: "Calendar and contacts apps can only sync while SilentSuite Bridge is running."; Check: IsFirstInstall
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\NOTICES"
+
+[Files]
+Source: "{#SourceRoot}\{#AppName}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceRoot}\NOTICES\*"; DestDir: "{app}\NOTICES"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceRoot}\SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Carries the notice that this app uses Qt under the LGPL.
+Source: "{#SourceRoot}\README-dev-build.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+
+[Registry]
+Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#RunValue}"; ValueData: """{app}\{#AppExe}"" --background"; Tasks: startup
+; Removed on uninstall, whoever wrote it.
+Root: HKCU; Subkey: "{#RunKey}"; ValueType: none; ValueName: "{#RunValue}"; Flags: dontcreatekey uninsdeletevalue
+
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Code]
+function IsFirstInstall: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{localappdata}\Programs\{#AppName}\{#AppExe}'));
+end;
+
+function RunHidden(Parameters: String): Integer;
+begin
+  if not Exec(ExpandConstant('{cmd}'), '/C ' + Parameters, '', SW_HIDE, ewWaitUntilTerminated, Result) then
+    Result := -1;
+end;
+
+function BridgeRunning: Boolean;
+begin
+  Result := RunHidden('tasklist /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%" /NH | find /I "{#AppExe}"') = 0;
+end;
+
+{ Asks the window to close first. That only hides it while start at sign-in is on, so a
+  copy still running after five seconds is ended. Its sync resumes at the next start. }
+function StopBridge: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to 39 do
+  begin
+    if not BridgeRunning then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if I = 0 then
+      RunHidden('taskkill /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%"')
+    else if I >= 10 then
+      RunHidden('taskkill /F /T /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%"');
+    Sleep(500);
+  end;
+  Result := False;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not StopBridge then
+    Result := 'SilentSuite Bridge is still running. Quit it, then try again.';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usUninstall) and not StopBridge then
+  begin
+    SuppressibleMsgBox('SilentSuite Bridge is still running. Quit it, then try again.', mbError, MB_OK, IDOK);
+    Abort;
+  end;
+end;

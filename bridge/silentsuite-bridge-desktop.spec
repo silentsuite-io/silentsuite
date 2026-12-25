@@ -357,7 +357,7 @@ exe = EXE(  # noqa: F821
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=str(SPEC_DIR / "packaging/windows/silentsuite-bridge.ico") if sys.platform == "win32" else None,
 )
 
 coll = COLLECT(  # noqa: F821
