@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use gtk::{accessible, glib, pango};
-use silentsuite_core::{Calendar, CivilDate, DayEvents, EventSpan, Occurrence};
+use silentsuite_core::{Calendar, CivilDate, DayEvents, EventSpan, ItemList, Occurrence};
 
 use crate::dates::{text, time_text};
 
@@ -188,7 +188,7 @@ fn color_class(color: &str) -> String {
     format!("event-{}", color.trim_start_matches('#'))
 }
 
-pub fn color_styles(calendars: &[Calendar]) -> String {
+pub fn color_styles(calendars: &[ItemList]) -> String {
     calendars
         .iter()
         .map(|calendar| {

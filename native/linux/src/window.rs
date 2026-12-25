@@ -7,21 +7,30 @@ use std::time::UNIX_EPOCH;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SaveResult, SessionState, SyncPhase,
-    SyncStatus, WaitingChange, WaitingContent, WaitingState,
+    AccountAccess, CivilDate, CoreClient, CoreError, ItemList, SaveResult, SessionState,
+    SyncPhase, SyncStatus, WaitingChange, WaitingContent, WaitingState,
 };
 
 use crate::agenda::AgendaView;
+use crate::contact_editor::ContactEditor;
+use crate::contacts::ContactsView;
 use crate::dates::{first_weekday, time_text, today, Mode};
-use crate::editor::{Editor, Problem, Target};
+use crate::editor::Editor;
 use crate::event::{arrange, color_styles, dot};
+use crate::frame::{Frame, Problem, Target};
 use crate::model::{message, refusal, Changed, Model};
 use crate::month::MonthView;
 use crate::sign_in::SignIn;
+use crate::task_editor::TaskEditor;
+use crate::tasks::TasksView;
 use crate::week::WeekView;
 
 /// shortcuts.ui lists them for the user.
-pub const KEYS: [(&str, &[&str]); 12] = [
+pub const KEYS: [(&str, &[&str]); 16] = [
+    ("win.area::calendar", &["<Alt>1"]),
+    ("win.area::tasks", &["<Alt>2"]),
+    ("win.area::contacts", &["<Alt>3"]),
+    ("win.search", &["<Ctrl>f"]),
     ("win.view::month", &["<Ctrl>1"]),
     ("win.view::week", &["<Ctrl>2"]),
     ("win.view::agenda", &["<Ctrl>3"]),
@@ -36,6 +45,64 @@ pub const KEYS: [(&str, &[&str]); 12] = [
     ("app.quit", &["<Ctrl>q"]),
 ];
 
+/// What the window is about, as the sidebar offers it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Calendar,
+    Tasks,
+    Contacts,
+}
+
+impl Area {
+    const ALL: [Self; 3] = [Self::Calendar, Self::Tasks, Self::Contacts];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Calendar => "calendar",
+            Self::Tasks => "tasks",
+            Self::Contacts => "contacts",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Calendar => "Calendar",
+            Self::Tasks => "Tasks",
+            Self::Contacts => "Contacts",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Calendar => "x-office-calendar-symbolic",
+            Self::Tasks => "object-select-symbolic",
+            Self::Contacts => "x-office-address-book-symbolic",
+        }
+    }
+
+    fn new_title(self) -> &'static str {
+        match self {
+            Self::Calendar => "New Event",
+            Self::Tasks => "New Task",
+            Self::Contacts => "New Contact",
+        }
+    }
+
+    /// The one whose editor the change belongs to.
+    fn of(target: &Target) -> Self {
+        match target {
+            Target::NewEvent(_) | Target::Event(_) => Self::Calendar,
+            Target::NewTask | Target::Task(_) => Self::Tasks,
+            Target::NewContact | Target::Contact(_) => Self::Contacts,
+            Target::Kept(change, _) => match change.content {
+                WaitingContent::ForEvent { .. } | WaitingContent::Unknown => Self::Calendar,
+                WaitingContent::ForTask { .. } => Self::Tasks,
+                WaitingContent::ForContact { .. } => Self::Contacts,
+            },
+        }
+    }
+}
+
 pub struct MainWindow {
     model: Rc<Model>,
     window: adw::ApplicationWindow,
@@ -43,6 +110,8 @@ pub struct MainWindow {
     /// Made anew for each time the user is signed out, so nothing typed stays behind.
     sign_in: RefCell<Option<Rc<SignIn>>>,
     title: gtk::Label,
+    areas: gtk::ListBox,
+    /// The calendars, task lists or address books.
     sidebar: gtk::Box,
     account_menu: gio::Menu,
     sync: gtk::Button,
@@ -53,21 +122,27 @@ pub struct MainWindow {
     month: Rc<MonthView>,
     week: Rc<WeekView>,
     agenda: Rc<AgendaView>,
+    tasks: Rc<TasksView>,
+    contacts: Rc<ContactsView>,
     colors: gtk::CssProvider,
-    new_event: gio::SimpleAction,
+    new: gio::SimpleAction,
+    new_button: gtk::Button,
+    /// The buttons that only the calendar has.
+    calendar_buttons: [gtk::Box; 2],
     view: gio::SimpleAction,
+    area: Cell<Area>,
     mode: Cell<Mode>,
     date: Cell<CivilDate>,
     today: Cell<CivilDate>,
     hidden: RefCell<HashSet<String>>,
     /// Those the sidebar shows.
-    calendars: RefCell<Vec<Calendar>>,
+    lists: RefCell<Vec<ItemList>>,
     /// While the changes that wait are sent again.
     checking: Cell<bool>,
     /// Whether the page that says so is shown.
     locked: Cell<bool>,
     /// While it is open.
-    editor: RefCell<Option<Rc<Editor>>>,
+    editor: RefCell<Option<Rc<Frame>>>,
     /// While the user is asked whether to quit.
     quitting: Cell<bool>,
 }
@@ -77,6 +152,8 @@ impl MainWindow {
         let today = today();
         let text = glib::VariantTy::STRING;
         let main = Rc::new(Self {
+            tasks: TasksView::new(),
+            contacts: ContactsView::new(client.clone()),
             model: Model::new(client),
             window: adw::ApplicationWindow::builder()
                 .application(app)
@@ -89,6 +166,9 @@ impl MainWindow {
             pages: gtk::Stack::new(),
             sign_in: RefCell::default(),
             title: gtk::Label::builder().css_classes(["title"]).build(),
+            areas: gtk::ListBox::builder()
+                .css_classes(["navigation-sidebar"])
+                .build(),
             sidebar: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .css_classes(["calendars"])
@@ -105,13 +185,16 @@ impl MainWindow {
             week: WeekView::new(),
             agenda: AgendaView::new(),
             colors: crate::load_style(""),
-            new_event: gio::SimpleAction::new("new", None),
+            new: gio::SimpleAction::new("new", None),
+            new_button: icon_button("list-add-symbolic", "New Event", "win.new"),
+            calendar_buttons: std::array::from_fn(|_| gtk::Box::builder().spacing(6).build()),
             view: gio::SimpleAction::new_stateful("view", Some(text), &"month".to_variant()),
+            area: Cell::new(Area::Calendar),
             mode: Cell::new(Mode::Month),
             date: Cell::new(today),
             today: Cell::new(today),
             hidden: RefCell::default(),
-            calendars: RefCell::default(),
+            lists: RefCell::default(),
             checking: Cell::default(),
             locked: Cell::default(),
             editor: RefCell::default(),
@@ -130,7 +213,7 @@ impl MainWindow {
                 watcher.draw_session();
                 watcher.refresh_editor();
             }
-            Changed::Calendar => watcher.draw(),
+            Changed::Calendar | Changed::Tasks | Changed::Contacts => watcher.draw(),
             Changed::Sync => {
                 watcher.draw_sync();
                 if watcher.locked.get() != watcher.model.is_locked() {
@@ -225,12 +308,17 @@ impl MainWindow {
                 main.go(Mode::Week, day);
             }
         });
-        self.on(&self.new_event, |main, _| {
+        self.on(&self.new, |main, _| {
+            match main.area.get() {
+                Area::Calendar => {}
+                Area::Tasks => return main.edit(Target::NewTask),
+                Area::Contacts => return main.edit(Target::NewContact),
+            }
             // Today if it is on screen, otherwise the first day of the month or week.
             let (mode, today) = (main.mode.get(), main.today.get());
             let first = |date| mode.step(date, 0, first_weekday());
             let shown = first(main.date.get());
-            main.edit(Target::New(if first(today) == shown {
+            main.edit(Target::NewEvent(if first(today) == shown {
                 today
             } else {
                 shown
@@ -238,15 +326,35 @@ impl MainWindow {
         });
         self.on(&action("new-on", Some(&day)), |main, value| {
             if let Some(day) = value.and_then(day_from) {
-                if main.new_event.is_enabled() {
-                    main.edit(Target::New(day));
+                if main.new.is_enabled() {
+                    main.edit(Target::NewEvent(day));
                 }
             }
         });
-        self.on(&action("open", Some(text)), |main, value| {
-            if let Some(id) = value.and_then(|value| value.get()) {
-                main.edit(Target::Existing(id));
+        let targets: [(&str, fn(String) -> Target); 3] = [
+            ("open", Target::Event),
+            ("open-task", Target::Task),
+            ("open-contact", Target::Contact),
+        ];
+        for (name, target) in targets {
+            self.on(&action(name, Some(text)), move |main, value| {
+                if let Some(id) = value.and_then(|value| value.get()) {
+                    main.edit(target(id));
+                }
+            });
+        }
+        self.on(&action("area", Some(text)), |main, value| {
+            let name: String = value.and_then(|value| value.get()).unwrap_or_default();
+            if let Some(area) = Area::ALL.iter().find(|area| area.name() == name) {
+                main.show_area(*area);
             }
+        });
+        self.on(&action("search", None), |main, _| {
+            match main.area.get() {
+                Area::Calendar => false,
+                Area::Tasks => main.tasks.search.entry.grab_focus(),
+                Area::Contacts => main.contacts.search.entry.grab_focus(),
+            };
         });
         self.on(&action("sync", None), |main, _| {
             let client = main.model.client.clone();
@@ -323,16 +431,43 @@ impl MainWindow {
         side_header.pack_end(&menu);
         let calendars = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
             .child(&self.sidebar)
             .build();
-        let side = adw::ToolbarView::builder().content(&calendars).build();
+        for area in Area::ALL {
+            let line = gtk::Box::builder().spacing(12).build();
+            line.append(&gtk::Image::from_icon_name(area.icon()));
+            line.append(&gtk::Label::new(Some(area.title())));
+            let row = gtk::ListBoxRow::builder().child(&line).build();
+            row.update_property(&[accessible::Property::Label(area.title())]);
+            self.areas.append(&row);
+        }
+        self.areas
+            .select_row(self.areas.row_at_index(0).as_ref());
+        self.areas.connect_row_selected(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |_, row| {
+                let index = row.and_then(|row| usize::try_from(row.index()).ok());
+                if let Some(area) = index.and_then(|index| Area::ALL.get(index)) {
+                    main.show_area(*area);
+                }
+            }
+        ));
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&self.areas);
+        content.append(&calendars);
+        let side = adw::ToolbarView::builder().content(&content).build();
         side.add_top_bar(&side_header);
 
         self.views.add_named(&self.month.root, Some("month"));
         self.views.add_named(&self.week.root, Some("week"));
         self.views.add_named(&self.agenda.root, Some("agenda"));
+        self.views.add_named(&self.tasks.root, Some("tasks"));
+        self.views.add_named(&self.contacts.root, Some("contacts"));
+        self.connect_views();
         self.views.add_named(
-            &problem_page("Could Not Load the Calendar"),
+            &problem_page("Could Not Load Your Data"),
             Some("problem"),
         );
         let again = gtk::Button::builder()
@@ -387,11 +522,12 @@ impl MainWindow {
         let header = adw::HeaderBar::builder().title_widget(&self.title).build();
         let sidebar = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
-            .tooltip_text("Calendars")
+            .tooltip_text("Sidebar")
             .action_name("win.show-sidebar")
             .build();
         header.pack_start(&sidebar);
-        header.pack_start(&icon_button(
+        let [steps, modes] = &self.calendar_buttons;
+        steps.append(&icon_button(
             "go-previous-symbolic",
             "Previous",
             "win.previous",
@@ -400,8 +536,9 @@ impl MainWindow {
             .label("Today")
             .action_name("win.today")
             .build();
-        header.pack_start(&today);
-        header.pack_start(&icon_button("go-next-symbolic", "Next", "win.next"));
+        steps.append(&today);
+        steps.append(&icon_button("go-next-symbolic", "Next", "win.next"));
+        header.pack_start(steps);
 
         let views = gtk::Box::builder().css_classes(["linked"]).build();
         for (label, mode) in [
@@ -416,10 +553,97 @@ impl MainWindow {
                 .build();
             views.append(&button);
         }
-        header.pack_end(&icon_button("list-add-symbolic", "New Event", "win.new"));
+        modes.append(&views);
+        header.pack_end(&self.new_button);
         header.pack_end(&self.sync);
-        header.pack_end(&views);
+        header.pack_end(modes);
         header
+    }
+
+    fn connect_views(self: &Rc<Self>) {
+        self.tasks.search.connect_changed(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || main.draw()
+        ));
+        self.contacts.search.connect_changed(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || {
+                let search = main.contacts.search.text();
+                glib::spawn_future_local(async move { main.model.find_contacts(search).await });
+            }
+        ));
+        self.tasks.connect_set_done(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |task, done| {
+                glib::spawn_future_local(async move {
+                    let client = &main.model.client;
+                    let result = client.set_task_done(task.id, task.revision, done).await;
+                    main.say_if_not_saved(&task.title, result).await;
+                    // The box says what the user chose until then.
+                    main.draw();
+                });
+            }
+        ));
+        self.contacts.connect_set_favorite(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |contact, favorite| {
+                glib::spawn_future_local(async move {
+                    let client = &main.model.client;
+                    let result = client
+                        .set_contact_favorite(contact.id, contact.revision, favorite)
+                        .await;
+                    main.say_if_not_saved(&contact.name, result).await;
+                });
+            }
+        ));
+    }
+
+    /// For a change that is made without an editor.
+    async fn say_if_not_saved(&self, title: &str, result: Result<SaveResult, CoreError>) {
+        let why = match result {
+            Ok(SaveResult::Saved | SaveResult::Waiting { .. }) => return,
+            Ok(SaveResult::Conflict) => "It was changed elsewhere.".to_owned(),
+            Ok(SaveResult::Refused { reason, .. }) => refusal(reason).to_owned(),
+            Err(error) => message(&error),
+        };
+        self.say(&format!("“{title}” was not saved"), &why).await;
+    }
+
+    fn show_area(self: &Rc<Self>, area: Area) {
+        if self.area.replace(area) == area {
+            return;
+        }
+        let index = Area::ALL.iter().position(|one| *one == area);
+        let row = self.areas.row_at_index(index.unwrap_or(0) as i32);
+        self.areas.select_row(row.as_ref());
+        self.draw();
+    }
+
+    /// What the sidebar offers in an area.
+    fn lists(&self, area: Area) -> Vec<ItemList> {
+        match area {
+            Area::Calendar => {
+                let calendars = self.model.calendars().into_iter();
+                calendars
+                    .map(|calendar| ItemList {
+                        id: calendar.id,
+                        name: calendar.name,
+                        color: calendar.color,
+                        can_write: calendar.can_write,
+                    })
+                    .collect()
+            }
+            Area::Tasks => self.model.task_lists(),
+            Area::Contacts => self.model.address_books(),
+        }
+    }
+
+    fn can_create(&self, area: Area) -> bool {
+        self.lists(area).iter().any(|list| list.can_write)
     }
 
     fn dates(&self) -> Vec<CivilDate> {
@@ -452,6 +676,8 @@ impl MainWindow {
                 move || {
                     if main.today.replace(today()) != today() {
                         main.draw();
+                        // The headings of the tasks depend on the day.
+                        glib::spawn_future_local(async move { main.model.read_tasks().await });
                     }
                     glib::ControlFlow::Continue
                 }
@@ -576,19 +802,35 @@ impl MainWindow {
             // The next account starts afresh.
             self.hidden.borrow_mut().clear();
             self.date.set(self.today.get());
+            self.tasks.search.entry.set_text("");
+            self.contacts.search.entry.set_text("");
         }
-        let calendars = self.model.calendars();
-        self.new_event
-            .set_enabled(calendars.iter().any(|calendar| calendar.can_write));
-        if calendars != *self.calendars.borrow() {
-            self.draw_sidebar(&calendars);
+        let area = self.area.get();
+        self.new.set_enabled(self.can_create(area));
+        let new_title = area.new_title();
+        self.new_button.set_tooltip_text(Some(new_title));
+        self.new_button
+            .update_property(&[accessible::Property::Label(new_title)]);
+        for buttons in &self.calendar_buttons {
+            buttons.set_visible(area == Area::Calendar);
+        }
+        let mode = self.mode.get();
+        self.title.set_label(&match area {
+            Area::Calendar => mode.title(self.date.get(), first_weekday()),
+            Area::Tasks | Area::Contacts => area.title().to_owned(),
+        });
+        let lists = self.lists(area);
+        if lists != *self.lists.borrow() {
+            self.draw_sidebar(&lists);
         }
 
-        let mode = self.mode.get();
-        self.title
-            .set_label(&mode.title(self.date.get(), first_weekday()));
         self.locked.set(self.model.is_locked());
-        if self.locked.get() || self.model.failed() {
+        let failed = match area {
+            Area::Calendar => self.model.failed(),
+            Area::Tasks => self.model.tasks_failed(),
+            Area::Contacts => self.model.contacts_failed(),
+        };
+        if self.locked.get() || failed {
             let page = if self.locked.get() {
                 "locked"
             } else {
@@ -597,36 +839,53 @@ impl MainWindow {
             self.views.set_visible_child_name(page);
             return;
         }
-        let days = {
-            let hidden = self.hidden.borrow();
-            let is_hidden = |id: &str| hidden.contains(id);
-            arrange(&self.dates(), &self.model.days(), &calendars, is_hidden)
-        };
         let focused =
             gtk::prelude::GtkWindowExt::focus(&self.window).map(|focus| focus.widget_name());
-        match mode {
-            Mode::Month => self.month.draw(days, self.date.get(), self.today.get()),
-            Mode::Week => self.week.draw(&days, self.today.get()),
-            Mode::Agenda => self.agenda.draw(&days, self.today.get()),
+        let today = self.today.get();
+        let is_hidden = |id: &str| self.hidden.borrow().contains(id);
+        match area {
+            Area::Calendar => {
+                let calendars = self.model.calendars();
+                let days = arrange(&self.dates(), &self.model.days(), &calendars, is_hidden);
+                match mode {
+                    Mode::Month => self.month.draw(days, self.date.get(), today),
+                    Mode::Week => self.week.draw(&days, today),
+                    Mode::Agenda => self.agenda.draw(&days, today),
+                }
+                self.views.set_visible_child_name(mode.name());
+            }
+            Area::Tasks => {
+                let mut tasks = self.model.tasks();
+                tasks.retain(|task| !is_hidden(&task.list_id));
+                self.tasks.draw(&tasks, &lists, today);
+                self.views.set_visible_child_name(area.name());
+            }
+            Area::Contacts => {
+                let mut contacts = self.model.contacts();
+                contacts.retain(|contact| !is_hidden(&contact.book_id));
+                self.contacts.draw(contacts);
+                self.views.set_visible_child_name(area.name());
+            }
         }
-        self.views.set_visible_child_name(mode.name());
-        // The event that had the focus was drawn anew.
-        if let Some(event) = focused.and_then(|name| find(&self.views, &name)) {
-            event.grab_focus();
+        // What had the focus was drawn anew.
+        if let Some(widget) = focused.and_then(|name| find(&self.views, &name)) {
+            widget.grab_focus();
         }
-        self.calendars.replace(calendars);
     }
 
-    fn draw_sidebar(self: &Rc<Self>, calendars: &[Calendar]) {
-        self.colors.load_from_string(&color_styles(calendars));
+    fn draw_sidebar(self: &Rc<Self>, lists: &[ItemList]) {
+        self.lists.replace(lists.to_vec());
+        if self.area.get() == Area::Calendar {
+            self.colors.load_from_string(&color_styles(lists));
+        }
         while let Some(child) = self.sidebar.first_child() {
             self.sidebar.remove(&child);
         }
-        for calendar in calendars {
+        for list in lists {
             let line = gtk::Box::builder().spacing(6).build();
-            line.append(&dot(&calendar.color, false));
+            line.append(&dot(&list.color, false));
             let name = gtk::Label::builder()
-                .label(calendar.name.as_str())
+                .label(list.name.as_str())
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(pango::EllipsizeMode::End)
@@ -634,14 +893,14 @@ impl MainWindow {
             line.append(&name);
             let check = gtk::CheckButton::builder()
                 .child(&line)
-                .active(!self.hidden.borrow().contains(&calendar.id))
+                .active(!self.hidden.borrow().contains(&list.id))
                 .build();
-            check.update_property(&[accessible::Property::Label(&calendar.name)]);
-            if !calendar.can_write {
+            check.update_property(&[accessible::Property::Label(&list.name)]);
+            if !list.can_write {
                 line.append(&gtk::Image::from_icon_name("changes-prevent-symbolic"));
                 check.set_tooltip_text(Some("Read-Only"));
             }
-            let id = calendar.id.clone();
+            let id = list.id.clone();
             check.connect_toggled(glib::clone!(
                 #[weak(rename_to = main)]
                 self,
@@ -708,29 +967,32 @@ impl MainWindow {
         if self.editor.borrow().is_some() {
             return;
         }
+        let area = Area::of(&target);
         let id = match &target {
-            Target::New(_) => None,
-            Target::Existing(id) => Some(id.clone()),
+            Target::NewEvent(_) | Target::NewTask | Target::NewContact => None,
+            Target::Event(id) | Target::Task(id) | Target::Contact(id) => Some(id.clone()),
             Target::Kept(change, _) => match &change.content {
                 WaitingContent::ForEvent { occurrence_id, .. } => occurrence_id.clone(),
-                _ => None,
+                WaitingContent::ForTask { task_id, .. } => task_id.clone(),
+                WaitingContent::ForContact { contact_id, .. } => contact_id.clone(),
+                WaitingContent::Unknown => None,
             },
         };
-        let editor = Editor::open(
-            self.model.client.clone(),
-            self.model.calendars(),
-            target,
-            &self.window,
-        );
-        // A saved event was drawn anew behind the dialog, so the focus has no place to go back to.
+        let client = self.model.client.clone();
+        let editor = match area {
+            Area::Calendar => Editor::open(client, self.model.calendars(), target, &self.window),
+            Area::Tasks => TaskEditor::open(client, self.lists(area), target, &self.window),
+            Area::Contacts => ContactEditor::open(client, self.lists(area), target, &self.window),
+        };
+        // What was saved was drawn anew behind the dialog, so the focus has no place to go back to.
         editor.dialog.connect_closed(glib::clone!(
             #[weak(rename_to = main)]
             self,
             move |_| {
                 main.editor.take();
-                let event = id.as_ref().map(|id| format!("{id} "));
-                if let Some(event) = event.and_then(|event| find(&main.views, &event)) {
-                    event.grab_focus();
+                let name = id.as_ref().map(|id| format!("{id} "));
+                if let Some(widget) = name.and_then(|name| find(&main.views, &name)) {
+                    widget.grab_focus();
                 }
             }
         ));
@@ -808,9 +1070,13 @@ impl MainWindow {
         let alert = adw::AlertDialog::new(Some(&what), why);
         alert.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
         alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
-        let has_draft = matches!(change.content, WaitingContent::ForEvent { draft: Some(_), .. });
-        let can_create = self.model.calendars().iter().any(|to| to.can_write);
-        if problem.is_some() && has_draft && can_create {
+        let area = match &change.content {
+            WaitingContent::ForEvent { draft: Some(_), .. } => Some(Area::Calendar),
+            WaitingContent::ForTask { draft: Some(_), .. } => Some(Area::Tasks),
+            WaitingContent::ForContact { draft: Some(_), .. } => Some(Area::Contacts),
+            _ => None,
+        };
+        if problem.is_some() && area.is_some_and(|area| self.can_create(area)) {
             alert.add_response("edit", "Edit");
         }
         let response = alert.choose_future(Some(&self.window)).await;
@@ -822,7 +1088,12 @@ impl MainWindow {
             }
             ("edit", Some(problem)) => {
                 // Read again: the core fits the draft to what is on the server now.
-                let waiting = self.model.client.waiting_changes().await.unwrap_or_default();
+                let waiting = self
+                    .model
+                    .client
+                    .waiting_changes()
+                    .await
+                    .unwrap_or_default();
                 let now = waiting
                     .into_iter()
                     .find(|now| now.change_id == change.change_id);
@@ -911,9 +1182,9 @@ fn about() -> adw::AboutDialog {
         .build()
 }
 
-/// The widget of an event, see `DayEvent::connect`: `name` is the start of its name. Every such
-/// name has a space, which GTK's own names do not have.
-fn find(widget: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
+/// The widget of an event, a task or a contact, see `DayEvent::connect`: `name` is the start of its
+/// name. Every such name has a space, which GTK's own names do not have.
+pub fn find(widget: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
     if !name.contains(' ') {
         return None;
     }

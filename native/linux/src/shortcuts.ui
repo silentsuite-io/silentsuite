@@ -8,7 +8,6 @@
         <child>
           <object class="GtkShortcutsGroup">
             <property name="title">Calendar</property>
-            <child><object class="GtkShortcutsShortcut"><property name="title">New Event</property><property name="action-name">win.new</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Today</property><property name="action-name">win.today</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Previous</property><property name="action-name">win.previous</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Next</property><property name="action-name">win.next</property></object></child>
@@ -21,7 +20,12 @@
           <object class="GtkShortcutsGroup">
             <property name="title">General</property>
             <child><object class="GtkShortcutsShortcut"><property name="title">Sync</property><property name="action-name">win.sync</property></object></child>
-            <child><object class="GtkShortcutsShortcut"><property name="title">Calendars</property><property name="action-name">win.show-sidebar</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">New</property><property name="action-name">win.new</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Search</property><property name="action-name">win.search</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Calendar</property><property name="action-name">win.area::calendar</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Tasks</property><property name="action-name">win.area::tasks</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Contacts</property><property name="action-name">win.area::contacts</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Sidebar</property><property name="action-name">win.show-sidebar</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Main Menu</property><property name="accelerator">F10</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Keyboard Shortcuts</property><property name="action-name">win.show-help-overlay</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Quit</property><property name="action-name">app.quit</property></object></child>

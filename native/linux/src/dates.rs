@@ -93,6 +93,16 @@ pub fn text(date: CivilDate, format: &str) -> String {
     text.into()
 }
 
+/// The day by name if it is near.
+pub fn near_text(date: CivilDate, today: CivilDate) -> String {
+    match days_between(today, date) {
+        -1 => "Yesterday".to_owned(),
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        _ => text(date, "%-d %b %Y"),
+    }
+}
+
 /// 1 is Monday, 7 is Sunday.
 pub fn weekday(date: CivilDate) -> i32 {
     utc(date).day_of_week()
@@ -216,6 +226,15 @@ mod tests {
             };
             assert_eq!(clock(seconds(time)), time);
         }
+    }
+
+    #[test]
+    fn near_days_have_names() {
+        let today = day(2026, 12, 31);
+        assert_eq!(near_text(day(2026, 12, 30), today), "Yesterday");
+        assert_eq!(near_text(today, today), "Today");
+        assert_eq!(near_text(day(2027, 1, 1), today), "Tomorrow");
+        assert!(near_text(day(2027, 1, 2), today).contains("2027"));
     }
 
     #[test]

@@ -1,15 +1,23 @@
 //! The SilentSuite app for Linux. It draws what the core returns and holds no data of its own.
 
 mod agenda;
+mod contact_editor;
+mod contacts;
 mod dates;
 mod editor;
 mod event;
 mod form;
+mod frame;
+mod labels;
 mod model;
 mod moment_row;
 mod month;
+mod notes;
+mod search;
 mod secrets;
 mod sign_in;
+mod task_editor;
+mod tasks;
 mod week;
 mod window;
 

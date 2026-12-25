@@ -9,15 +9,20 @@ use std::sync::Arc;
 
 use gtk::glib;
 use silentsuite_core::{
-    device_zone, Calendar, ChangeListener, CivilDate, CoreChange, CoreClient, CoreError, DayEvents,
-    OfflineCopy, RefusalReason, SessionState, SyncStatus, WaitingChange,
+    device_zone, Calendar, ChangeListener, CivilDate, ContactEntry, CoreChange, CoreClient,
+    CoreError, DayEvents, ItemList, OfflineCopy, RefusalReason, SessionState, SyncStatus,
+    TaskEntry, WaitingChange,
 };
+
+use crate::dates::today;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
     Session,
     Calendar,
     Sync,
+    Tasks,
+    Contacts,
 }
 
 pub struct Model {
@@ -30,6 +35,16 @@ pub struct Model {
     /// Changes the server has not confirmed, or has not taken.
     waiting: RefCell<Vec<WaitingChange>>,
     failed: Cell<bool>,
+    task_lists: RefCell<Vec<ItemList>>,
+    tasks: RefCell<Vec<TaskEntry>>,
+    tasks_failed: Cell<bool>,
+    address_books: RefCell<Vec<ItemList>>,
+    /// Those the search finds, which are all without one.
+    contacts: RefCell<Vec<ContactEntry>>,
+    contacts_failed: Cell<bool>,
+    contact_search: RefCell<String>,
+    latest_tasks: Cell<u32>,
+    latest_contacts: Cell<u32>,
     shown: Cell<Option<(CivilDate, i32)>>,
     latest_request: Cell<u32>,
     watcher: OnceCell<Box<dyn Fn(Changed)>>,
@@ -45,6 +60,15 @@ impl Model {
             sync: RefCell::default(),
             waiting: RefCell::default(),
             failed: Cell::default(),
+            task_lists: RefCell::default(),
+            tasks: RefCell::default(),
+            tasks_failed: Cell::default(),
+            address_books: RefCell::default(),
+            contacts: RefCell::default(),
+            contacts_failed: Cell::default(),
+            contact_search: RefCell::default(),
+            latest_tasks: Cell::default(),
+            latest_contacts: Cell::default(),
             shown: Cell::default(),
             latest_request: Cell::default(),
             watcher: OnceCell::new(),
@@ -91,6 +115,30 @@ impl Model {
         self.failed.get()
     }
 
+    pub fn task_lists(&self) -> Vec<ItemList> {
+        self.task_lists.borrow().clone()
+    }
+
+    pub fn tasks(&self) -> Vec<TaskEntry> {
+        self.tasks.borrow().clone()
+    }
+
+    pub fn tasks_failed(&self) -> bool {
+        self.tasks_failed.get()
+    }
+
+    pub fn address_books(&self) -> Vec<ItemList> {
+        self.address_books.borrow().clone()
+    }
+
+    pub fn contacts(&self) -> Vec<ContactEntry> {
+        self.contacts.borrow().clone()
+    }
+
+    pub fn contacts_failed(&self) -> bool {
+        self.contacts_failed.get()
+    }
+
     /// Reads for the first time and then whenever the core says so. `watcher` is called when
     /// something is different.
     pub fn listen(self: &Rc<Self>, watcher: impl Fn(Changed) + 'static) {
@@ -105,7 +153,8 @@ impl Model {
                     CoreChange::Session => model.read_session().await,
                     CoreChange::Calendars | CoreChange::Events => model.read_calendar(false).await,
                     CoreChange::Sync => model.read_sync().await,
-                    CoreChange::Tasks | CoreChange::Contacts => {}
+                    CoreChange::Tasks => model.read_tasks().await,
+                    CoreChange::Contacts => model.read_contacts().await,
                 }
             }
         });
@@ -128,6 +177,8 @@ impl Model {
         self.read_sync().await;
         self.tell(Changed::Session);
         self.read_calendar(true).await;
+        self.read_tasks().await;
+        self.read_contacts().await;
     }
 
     async fn read_sync(&self) {
@@ -162,6 +213,66 @@ impl Model {
         if always || different {
             self.tell(Changed::Calendar);
         }
+    }
+
+    /// Also when a new day begins, because the headings depend on it.
+    pub async fn read_tasks(&self) {
+        let request = self.latest_tasks.get() + 1;
+        self.latest_tasks.set(request);
+        let read = match self.username() {
+            None => Ok((Vec::new(), Vec::new())),
+            Some(_) => self.read_task_lists().await,
+        };
+        // Another account may have signed in meanwhile.
+        if request != self.latest_tasks.get() {
+            return;
+        }
+        self.tasks_failed.set(read.is_err());
+        if let Ok((lists, tasks)) = read {
+            self.task_lists.replace(lists);
+            self.tasks.replace(tasks);
+        }
+        self.tell(Changed::Tasks);
+    }
+
+    async fn read_task_lists(&self) -> Result<(Vec<ItemList>, Vec<TaskEntry>), CoreError> {
+        let lists = self.client.task_lists().await?;
+        let tasks = self.client.tasks(today(), device_zone()).await?;
+        Ok((lists, tasks))
+    }
+
+    pub async fn find_contacts(&self, search: String) {
+        self.contact_search.replace(search);
+        self.read_contacts().await;
+    }
+
+    async fn read_contacts(&self) {
+        let request = self.latest_contacts.get() + 1;
+        self.latest_contacts.set(request);
+        let search = self.contact_search.borrow().clone();
+        let read = match self.username() {
+            None => Ok((Vec::new(), Vec::new())),
+            Some(_) => self.read_address_books(search).await,
+        };
+        // The user may have typed on meanwhile.
+        if request != self.latest_contacts.get() {
+            return;
+        }
+        self.contacts_failed.set(read.is_err());
+        if let Ok((books, contacts)) = read {
+            self.address_books.replace(books);
+            self.contacts.replace(contacts);
+        }
+        self.tell(Changed::Contacts);
+    }
+
+    async fn read_address_books(
+        &self,
+        search: String,
+    ) -> Result<(Vec<ItemList>, Vec<ContactEntry>), CoreError> {
+        let books = self.client.address_books().await?;
+        let contacts = self.client.contacts(search).await?;
+        Ok((books, contacts))
     }
 
     async fn read_days(

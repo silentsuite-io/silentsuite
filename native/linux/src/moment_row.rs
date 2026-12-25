@@ -1,4 +1,4 @@
-//! A row of the editor with a day and a clock time.
+//! A row of the editor with a day and a clock time, and one with a day that need not be set.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -6,7 +6,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{accessible, glib};
 
-use crate::dates::{civil, clock, text, time_text, utc, DAY};
+use silentsuite_core::CivilDate;
+
+use crate::dates::{civil, clock, text, time_text, today, utc, DAY};
 
 type Changed = Box<dyn Fn(i64)>;
 
@@ -19,6 +21,7 @@ pub struct MomentRow {
     minute: gtk::SpinButton,
     /// See `dates::seconds`.
     value: Cell<i64>,
+    has_year: Cell<bool>,
     changed: RefCell<Option<Changed>>,
 }
 
@@ -39,6 +42,7 @@ impl MomentRow {
             hour,
             minute,
             value: Cell::default(),
+            has_year: Cell::new(true),
             changed: RefCell::default(),
         });
         this.row.add_suffix(&this.day);
@@ -82,7 +86,12 @@ impl MomentRow {
             button.set_label(text);
             button.update_property(&[accessible::Property::Label(&format!("{title}, {text}"))]);
         };
-        show(&self.day, &text(now.date, "%-d %b %Y"));
+        let format = if self.has_year.get() {
+            "%-d %b %Y"
+        } else {
+            "%-d %B"
+        };
+        show(&self.day, &text(now.date, format));
         show(&self.time, &time_text(now.hour, now.minute));
     }
 
@@ -97,6 +106,94 @@ impl MomentRow {
                 changed(value);
             }
         }
+    }
+}
+
+/// The user can turn it off, and then there is no day.
+pub struct DayRow {
+    moment: Rc<MomentRow>,
+    switch: gtk::Switch,
+    /// A text in place of the day, which can only be removed.
+    words: RefCell<Option<String>>,
+}
+
+impl DayRow {
+    pub fn new(title: &str) -> Rc<Self> {
+        let this = Rc::new(Self {
+            moment: MomentRow::new(title),
+            switch: gtk::Switch::builder().valign(gtk::Align::Center).build(),
+            words: RefCell::default(),
+        });
+        let row = this.row();
+        row.set_use_markup(false);
+        row.add_suffix(&this.switch);
+        row.set_activatable_widget(Some(&this.switch));
+        this.switch
+            .update_property(&[accessible::Property::Label(title)]);
+        this.moment.set_has_time(false);
+        this.set(None);
+        this
+    }
+
+    pub fn row(&self) -> &adw::ActionRow {
+        &self.moment.row
+    }
+
+    pub fn connect_changed(self: &Rc<Self>, changed: impl Fn() + 'static) {
+        let changed = Rc::new(changed);
+        let picked = changed.clone();
+        self.moment.connect_changed(move |_| picked());
+        self.switch.connect_active_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |switch| {
+                if !switch.is_active() {
+                    this.words.take();
+                }
+                this.show();
+                changed();
+            }
+        ));
+    }
+
+    pub fn set(&self, day: Option<CivilDate>) {
+        self.words.take();
+        self.moment
+            .set(utc(day.unwrap_or_else(today)).to_unix());
+        self.switch.set_active(day.is_some());
+        self.show();
+    }
+
+    pub fn set_words(&self, words: &str) {
+        self.switch.set_active(true);
+        self.words.replace(Some(words.to_owned()));
+        self.show();
+    }
+
+    pub fn set_has_year(&self, has_year: bool) {
+        self.moment.has_year.set(has_year);
+        self.moment.set(self.moment.value.get());
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.switch.is_active()
+    }
+
+    pub fn words(&self) -> Option<String> {
+        self.words.borrow().clone()
+    }
+
+    pub fn day(&self) -> Option<CivilDate> {
+        self.is_set()
+            .then(|| clock(self.moment.value.get()).date)
+    }
+
+    fn show(&self) {
+        let words = self.words.borrow();
+        self.moment
+            .day
+            .set_visible(self.is_set() && words.is_none());
+        self.row().set_subtitle(words.as_deref().unwrap_or(""));
     }
 }
 

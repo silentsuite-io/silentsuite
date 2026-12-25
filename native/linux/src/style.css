@@ -71,3 +71,30 @@
 .notes text {
   background-color: transparent;
 }
+
+.closed-task {
+  text-decoration: line-through;
+}
+
+.chip {
+  background: alpha(currentColor, 0.1);
+  border-radius: 99px;
+  font-size: 0.82em;
+  padding: 0 8px;
+}
+
+.priority.low {
+  color: #2ec27e;
+}
+
+.priority.medium {
+  color: #e5a50a;
+}
+
+.priority.high {
+  color: #ff7800;
+}
+
+.priority.urgent {
+  color: #e01b24;
+}

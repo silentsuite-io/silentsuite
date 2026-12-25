@@ -220,7 +220,8 @@ class AppTestCase(unittest.TestCase):
     def type(self, text, name):
         self.focus(lambda: [self.field(name)], f'the field “{name}”')
         key('ctrl+a', 'Delete')
-        subprocess.run(['xdotool', 'type', '--delay', '15', text], check=True)
+        if text:
+            subprocess.run(['xdotool', 'type', '--delay', '15', text], check=True)
         if name != 'Password':
             self.wait(lambda: self.value(name) == text, f'“{name}” does not take the text')
 
@@ -713,6 +714,263 @@ class DemoTests(AppTestCase):
             self.screenshot(f'account-{name}')
             self.sign_out()
             self.wait(lambda: self.field('Email or Username'), 'not signed out')
+
+
+class TaskTests(AppTestCase):
+    """The tasks of the core's made-up account."""
+
+    def launch_tasks(self, **options):
+        self.launch_demo(**options)
+        key('alt+2')
+        self.see('Tax return,')
+
+    def open(self, title):
+        self.press(f'{title},', with_key='Return')
+        self.wait(lambda: self.field('Title') and self.value('Title') == title, 'the task is not read')
+
+    def pick(self, field, *keys):
+        self.press(field)
+        time.sleep(0.5)
+        key(*keys, 'Return')
+        time.sleep(0.5)
+
+    def test_list(self):
+        self.launch_tasks()
+        for heading in ['Overdue', 'Today', 'Next 7 Days', 'Later', 'No Date', 'Completed', 'Cancelled']:
+            self.see(heading)
+        self.see('New Task')
+        self.screenshot('tasks-light')
+
+        # It repeats, but marking it as done ends all of it.
+        self.press('Water the plants')
+        self.see_no('Water the plants')
+        self.press('Completed', with_key='Return')
+        self.see('Water the plants,')
+        self.screenshot('tasks-completed')
+        self.press('Water the plants')
+        self.press('Completed', with_key='Return')
+        self.see_no('Bake bread')
+        self.see('Water the plants,')
+
+        self.assertFalse(self.is_on(self.controls('Order coffee')[0]))
+        self.press('Shared')
+        self.see_no('Order coffee')
+
+        # Labels are found as well.
+        key('ctrl+f')
+        subprocess.run(['xdotool', 'type', 'zuhause'], check=True)
+        self.see_no('Water the plants')
+        self.see('Tax return,')
+
+    def test_dark(self):
+        self.launch_tasks(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
+        self.screenshot('tasks-dark')
+
+    def test_create_change_and_delete(self):
+        self.launch_tasks()
+        self.create('Paint the fence')
+        self.press('Due')
+        self.pick('Priority', 'Down', 'Down', 'Down')
+        self.type('Garden', 'Add Label')
+        self.screenshot('task-new')
+        self.press('Save')
+        self.editor_closes()
+        self.assertRegex(self.see('Paint the fence,').get_name(), 'Today, High')
+        self.see('Garden')
+
+        self.open('Paint the fence')
+        self.pick('Status', 'Down')
+        self.type('Paint the shed', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Paint the shed,')
+        self.see_no('Paint the fence')
+
+        self.open('Paint the shed')
+        self.press('Delete')
+        self.press('Delete Task')
+        self.editor_closes()
+        self.see_no('Paint the shed')
+
+    def test_editor(self):
+        self.launch_tasks()
+        self.open('Tax return')
+        self.screenshot('task-editor')
+        key('Escape')
+        self.editor_closes()
+        for title in ['Order coffee', 'From another app']:
+            self.open(title)
+            self.assertFalse(self.is_on(self.field('Title')), title)
+            self.assertFalse(self.controls('Save'), title)
+            key('Escape')
+            self.editor_closes()
+
+    def test_conflict(self):
+        self.launch_tasks()
+        self.open('Tax return')
+        self.type('conflict', 'Title')
+        self.press('Save')
+        self.see_text('changed elsewhere')
+        self.assertEqual(self.value('Title'), 'conflict')
+        self.press('Discard and Reload')
+        self.wait(lambda: self.value('Title') == 'Tax return', 'the task is not read again', 15)
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+
+    def test_unsaved_change_is_edited_again(self):
+        self.launch_tasks()
+        self.create('unconfirmed refused')
+        self.save_without_answer()
+        # Also from another part of the app.
+        key('alt+1')
+        self.see('Stand-up,')
+        self.press('Check Again')
+        self.press('Edit')
+        self.wait(lambda: self.field('Title') and self.value('Title') == 'unconfirmed refused',
+                  'the editor does not have what was typed')
+        self.see_text('refused this change')
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see_no('Not confirmed by the server')
+        key('alt+2')
+        self.see('Rescued,')
+
+
+class ContactTests(AppTestCase):
+    """The contacts of the core's made-up account."""
+
+    def launch_contacts(self, **options):
+        self.launch_demo(**options)
+        key('alt+3')
+        self.see('Ada Lovelace')
+
+    def select(self, name, detail):
+        """`detail` is something that only the card says."""
+        self.focus(lambda: self.controls(name) + self.controls(f'{name},'), name)
+        key('Return')
+        self.see(detail)
+
+    def edit(self, name, detail, given):
+        self.select(name, detail)
+        self.press('Edit')
+        self.wait(lambda: self.field('Given Name') and self.value('Given Name') == given,
+                  'the contact is not read')
+
+    def save(self):
+        self.press('Save')
+        self.contact_closes()
+
+    def contact_closes(self):
+        self.wait(lambda: self.field('Given Name') is None, 'the editor does not close')
+
+    def test_list_and_card(self):
+        self.launch_contacts()
+        self.see('New Contact')
+        self.select('Ada Lovelace', 'Write ada@example.org')
+        self.screenshot('contacts-light')
+        self.press('Remove from Favorites')
+        self.see('Add to Favorites')
+        self.assertFalse(self.nodes('Ada Lovelace, Favorite'))
+
+        # A label the user wrote in another app, and a birthday without a year.
+        self.select('Zoë Müller', 'Boat')
+        self.see('29 February')
+        self.screenshot('contact-no-year')
+
+        # Neither a group nor a card of a read-only address book can be edited.
+        for name in ['Choir', 'Front Desk']:
+            self.focus(lambda name=name: self.controls(name) + self.controls(f'{name},'), name)
+            key('Return')
+            self.see_no('Edit')
+
+        self.press('Team')
+        self.see_no('Front Desk')
+        key('ctrl+f')
+        subprocess.run(['xdotool', 'type', 'hopper'], check=True)
+        self.see_no('Ada Lovelace')
+        self.see('Dr. Grace Hopper')
+
+    def test_dark(self):
+        self.launch_contacts(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
+        self.select('Ada Lovelace', 'Write ada@example.org')
+        self.screenshot('contacts-dark')
+
+    def test_create_change_and_delete(self):
+        self.launch_contacts()
+        key('ctrl+n')
+        self.wait(lambda: self.field('Given Name'), 'the editor does not open')
+        # It needs a name.
+        self.assertFalse(self.is_on(self.controls('Save')[0]))
+        self.type('Emmy', 'Given Name')
+        self.type('Noether', 'Family Name')
+        self.type('+49 30 23125 106', 'Phone')
+        self.screenshot('contact-new')
+        self.save()
+
+        self.edit('Emmy Noether', 'Call +49 30 23125 106', 'Emmy')
+        self.type('Amalie', 'Given Name')
+        self.press('Add Address')
+        self.type('Erlangen', 'City')
+        self.press('Birthday')
+        self.press('No Year')
+        self.screenshot('contact-address-and-birthday')
+        self.save()
+        self.select('Amalie Noether', 'Erlangen')
+        self.see('Birthday')
+        self.see_no('Emmy Noether')
+
+        self.edit('Amalie Noether', 'Erlangen', 'Amalie')
+        self.press('Delete')
+        self.press('Delete Contact')
+        self.contact_closes()
+        self.see_no('Amalie Noether')
+
+    def test_editor_keeps_the_rest(self):
+        """What the card says and the editor does not show stays as it is."""
+        self.launch_contacts()
+        self.edit('Dr. Grace Hopper', 'in winter', 'Grace')
+        self.press('Add Email')
+        self.type('grace@example.org', 'Email')
+        self.save()
+        # Also its name, which has a title in front.
+        self.select('Dr. Grace Hopper', 'Write grace@example.org')
+        self.see('in winter')
+
+        self.edit('Ada Lovelace', 'Write ada@example.org', 'Ada')
+        self.screenshot('contact-editor')
+
+    def test_conflict(self):
+        self.launch_contacts()
+        self.edit('Ada Lovelace', 'Write ada@example.org', 'Ada')
+        self.type('conflict', 'Given Name')
+        self.type('', 'Family Name')
+        self.press('Save')
+        self.see_text('changed elsewhere')
+        self.assertEqual(self.value('Given Name'), 'conflict')
+        self.press('Discard and Reload')
+        self.wait(lambda: self.value('Given Name') == 'Ada', 'the contact is not read again', 15)
+        self.type('Augusta', 'Given Name')
+        self.save()
+        self.see('Augusta Lovelace')
+
+    def test_unsaved_change_is_edited_again(self):
+        self.launch_contacts()
+        key('ctrl+n')
+        self.type('unconfirmed refused', 'Given Name')
+        self.save()
+        self.see_text('Not confirmed by the server')
+        self.press('Check Again')
+        self.press('Edit')
+        self.wait(lambda: self.field('Given Name') and self.value('Given Name') == 'unconfirmed refused',
+                  'the editor does not have what was typed')
+        self.see_text('refused this change')
+        self.type('Rescued', 'Given Name')
+        self.save()
+        self.see('Rescued')
+        self.see_no('Not confirmed by the server')
 
 
 class RealTests(AppTestCase):

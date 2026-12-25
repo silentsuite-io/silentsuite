@@ -1,39 +1,22 @@
-//! Creates, changes or deletes an event. It closes when the core has the change, saved or waiting
-//! for the server, or when the user closes it; until then the fields keep what was typed.
+//! Creates, changes or deletes an event.
 
 use std::cell::{Cell, RefCell};
-use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{accessible, glib};
 use silentsuite_core::{
     device_zone, Calendar, CivilDate, CoreClient, CoreError, EditScope, EventDetails, EventDraft,
-    RefusalReason, RepeatFrequency, RepeatRule, SaveResult, WaitingChange, WaitingContent,
+    RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
 };
 
 use crate::dates::{add_days, first_weekday, text, today, weekday};
 use crate::form::{Ending, EventForm, Repeat, WEEKDAYS};
-use crate::model::{message, refusal};
+use crate::frame::{Fields, Frame, Problem, Target};
 use crate::moment_row::MomentRow;
+use crate::notes::text_view;
 use crate::sign_in::name_entry;
-
-pub enum Target {
-    New(CivilDate),
-    /// The ID of an occurrence.
-    Existing(String),
-    /// A change that the core keeps because it was not saved, and why.
-    Kept(Box<WaitingChange>, Problem),
-}
-
-#[derive(Clone, PartialEq)]
-pub enum Problem {
-    Conflict,
-    Refused(RefusalReason),
-    Other(String),
-}
 
 const REPEATS: [(&str, Repeat); 5] = [
     ("Never", Repeat::Never),
@@ -49,7 +32,7 @@ const ENDINGS: [(&str, Ending); 3] = [
 ];
 
 pub struct Editor {
-    client: Arc<CoreClient>,
+    frame: Rc<Frame>,
     /// All of the account.
     calendars: Vec<Calendar>,
     /// The IDs in the calendar field.
@@ -57,29 +40,12 @@ pub struct Editor {
     /// Nothing for a new event.
     details: RefCell<Option<EventDetails>>,
     form: RefCell<Option<EventForm>>,
-    problem: RefCell<Option<Problem>>,
-    /// The change this editor was opened for. The core keeps it until this editor has saved, so
-    /// closing the editor loses nothing.
-    kept: RefCell<Option<String>>,
     /// What the fields were filled with.
     filled: RefCell<Option<EventDraft>>,
-    /// The revision the server no longer takes changes to.
-    outdated: RefCell<Option<String>>,
-    session_ended: Cell<bool>,
-    closed: Cell<bool>,
-    busy: Cell<bool>,
     /// While the fields are filled their signals are not the user's.
     filling: Cell<bool>,
 
-    pub dialog: adw::Dialog,
-    header: adw::HeaderBar,
-    cancel: gtk::Button,
-    save: gtk::Button,
-    banner: adw::Banner,
-    session: adw::Banner,
     groups: [adw::PreferencesGroup; 4],
-    delete_group: adw::PreferencesGroup,
-    delete: gtk::Button,
     title: adw::EntryRow,
     location: adw::EntryRow,
     calendar: adw::ComboRow,
@@ -105,13 +71,13 @@ impl Editor {
         calendars: Vec<Calendar>,
         target: Target,
         window: &adw::ApplicationWindow,
-    ) -> Rc<Self> {
-        let editor = Rc::new(Self::new(client, calendars));
+    ) -> Rc<Frame> {
+        let editor = Rc::new(Self::new(Frame::new(client, "Event"), calendars));
         editor.build();
         editor.connect();
-        editor.dialog.present(Some(window));
+        editor.frame.open(editor.clone(), window);
         match target {
-            Target::New(day) => {
+            Target::NewEvent(day) => {
                 let hour = if day == today() {
                     // The next full hour.
                     let now = glib::DateTime::now_local().expect("the clock is set");
@@ -121,59 +87,24 @@ impl Editor {
                 };
                 let calendar = editor.writable("");
                 editor.fill(EventForm::new(day, hour, calendar, device_zone()));
-                editor.update();
                 editor.title.grab_focus();
             }
             Target::Kept(change, problem) => {
-                glib::spawn_future_local(editor.clone().reopen(*change, problem));
+                let this = editor.clone();
+                glib::spawn_future_local(async move {
+                    if this.frame.load(this.reopen(*change)).await {
+                        this.frame.set_problem(problem);
+                        this.title.grab_focus();
+                    }
+                });
             }
-            Target::Existing(id) => {
-                glib::spawn_future_local(editor.clone().load(id));
+            Target::Event(id) => {
+                let this = editor.clone();
+                glib::spawn_future_local(async move { this.frame.load(this.load(id)).await });
             }
+            _ => {}
         }
-        editor
-    }
-
-    pub fn connect_sign_in(&self, sign_in: impl Fn() + 'static) {
-        self.session.connect_button_clicked(move |_| sign_in());
-    }
-
-    /// Closing the window closes the dialog on top first. If that has something to lose, this is
-    /// called instead.
-    pub fn connect_window_closing(&self, closing: impl Fn() + 'static) {
-        self.dialog.connect_close_attempt(move |_| closing());
-    }
-
-    /// Whether closing it now loses what was typed, or the result of a save.
-    pub fn has_changes(&self) -> bool {
-        let draft = self.draft();
-        draft.is_some() && (self.busy.get() || draft != *self.filled.borrow())
-    }
-
-    /// The core has news about the session or the changes that wait.
-    pub fn refresh(self: &Rc<Self>, session_ended: bool) {
-        self.session_ended.set(session_ended);
-        self.update();
-        glib::spawn_future_local(self.clone().close_if_settled());
-    }
-
-    /// Nothing is left to do for the kept change, for example because a sync has sent it.
-    async fn close_if_settled(self: Rc<Self>) {
-        let Some(id) = self.kept.borrow().clone() else {
-            return;
-        };
-        let Ok(waiting) = self.client.waiting_changes().await else {
-            return;
-        };
-        if !self.busy.get() && !waiting.iter().any(|change| change.change_id == id) {
-            self.close();
-        }
-    }
-
-    fn close(&self) {
-        if !self.closed.get() {
-            self.dialog.force_close();
-        }
+        editor.frame.clone()
     }
 
     /// The calendar with that ID if it can be changed, otherwise the first one that can.
@@ -184,7 +115,7 @@ impl Editor {
         calendar.map_or_else(String::new, |calendar| calendar.id.clone())
     }
 
-    fn new(client: Arc<CoreClient>, calendars: Vec<Calendar>) -> Self {
+    fn new(frame: Rc<Frame>, calendars: Vec<Calendar>) -> Self {
         let zone = gtk::Label::builder().css_classes(["dim-label"]).build();
         let zone_row = adw::ActionRow::builder().title("Time Zone").build();
         zone_row.add_suffix(&zone);
@@ -195,41 +126,14 @@ impl Editor {
         let count = adw::SpinRow::with_range(1.0, 999.0, 1.0);
         count.set_title("Times");
         Self {
-            client,
+            frame,
             calendars,
             choices: RefCell::default(),
             details: RefCell::default(),
             form: RefCell::default(),
-            problem: RefCell::default(),
-            kept: RefCell::default(),
             filled: RefCell::default(),
-            outdated: RefCell::default(),
-            session_ended: Cell::default(),
-            closed: Cell::default(),
-            busy: Cell::default(),
             filling: Cell::default(),
-            dialog: adw::Dialog::builder()
-                .title("Event")
-                .content_width(480)
-                .content_height(680)
-                .build(),
-            header: adw::HeaderBar::builder()
-                .show_start_title_buttons(false)
-                .build(),
-            cancel: gtk::Button::builder().label("Cancel").build(),
-            save: gtk::Button::builder()
-                .label("Save")
-                .css_classes(["suggested-action"])
-                .build(),
-            banner: adw::Banner::builder().use_markup(false).build(),
-            session: adw::Banner::builder().button_label("Sign In").build(),
             groups: std::array::from_fn(|_| adw::PreferencesGroup::new()),
-            delete_group: adw::PreferencesGroup::new(),
-            delete: gtk::Button::builder()
-                .label("Delete")
-                .halign(gtk::Align::Center)
-                .css_classes(["pill", "destructive-action"])
-                .build(),
             title: adw::EntryRow::builder().title("Title").build(),
             location: adw::EntryRow::builder().title("Location").build(),
             calendar: adw::ComboRow::builder().title("Calendar").build(),
@@ -250,16 +154,7 @@ impl Editor {
             ending: adw::ComboRow::builder().title("Ends").build(),
             count,
             last_day: MomentRow::new("Last Day"),
-            notes: gtk::TextView::builder()
-                .wrap_mode(gtk::WrapMode::WordChar)
-                .accepts_tab(false)
-                .top_margin(12)
-                .bottom_margin(12)
-                .left_margin(12)
-                .right_margin(12)
-                .height_request(96)
-                .css_classes(["card", "notes"])
-                .build(),
+            notes: text_view(),
         }
     }
 
@@ -280,9 +175,6 @@ impl Editor {
         repeat.add(&self.last_day.row);
         notes.set_title("Notes");
         notes.add(&self.notes);
-        self.notes
-            .update_property(&[accessible::Property::Label("Notes")]);
-        self.delete_group.add(&self.delete);
         self.last_day.set_has_time(false);
         name_entry(&self.title);
         name_entry(&self.location);
@@ -308,22 +200,11 @@ impl Editor {
         }
         self.weekday_row.set_child(Some(&row));
 
-        let page = adw::PreferencesPage::new();
         for group in &self.groups {
-            page.add(group);
+            self.frame.add(group);
         }
-        page.add(&self.delete_group);
-        self.header.pack_start(&self.cancel);
-        self.header.pack_end(&self.save);
-        let content = adw::ToolbarView::builder().content(&page).build();
-        content.add_top_bar(&self.header);
-        content.add_top_bar(&self.session);
-        content.add_top_bar(&self.banner);
-        self.dialog.set_child(Some(&content));
-        self.dialog.set_default_widget(Some(&self.save));
         self.title.set_activates_default(true);
         self.location.set_activates_default(true);
-        self.update();
     }
 
     fn connect(self: &Rc<Self>) {
@@ -390,59 +271,6 @@ impl Editor {
             self,
             move |row| this.change(|form| form.count = row.value() as i32)
         ));
-
-        self.cancel.connect_clicked(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| this.close()
-        ));
-        self.dialog.connect_closed(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| this.closed.set(true)
-        ));
-        // The same as Cancel. Without this it would look like closing the window.
-        let escape = gtk::CallbackAction::new(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
-            move |_, _| {
-                if !this.busy.get() {
-                    this.close();
-                }
-                glib::Propagation::Stop
-            }
-        ));
-        let keys = gtk::ShortcutController::new();
-        keys.add_shortcut(gtk::Shortcut::new(
-            gtk::ShortcutTrigger::parse_string("Escape"),
-            Some(escape),
-        ));
-        if let Some(content) = self.dialog.child() {
-            content.add_controller(keys);
-        }
-        self.save.connect_clicked(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| {
-                glib::spawn_future_local(this.save());
-            }
-        ));
-        self.delete.connect_clicked(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| {
-                glib::spawn_future_local(this.delete());
-            }
-        ));
-        self.banner.connect_button_clicked(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| {
-                glib::spawn_future_local(this.reload());
-            }
-        ));
     }
 
     fn on_text(self: &Rc<Self>, row: &adw::EntryRow, set: fn(&mut EventForm, String)) {
@@ -473,7 +301,7 @@ impl Editor {
             form.clone()
         };
         self.show(&form);
-        self.dialog.set_can_close(!self.has_changes());
+        self.frame.changed();
     }
 
     /// Fills every field.
@@ -520,6 +348,7 @@ impl Editor {
         self.filled.replace(Some(form.draft()));
         self.form.replace(Some(form));
         self.filling.set(false);
+        self.frame.set_filled();
     }
 
     /// Shows what depends on other fields.
@@ -565,123 +394,62 @@ impl Editor {
         self.filling.set(was_filling);
     }
 
-    /// Shows what can be done now.
-    fn update(&self) {
-        let details = self.details.borrow();
-        let problem = self.problem.borrow();
-        let busy = self.busy.get();
-        let can_write = details.as_ref().is_none_or(|details| details.can_write);
-        let can_edit = can_write && !busy && self.form.borrow().is_some();
-
-        for group in &self.groups {
-            group.set_sensitive(can_edit);
-        }
-        self.cancel.set_visible(can_write);
-        self.cancel.set_sensitive(!busy);
-        self.save.set_visible(can_write);
-        let can_send = can_edit && !self.session_ended.get();
-        self.save.set_sensitive(can_send);
-        self.header.set_show_end_title_buttons(!can_write);
-        self.delete_group
-            .set_visible(details.is_some() && can_write);
-        self.delete.set_sensitive(can_send);
-        self.dialog.set_can_close(!busy && !self.has_changes());
-
-        let session = if can_write && self.session_ended.get() {
-            "Your session has ended."
-        } else {
-            ""
-        };
-        self.session.set_title(session);
-        self.session.set_revealed(!session.is_empty());
-
-        let (text, button) = match &*problem {
-            None => ("", None),
-            Some(Problem::Conflict) => (
-                "This was changed elsewhere. Your change is not saved.",
-                // While the session has ended the event could not be changed after that.
-                (details.is_some() && !self.session_ended.get())
-                    .then_some("Discard and Reload"),
-            ),
-            Some(Problem::Refused(reason)) => (refusal(*reason), None),
-            Some(Problem::Other(text)) => (text.as_str(), None),
-        };
-        // Also without a problem: screen readers find the text of a banner that is not shown.
-        self.banner.set_title(text);
-        self.banner.set_button_label(button);
-        self.banner.set_revealed(problem.is_some() && !busy);
-    }
-
-    async fn load(self: Rc<Self>, occurrence_id: String) {
-        self.busy.set(true);
-        self.update();
-        match self.client.event_details(occurrence_id).await {
-            Ok(details) => self.open_event(details),
-            Err(error) => {
-                self.problem.replace(Some(Problem::Other(message(&error))));
-            }
-        }
-        self.busy.set(false);
-        self.update();
+    async fn load(&self, occurrence_id: String) -> Result<(), CoreError> {
+        let details = self.frame.client.event_details(occurrence_id).await?;
+        self.open_event(details);
+        Ok(())
     }
 
     fn open_event(&self, details: EventDetails) {
         let form = EventForm::from_draft(&details.draft, device_zone());
-        self.details.replace(Some(details));
+        self.set_details(details);
         self.fill(form);
-        self.problem.replace(None);
     }
 
-    /// Shows the event as it is on the server instead of what the user typed. After a conflict the
-    /// core still has to fetch that; if it does not come, everything stays as it is.
-    async fn reload(self: Rc<Self>) {
+    fn set_details(&self, details: EventDetails) {
+        self.frame.set_stored(&details.revision, details.can_write);
+        self.details.replace(Some(details));
+    }
+
+    async fn reload_event(self: Rc<Self>) {
         let details = self.details.borrow().clone();
-        let Some(occurrence_id) = details.map(|details| details.occurrence_id) else {
+        let Some(id) = details.map(|details| details.occurrence_id) else {
             return;
         };
-        self.busy.set(true);
-        self.update();
-        let outdated = self.outdated.borrow().clone();
-        for _ in 0..40 {
-            match self.client.event_details(occurrence_id.clone()).await {
-                Ok(details) if outdated.as_ref() != Some(&details.revision) => {
-                    self.open_event(details);
-                    break;
+        let this = &self;
+        let show = move |outdated: Option<String>| {
+            let id = id.clone();
+            async move {
+                let details = this.frame.client.event_details(id).await?;
+                let is_new = outdated.as_ref() != Some(&details.revision);
+                if is_new {
+                    this.open_event(details);
                 }
-                Err(CoreError::NotFound) => {
-                    let text = message(&CoreError::NotFound);
-                    self.problem.replace(Some(Problem::Other(text)));
-                    break;
-                }
-                Ok(_) | Err(_) => glib::timeout_future(Duration::from_millis(250)).await,
+                Ok(is_new)
             }
-        }
-        self.busy.set(false);
-        self.update();
+        };
+        self.frame.reload(show).await;
     }
 
     /// Shows what the user typed over the event as it is now.
-    async fn reopen(self: Rc<Self>, change: WaitingChange, problem: Problem) {
+    async fn reopen(&self, change: WaitingChange) -> Result<(), CoreError> {
         let WaitingContent::ForEvent {
             occurrence_id,
             scope,
             draft: Some(mut draft),
         } = change.content
         else {
-            return self.close();
+            return Err(CoreError::NotFound);
         };
-        self.kept.replace(Some(change.change_id));
-        self.busy.set(true);
-        self.update();
+        self.frame.keep(change.change_id);
         let details = match occurrence_id {
-            Some(id) => self.client.event_details(id).await,
+            Some(id) => self.frame.client.event_details(id).await,
             None => Err(CoreError::NotFound),
         };
-        self.busy.set(false);
         match details {
             // In a calendar that became read-only it is as good as gone.
             Ok(details) if details.can_write || self.writable("").is_empty() => {
-                self.details.replace(Some(details));
+                self.set_details(details);
             }
             Ok(_) | Err(CoreError::NotFound) => {
                 // It becomes a new event. The draft of one occurrence has the rule of its series.
@@ -690,16 +458,10 @@ impl Editor {
                 }
                 draft.calendar_id = self.writable(&draft.calendar_id);
             }
-            Err(error) => {
-                self.problem.replace(Some(Problem::Other(message(&error))));
-                self.update();
-                return;
-            }
+            Err(error) => return Err(error),
         }
         self.fill(EventForm::from_draft(&draft, device_zone()));
-        self.problem.replace(Some(problem));
-        self.update();
-        self.title.grab_focus();
+        Ok(())
     }
 
     fn draft(&self) -> Option<EventDraft> {
@@ -712,31 +474,26 @@ impl Editor {
         let is_refused = form.is_some_and(|form| form.ends_too_early(old));
         if is_refused {
             let text = "The last day is before the start.".to_owned();
-            self.problem.replace(Some(Problem::Other(text)));
-            self.update();
+            self.frame.set_problem(Problem::Other(text));
         }
         is_refused
     }
 
-    async fn save(self: Rc<Self>) {
+    async fn save_event(self: Rc<Self>) {
         let Some(draft) = self.draft() else { return };
-        let client = self.client.clone();
-        let replaces = self.kept.borrow().clone();
+        let client = self.frame.client.clone();
+        let replaces = self.frame.kept();
         let Some(details) = self.details.borrow().clone() else {
             if self.is_refused(None) {
                 return;
             }
             return self
+                .frame
                 .run(async move { client.create_event(draft, replaces).await })
                 .await;
         };
         if details.draft == draft {
-            if let Some(id) = replaces {
-                // It fails only if nothing is left to do for the change.
-                let _ = client.discard_change(id).await;
-            }
-            self.close();
-            return;
+            return self.frame.close_unchanged().await;
         }
         if self.is_refused(Some(&details.draft.repeat)) {
             return;
@@ -756,15 +513,16 @@ impl Editor {
             scope = chosen;
         }
         let id = details.occurrence_id;
-        self.run(async move {
-            client
-                .update_event(id, details.revision, draft, scope, replaces)
-                .await
-        })
-        .await;
+        self.frame
+            .run(async move {
+                client
+                    .update_event(id, details.revision, draft, scope, replaces)
+                    .await
+            })
+            .await;
     }
 
-    async fn delete(self: Rc<Self>) {
+    async fn delete_event(self: Rc<Self>) {
         let Some(details) = self.details.borrow().clone() else {
             return;
         };
@@ -776,14 +534,15 @@ impl Editor {
         let Some(scope) = self.ask("Delete this event?", choices, true).await else {
             return;
         };
-        let client = self.client.clone();
-        let replaces = self.kept.borrow().clone();
-        self.run(async move {
-            client
-                .delete_event(details.occurrence_id, details.revision, scope, replaces)
-                .await
-        })
-        .await;
+        let client = self.frame.client.clone();
+        let replaces = self.frame.kept();
+        self.frame
+            .run(async move {
+                client
+                    .delete_event(details.occurrence_id, details.revision, scope, replaces)
+                    .await
+            })
+            .await;
     }
 
     async fn ask(
@@ -805,42 +564,27 @@ impl Editor {
             alert.add_response(label, label);
             alert.set_response_appearance(label, appearance);
         }
-        let response = alert.choose_future(Some(&self.dialog)).await;
+        let response = alert.choose_future(Some(&self.frame.dialog)).await;
         let chosen = choices.iter().find(|(label, _)| response == *label);
         chosen.map(|(_, scope)| *scope)
     }
+}
 
-    /// Makes a change and shows what became of it.
-    async fn run(self: &Rc<Self>, change: impl Future<Output = Result<SaveResult, CoreError>>) {
-        let focus = self.dialog.root().and_then(|root| root.focus());
-        self.busy.set(true);
-        self.update();
-        let result = change.await;
-        self.busy.set(false);
-        let problem = match result {
-            Ok(SaveResult::Saved | SaveResult::Waiting { .. }) => {
-                self.problem.replace(None);
-                self.update();
-                return self.close();
-            }
-            Ok(SaveResult::Conflict) => {
-                let details = self.details.borrow();
-                self.outdated
-                    .replace(details.as_ref().map(|details| details.revision.clone()));
-                Some(Problem::Conflict)
-            }
-            Ok(SaveResult::Refused { reason, .. }) => Some(Problem::Refused(reason)),
-            // Another banner says so, with a way to sign in.
-            Err(CoreError::SessionEnded) => None,
-            Err(error) => Some(Problem::Other(message(&error))),
-        };
-        self.problem.replace(problem);
-        self.update();
-        if let Some(focus) = focus {
-            // It was lost while the fields were off.
-            focus.grab_focus();
-        }
-        self.clone().close_if_settled().await;
+impl Fields for Editor {
+    fn has_typed(&self) -> bool {
+        self.draft() != *self.filled.borrow()
+    }
+
+    fn save(self: Rc<Self>) {
+        glib::spawn_future_local(self.save_event());
+    }
+
+    fn delete(self: Rc<Self>) {
+        glib::spawn_future_local(self.delete_event());
+    }
+
+    fn reload(self: Rc<Self>) {
+        glib::spawn_future_local(self.reload_event());
     }
 }
 
