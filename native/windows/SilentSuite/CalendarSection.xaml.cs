@@ -90,8 +90,8 @@ public sealed partial class CalendarSection : Section
     {
         var at = date.DayNumber - Dates.StartOfWeek(FirstOfMonth(shownDay)).DayNumber;
         if (at < 0 || at >= days.Length) return [];
-        var brushes = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id, c => (Brush)c.Brush);
-        return [.. days[at].Occurrences.Select(item => brushes.GetValueOrDefault(item.CalendarId)).OfType<Brush>().Distinct()];
+        var used = days[at].Occurrences.Select(item => item.CalendarId).ToHashSet();
+        return [.. Collections.Where(c => c.IsShown && used.Contains(c.Id)).Select(c => (Brush)c.Brush).Distinct()];
     }
 
     private void ShowTitle()

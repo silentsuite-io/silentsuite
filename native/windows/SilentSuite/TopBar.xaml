@@ -12,6 +12,7 @@
     <Grid>
       <TextBlock
           x:Name="PageName"
+          Margin="0,0,0,1"
           VerticalAlignment="Center"
           AutomationProperties.HeadingLevel="Level1"
           FontSize="14"
@@ -45,7 +46,7 @@
                   Foreground="White" />
             </Border>
           </Grid>
-          <TextBlock x:Name="Words" VerticalAlignment="Center" FontSize="12" />
+          <TextBlock x:Name="Words" Margin="0,0,0,1" VerticalAlignment="Center" FontSize="12" />
           <Button
               x:Name="SyncButton"
               Width="26"
@@ -83,6 +84,7 @@
           <StackPanel Orientation="Horizontal" Spacing="4">
             <local:Icon VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource success-text}" Symbol="lock" />
             <TextBlock
+                Margin="0,0,0,2"
                 VerticalAlignment="Center"
                 FontSize="10"
                 FontWeight="Medium"
@@ -129,6 +131,7 @@
                 <StackPanel Margin="8,0" Orientation="Horizontal" Spacing="4">
                   <TextBlock
                       MaxWidth="140"
+                      Margin="0,0,0,1"
                       VerticalAlignment="Center"
                       FontSize="12"
                       Foreground="{ThemeResource muted}"

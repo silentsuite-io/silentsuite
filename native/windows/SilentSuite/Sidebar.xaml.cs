@@ -63,7 +63,7 @@ public sealed partial class Sidebar : UserControl
 
     internal void Choose(Place place) => buttons[place].IsChecked = true;
 
-    internal void FocusOn(Place place) => buttons[place].Focus(FocusState.Programmatic);
+    internal void FocusOn(Place place) => buttons[place].Focus(FocusState.Pointer);
 
     // `count` says how many are in a list, if that is known and shown.
     internal void ShowLists(Place place, Collection[] lists, Func<string, int?> count)

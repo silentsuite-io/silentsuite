@@ -58,7 +58,7 @@ public sealed partial class SmallCalendar : UserControl
         var hasMoved = selected != selectedDay;
         (first, selected) = (firstDay, selectedDay);
         Month.Text = selected.ToString("MMMM yyyy", culture);
-        for (var i = 0; i < 7; i++) weekdays[i].Text = culture.DateTimeFormat.GetShortestDayName(first.AddDays(i).DayOfWeek);
+        for (var i = 0; i < 7; i++) weekdays[i].Text = TwoLetters(first.AddDays(i));
         for (var i = 0; i < DayCount; i++)
         {
             var date = first.AddDays(i);
@@ -71,10 +71,17 @@ public sealed partial class SmallCalendar : UserControl
             day.Dots.Children.Clear();
             foreach (var brush in brushes(date).Take(MostDots))
             {
-                day.Dots.Children.Add(new Ellipse { Fill = brush, Style = StyleFor("DotStyle") });
+                day.Dots.Children.Add(new Ellipse { Fill = brush, Width = 4, Height = 4 });
             }
             if (hasMoved && date == selected) LeaveOneStop(i);
         }
+    }
+
+    // "Mo". Windows has only one letter for some languages.
+    private static string TwoLetters(DateOnly day)
+    {
+        var name = new StringInfo(CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName(day.DayOfWeek));
+        return name.LengthInTextElements > 2 ? name.SubstringByTextElements(0, 2) : name.String;
     }
 
     // Tab stops at one day, and the arrows go to the others.
@@ -128,10 +135,9 @@ public sealed partial class SmallCalendar : UserControl
         public StackPanel Dots { get; } = new()
         {
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 1.5),
+            Margin = new Thickness(0, 0, 0, 2),
             Orientation = Orientation.Horizontal,
-            Spacing = 1,
-            UseLayoutRounding = false,
+            Spacing = 2,
             VerticalAlignment = VerticalAlignment.Bottom,
         };
     }

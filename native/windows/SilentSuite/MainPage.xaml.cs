@@ -66,7 +66,12 @@ public sealed partial class MainPage : UserControl
         Side.NotYetRequested += TellNotYet;
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
         // The web app starts without it in a window that is not wide.
-        Loaded += (_, _) => Side.SetCollapsed(choices.IsCollapsed ?? XamlRoot.Size.Width < WideWindow);
+        Loaded += (_, _) =>
+        {
+            Side.SetCollapsed(choices.IsCollapsed ?? XamlRoot.Size.Width < WideWindow);
+            // Or Windows would choose something, and draw a ring around it.
+            if (!IsEditing) Side.FocusOn(place);
+        };
         Side.Month.DayPicked += day =>
         {
             Side.Choose(Place.Calendar);

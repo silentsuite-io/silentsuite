@@ -33,6 +33,7 @@
             x:Name="Square"
             Width="12"
             Height="12"
+            BackgroundSizing="OuterBorderEdge"
             BorderThickness="2"
             CornerRadius="{StaticResource radius-sm}" />
       </Button>
@@ -44,6 +45,7 @@
         <Border Background="Transparent" Tapped="OnToggled" />
         <TextBlock
             x:Name="NameText"
+            Margin="0,0,0,1"
             VerticalAlignment="Center"
             FontSize="12"
             IsHitTestVisible="False"
@@ -51,6 +53,7 @@
         <!-- Of a hidden list. -->
         <TextBlock
             x:Name="PaleName"
+            Margin="0,0,0,1"
             VerticalAlignment="Center"
             FontSize="12"
             Foreground="{ThemeResource muted}"
@@ -60,6 +63,7 @@
         <TextBlock
             x:Name="Count"
             Grid.Column="1"
+            Margin="0,0,0,1"
             VerticalAlignment="Center"
             FontSize="10"
             Foreground="{ThemeResource muted}"

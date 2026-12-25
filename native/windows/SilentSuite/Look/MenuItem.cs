@@ -32,6 +32,13 @@ public sealed partial class MenuItem : MenuFlyoutItem
 
     public Brush? Hover { get => (Brush?)GetValue(HoverProperty); set => SetValue(HoverProperty, value); }
 
+    // The first entry has the focus when a menu opens, and shows it, also after a click.
+    protected override void OnGotFocus(RoutedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        VisualStateManager.GoToState(this, "Focused", false);
+    }
+
     private static DependencyProperty Property<T>(string name, T value) =>
         DependencyProperty.Register(name, typeof(T), typeof(MenuItem), new PropertyMetadata(value));
 }

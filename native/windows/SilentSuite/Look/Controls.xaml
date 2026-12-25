@@ -16,7 +16,8 @@
   <x:Double x:Key="CheckBoxSize">16</x:Double>
   <x:Double x:Key="CheckBoxGlyphSize">10</x:Double>
 
-  <!-- Text. Its line height is that of the row it is in. -->
+  <!-- Text. Its line height is that of the row it is in. Where it is in the middle of a row, one more pixel
+       under it moves it to where the web app has it. -->
 
   <Style x:Key="CaptionTextBlockStyle" BasedOn="{StaticResource text-xs}" TargetType="TextBlock">
     <Setter Property="TextWrapping" Value="Wrap" />
@@ -153,6 +154,7 @@
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="CornerRadius" Value="{StaticResource radius-md}" />
     <Setter Property="FocusVisualMargin" Value="-4" />
+    <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource accent-line-500}" />
     <Setter Property="FontSize" Value="14" />
     <Setter Property="GroupName" Value="Page" />
     <Setter Property="UseSystemFocusVisuals" Value="True" />
@@ -202,7 +204,7 @@
                   Symbol="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
               <ContentPresenter
                   x:Name="Idle"
-                  Margin="40,0,0,0"
+                  Margin="40,0,0,1"
                   VerticalAlignment="Center"
                   Content="{TemplateBinding Content}"
                   Foreground="{ThemeResource muted}" />
@@ -216,7 +218,7 @@
                   Foreground="{ThemeResource primary-text}"
                   Symbol="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
               <ContentPresenter
-                  Margin="40,0,0,0"
+                  Margin="40,0,0,1"
                   VerticalAlignment="Center"
                   Content="{TemplateBinding Content}"
                   FontWeight="Medium"
@@ -383,10 +385,12 @@
   </Style>
   <Style BasedOn="{StaticResource Menu}" TargetType="MenuFlyoutPresenter" />
   <Style x:Key="ListMenu" BasedOn="{StaticResource Menu}" TargetType="MenuFlyoutPresenter">
-    <Setter Property="Width" Value="176" />
+    <Setter Property="MaxWidth" Value="176" />
+    <Setter Property="MinWidth" Value="176" />
   </Style>
   <Style x:Key="AccountMenu" BasedOn="{StaticResource Menu}" TargetType="MenuFlyoutPresenter">
-    <Setter Property="Width" Value="192" />
+    <Setter Property="MaxWidth" Value="192" />
+    <Setter Property="MinWidth" Value="192" />
   </Style>
 
   <Style x:Key="MenuItem" TargetType="local:MenuItem">
@@ -410,6 +414,7 @@
                     <Setter Target="HoverFill.Opacity" Value="1" />
                   </VisualState.Setters>
                 </VisualState>
+                <!-- Also without the keyboard, see MenuItem. -->
                 <VisualState x:Name="Focused">
                   <VisualState.Setters>
                     <Setter Target="HoverFill.Opacity" Value="1" />
@@ -443,6 +448,7 @@
               <TextBlock
                   x:Name="Words"
                   Grid.Column="1"
+                  Margin="0,0,0,1"
                   VerticalAlignment="Center"
                   Foreground="{TemplateBinding Foreground}"
                   Text="{TemplateBinding Text}" />
@@ -501,6 +507,7 @@
               BorderBrush="{ThemeResource border}"
               BorderThickness="0,0,0,1">
             <TextBlock
+                Margin="0,0,0,1"
                 VerticalAlignment="Center"
                 FontFamily="{StaticResource Inter}"
                 FontSize="12"

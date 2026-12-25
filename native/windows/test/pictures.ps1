@@ -13,6 +13,7 @@ $arguments = '--demo'
 $env:SILENTSUITE_DEMO_NOW = '2026-12-24T10:05:00'
 $env:SILENTSUITE_DEMO_ZONE = 'Europe/Berlin'
 $strip = 32
+$edge = 1 # A line that Windows draws at the top of a window, inside it.
 
 $region = 'HKCU:/Control Panel/International'
 Set-ItemProperty $region iFirstDayOfWeek 0
@@ -28,7 +29,7 @@ $ready = {
     Wait-Event 'Stand-up' | Out-Null
     (Get-Frame).SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
     Start-Sleep -Milliseconds 500
-    $script:corner = [Native]::Resize($handle, $width * $scale, ($height + $strip) * $scale)
+    $script:corner = [Native]::Resize($handle, $width * $scale, ($height + $strip) * $scale + $edge)
 }
 
 function Point-At([string] $Name, $Type) {
@@ -52,7 +53,7 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     Start-Sleep -Milliseconds 700
     $image = [Drawing.Bitmap]::new([int]($width * $scale), [int]($height * $scale), [Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $graphics = [Drawing.Graphics]::FromImage($image)
-    $graphics.CopyFromScreen($corner.Left, $corner.Top + $strip * $scale, 0, 0, $image.Size)
+    $graphics.CopyFromScreen($corner.Left, $corner.Top + $edge + $strip * $scale, 0, 0, $image.Size)
     $image.Save((Join-Path $Out "$Name-$theme-$width.png"))
     $graphics.Dispose(); $image.Dispose()
 }
@@ -94,10 +95,10 @@ foreach ($theme in 'light', 'dark') {
         Send '{TAB}'
         Take 'shell-focus-navigation'
 
-        $pages = 'tasks', 'notes', 'contacts', 'calendar'
+        $pages = 'Tasks', 'Notes', 'Contacts', 'Calendar'
         foreach ($page in $pages[0..2]) {
             Click-On $page $types::RadioButton
-            Take "$page-list"
+            Take "$($page.ToLower())-list"
         }
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'
@@ -113,7 +114,7 @@ foreach ($theme in 'light', 'dark') {
         Take 'shell-collapsed-hover' -KeepsPointer
         foreach ($page in $pages) {
             Click-On $page $types::RadioButton
-            Take "shell-collapsed-$page"
+            Take "shell-collapsed-$($page.ToLower())"
         }
         Click-On 'Expand sidebar'
     }

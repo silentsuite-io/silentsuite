@@ -173,7 +173,8 @@ public static class Native
         return corner;
     }
 
-    public static void Point(int x, int y) { SetCursorPos(x - 1, y); System.Threading.Thread.Sleep(50); SetCursorPos(x, y); }
+    // The last pixel as a mouse moves, or the app does not notice it.
+    public static void Point(int x, int y) { SetCursorPos(x - 1, y); System.Threading.Thread.Sleep(50); mouse_event(1, 1, 0, 0, IntPtr.Zero); }
 
     // Makes everything on the screen larger, as Windows' own settings do it. The two packets are not documented.
     public static int Scale(int percent)
