@@ -108,6 +108,23 @@ final class ReminderTests: AppTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
     }
 
+    /// Without an account no reminder comes, and nothing else would say so.
+    func testWindowComesBack() {
+        let app = launchDemo()
+        turnRemindersOn(app)
+        let tryAgain = app.buttons["Try Again"]
+        for (title, shows) in [("locked later", tryAgain), ("ended later", app.secureTextFields["password"])] {
+            create(title, in: app)
+            save(in: app)
+            hideWindow(app)
+            XCTAssertTrue(shows.waitForExistence(timeout: 20), app.debugDescription)
+            if title == "locked later" {
+                tryAgain.click()
+                XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+            }
+        }
+    }
+
     func testSettings() {
         var app = launchDemo()
         openSettings(app)
