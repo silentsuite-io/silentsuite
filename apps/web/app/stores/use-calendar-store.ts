@@ -898,8 +898,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           ...WITHOUT_RETAINED_CONTENT,
           // The new series takes over the original's later retained RDATEs.
           unknownProperties: retainedDates.from,
-          // So do its later changed and cancelled dates.
-          ...overridesAfter(master, instanceDate, newTempId),
+          // So do its later changed and cancelled dates, unless it no longer repeats.
+          ...(patch.recurrenceRule === null ? {} : overridesAfter(master, instanceDate, newTempId)),
           // A COUNT keeps only the occurrences still to come, so the two series add up to the original.
           recurrenceRule: recurrenceRuleFrom(master, instanceDate),
           startDate: instanceDate,

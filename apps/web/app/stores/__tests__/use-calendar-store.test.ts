@@ -1964,6 +1964,13 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(copyContent).not.toMatch(/^(UID:changed-dates|ORGANIZER|ATTENDEE)/m)
     })
 
+    it('this and all future events that no longer repeat: the single event takes no later changed dates', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { recurrenceRule: null }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      expect(lastScoped().copyContent).not.toMatch(/^(RRULE|RECURRENCE-ID)/m)
+      expect(days(shown(lastScoped().masterContent, lastScoped().copyContent))).toEqual([1, 8])
+    })
+
     it('this and all future events: an earlier changed date stays with the original only', async () => {
       const event = seedRemote(item('Europe/Berlin'))
       await useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Later' }, 'this_and_future', new Date('2027-03-29T08:00:00Z'))
