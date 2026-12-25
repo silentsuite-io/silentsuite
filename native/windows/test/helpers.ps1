@@ -155,7 +155,7 @@ function Select-Item([string] $Box, [string] $Item) {
 # Into the text of a number box, which stays focused.
 function Send-Number([string] $Box, [string] $Number) {
     $isText = [Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Edit)
-    (Wait-For "the text of $Box" { (Find-Id $Box).FindFirst($scope::Descendants, $isText) }).SetFocus()
+    (Wait-For "the text of $Box" { (Wait-Id $Box).FindFirst($scope::Descendants, $isText) }).SetFocus()
     Send "^a$Number"
 }
 

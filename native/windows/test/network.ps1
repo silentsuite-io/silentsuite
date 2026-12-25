@@ -6,6 +6,7 @@ param([switch] $Start, [switch] $Report, [string] $ProcessList, [string] $Server
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
+$starts = '{0CCE922B-69AE-11D9-BED3-505054503030}' # Audit "Process Creation".
 $names = 'Microsoft-Windows-DNS-Client/Operational'
 $telemetry = '{4F50731A-89CF-4782-B3E0-DCE8C90476BA}'
 $controlId = '5B1E1C52-8C0C-4E0B-9C5E-3F1B6A0D7E21'
@@ -82,6 +83,7 @@ Add-Type -TypeDefinition $source -IgnoreWarnings
 if ($Start) {
     wevtutil sl Security /ms:1073741824
     auditpol /set /subcategory:$connections /success:enable /failure:enable | Out-Null
+    auditpol /set /subcategory:$starts /success:enable | Out-Null
     wevtutil sl $names /e:true /q:true
     # Every provider that Microsoft marks as telemetry is in this group.
     New-EtwTraceSession -Name ss-telemetry -LocalFilePath $trace | Out-Null
@@ -96,6 +98,20 @@ if ($Report) {
     $ids = [Collections.Generic.HashSet[int]]::new([int[]](Get-Content $ProcessList))
     "Processes of the app: $($ids.Count)"
 
+    # Windows gives the number of a process that has ended to another one. So this asks which program had it then.
+    $programs = @{}
+    Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688 } -Oldest | ForEach-Object {
+        $number = [int]$_.Properties[4].Value
+        if (-not $ids.Contains($number)) { return }
+        if (-not $programs[$number]) { $programs[$number] = [Collections.Generic.List[object]]::new() }
+        $programs[$number].Add([pscustomobject]@{ Time = $_.TimeCreated; Name = Split-Path $_.Properties[5].Value -Leaf })
+    }
+    $unknown = @($ids | Where-Object { 'SilentSuite.exe' -notin $programs[$_].Name })
+    if ($unknown) { throw "The start of $($unknown.Count) processes of the app was not recorded, so this proves nothing" }
+    function Get-Program([int] $Number, [DateTime] $Time) {
+        ($programs[$Number] | Where-Object { $_.Time -le $Time } | Select-Object -Last 1).Name
+    }
+
     $all = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5154, 5155, 5156, 5157, 5158, 5159 } | ForEach-Object {
         $data = @{}
         foreach ($field in ([xml]$_.ToXml()).Event.EventData.Data) { $data[$field.Name] = $field.'#text' }
@@ -107,21 +123,23 @@ if ($Report) {
     $own | Group-Object DestAddress, DestPort | Format-Table Count, Name
 
     $lookups = @(Get-WinEvent -FilterHashtable @{ LogName = $names; Id = 3006 })
-    $ownLookups = @($lookups | Where-Object { $ids.Contains($_.ProcessId) })
+    $sameNumber = @($lookups | Where-Object { $ids.Contains($_.ProcessId) } |
+            Select-Object @{ n = 'Name'; e = { $_.Properties[0].Value } }, @{ n = 'Program'; e = { Get-Program $_.ProcessId $_.TimeCreated } })
+    # One without a program counts as the app's.
+    $ownLookups = @($sameNumber | Where-Object { -not $_.Program -or $_.Program -eq 'SilentSuite.exe' })
     $curlLookups = @($lookups | Where-Object { $_.ProcessId -eq $curl.Id })
     "Recorded name lookups: $($lookups.Count), of curl: $($curlLookups.Count), of the app: $($ownLookups.Count)"
-    $ownLookups | ForEach-Object { $_.Properties[0].Value } | Group-Object | Format-Table Count, Name
+    $sameNumber | Group-Object Program, Name | Format-Table Count, Name
     if (-not $control -or -not $curlLookups) { throw 'A control was not recorded, so this proves nothing' }
 
     if ($Server) {
         # A line without a destination is the app's own end of a connection.
         $others = @($own | Where-Object { $_.DestAddress -and $_.DestAddress -ne '127.0.0.1' })
-        $otherNames = @($ownLookups | Where-Object { $_.Properties[0].Value.TrimEnd('.') -ne $Server })
+        $otherNames = @($ownLookups | Where-Object { $_.Name.TrimEnd('.') -ne $Server })
         if (-not ($own | Where-Object DestAddress)) { throw 'No connection to the test server was recorded' }
         if ($others -or $otherNames) { throw 'The app used the network for something else' }
         return
     }
-    if ($own -or $ownLookups) { throw 'The app used the network' }
 
     # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
     # privacy settings what it sends on, so this is information and not a failure.
@@ -133,7 +151,8 @@ if ($Report) {
     $ownEvents = @($recorded | Where-Object { $_ -match $controlId })
     "Recorded telemetry events: $($recorded.Count), of the control: $($ownEvents.Count)"
     $events = $recorded | Where-Object {
-        $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]$Matches[1])
+        $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]($number = $Matches[1])) -and
+            $_ -match 'SystemTime="([^"]+)"' -and (Get-Program $number ([DateTimeOffset]$Matches[1]).LocalDateTime) -eq 'SilentSuite.exe'
     }
     if (-not $ownEvents) { 'The control is missing, so the next number proves nothing.' }
     "Telemetry events of the app: $(@($events).Count)"
@@ -143,4 +162,6 @@ if ($Report) {
         $keywords = if ($_ -match '<Keywords>(0x[0-9a-fA-F]+)<') { $Matches[1] } else { '?' }
         "$provider | $task | $keywords"
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
+
+    if ($own -or $ownLookups) { throw 'The app used the network' }
 }
