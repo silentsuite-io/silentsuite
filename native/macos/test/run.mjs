@@ -18,6 +18,8 @@ const [ca, python, command, ...commandArguments] = process.argv.slice(2)
 const work = mkdtempSync(path.join(tmpdir(), 'macos-app-'))
 const settings = {
   SS_FIXTURE_SERVER: SYNC_A,
+  // For the other client. Without an address its library would use a public server.
+  SS_FIXTURE_DIRECT: SYNC_A,
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
