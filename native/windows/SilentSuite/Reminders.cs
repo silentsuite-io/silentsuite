@@ -24,6 +24,8 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
     private readonly Dictionary<string, ToastNotification> shown = []; // A click is only heard while they are kept.
     private bool isLooking; // The core looks for reminders once it was asked.
+    private bool isStopped;
+    private Task<bool>? asking;
 
     // The user clicked on one.
     public event Action<ReminderTarget>? Opened;
@@ -139,9 +141,19 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         }
     }
 
+    // The app ends, and a click on what is shown would do nothing.
+    public void Stop()
+    {
+        isStopped = true;
+        if (IsOn) Clear();
+    }
+
+    // All wait for the same answer: a second one that comes later would remove what is shown by then.
+    public Task<bool> FindOutIfBlocked() => asking is { IsCompleted: false } ? asking : asking = AskWindows();
+
     // Windows says whether it shows notifications of an app only once it has had one. This one goes to
     // the notification center without a sign on the screen, and is removed at once.
-    public async Task<bool> FindOutIfBlocked()
+    private async Task<bool> AskWindows()
     {
         if (Setting is not null) return IsBlocked;
         try
@@ -160,7 +172,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
 
     private async Task Take(bool show)
     {
-        if (!IsOn || await FindOutIfBlocked() || !IsOn) return;
+        if (!IsOn || await FindOutIfBlocked() || !IsOn || isStopped) return;
         isLooking = true;
         try
         {

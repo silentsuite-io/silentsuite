@@ -56,8 +56,7 @@ public sealed partial class MainWindow : Window
         {
             isClosed = true;
             icon.Show(false);
-            // A click on them would do nothing.
-            if (reminders.IsOn) reminders.Clear();
+            reminders.Stop();
             core.ClearListener();
             core.Dispose();
         };
@@ -81,7 +80,7 @@ public sealed partial class MainWindow : Window
     // For what the user has to know, because without it there are no reminders any more.
     private void ShowIfHidden()
     {
-        if (!AppWindow.IsVisible) BringForward();
+        if (!isClosed && !AppWindow.IsVisible) BringForward();
     }
 
     private async void OnCoreChanged(CoreChange change)

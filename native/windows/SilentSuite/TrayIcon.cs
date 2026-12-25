@@ -33,10 +33,11 @@ internal sealed class TrayIcon
     // Also tries once more if the taskbar has not taken the icon yet.
     public void Show(bool show)
     {
+        var wasShown = isShown;
         isShown = show;
         if (show && !isPlaced) Place();
-        if (show || !isPlaced) return;
-        Notify(Delete);
+        if (show || !wasShown) return;
+        Notify(Delete); // Also if the taskbar has not said that it took it.
         isPlaced = false;
     }
 
