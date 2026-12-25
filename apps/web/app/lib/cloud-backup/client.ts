@@ -5,6 +5,8 @@ import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
 import { serverBase } from '@/app/lib/sync-session-identity'
 
 type Account = Awaited<ReturnType<typeof restoreSession>>
+/** Enough for a slow connection. */
+const END_TIMEOUT_MS = 15_000
 export type BackupSchedule = { intervalDays: number; keep: number }
 
 const configSchema = z.object({
@@ -37,7 +39,7 @@ export class CloudBackupError extends Error {
   }
 }
 
-async function request(account: Account, method: string, path: string, body?: object): Promise<unknown> {
+async function request(account: Account, method: string, path: string, body?: object, signal?: AbortSignal): Promise<unknown> {
   const core = await import('@silentsuite/core')
   // The encoder takes any msgpack value; its type lists only the bodies of the 2FA routes.
   const payload = body && core.encodeMfaRequest(body as Record<string, string>)
@@ -51,6 +53,7 @@ async function request(account: Account, method: string, path: string, body?: ob
       ...(payload ? { 'Content-Type': 'application/msgpack' } : {}),
     },
     body: payload as BodyInit | undefined,
+    signal,
   }))
   const bytes = new Uint8Array(await response.arrayBuffer())
   const answer = response.headers.get('Content-Type')?.includes('json')
@@ -83,19 +86,19 @@ export async function runCloudBackup(account: Account): Promise<void> {
   await request(account, 'POST', 'run/')
 }
 
-export async function removeCloudBackup(account: Account): Promise<void> {
-  await request(account, 'DELETE', '')
+export async function removeCloudBackup(account: Account, signal?: AbortSignal): Promise<void> {
+  await request(account, 'DELETE', '', undefined, signal)
 }
 
 /**
  * Before the account is deleted: the sync account outlives it, and with it the stored cloud login.
- * Throws only for a failure that may pass, so the user can try again. Without a working sync session (no account,
+ * Throws only for a failure that may pass, no answer in time included, so the user can try again. Without a working sync session (no account,
  * or 401) this cannot be done here, and that must never keep anyone from deleting their account.
  */
 export async function endCloudBackup(account: Account | null): Promise<void> {
   if (!account?.authToken) return
   try {
-    await removeCloudBackup(account)
+    await removeCloudBackup(account, AbortSignal.timeout(END_TIMEOUT_MS))
   } catch (error) {
     if (!(error instanceof CloudBackupError && [401, 404].includes(error.status))) throw error
   }

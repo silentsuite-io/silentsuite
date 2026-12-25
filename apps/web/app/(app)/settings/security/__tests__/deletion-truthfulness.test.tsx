@@ -107,7 +107,7 @@ function billingAccountDeleteCalls() {
 /** Every request but those to the sync server. */
 let fetchMock: ReturnType<typeof vi.fn>
 /** The sync server's answer to switching automatic backups off; by default it has none. */
-let backup: () => Promise<Response>
+let backup: (init?: RequestInit) => Promise<Response>
 
 beforeEach(() => {
   mocks.android = false
@@ -129,7 +129,7 @@ beforeEach(() => {
   fetchMock = vi.fn()
   backup = async () => new Response(null, { status: 404 })
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-    if (url.endsWith('/api/v1/cloud-backup/')) return backup()
+    if (url.endsWith('/api/v1/cloud-backup/')) return backup(init)
     if (url.endsWith('/mfa/status/')) return Promise.resolve(new Response(null, { status: 503 }))
     return fetchMock(url, init)
   }))
@@ -313,6 +313,24 @@ describe('Security page account action when hosted (control)', () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/'))
   })
 
+  it('stops waiting when the server never answers, and lets the user try again', async () => {
+    const limit = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
+    backup = (init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(new DOMException('synthetic', 'TimeoutError')))
+    })
+    renderWithIntl(<SecurityPage />)
+    confirmDelete()
+    await waitFor(() => expect(backupCalls()).toHaveLength(1))
+    expect(timeout).toHaveBeenCalledWith(15_000)
+    expect(screen.getByRole('button', { name: 'Deleting...' })).toBeDisabled()
+    limit.abort()
+    expect(await screen.findByText(/so your account wasn’t deleted. Try again/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm Delete' })).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    timeout.mockRestore()
+  })
+
   it.each<[string, () => void]>([
     ['this tab has no sync session', () => { mocks.etebaseState.account = null }],
     ['the sync session has ended', () => { backup = async () => new Response(null, { status: 401 }) }],
@@ -338,7 +356,7 @@ describe('Security page account action when hosted (control)', () => {
   it('explains what account deletion leaves behind and keeps typed DELETE confirmation', () => {
     renderWithIntl(<SecurityPage />)
 
-    expect(screen.getByText('This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Connected calendars and external shares also stay, and shares may keep working, so disconnect and revoke them first. Email info@silentsuite.io if you want them erased too.')).toBeInTheDocument()
+    expect(screen.getByText('This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Connected calendars and external shares also stay, a backup cloud may stay connected, and shares may keep working, so disconnect and revoke them first. Email info@silentsuite.io if you want them erased too.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign out of this device' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }))
@@ -483,7 +501,7 @@ describe('Security page account action on the hosted frontend with a self-hosted
     renderWithIntl(<SecurityPage />)
 
     expect(screen.getByRole('button', { name: 'Delete my account' })).toBeInTheDocument()
-    expect(screen.getByText('This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Connected calendars and external shares also stay, and shares may keep working, so disconnect and revoke them first. Email info@silentsuite.io if you want them erased too.')).toBeInTheDocument()
+    expect(screen.getByText('This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Connected calendars and external shares also stay, a backup cloud may stay connected, and shares may keep working, so disconnect and revoke them first. Email info@silentsuite.io if you want them erased too.')).toBeInTheDocument()
   })
 })
 

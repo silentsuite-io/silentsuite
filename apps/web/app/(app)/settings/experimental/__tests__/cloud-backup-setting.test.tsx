@@ -318,7 +318,7 @@ describe('Google Drive', () => {
     await answer({ state: (await toGoogle()).searchParams.get('state'), code: CODE })
     const field = await screen.findByLabelText('2FA code')
     expect(sent).toEqual([])
-    server.answer['PUT '] = [401, { code: 'mfa_invalid' }]
+    server.answer['PUT '] = [401, { code: 'mfa_invalid_code' }]
     fireEvent.change(field, { target: { value: '111111' } })
     press('Connect')
     expect(await screen.findByRole('alert')).toBeVisible()
