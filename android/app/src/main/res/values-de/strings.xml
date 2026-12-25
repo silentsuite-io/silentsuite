@@ -782,6 +782,7 @@
     <string name="notes_held_copied">Kopiert</string>
     <string name="notes_copy_note">Notiz kopieren</string>
     <string name="notes_copy_too_large">Dieser Text ist zum Kopieren zu groß.</string>
+    <string name="notes_copy_failed">Dieser Text konnte nicht kopiert werden.</string>
     <string name="notes_held_clip_label">Notiztext</string>
     <string name="notes_held_notebook">In %1$s.</string>
     <string name="notes_held_reason_read_only">Das zugehörige Notizbuch ist für dich schreibgeschützt.</string>
