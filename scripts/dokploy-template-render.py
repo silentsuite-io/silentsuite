@@ -25,25 +25,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUEPRINT = ROOT / "self-host/dokploy/silentsuite"
-UMBREL_DATA = ROOT / "self-host/umbrel/silentsuite/data"
+UMBREL_COMPOSE = ROOT / "self-host/umbrel/silentsuite/docker-compose.yml"
 
-# Mount file path in Dokploy -> (Umbrel source, exact string replacements). Nothing else changes.
+# Mount file path in Dokploy -> (Umbrel service, exact string replacements). Nothing else changes.
 MOUNTS = {
     "/silentsuite/router.conf": (
-        UMBREL_DATA / "router/default.conf",
+        "router",
         (
             ("http://silentsuite_server_1:3735;", "http://silentsuite-server:3735;"),
             ("http://silentsuite_web_1:3000;", "http://silentsuite-web:3000;"),
         ),
     ),
     "/silentsuite/init.sh": (
-        UMBREL_DATA / "bootstrap/init.sh",
+        "init",
         (
             ("# One-shot, network-less preparation", "# One-shot preparation"),
             ("host = silentsuite_postgres_1\n", "host = silentsuite-postgres\n"),
         ),
     ),
-    "/silentsuite/server-start.sh": (UMBREL_DATA / "bootstrap/server-start.sh", ()),
+    "/silentsuite/server-start.sh": ("server", ()),
 }
 
 HEADER = """\
@@ -90,15 +90,29 @@ class RenderError(Exception):
     pass
 
 
+def umbrel_script(service: str) -> str:
+    """The shell script of an Umbrel service, or for the router the nginx configuration in it."""
+    compose = UMBREL_COMPOSE.read_text(encoding="utf-8")
+    match = re.search(
+        rf"^  {service}:\n(?:    .*\n)*?    entrypoint:\n      - /bin/sh\n      - -c\n      - \|\n((?:        .*\n|\n)+)",
+        compose, re.M,
+    )
+    if not match:
+        raise RenderError(f"no startup script found for the Umbrel service {service}")
+    # Undo the YAML indentation and the $$ that Compose turns into $.
+    text = re.sub(r"^ {8}", "", match[1], flags=re.M).replace("$$", "$")
+    return text.split("<<'EOF'\n")[1].split("EOF\n")[0] if service == "router" else text
+
+
 def mount_content(file_path: str) -> str:
-    source, replacements = MOUNTS[file_path]
-    text = source.read_text(encoding="utf-8")
+    service, replacements = MOUNTS[file_path]
+    text = umbrel_script(service)
     for old, new in replacements:
         if text.count(old) != 1:
-            raise RenderError(f"{source.name}: expected exactly one occurrence of a replaced string")
+            raise RenderError(f"{file_path}: expected exactly one occurrence of a replaced string")
         text = text.replace(old, new)
     if "'''" in text:
-        raise RenderError(f"{source.name}: cannot be a TOML literal string")
+        raise RenderError(f"{file_path}: cannot be a TOML literal string")
     return text
 
 

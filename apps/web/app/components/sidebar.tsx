@@ -46,7 +46,8 @@ export function Sidebar() {
   const t = useTranslations('Navigation')
   const { isExpanded, toggle } = useSidebarStore()
   const pathname = usePathname()
-  const isAdmin = useAuthStore((s) => s.user?.isAdmin) || isSelfHosted
+  // The hosted app's admin page is for silentsuite.io, so own-server accounts get no link to it there.
+  const isAdmin = useAuthStore((s) => s.user?.isAdmin && s.user.id !== 'self-hosted') || isSelfHosted
   const preferenceStatus = usePreferencesSyncStore((state) => state.status)
   const preferencesTerminal = preferenceStatus === 'ready' || preferenceStatus === 'unavailable' || preferenceStatus === 'failed'
   const presentation = useAndroidPresentation()

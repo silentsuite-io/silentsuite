@@ -42,7 +42,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 
-from . import config
+from . import config, session_key
 from .tls import https_context
 
 _LOCK = threading.Lock()
@@ -672,6 +672,7 @@ def _relay(server_url):
 
 
 def check_cached_transport(server_url, session):
+    session = session_key.unseal(session)
     if session.startswith(_SESSION_PREFIX) and _relay(server_url) is None:
         raise ConnectionError("The Bridge mTLS server is no longer enrolled")
 
@@ -870,6 +871,8 @@ def _plain_login_route(server_url):
 
 
 def restore(account_class, client_class, server_url, session, *, offline=False):
+    # An opt-in storage key may seal the stored value; see session_key.
+    session = session_key.unseal(session)
     if not session.startswith(_SESSION_PREFIX):
         # The native SDK uses the URL embedded in older blobs; never redirect
         # those blobs to a certificate-enrolled server on the basis of metadata.

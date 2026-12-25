@@ -57,6 +57,12 @@ the server session revokes both credentials, and inactive accounts cannot renew.
 A password change also revokes refresh credentials, including the one held by
 the caller if its access token is retained.
 
+## Purging deleted items
+
+The server stores when it received each deletion. `POST /api/v1/collection/<uid>/item/purge/` lets
+the owner of a collection remove the older versions of an item, 30 days after its deletion and once
+the deletion itself holds no content. Set `ETEBASE_ITEM_PURGE_ENABLED=false` to refuse these requests (404).
+
 ## Requirements
 
 - Python 3.10+
@@ -292,8 +298,8 @@ endpoints accept anonymous requests and use that address for rate limits.
 
 **Set `ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN` whenever the web app is on a
 different host or port from the DAV origin.** Use the web app's HTTPS origin
-without a path, query or fragment. With no override, the server uses
-`ETEBASE_OUTBOUND_CALDAV_ORIGIN`. An invalid web origin disables pairing.
+without a path, query or fragment. Leave the variable unset to use
+`ETEBASE_OUTBOUND_CALDAV_ORIGIN`. An empty or invalid value disables pairing.
 Setting a web origin alone leaves pairing off.
 
 For example, with DAV on `calendar.example.com` and approval on
@@ -348,7 +354,7 @@ isolated local network. Missing or invalid responses block protected operations.
 
 Free storage counts current encrypted metadata and distinct linked chunks of live
 owned collections. Historical revisions stay available. Unlinked uploads have
-a separate 25 MiB allowance and expire after 24 hours, reclaimed on the next
+a separate 50 MiB allowance and expire after 24 hours, reclaimed on the next
 upload or by `python manage.py cleanup_hosted_uploads` in bounded batches.
 Reservations expire after ten minutes. Staging allows up to 1024 files per
 owner and 128 MiB for Premium and legacy accounts. The shared pool allows

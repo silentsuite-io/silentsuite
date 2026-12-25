@@ -10,8 +10,8 @@
  * guests, alarms, labels and private extensions never leave the device.
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
-import { resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
+import { isUtcTimeZone, resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
+import { fromVEvent, inUtcForm, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 
 export const INVITATION_MARKER = 'X-SILENTSUITE-INVITE';
@@ -52,8 +52,10 @@ export interface InvitationRevision {
 
 // ── Mailboxes ──
 
-const LOCAL_PART = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
-const DOMAIN = /^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+// The same alphabet and top-level label as the hosted service: an address it would refuse with the
+// whole batch is refused here, while it is typed.
+const LOCAL_PART = /^[A-Za-z0-9!$&'*+/=_~-]+(\.[A-Za-z0-9!$&'*+/=_~-]+)*$/;
+const DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])$/i;
 
 /**
  * One bare mailbox (`local@domain`), with the domain lowercased; null for anything else: display
@@ -244,11 +246,19 @@ export function invitationTimeForm(event: Pick<CalendarEvent, 'allDay' | 'timezo
   if (event.timezone) {
     const zone = resolveTimeZone(event.timezone);
     if (!zone) throw new InvitationUnsupportedError('zone');
-    return { kind: 'zone', zone };
+    return isUtcTimeZone(zone) ? { kind: 'utc' } : { kind: 'zone', zone };
   }
   // A floating time means "the reader's own clock": each guest would see another instant.
   if (event.floating === true) throw new InvitationUnsupportedError('floating');
   return { kind: 'utc' };
+}
+
+/**
+ * Throws when an occurrence cannot share its series' form: dates and times do not mix. A UTC and a
+ * zoned time do, since both name an instant.
+ */
+function assertSameValueType(occurrence: TimeForm, series: TimeForm): void {
+  if ((occurrence.kind === 'date') !== (series.kind === 'date')) throw new InvitationUnsupportedError('recurrence');
 }
 
 /** Throws {@link InvitationUnsupportedError} when the event cannot be sent as it is stored. */
@@ -417,10 +427,30 @@ function eventLines(input: InvitationIcsInput, form: TimeForm, part: {
 }
 
 /**
+ * Throws {@link InvitationUnsupportedError} when no invitation file can be written for `input`: a
+ * time form or rule a guest could misread, or more changed dates than one invitation carries.
+ */
+export function assertInvitationSendable(input: InvitationIcsInput): void {
+  // An occurrence takes the series' time form, which its RECURRENCE-ID must share.
+  const form = invitationTimeForm(input.series ?? input.event);
+  if (input.recurrenceId) {
+    // A moved occurrence keeps its series' form; anything else cannot be named by RECURRENCE-ID.
+    assertSameValueType(invitationTimeForm(input.event), form);
+    return;
+  }
+  assertInvitable(input.event);
+  // Refused rather than cut short: a guest would silently keep the old time of the dates left out.
+  if (input.method === 'REQUEST' && (input.overrides ?? []).filter((o) => !o.cancelled).length > MAX_INVITATION_OVERRIDES) {
+    throw new InvitationUnsupportedError('recurrence');
+  }
+}
+
+/**
  * A fresh invitation file for one guest: VCALENDAR with METHOD, a generated VTIMEZONE when the
  * event is in a zone, and the event (or one occurrence), CRLF line ends, folded at 75 octets.
  */
 export function buildInvitationIcs(input: InvitationIcsInput): string {
+  assertInvitationSendable(input);
   const organizer = normalizeMailbox(input.organizer);
   const guest = normalizeMailbox(input.guest);
   if (!organizer || !guest) throw new Error('Invalid mailbox');
@@ -428,14 +458,7 @@ export function buildInvitationIcs(input: InvitationIcsInput): string {
   if (!/^\d{8}T\d{6}Z$/.test(input.stamp)) throw new Error('Invalid timestamp');
   if (!/^[\x21-\x7e]{1,255}$/.test(input.event.uid)) throw new Error('Invalid UID');
   const normalized = { ...input, organizer, guest };
-  // An occurrence takes the series' time form, which its RECURRENCE-ID must share.
   const form = invitationTimeForm(input.series ?? input.event);
-  if (input.recurrenceId) {
-    // A moved occurrence keeps its series' form; anything else cannot be named by RECURRENCE-ID.
-    if (invitationTimeForm(input.event).kind !== form.kind) throw new InvitationUnsupportedError('recurrence');
-  } else {
-    assertInvitable(input.event);
-  }
 
   const lines = [
     'BEGIN:VCALENDAR',
@@ -452,7 +475,7 @@ export function buildInvitationIcs(input: InvitationIcsInput): string {
     cancelled: input.cancelled === true,
   }));
   if (!input.recurrenceId && input.method === 'REQUEST') {
-    for (const override of (input.overrides ?? []).filter((o) => !o.cancelled).slice(0, MAX_INVITATION_OVERRIDES)) {
+    for (const override of (input.overrides ?? []).filter((o) => !o.cancelled)) {
       lines.push(...eventLines(normalized, form, {
         event: { ...override.event, uid: input.event.uid },
         recurrenceId: override.recurrenceId,
@@ -512,13 +535,14 @@ export function occurrenceInvitation(series: CalendarEvent, instance: Date): Inv
  */
 export function withOccurrenceOverride(series: CalendarEvent, instance: Date, occurrence: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> {
   const form = invitationTimeForm(series);
-  if (invitationTimeForm(occurrence).kind !== form.kind) throw new InvitationUnsupportedError('recurrence');
-  const retained = (occurrence.unknownProperties ?? []).filter((line) => {
+  assertSameValueType(invitationTimeForm(occurrence), form);
+  const stored = inUtcForm(occurrence);
+  const retained = (stored.unknownProperties ?? []).filter((line) => {
     const name = propertyName(line);
     return name !== 'RECURRENCE-ID' && name !== 'RRULE' && name !== 'RDATE' && name !== 'EXRULE' && name !== 'EXDATE';
   });
   const written = toVEvent({
-    ...occurrence,
+    ...stored,
     uid: series.uid,
     recurrenceRule: null,
     exceptions: [],
@@ -567,8 +591,12 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent):
     if (!at || index === -1) return block;
     const shifted = shiftRecurrenceExclusions(before, before, after, [at])[0]!;
     if (shifted.getTime() !== at.getTime()) moved = true;
+    // Other parameters (RANGE=THISANDFUTURE) say which dates the override is for: they stay.
+    const params = Object.entries(topLevelProperty(block, 'RECURRENCE-ID')!.params)
+      .filter(([name]) => name !== 'TZID' && name !== 'VALUE')
+      .map(([name, value]) => `;${name}=${value}`);
     const next = [...block];
-    next[index] = timeProperty('RECURRENCE-ID', shifted, form);
+    next[index] = timeProperty(`RECURRENCE-ID${params.join('')}`, shifted, form);
     return next;
   });
   return moved ? { overrides, overridesForm: storedForm(form) } : undefined;

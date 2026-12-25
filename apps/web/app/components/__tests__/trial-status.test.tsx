@@ -537,14 +537,14 @@ describe('seven-day trial status near Settings', () => {
       expect(subscriptionReads()).toBe(1)
     })
 
-    it('shows no page countdown on a self-hosted build', async () => {
+    it('asks Billing nothing on a self-hosted build', async () => {
       state.selfHosted = true
       routeBilling([() => json(running)])
       seed(running.accountNotice)
       renderWithIntl(<SubscriptionPage />)
       await flush()
-      expect(document.body).not.toHaveTextContent(countdownText)
-      expect(within(card()).getByText('Trialing')).toBeInTheDocument()
+      expect(document.body).toHaveTextContent('Your own server needs no subscription.')
+      expect(subscriptionReads()).toBe(0)
     })
 
     it('hides an already shown price once another account replaces the owner', async () => {

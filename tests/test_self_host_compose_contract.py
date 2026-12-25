@@ -45,6 +45,7 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "ETEBASE_MFA_ENCRYPTION_KEY",
     "ETEBASE_WEBAUTHN_ORIGIN",
     "ETEBASE_CALENDAR_WAKE_ORIGIN",
+    "ETEBASE_ITEM_PURGE_ENABLED",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -147,6 +148,7 @@ def test_mfa_settings_default_to_off_with_no_key():
     assert environment["ETEBASE_MFA_ENCRYPTION_KEY"] == "${ETEBASE_MFA_ENCRYPTION_KEY:-}"
     assert environment["ETEBASE_WEBAUTHN_ORIGIN"] == "${ETEBASE_WEBAUTHN_ORIGIN:-}"
     assert environment["ETEBASE_CALENDAR_WAKE_ORIGIN"] == "${ETEBASE_CALENDAR_WAKE_ORIGIN:-}"
+    assert environment["ETEBASE_ITEM_PURGE_ENABLED"] == "${ETEBASE_ITEM_PURGE_ENABLED:-true}"
     updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
     assert '["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa' in updater
     assert '== ["false", ""]' in updater
@@ -173,18 +175,23 @@ def test_calendar_wake_setting_is_documented_and_off_by_default():
     assert "ETEBASE_CALENDAR_WAKE_ORIGIN=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
 
 
-@pytest.mark.parametrize("name", ["ETEBASE_WEBAUTHN_ORIGIN", "ETEBASE_CALENDAR_WAKE_ORIGIN"])
+ORIGIN_UPGRADES = [
+    (None, "", True),
+    (None, "https://cloud.example.org", False),
+    ("", "https://cloud.example.org", False),
+    ("https://cloud.example.org", "https://cloud.example.org", True),
+    ("https://cloud.example.org", "https://app.silentsuite.io", False),
+    ("https://cloud.example.org", "", False),
+    ("", None, False),
+]
+PURGE_UPGRADES = [(None, "true", True), (None, "false", False), (None, "", False), ("true", "false", False)]
+
+
 @pytest.mark.parametrize(
-    "before,after,accepted",
-    [
-        (None, "", True),
-        (None, "https://cloud.example.org", False),
-        ("", "https://cloud.example.org", False),
-        ("https://cloud.example.org", "https://cloud.example.org", True),
-        ("https://cloud.example.org", "https://app.silentsuite.io", False),
-        ("https://cloud.example.org", "", False),
-        ("", None, False),
-    ],
+    "name,before,after,accepted",
+    [("ETEBASE_WEBAUTHN_ORIGIN", *case) for case in ORIGIN_UPGRADES]
+    + [("ETEBASE_CALENDAR_WAKE_ORIGIN", *case) for case in ORIGIN_UPGRADES]
+    + [("ETEBASE_ITEM_PURGE_ENABLED", *case) for case in PURGE_UPGRADES],
 )
 def test_upgrade_with_existing_mfa_settings(tmp_path, name, before, after, accepted):
     # Run the updater's actual normalization filter on MFA-aware installations.

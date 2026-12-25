@@ -1,5 +1,7 @@
-version: "3.7"
-
+# umbrelOS copies data/ only when the app is installed; an update replaces this file. The
+# router configuration and startup scripts are therefore written here, not mounted from
+# data/, so that installed apps receive changes to them. Every $ in them is doubled
+# because Compose interpolates this file.
 services:
   app_proxy:
     environment:
@@ -13,8 +15,52 @@ services:
   router:
     image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
     restart: on-failure
-    volumes:
-      - ${APP_DATA_DIR}/data/router:/etc/nginx/conf.d:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        cat > /etc/nginx/conf.d/default.conf <<'EOF'
+        # SilentSuite app router: one origin for the web app and the Etebase server.
+        # Keeps the external Host (including port), binary bodies, POST trailing slashes
+        # and websocket upgrades. Adds no authorization or registration headers.
+
+        map $$http_upgrade $$connection_upgrade {
+            default upgrade;
+            ''      close;
+        }
+
+        server {
+            listen 8080;
+            server_name _;
+
+            access_log off;
+            # HTTP error records append the request line; nginx cannot redact it here.
+            # Discard request-specific errors, including proxy failures. Master/startup
+            # diagnostics retain the image's main error logger.
+            error_log /dev/null;
+            client_max_body_size 64m;
+
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header Upgrade $$http_upgrade;
+            proxy_set_header Connection $$connection_upgrade;
+            proxy_redirect off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+
+            location /api/ {
+                proxy_request_buffering off;
+                proxy_buffering off;
+                proxy_pass http://silentsuite_server_1:3735;
+            }
+
+            location / {
+                proxy_pass http://silentsuite_web_1:3000;
+            }
+        }
+        EOF
+        exec nginx -g 'daemon off;'
     # nginx resolves these names at startup. Restart when Compose replaces either upstream.
     depends_on:
       web:
@@ -35,11 +81,77 @@ services:
     user: "0:0"
     network_mode: none
     restart: "no"
-    entrypoint: ["/bin/sh", "/bootstrap/init.sh"]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        #!/bin/sh
+        # One-shot, network-less preparation of SilentSuite's own bind-mounted directories.
+        # Runs as root in the server image only to give that image's user ownership of /data
+        # and /config, and to write the private server configuration. It touches nothing else.
+        set -eu
+
+        case "$${DATABASE_PASSWORD:-}" in
+          '' | *[!0-9a-f]*)
+            echo "[init] database password is missing or not lowercase hex" >&2
+            exit 1
+            ;;
+        esac
+
+        uid="$$(id -u etebase)"
+        gid="$$(id -g etebase)"
+
+        # Older pinned images already use the original account and lack this helper.
+        if [ -x /usr/local/libexec/upgrade-volume-owner ]; then
+          /usr/local/libexec/upgrade-volume-owner
+        fi
+        # Keep the server user from replacing entries while root prepares the mounts.
+        chown 0:0 /data /config
+        chmod 700 /data /config
+        for path in /data/media /data/static /data/secret.txt /config/etebase-server.ini; do
+          if [ -L "$$path" ]; then
+            echo "[init] refusing a symbolic link at $$path" >&2
+            exit 1
+          fi
+        done
+        mkdir -p /data/media /data/static
+        chown -h "$$uid:$$gid" /data/media /data/static
+        if [ -e /data/secret.txt ]; then
+          [ -f /data/secret.txt ] && [ "$$(stat -c %h /data/secret.txt)" = 1 ] || exit 1
+          chown -h "$$uid:$$gid" /data/secret.txt
+          chmod 600 /data/secret.txt
+        fi
+
+        umask 077
+        tmp=$$(mktemp /config/.etebase-server.ini.XXXXXX)
+        trap 'rm -f "$$tmp"' EXIT
+        cat > "$$tmp" <<EOF
+        [global]
+        secret_file = /data/secret.txt
+        debug = false
+        static_root = /data/static
+        media_root = /data/media
+
+        [allowed_hosts]
+        allowed_host1 = *
+
+        [database]
+        engine = django.db.backends.postgresql
+        name = silentsuite
+        user = silentsuite
+        password = $${DATABASE_PASSWORD}
+        host = silentsuite_postgres_1
+        port = 5432
+        EOF
+        chown "$$uid:$$gid" "$$tmp"
+        chmod 600 "$$tmp"
+        mv -T "$$tmp" /config/etebase-server.ini
+        trap - EXIT
+        chown "$$uid:$$gid" /config /data
+        echo "[init] server directories prepared"
     environment:
       DATABASE_PASSWORD: ${APP_SILENTSUITE_DB_PASSWORD}
     volumes:
-      - ${APP_DATA_DIR}/data/bootstrap:/bootstrap:ro
       - ${APP_DATA_DIR}/data/server:/data
       - ${APP_DATA_DIR}/data/server-config:/config
 
@@ -49,7 +161,45 @@ services:
     # Package-only startup wrapper: the same collectstatic/migrations/two-worker uvicorn
     # lifecycle as the shared image entrypoint, with access logging disabled and a
     # private umask for first-boot files.
-    entrypoint: ["/bin/sh", "/bootstrap/server-start.sh"]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        #!/bin/sh
+        # SilentSuite Umbrel package startup wrapper.
+        #
+        # Runs the same server lifecycle as the shared image entrypoint — collectstatic,
+        # database migrations, then uvicorn with two workers — with two package-runtime
+        # guarantees the image entrypoint does not provide:
+        #   1. HTTP access logging and WebSocket connection INFO records are disabled.
+        #      Explicit startup messages and Uvicorn warnings/errors remain available.
+        #   2. umask 077, so files the server creates under /data start private and the
+        #      first-boot secret is never group/world-readable, even briefly.
+        #
+        # No Django superuser step exists here: the package never configures one.
+        set -eu
+
+        umask 077
+        cd /app
+
+        # Parity with the image entrypoint: explicit arguments run directly.
+        if [ "$$#" -gt 0 ]; then
+          exec "$$@"
+        fi
+
+        echo "[package-start] collecting static assets..."
+        python manage.py collectstatic --noinput --verbosity 0
+
+        echo "[package-start] applying database migrations..."
+        python manage.py migrate --noinput
+
+        echo "[package-start] starting uvicorn (access and connection logs disabled)..."
+        TRUSTED_PROXY_IPS="$${TRUSTED_PROXY_IPS:-127.0.0.1}"
+        exec uvicorn etebase_server.asgi:application \
+            --host 0.0.0.0 --port 3735 \
+            --workers 2 --proxy-headers --no-access-log --log-level warning \
+            --forwarded-allow-ips "$$TRUSTED_PROXY_IPS"
+      - server-start
     depends_on:
       init:
         condition: service_completed_successfully
@@ -70,7 +220,6 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/server:/data
       - ${APP_DATA_DIR}/data/server-config:/etc/etebase-server:ro
-      - ${APP_DATA_DIR}/data/bootstrap:/bootstrap:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client,sys; c=http.client.HTTPConnection('localhost',3735,timeout=5); c.request('GET','/api/v1/authentication/is_etebase/'); sys.exit(0 if c.getresponse().status<500 else 1)"]
       interval: 15s
@@ -81,6 +230,8 @@ services:
   postgres:
     image: postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e
     restart: on-failure
+    # Let PostgreSQL finish a clean shutdown when umbrelOS stops or updates the app.
+    stop_grace_period: 1m
     shm_size: 128mb
     environment:
       POSTGRES_DB: silentsuite

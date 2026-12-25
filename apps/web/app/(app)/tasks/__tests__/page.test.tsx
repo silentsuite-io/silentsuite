@@ -1244,6 +1244,28 @@ describe('TasksPage mobile metadata line and dialog reachability', () => {
     expect(within(titleColumn).queryByText('Urgent')).not.toBeInTheDocument()
   })
 
+  it('shows no priority for a task without one, and saves one only when it is chosen', () => {
+    visibleLists()
+    storeMock.taskState.updateTask.mockReset()
+    storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task', priority: undefined })]
+    renderWithIntl(<TasksPage />)
+    expect(screen.queryByText('Medium')).not.toBeInTheDocument()
+
+    // The dialog starts with no priority selected, and saving another field leaves it unset.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit Task' }))
+    const [low, medium] = ['Low', 'Medium'].map((name) => dialog.getByRole('button', { name }))
+    expect(medium!.className).toBe(low!.className)
+    fireEvent.change(dialog.getByPlaceholderText('Task title'), { target: { value: 'Beta task' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(storeMock.taskState.updateTask.mock.calls).toEqual([['alpha', { title: 'Beta task' }]])
+
+    fireEvent.click(screen.getByText('Alpha task'))
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Medium' }))
+    expect(storeMock.taskState.updateTask).toHaveBeenLastCalledWith('alpha', { priority: 'medium' })
+  })
+
   it('scrolls the TaskDialog body with an ordinary constrained div around the pending-safe fieldset', () => {
     visibleLists()
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]

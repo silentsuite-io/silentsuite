@@ -1,6 +1,6 @@
 import { StrictMode, useState } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
+import { afterEach, describe, expect, it, beforeEach, onTestFinished, vi } from 'vitest'
 import type { CalendarEvent } from '@silentsuite/core'
 import { deserializeCalendarEvent, serializeCalendarEvent } from '@silentsuite/core'
 import { expandEventRecurrence, fromVEvent, parseICalDateValue } from '@silentsuite/core'
@@ -405,6 +405,23 @@ describe('EventDialog edit calendar selection', () => {
         }),
       )
     })
+  })
+
+  it('shows a stored UTC event as UTC and lets it move to the own zone; a plain UTC instant shows in the own zone', async () => {
+    const own = mocks.preferences.defaultTimezone
+    mocks.preferences.defaultTimezone = 'Europe/Berlin'
+    onTestFinished(() => { mocks.preferences.defaultTimezone = own })
+    const stored = (timezone?: string) => ({ ...makeEvent(), ...deserializeCalendarEvent(serializeCalendarEvent(makeEvent({ timezone, recurrenceRule: null }))), id: 'event-item-1' })
+
+    const plain = renderWithIntl(<EventDialog mode="edit" event={stored()} onClose={mocks.onClose} />)
+    expect(screen.getByLabelText('Event timezone')).toHaveValue('Europe/Berlin')
+    plain.unmount()
+
+    renderWithIntl(<EventDialog mode="edit" event={stored('UTC')} onClose={mocks.onClose} />)
+    expect(screen.getByLabelText('Event timezone')).toHaveValue('UTC')
+    fireEvent.change(screen.getByLabelText('Event timezone'), { target: { value: 'Europe/Berlin' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.updateEvent).toHaveBeenCalledWith('event-item-1', expect.objectContaining({ timezone: 'Europe/Berlin' })))
   })
 
   it('includes calendarId in the edit patch when the selected calendar changes', async () => {

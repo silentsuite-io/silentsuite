@@ -40,7 +40,7 @@ taking the server down.
 
 ## Feature Access
 
-In self-hosted mode, all features are unlocked for every user. There are no subscription tiers or feature gates.
+A self-hosted server has no subscription tiers. Some optional features need extra server setup.
 
 ## Creating Additional Admin Users
 

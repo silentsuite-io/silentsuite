@@ -524,6 +524,17 @@ def cached_user_server_identity(username):
         return True, row[columns.index("server_identity")] if "server_identity" in columns else None
 
 
+def has_pending_items(username):
+    """Whether this account's cache holds item changes that wait for upload."""
+    with _cache_reader() as execute:
+        return execute is not None and execute(
+            "SELECT 1 FROM itementity i JOIN collectionentity c ON c.id = i.collection_id "
+            'JOIN "user" u ON u.id = c.local_user_id '
+            'WHERE u.username = ? AND (i.dirty OR i."new") LIMIT 1',
+            (username,),
+        ).fetchone() is not None
+
+
 def clear_unconfigured_cached_users(configured_users, db_path=None):
     """Clear orphaned account caches left by an interrupted deferred removal."""
     configured = {(user or "").strip() for user in configured_users}
@@ -1131,6 +1142,13 @@ def is_write_refused(error):
     )
 
 
+def _edits_state(rows):
+    """Fingerprint of pending item rows; any later edit gives another one."""
+    return hashlib.sha256(msgpack.packb([
+        (row.id, bytes(row.eb_item), row.new, row.dirty, row.deleted) for row in rows
+    ])).hexdigest()
+
+
 class StorageException(Exception):
     pass
 
@@ -1557,7 +1575,9 @@ class Etebase:
     def sync_collection_list(self):
         """Sync the list of collections (push then pull)."""
         self.push_collection_list()
+        self.pull_collection_list()
 
+    def pull_collection_list(self):
         col_mgr = self.etebase.get_collection_manager()
         stoken = self.user.stoken
         done = False
@@ -2794,6 +2814,130 @@ class Etebase:
                         batch=batch,
                     )
                     return 1
+
+    # --- Edits the server refuses because of the member's role ---
+
+    def _refused_rows(self, col_mgr, cache_col):
+        """Return the collection and its pending edits that the member's role rules out.
+
+        Decided by the access level the server last sent, never by an upload
+        error: a plan limit, an expired session or a proxy can cause those. A
+        collection with a queued change of its own is left out, because its
+        access level is not refreshed while that change waits.
+        """
+        if cache_col is None or cache_col.deleted or cache_col.dirty or cache_col.new:
+            return None, []
+        rows = list(self._collection_dirty_get(cache_col).order_by(models.ItemEntity.id))
+        if not rows or hosted_plan.dav_access(self).paused(cache_col.uid):
+            return None, []
+        col = _load_collection(col_mgr, cache_col.eb_col)
+        if (
+            col.collection_type not in SERVICE_FOR_TYPE
+            or col.access_level != CollectionAccessLevel.ReadOnly
+        ):
+            return None, []
+        return col, rows
+
+    def refused_edits(self):
+        """Describe the refused edits of each collection. Local only."""
+        found = []
+        with db.atomic_connection():
+            col_mgr = self.etebase.get_collection_manager()
+            for cache_col in self.user.collections:
+                try:
+                    col, rows = self._refused_rows(col_mgr, cache_col)
+                except CollectionIntegrityError:
+                    continue
+                if rows:
+                    found.append({
+                        "collection": cache_col.uid,
+                        "name": dict(col.meta).get("name") or "Collection",
+                        "count": len(rows),
+                        "deleted": sum(1 for row in rows if row.deleted),
+                        "state": _edits_state(rows),
+                    })
+        return found
+
+    def read_refused_edits(self, uid, state):
+        """Return (suffix, [(uid, deleted, content)]) of the edits shown as ``state``.
+
+        ``content`` is None for a deletion and for an edit that cannot be
+        read. Returns None when the edits changed since. Local only.
+        """
+        with db.atomic_connection():
+            col_mgr = self.etebase.get_collection_manager()
+            cache_col = models.CollectionEntity.get_or_none(local_user=self.user, uid=uid)
+            col, rows = self._refused_rows(col_mgr, cache_col)
+            if not rows or _edits_state(rows) != state:
+                return None
+            item_mgr = col_mgr.get_item_manager(col)
+            entries = []
+            for row in rows:
+                content = None
+                if not row.deleted:
+                    try:
+                        content = bytes(item_mgr.cache_load(row.eb_item).content)
+                    except Exception:  # noqa: BLE001 - listed as unreadable in the file
+                        pass
+                entries.append((row.uid, row.deleted, content))
+            return ".vcf" if col.collection_type == "etebase.vcard" else ".ics", entries
+
+    def discard_refused_edits(self, uid, state):
+        """Replace the edits shown as ``state`` with the server's current versions.
+
+        Returns False, discarding nothing, when the edits changed since or the
+        account may write again. Raises, also discarding nothing, when a server
+        copy cannot be read. The caller holds the account's exclusive session.
+        """
+        with db.database_proxy.connection_context():
+            col_mgr = self.etebase.get_collection_manager()
+            cache_col = models.CollectionEntity.get_or_none(local_user=self.user, uid=uid)
+            col, rows = self._refused_rows(col_mgr, cache_col)
+            if not rows or _edits_state(rows) != state:
+                return False
+            item_mgr = col_mgr.get_item_manager(col)
+            versions = {}
+            new_items = [item_mgr.cache_load(row.eb_item) for row in rows if row.new]
+            for chunk in batch(new_items, 30):
+                # An upload whose answer was lost can have put a new item there.
+                for item in item_mgr.fetch_updates(chunk, None).data:
+                    versions[item.uid] = item
+            for item in new_items:
+                if item.uid not in versions:
+                    # Never uploaded: gone, exactly as if it had been deleted remotely.
+                    item.delete()
+                    versions[item.uid] = item
+            for row in rows:
+                if not row.new:
+                    versions[row.remote_uid] = item_mgr.fetch(row.remote_uid)
+                item = versions[row.remote_uid]
+                if item.uid != row.remote_uid:
+                    raise StorageException("server returned another item")
+                if not item.deleted:
+                    # Decrypt first: an unreadable copy must not replace an edit.
+                    bytes(item.content)
+            current = _verified_collection(col_mgr.fetch(uid))
+            if current.deleted or current.access_level != CollectionAccessLevel.ReadOnly:
+                # Store the new role, so that the edits are no longer called refused.
+                self.pull_collection_list()
+                return False
+            with self._mutation_session_guard():
+                with db.database_proxy.atomic("IMMEDIATE"):
+                    self._assert_session_current()
+                    cache_col = models.CollectionEntity.get_by_id(cache_col.id)
+                    _col, rows = self._refused_rows(col_mgr, cache_col)
+                    if _edits_state(rows) != state:
+                        return False
+                    with _DavStateBatch(cache_col) as dav_batch:
+                        for row in rows:
+                            row.dirty = row.new = False
+                            row.save(only=[models.ItemEntity.dirty, models.ItemEntity.new])
+                            # From here on it is an ordinary pull of that item.
+                            if self._apply_pulled_item(
+                                cache_col, col, item_mgr, versions[row.remote_uid], batch=dav_batch
+                            ) is not True:
+                                raise StorageException("server version was not applied")
+                    return True
 
     # --- CRUD operations ---
 

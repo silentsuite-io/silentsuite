@@ -4241,6 +4241,11 @@ interface EtebaseActions {
       heldText?: HeldTextCheck
       /** A contact save's captured record base (#744 §8); contacts save only through it. */
       contactBase?: ContactEditingBase
+      /**
+       * Calendar only: write only while the event is still at this revision, or, when null, at the
+       * one held here; offline it is queued at that revision. A changed event is refused with 'changed'.
+       */
+      expectedRevision?: string | null
     },
   ) => Promise<'remote' | 'queued' | false>
 
@@ -6925,6 +6930,25 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           beforeDispatch()
           return await queue()
         }
+      }
+      if (type === 'calendar' && options?.expectedRevision !== undefined) {
+        const revision = core.savedRevisionOf(item)
+        // Offline, the item held here is what the edit is queued against, so it must be the expected one.
+        if (!revision || (options.expectedRevision ?? revision) !== revision) {
+          options.onRefused?.('changed')
+          return false
+        }
+        const result = await core.updateItemIfUnchanged(account, collection, item, content, options.meta, {
+          etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()),
+        })
+        assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        if (result.kind === 'conflict') {
+          options.onRefused?.('changed')
+          return false
+        }
+        set({ itemCache: new Map(get().itemCache).set(itemUid, result.item) })
+        options.onSaved?.(result.etag)
+        return 'remote'
       }
       // The SDK changes its argument before dispatch. Keep the saved cache
       // intact for a refused bundled task edit or a discarded calendar update.

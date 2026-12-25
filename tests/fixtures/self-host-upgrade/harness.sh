@@ -249,6 +249,7 @@ grep -qxF ETEBASE_MFA_ENROLLMENT_ENABLED=false "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_MFA_ENCRYPTION_KEY= "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_WEBAUTHN_ORIGIN= "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_CALENDAR_WAKE_ORIGIN= "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_ITEM_PURGE_ENABLED=true "$FIXTURE_WORK/server-env"
 rm -- "$FIXTURE_WORK/server-env"
 probe read
 retry_rejected ./update.sh upgrade --version "$PRIOR"

@@ -12,7 +12,8 @@ import { formatDate } from '@/app/lib/date'
 import { timezoneOptions } from '@/app/lib/tz'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { isSelfHosted } from '@/app/lib/self-hosted'
+import { normalizeServerUrl } from '@/app/lib/server-url'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
 import { ChangeLoginEmail } from '@/app/(app)/settings/account/change-login-email'
@@ -32,6 +33,7 @@ interface AccountDetails {
 export default function AccountPage() {
   const android = useTranslations('AndroidSettings')
   const { user, hostedPlan } = useAuthStore()
+  const ownServer = isSelfHosted || user?.id === 'self-hosted'
   const [account, setAccount] = useState<AccountDetails | null>(null)
   const [loading, setLoading] = useState(true)
   const [preferencesSyncStatus, setPreferencesSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
@@ -58,7 +60,7 @@ export default function AccountPage() {
   const allTimezones = useMemo(() => timezoneOptions(defaultTimezone), [defaultTimezone])
 
   useEffect(() => {
-    if (isSelfHosted) {
+    if (ownServer) {
       setLoading(false)
       return
     }
@@ -79,17 +81,14 @@ export default function AccountPage() {
       }
     }
     fetchAccount()
-  }, [])
+  }, [ownServer])
 
   const connectedServer = useMemo(() => {
-    const stored = localStorage.getItem('silentsuite-server-url')
-    if (isSelfHosted || isCustomServer(stored ?? undefined)) {
-      return stored ?? ETEBASE_SERVER_URL ?? 'Self-Hosted'
-    }
-    return 'silentsuite.io'
-  }, [])
+    if (!ownServer) return 'silentsuite.io'
+    return normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? ETEBASE_SERVER_URL)
+  }, [ownServer])
 
-  const email = account?.email ?? user?.email ?? '—'
+  const email = (account?.email ?? user?.email) || '—'
   const createdAt = account?.createdAt
     ? (() => {
         const d = new Date(account.createdAt)
@@ -98,7 +97,7 @@ export default function AccountPage() {
           : formatDate(d, dateFormat)
       })()
     : '—'
-  const status = hostedPlan === 'free' ? 'Free' : isSelfHosted ? 'Self-Hosted' : (account?.provisioningStatus ?? (isAndroidBundle ? android('unavailable') : 'Free trial'))
+  const status = hostedPlan === 'free' ? 'Free' : ownServer ? 'Self-Hosted' : (account?.provisioningStatus ?? (isAndroidBundle ? android('unavailable') : 'Free trial'))
 
   const syncPreferencesNow = async () => {
     setPreferencesSyncStatus('syncing')

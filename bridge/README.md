@@ -191,6 +191,14 @@ Semantics:
 - `--install-autostart` exits non-zero when the service manager did not confirm the start; the installers report that honestly instead of claiming success.
 - Startup prints the requested listeners and one `Listening:` / `Listener not bound:` line per address only when stdout is an interactive terminal. The launchd log file (`StandardOutPath`), the systemd journal and redirected output receive bounded lines without addresses, hostnames or ports; export `SILENTSUITE_LISTENER_DETAIL=1` to print them there, or use the tray menu / dashboard Network card. Python log records are redacted separately.
 
+## Sign-in key (Experimental)
+
+Off by default. Turn on **Sign-in key** under Experimental in the dashboard, or set `"sessionKeyProtection": true` in `settings.json`. At the next start the Bridge encrypts each saved sign-in with a random key kept in the operating system credential store (Secret Service, macOS Keychain or Windows Credential Manager), so a copy of the data folder no longer opens the account. New sign-ins use the key right away.
+
+- Headless and Docker installs without a credential store: set `SILENTSUITE_SESSION_KEY_FILE` to a file outside the data folder that holds a base64-encoded 32-byte key (for example `openssl rand -base64 32`, mounted as a Docker secret). Setting the variable turns the feature on; after changing or removing it, or setting it while the credential store holds the key, sign in again. `--install-autostart` does not capture it.
+- If the credential store is unavailable, sign-ins stay in the older format and the dashboard and log say so. A locked store pauses that account until it is unlocked; a missing key asks you to sign in again.
+- Before installing an older Bridge, turn the setting off and start the Bridge once. Otherwise the older version asks you to sign in again.
+
 ## Self-Update
 
 The Bridge can check for and apply updates from the CLI:

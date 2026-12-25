@@ -577,7 +577,8 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /complete restored account/i }))
     await screen.findByTestId('step-create-vault')
-    expect(recordSignupStep).toHaveBeenCalledWith('account_created')
+    // The step is recorded in an effect, which can run after the screen is already in the document.
+    await waitFor(() => expect(recordSignupStep).toHaveBeenCalledWith('account_created'))
     expect(recordSignupStep).not.toHaveBeenCalledWith('completed')
     fireEvent.click(screen.getByTestId('step-create-vault'))
     expect(recordSignupStep.mock.calls.slice(-2)).toEqual([['completed'], ['completed_premium']])

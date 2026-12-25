@@ -44,7 +44,8 @@ export function useEventInvitationsEnabled(): boolean {
 
 /**
  * What this account may do with invitations:
- * - `off`: nothing is shown (switch off, or no way to send in this app).
+ * - `off`: nothing is shown (switch off, no way to send in this app, or a hosted account not known
+ *   to be Premium: a plan still unread, or one from before Free and Premium).
  * - `premium`: hosted Free; the control carries a Premium tag and sends nothing.
  * - `on`: `hosted` is "Send invitation" through SilentSuite (hosted accounts, rechecked by the
  *   service on every send); `device` is "Use my email app" (not in the Android or iOS app, which
@@ -59,9 +60,15 @@ export function invitationAccess(enabled: boolean, hostedPlan: string | null | u
   if (!enabled) return { kind: 'off' }
   const hostedAccount = isHostedBillingAccount()
   if (hostedAccount && hostedPlan === 'free') return { kind: 'premium' }
+  if (hostedAccount && hostedPlan !== 'premium') return { kind: 'off' }
   const hosted = hostedAccount
   const device = !isAndroidBundle && !isIOSStore
   return hosted || device ? { kind: 'on', hosted, device } : { kind: 'off' }
+}
+
+/** The access right now, asked again before each send: the plan or the switch may have changed since it was shown. */
+export function currentInvitationAccess(): InvitationAccess {
+  return invitationAccess(readEventInvitationExperiment(), useAuthStore.getState().hostedPlan)
 }
 
 export function useInvitationAccess(): InvitationAccess {

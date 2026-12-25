@@ -18,7 +18,7 @@ import { Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { completedPlanStep } from '@/app/lib/public-analytics'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
-import { normalizeServerUrl } from '@/app/lib/server-url'
+import { normalizeServerUrl, withProtocol } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
@@ -1493,7 +1493,7 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">You&apos;re self-hosting</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Your account was created on your own server. All features are unlocked.
+          Your account was created on your own server.
         </p>
       </div>
 
@@ -1506,8 +1506,7 @@ function StepSelfHostSupport({ onNext }: { onNext: () => void }) {
           <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">Free forever</h3>
         </div>
         <p className="text-sm leading-relaxed text-[rgb(var(--muted))]">
-          Self-hosting is completely free. No limits, no feature gates, no expiry.
-          You run the server, you own the data.
+          Self-hosting is completely free. You run the server, you own the data.
         </p>
         <div className="mt-4">
           <Button
@@ -2108,11 +2107,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     formDataRef.current = data
     setReferralDeclined(false)
     // The store saves this server selection once the account exists on it, so a
-    // failed or abandoned signup keeps the previous setting.
-    const normalizedUrl = serverUrl.trim() ? normalizeServerUrl(serverUrl) : undefined
+    // failed or abandoned signup keeps the previous setting. It also drops the
+    // one-time ?bootstrap_token= that this request may still need.
+    const normalizedUrl = serverUrl.trim() ? withProtocol(serverUrl) : undefined
 
     const identifier = normalizeEmailForComparison(data.email || '')
-    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl)
+    const selfHosted = isSelfHosted || isCustomServer(normalizedUrl && normalizeServerUrl(normalizedUrl))
 
     if (selfHosted) {
       // A fresh attempt supersedes any pending installation-owner request.

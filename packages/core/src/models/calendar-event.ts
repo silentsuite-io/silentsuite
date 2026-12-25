@@ -1,6 +1,6 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
-import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
+import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import { expandRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -390,6 +390,13 @@ export function fromVEvent(veventStr: string): CalendarEvent {
   return event;
 }
 
+/**
+ * Names UTC as the event's own zone beside a UTC value. `...Z` alone cannot tell a chosen UTC from
+ * the plain instant most apps write, which the web app shows in the user's zone.
+ */
+const UTC_ZONE_PROPERTY = 'X-SILENTSUITE-TZID';
+const UTC_ZONE_LINE = new RegExp(`^${UTC_ZONE_PROPERTY}:(.*)$`, 'i');
+
 function readVEvent(veventStr: string): CalendarEvent {
   const vevent = parseVEvent(veventStr);
 
@@ -426,6 +433,11 @@ function readVEvent(veventStr: string): CalendarEvent {
   // Captured from the wire value before parsing: a gap wall time cannot be recovered later.
   const startWallClock = isAllDay ? undefined : gapWallClock(startTzid, vevent.dtstart);
 
+  // The marker counts only for a UTC start: another app may have moved the event to another form.
+  const utcLabel = (vevent.unknownProperties ?? []).map((line) => UTC_ZONE_LINE.exec(line)?.[1]).find(Boolean);
+  const utcZone = !isAllDay && !startTzid && /Z$/i.test(vevent.dtstart) && utcLabel && isUtcTimeZone(utcLabel) ? utcLabel : undefined;
+  const unknownProperties = (vevent.unknownProperties ?? []).filter((line) => !UTC_ZONE_LINE.test(line));
+
   const now = new Date();
 
   return {
@@ -443,13 +455,13 @@ function readVEvent(veventStr: string): CalendarEvent {
     // Preserve CATEGORIES for round-trip; default to [] for legacy records
     categories: vevent.categories ?? [],
     // Preserve the TZID from DTSTART so we can round-trip it correctly
-    timezone: startTzid ?? undefined,
+    timezone: startTzid ?? utcZone,
     ...(startIsFloating ? { floating: true as const } : {}),
     ...(startWallClock ? { startWallClock } : {}),
     ...(endFromDuration ? { duration: vevent.duration! } : {}),
     ...(vevent.status ? { status: vevent.status } : {}),
     ...(vevent.transp ? { transp: vevent.transp } : {}),
-    ...(vevent.unknownProperties ? { unknownProperties: [...vevent.unknownProperties] } : {}),
+    ...(unknownProperties.length > 0 ? { unknownProperties } : {}),
     ...(vevent.unknownComponents
       ? { unknownComponents: vevent.unknownComponents.map((block) => [...block]) }
       : {}),
@@ -568,7 +580,8 @@ export type StartForm = 'date' | 'utc' | 'floating' | 'tzid';
 
 function startForm(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating'>): StartForm {
   if (event.allDay) return 'date';
-  if (event.timezone) return 'tzid';
+  // A UTC zone is stored in the UTC form, see inUtcForm.
+  if (event.timezone) return isUtcTimeZone(event.timezone) ? 'utc' : 'tzid';
   return event.floating === true ? 'floating' : 'utc';
 }
 
@@ -577,14 +590,15 @@ function unquote(value: string | undefined): string | undefined {
   return value !== undefined && /^".*"$/.test(value) ? value.slice(1, -1) : value;
 }
 
-/** The index of a component's own RECURRENCE-ID line, or -1. */
-function recurrenceIdIndex(block: readonly string[]): number {
+/** The index of a component's own `name` line, or -1. */
+function propertyIndex(block: readonly string[], name: string): number {
+  const start = new RegExp(`^${name}[;:]`, 'i');
   let depth = 0;
   for (let i = 0; i < block.length; i++) {
     const line = block[i]!;
     if (/^BEGIN:/i.test(line)) { depth++; continue; }
     if (/^END:/i.test(line)) { depth--; continue; }
-    if (depth === 1 && /^RECURRENCE-ID[;:]/i.test(line)) return i;
+    if (depth === 1 && start.test(line)) return i;
   }
   return -1;
 }
@@ -672,7 +686,7 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
   if (from === to) return block;
   if (from === 'date' || to === 'date') return null;
   if (to === 'tzid' && !isKnownTimeZone(event.timezone!)) return null;
-  const index = recurrenceIdIndex(block);
+  const index = propertyIndex(block, 'RECURRENCE-ID');
   const at = overrideInstant(block, zone);
   if (index === -1 || at === null) return null;
   const date = new Date(at);
@@ -691,6 +705,43 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
   return next;
 }
 
+/** An override's own times with `TZID=UTC`, as earlier versions stored them, in the UTC form. */
+function overrideInUtcForm(block: string[]): string[] {
+  const next = [...block];
+  for (const name of ['RECURRENCE-ID', 'DTSTART', 'DTEND']) {
+    const prop = topLevelProperty(next, name);
+    const zone = prop?.params['TZID'];
+    if (!prop || !zone || !isUtcTimeZone(zone) || !/^\d{8}T\d{6}Z?$/i.test(prop.value)) continue;
+    const params = Object.entries(prop.params).filter(([key]) => key !== 'TZID').map(([key, value]) => `;${key}=${value}`);
+    const line = `${name}${params.join('')}:${prop.value.replace(/Z$/i, '')}Z`;
+    const marker = name === 'DTSTART' && propertyIndex(next, UTC_ZONE_PROPERTY) === -1;
+    next.splice(propertyIndex(next, name), 1, line, ...(marker ? [`${UTC_ZONE_PROPERTY}:${decodeTimeZone(zone)}`] : []));
+  }
+  return next;
+}
+
+/**
+ * `event` with times in the UTC zone in the UTC form (`...Z`), as it is stored. `TZID=UTC` would
+ * need a VTIMEZONE, and the Bridge serves such values as `TZID=UTC:...Z`, which RFC 5545 forbids.
+ * The zone itself is kept in {@link UTC_ZONE_PROPERTY}, so the event still reads as a UTC event.
+ * Not part of `toVEvent`: a connected calendar's times are compared in the form its provider uses.
+ */
+export function inUtcForm(event: CalendarEvent): CalendarEvent {
+  if (event.allDay || !event.timezone || !isUtcTimeZone(event.timezone)) return event;
+  return {
+    ...event,
+    timezone: undefined,
+    floating: undefined,
+    startWallClock: undefined,
+    unknownProperties: [
+      ...(event.unknownProperties ?? []).filter((line) => !UTC_ZONE_LINE.test(line)),
+      `${UTC_ZONE_PROPERTY}:${event.timezone}`,
+    ],
+    // The overrides still have the form they were read with, so they are rewritten to match.
+    ...(event.overrides ? { overridesForm: event.overridesForm ?? startForm(event) } : {}),
+  };
+}
+
 /**
  * Serialize a CalendarEvent to a string for Etebase item content.
  * Produces a complete VCALENDAR document (RFC 5545 compliant).
@@ -702,10 +753,11 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
  * {@link overridesBefore}). Only a changed DTSTART form rewrites or drops them (see
  * `overrideInForm`).
  */
-export function serializeCalendarEvent(event: CalendarEvent): string {
+export function serializeCalendarEvent(source: CalendarEvent): string {
+  const event = inUtcForm(source);
   const vevent = toVEvent(event);
   const vtimezones = (event.vtimezones ?? []).map((block) => generateRetainedComponent(block, 'VTIMEZONE'));
-  const overrides = writtenOverrides(event).map((block) => generateRetainedComponent(block, 'VEVENT'));
+  const overrides = writtenOverrides(event).map((block) => generateRetainedComponent(overrideInUtcForm(block), 'VEVENT'));
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',

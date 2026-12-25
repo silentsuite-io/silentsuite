@@ -157,8 +157,8 @@ function sortTasks(tasks: Task[]): Task[] {
       const diff = a.due_date.getTime() - b.due_date.getTime()
       if (diff !== 0) return diff
     }
-    // By priority (urgent > high > medium > low)
-    return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
+    // By priority (urgent > high > medium > low); a task without one sorts with medium.
+    return PRIORITY_ORDER[a.priority ?? 'medium'] - PRIORITY_ORDER[b.priority ?? 'medium']
   })
 }
 
@@ -551,7 +551,7 @@ function TaskDialog({
   const [startDate, setStartDate] = useState<string | null>(dateInputValue(task?.start_date))
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   const datesValid = startDate !== null && dueDate !== null
-  const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium')
+  const [priority, setPriority] = useState<Priority | undefined>(task ? task.priority : 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? (task?.completed ? 'completed' : 'needs-action'))
   const [percentComplete, setPercentComplete] = useState(task?.percent_complete ?? (task?.completed ? 100 : 0))
   const [location, setLocation] = useState(task?.location ?? '')
@@ -587,7 +587,7 @@ function TaskDialog({
     description: task?.description ?? '',
     start: dateInputValue(task?.start_date),
     due: dateInputValue(task?.due_date),
-    priority: task?.priority ?? 'medium',
+    priority: task?.priority,
     status: task?.status ?? (task?.completed ? 'completed' : 'needs-action'),
     percentComplete: task?.percent_complete ?? (task?.completed ? 100 : 0),
     location: task?.location ?? '',
@@ -967,7 +967,8 @@ function PrioritySelector({
   disabled = false,
   disabledTitle,
 }: {
-  value: Priority
+  /** Undefined for a task without a priority. */
+  value: Priority | undefined
   onChange: (p: Priority) => void
   disabled?: boolean
   disabledTitle?: string
@@ -992,7 +993,7 @@ function PrioritySelector({
   useEffect(() => {
     if (open) {
       requestAnimationFrame(() => {
-        const idx = priorities.indexOf(value)
+        const idx = priorities.findIndex((p) => p === value)
         optionsRef.current[idx >= 0 ? idx : 0]?.focus()
       })
     }
@@ -1027,11 +1028,11 @@ function PrioritySelector({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${PRIORITY_COLORS[value]} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${value ? PRIORITY_COLORS[value] : 'text-[rgb(var(--muted))]'} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
         title={disabled ? (disabledTitle ?? tp('subscriptionRequired')) : undefined}
       >
         <Flag className="h-3 w-3" />
-        {tp(PRIORITY_LABELS[value])}
+        {tp(value ? PRIORITY_LABELS[value] : 'priority')}
         <ChevronDown className="h-3 w-3" />
       </button>
       {open && (
@@ -1039,7 +1040,7 @@ function PrioritySelector({
           className="absolute right-0 top-full z-30 mt-1 w-32 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           role="listbox"
           aria-label={tp('priority')}
-          aria-activedescendant={`priority-${value}`}
+          aria-activedescendant={value && `priority-${value}`}
           onKeyDown={handleListKeyDown}
         >
           {priorities.map((p, i) => (
@@ -1226,16 +1227,18 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             </span>
           )}
           {/* Below md the due date and priority sit under the title, leaving the row width to the title. */}
-          {!expanded && (
+          {!expanded && (task.due_date || task.priority) && (
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
                   {formatDueDate(tp, task.due_date, closed, now)}
                 </span>
               )}
-              <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
-                {tp(PRIORITY_LABELS[task.priority])}
-              </span>
+              {task.priority && (
+                <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
+                  {tp(PRIORITY_LABELS[task.priority])}
+                </span>
+              )}
             </div>
           )}
           {!expanded && <LabelChips labels={task.categories} className="mt-1" />}
@@ -1248,7 +1251,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               {formatDueDate(tp, task.due_date, closed, now)}
             </span>
           )}
-          {!expanded && (
+          {!expanded && task.priority && (
             <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium max-md:hidden ${PRIORITY_COLORS[task.priority]}`}>
               {tp(PRIORITY_LABELS[task.priority])}
             </span>

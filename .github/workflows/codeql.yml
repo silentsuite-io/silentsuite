@@ -45,7 +45,7 @@ jobs:
           fi
           echo "upload=$upload" >> "$GITHUB_OUTPUT"
 
-          # Limit mobile builds only on PRs. Workflow changes exercise both.
+          # Limit mobile builds and Rust only on PRs. Workflow changes exercise all.
           include_if_changed() {
             local language=$1 status=0
             shift
@@ -64,6 +64,7 @@ jobs:
             apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
             LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown \
             tests/fixtures/external-caldav tests/mtls
+          include_if_changed rust android/sync-core
           include_if_changed swift ios .github/workflows/ios.yml
           jq -cnr --args '"languages=" + ($ARGS.positional | tojson)' "${languages[@]}" >> "$GITHUB_OUTPUT"
 

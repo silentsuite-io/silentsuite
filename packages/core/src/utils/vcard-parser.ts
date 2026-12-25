@@ -68,6 +68,11 @@ export interface VCard {
   unknownProperties?: string[];
 }
 
+/** True when a phone, email or address row holds more than its type. */
+export function hasContactValue(row: VCardPhone | VCardEmail | VCardAddress): boolean {
+  return Object.entries(row).some(([part, value]) => part !== 'type' && Boolean(value?.trim()));
+}
+
 /** Canonical SilentSuite favorite extension property name (uppercased). */
 export const FAVORITE_PROPERTY = 'X-SILENTSUITE-FAVORITE';
 

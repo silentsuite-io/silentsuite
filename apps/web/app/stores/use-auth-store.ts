@@ -8,6 +8,7 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { normalizeServerUrl } from '@/app/lib/server-url'
 import { classifyEndedHistory, parseAccountNotice, parseFreeOffer, type AccountNotice, type EndedHistory, type FreeOffer } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
 import { refreshHostedSession } from '@/app/lib/hosted-session'
@@ -1131,7 +1132,7 @@ function isSignInCancelled(err: unknown): boolean {
   return err instanceof Error && err.name === 'MfaLoginCancelled'
 }
 
-function authErrorMessage(err: unknown): string {
+function authErrorMessage(err: unknown, serverUrl?: string): string {
   if (!(err instanceof Error)) return 'Login failed'
   const mfa = mfaPageText(err)
   if (mfa) return mfa
@@ -1142,9 +1143,15 @@ function authErrorMessage(err: unknown): string {
     return AUTH_RATE_LIMIT_MESSAGE
   }
   if (raw.includes('fetch') || raw.includes('network') || raw.includes('timeout') || raw.includes('timed out')) {
-    return AUTH_TEMPORARY_UNAVAILABLE_MESSAGE
+    return withLocalNetworkHint(AUTH_TEMPORARY_UNAVAILABLE_MESSAGE, serverUrl)
   }
   return 'Login failed. Please try again.'
+}
+
+/** Browsers block a public site such as app.silentsuite.io from a local-network server until the user allows it. */
+function withLocalNetworkHint(message: string, serverUrl?: string): string {
+  return isSelfHosted || !isCustomServer(serverUrl) ? message
+    : `${message} If your server is on your local network, allow this site to access your local network.`
 }
 
 // A cached limit can restrict a validated offline session. It can never
@@ -2906,7 +2913,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     })
   },
 
-  createEtebaseAccount: signupSingleFlight(async (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => {
+  createEtebaseAccount: signupSingleFlight(async (email: string, password: string, signupUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => {
+    // Only the sign-up request itself may carry the URL's one-time ?bootstrap_token=.
+    const serverUrl = signupUrl && normalizeServerUrl(signupUrl)
     const existing = get().pendingSignup
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
@@ -2933,7 +2942,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             ? await etebaseSignUp(email, password, serverUrl, owner)
             : hosted
               ? await hostedEtebaseSignUp(email, password, serverUrl, signupAuthority, current)
-              : await etebaseSignUp(email, password, serverUrl)
+              : await etebaseSignUp(email, password, signupUrl)
       } catch (signupErr) {
         // Owner-authorization failures and cancellations never fall back to login.
         if (isOwnerOperationFailure(signupErr)) throw signupErr
@@ -2996,7 +3005,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (raw.includes('conflict') || raw.includes('409') || raw.includes('already')) {
           message = 'An account with this email already exists. Please log in instead.'
         } else if (raw.includes('fetch') || raw.includes('network')) {
-          message = 'Unable to reach the server. Please check your connection and try again.'
+          message = withLocalNetworkHint('Unable to reach the server. Please check your connection and try again.', serverUrl)
         } else {
           message = err.message
         }
@@ -3531,7 +3540,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // The reset also ended the binding by which this page hears a Log out in another tab.
       if (shown && !boundLogoutGeneration()) establishLogoutGeneration(readLogoutGeneration())
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
-      const message = authErrorMessage(err)
+      const message = authErrorMessage(err, serverUrl)
       set({ isLoading: false, error: message })
     } finally {
       // An unbound tab has no logout listener to release a cancelled sign-in.
@@ -3632,7 +3641,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoading: false })
     } catch (err) {
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
-      const message = authErrorMessage(err)
+      const message = authErrorMessage(err, serverUrl)
       set({ isLoading: false, error: message })
     }
   },

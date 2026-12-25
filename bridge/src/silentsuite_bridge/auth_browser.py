@@ -34,6 +34,7 @@ from . import activity, config, etebase_transport
 from .accounts import store_authenticated_account
 from .local_cache import CacheServerIdentityError
 from .privacy_logging import log_bounded_failure
+from .web import COPY_SCRIPT
 
 logger = logging.getLogger("silentsuite-bridge.auth")
 
@@ -359,6 +360,23 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             font-weight: 400;
             text-decoration: underline;
         }
+        .password-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin: 16px 0;
+        }
+        .password-row code { color: #fff; word-break: break-all; }
+        .copy-btn {
+            width: auto;
+            padding: 6px 12px;
+            background: #333;
+            color: #fff;
+            border-radius: 6px;
+            font-size: 11px;
+            flex-shrink: 0;
+        }
         .spinner {
             display: none;
             text-align: center;
@@ -413,7 +431,10 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
         <div id="davPasswordResult" hidden>
             <h1>Save your DAV password</h1>
             <p>Use this password in your calendar and contacts apps. Save it now. The bridge only shows it when it is generated.</p>
-            <p><code id="davPassword"></code></p>
+            <div class="password-row">
+                <code id="davPassword"></code>
+                <button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>
+            </div>
             <button type="button" id="finishLogin">Continue to app setup</button>
         </div>
     </div>
@@ -571,7 +592,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             });
             submitSignIn('/auth/mfa', data, mfaSubmit);
         });
-    </script>
+""" + COPY_SCRIPT + """    </script>
 </body>
 </html>"""
 
@@ -761,7 +782,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                     <label>CalDAV / CardDAV URL</label>
                     <code id="bridgeUrl">BRIDGE_URL</code>
                 </div>
-                <button class="copy-btn" onclick="copyUrl(event, 'bridgeUrl')">Copy</button>
+                <button class="copy-btn" onclick="copy(event, 'bridgeUrl')">Copy</button>
             </div>
             <p class="url-note">CalDAV and CardDAV share the same base URL &mdash; this is normal. Your app will discover calendars and contacts automatically.</p>
             <p class="url-note" style="color:#f59e0b;">If your browser address bar shows another localhost port, that is only the temporary sign-in page. Use the copied app URL above, not the address-bar URL.</p>
@@ -867,33 +888,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
         </div>
     </div>
     <script>
-        function copyUrl(event, id) {
-            var text = document.getElementById(id).textContent;
-            var btn = event.currentTarget;
-            if (navigator.clipboard && window.isSecureContext) {
-                navigator.clipboard.writeText(text).then(function() {
-                    btn.textContent = 'Copied!';
-                    setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-                }).catch(function() {
-                    fallbackCopy(text, btn);
-                });
-            } else {
-                fallbackCopy(text, btn);
-            }
-        }
-        function fallbackCopy(text, btn) {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); btn.textContent = 'Copied!'; }
-            catch(e) { btn.textContent = 'Failed'; }
-            document.body.removeChild(ta);
-            setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
-        }
-        (function redirectWhenDashboardIsReady() {
+""" + COPY_SCRIPT + """        (function redirectWhenDashboardIsReady() {
             var dashboardUrl = 'DASHBOARD_URL';
             var note = document.getElementById('redirectNote');
             if (!dashboardUrl) {

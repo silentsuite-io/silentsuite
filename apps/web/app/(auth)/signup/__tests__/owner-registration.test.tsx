@@ -37,6 +37,7 @@ type CreateWithOwner = (email: string, password: string, serverUrl?: string, own
 function fakeAccount() {
   return {
     authToken: 'synthetic-auth-token',
+    serverUrl: 'https://server.example.test',
     save: vi.fn(async () => 'synthetic-saved-session'),
     getInvitationManager: () => ({ pubkey: new Uint8Array(32) }),
   }

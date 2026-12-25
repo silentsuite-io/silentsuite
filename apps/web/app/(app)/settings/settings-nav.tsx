@@ -27,6 +27,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
   const connected = useHostedEnabled(useHostedSession())
+  const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   const settingsGroups: SettingsGroup[] = [
     {
       id: 'account',
@@ -89,7 +90,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const groups = withAdmin ? [...settingsGroups, adminGroup] : settingsGroups
   return groups.map((group) => ({
     ...group,
-    links: group.links.filter((link) => (!link.hostedOnly || !isSelfHosted) && (!link.desktopOnly || isDesktopBundle)),
+    links: group.links.filter((link) => (!link.hostedOnly || !ownServer) && (!link.desktopOnly || isDesktopBundle)),
   }))
 }
 
@@ -106,8 +107,8 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
   const isOverview = variant === 'overview'
   const countdown = useAccountTrialCountdown()
   const trialDays = countdown ? formatDaysLeft(countdown.daysLeft) : null
-  // Same rule as the sidebar: every self-hosted user administers their own server.
-  const isAdmin = useAuthStore((s) => s.user?.isAdmin) || isSelfHosted
+  // Same rule as the sidebar.
+  const isAdmin = useAuthStore((s) => s.user?.isAdmin && s.user.id !== 'self-hosted') || isSelfHosted
 
   const t = useTranslations('Navigation')
   const groups = useVisibleGroups(isOverview && isAdmin)

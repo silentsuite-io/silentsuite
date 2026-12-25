@@ -37,19 +37,29 @@ that release’s tag.
 ./update.sh upgrade --version vX.Y.Z
 ```
 
-An updater refuses a target that passes new settings to the server which it does
-not know yet, with “The target changes the installed Compose services or
-resource bindings.” This affects updaters up to `v0.5.27-beta` when the target
-is `v0.6.0-beta` or later. It stops before taking sync offline. Run that one
-upgrade with the staged steps below; later upgrades can use the command above.
+An installed updater only accepts the server settings it knows. It refuses a
+release that adds others, with “The target changes the installed Compose
+services or resource bindings.” It stops before taking sync offline. Use the
+staged steps below for that upgrade. They are needed when you move from
+`v0.5.27-beta` or earlier to a later release.
 
-For your first upgrade from an older supported release, use its installer to
-stage a published target that includes the new updater. The sibling directory
-must be new. Run the updater from the staged release.
+Stage the published target with your installed installer, then run the updater
+from the staged release. The sibling directory must be new.
 
 ```bash
 bash ./install.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 bash ../silentsuite-vX.Y.Z/update.sh upgrade --install-dir "$PWD"
+```
+
+Installers up to `v0.5.24-beta` refuse releases after `v0.5.24-beta`, with “is
+not a valid SilentSuite release manifest (image repository).” From those versions,
+stage with the installer of the release you are moving to instead. Download it from
+`https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh`
+and save it as `../install-vX.Y.Z.sh`. Stage with it, then run the same `update.sh`
+command as above.
+
+```bash
+bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 ```
 
 If staging stops with a message that the release is a draft or is missing files,

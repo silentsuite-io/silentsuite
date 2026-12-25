@@ -4,7 +4,9 @@ import http.server
 import json
 import logging
 import os
+import shutil
 import socket
+import subprocess
 import threading
 import urllib.error
 import urllib.parse
@@ -23,6 +25,9 @@ from silentsuite_bridge.auth_browser import (
     BoundedAuthHTTPServer,
     browser_login,
 )
+from silentsuite_bridge.web import COPY_SCRIPT, DASHBOARD_HTML
+
+NODE = shutil.which("node")
 
 
 def _post_auth(server, fields):
@@ -460,6 +465,23 @@ def test_auth_post_completes_without_another_browser_request():
     assert "generated-dav-password" not in payload["setupPage"]
     assert server.auth_complete.is_set()
     store.assert_called_once_with("alice@example.com", "stored-session", "https://server.silentsuite.io")
+
+
+def test_sign_in_page_offers_the_dashboard_copy_button_for_the_dav_password():
+    button = """<button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>"""
+    assert button in AUTH_PAGE_HTML
+    assert button in DASHBOARD_HTML
+    for page in (AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML, DASHBOARD_HTML):
+        assert page.count(COPY_SCRIPT) == 1
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to parse the sign-in page scripts")
+@pytest.mark.parametrize("page", [AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML], ids=["sign-in", "success"])
+def test_sign_in_page_script_parses(tmp_path, page):
+    script = tmp_path / "page.js"
+    script.write_text(page.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")
+    check = subprocess.run([NODE, "--check", str(script)], capture_output=True, text=True, timeout=60)
+    assert check.returncode == 0, check.stderr
 
 
 def test_auth_persistence_failure_does_not_retain_exception_values(

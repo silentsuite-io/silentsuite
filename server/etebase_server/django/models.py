@@ -221,6 +221,9 @@ class CollectionItemRevision(models.Model):
     meta = models.BinaryField(editable=True, blank=False, null=False)
     current = models.BooleanField(db_index=True, default=True, null=True)
     deleted = models.BooleanField(default=False)
+    # When the server received the deletion; NULL on live revisions. It is on the revision, not the item:
+    # an older server version leaves NULL on what it writes, so a stale time can never cause an early purge.
+    deleted_at = models.DateTimeField(null=True)
 
     objects: models.manager.BaseManager["CollectionItemRevision"]
 

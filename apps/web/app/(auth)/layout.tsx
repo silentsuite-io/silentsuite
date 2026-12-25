@@ -1,5 +1,6 @@
 'use client'
 
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -137,8 +138,8 @@ export default function AuthLayout({
           {children}
         </div>
 
-        {/* Terms and conditions */}
-        {pathname === '/signup' && (
+        {/* Terms and conditions of the hosted service */}
+        {pathname === '/signup' && !isSelfHosted && (
           <p className="mt-6 text-center text-xs text-[rgb(var(--muted))] transition-colors">
             By continuing, you agree to our{' '}
             <a
