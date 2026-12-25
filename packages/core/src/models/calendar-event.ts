@@ -472,14 +472,21 @@ function readVEvent(veventStr: string): CalendarEvent {
 }
 
 /**
- * End of the occurrence of `event` that starts at `start`: its source DURATION applied with
- * nominal days and weeks in the event's own zone while that DURATION still matches the event,
- * otherwise its fixed length.
+ * End of the occurrence of `event` that starts at `start`: for an all-day event as many calendar
+ * days later as the event has (a day can last 23 or 25 hours), otherwise its source DURATION
+ * applied with nominal days and weeks in the event's own zone while that DURATION still matches
+ * the event, otherwise its fixed length.
  */
 export function occurrenceEnd(
   event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating' | 'duration' | 'startDate' | 'endDate'>,
   start: Date,
 ): Date {
+  if (event.allDay) {
+    const days = (recurrenceCivil(event.endDate, undefined, true) - recurrenceCivil(event.startDate, undefined, true)) / 86_400_000;
+    const dayStart = (offset: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
+    // `start` is midnight, except for a changed date with its own time.
+    return new Date(dayStart(days) + start.getTime() - dayStart(0));
+  }
   const duration = currentDuration(event);
   const nominal = duration !== undefined
     ? addICalDuration(start, duration, event.allDay, recurrenceTimeZone(event))

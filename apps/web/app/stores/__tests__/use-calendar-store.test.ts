@@ -2510,3 +2510,46 @@ describe('useCalendarStore shows an event again when its delete neither reached 
     expect(useCalendarStore.getState().events).toEqual([])
   })
 })
+
+describe('all-day series around a clock change', () => {
+  const previousTZ = process.env.TZ
+  beforeEach(() => {
+    resetStore()
+    process.env.TZ = 'Europe/Berlin'
+  })
+  afterEach(() => {
+    if (previousTZ === undefined) delete process.env.TZ
+    else process.env.TZ = previousTZ
+  })
+
+  const series = (start: string, end: string) => [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+    'BEGIN:VEVENT', 'UID:all-day', `DTSTART;VALUE=DATE:${start}`, `DTEND;VALUE=DATE:${end}`, 'RRULE:FREQ=WEEKLY', 'SUMMARY:Weekend', 'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')
+  const lastDays = (ics: string) => [
+    ...new Set(expandEventsForRange([deserializeCalendarEvent(ics)], { start: new Date(2026, 2, 1), end: new Date(2026, 11, 1) })
+      .map((entry) => `${entry.startDate.getDay()}-${entry.endDate.getDay()} ${entry.endDate.getHours()}`)),
+  ]
+
+  it.each([
+    ['a weekend, over the autumn change', '20260905', '20260907', '6-1 0'],
+    ['a Sunday, over the autumn change', '20260906', '20260907', '0-1 0'],
+    ['a Sunday that starts on the spring change', '20260329', '20260330', '0-1 0'],
+  ])('%s: every date has its full days', (_name, start, end, expected) => {
+    expect(lastDays(series(start, end))).toEqual([expected])
+  })
+
+  it.each([
+    ['20260905', '20260907', '20261024', '20261026'],
+    ['20260906', '20260907', '20261025', '20261026'],
+  ])('a series from %s to %s renamed from the clock change on is saved with its full days', async (start, end, from, to) => {
+    const slot = new Date(2026, 9, Number(from.slice(6)))
+    const master = seedRemote(series(start, end))
+    for (const scope of ['this', 'this_and_future'] as const) {
+      useCalendarStore.setState({ events: [master] })
+      await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Renamed' }, scope, slot)
+      expect(lastScoped().copyContent).toMatch(new RegExp(`^DTSTART;VALUE=DATE:${from}\\r?\\nDTEND;VALUE=DATE:${to}\\r?$`, 'm'))
+    }
+  })
+})
