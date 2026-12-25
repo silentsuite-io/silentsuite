@@ -22,8 +22,7 @@ on:
   # Main pushes run the same checks, so a combination of merged pull requests
   # that breaks this workflow shows on main.
   push:
-    # The feature branch is temporary: a new workflow cannot be started by hand before it is on main.
-    branches: [main, feat/backup-roundtrip]
+    branches: [main]
     paths: *paths
   workflow_dispatch:
 
