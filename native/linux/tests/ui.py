@@ -620,7 +620,8 @@ class DemoTests(AppTestCase):
         self.assertEqual(self.place(self.controls('Planning,')[0]).y, top)
 
         # Longer, and to another day.
-        self.drag((x + day, noon + 2 * hour - 3), (x + day, noon + 3 * hour - 3),
+        # GTK rounds places down for each widget around, so its last pixels are a little further down.
+        self.drag((x + day, noon + 2 * hour + 1), (x + day, noon + 3 * hour + 1),
                   lambda: self.screenshot('week-longer'))
         self.see('Event moved')
         self.wait(lambda: self.height('Picnic') > 2.8 * hour, 'the event does not get longer')
