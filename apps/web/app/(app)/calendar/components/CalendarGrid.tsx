@@ -278,6 +278,8 @@ export interface EventClickInfo {
   /** The instance date for this occurrence */
   instanceDate: Date
   position: { x: number; y: number }
+  /** The times it was dragged or resized to. */
+  dropped?: { startDate?: Date; endDate: Date }
 }
 
 interface CalendarGridProps {
@@ -578,12 +580,12 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [setSelectedEvent, onEventClick],
   )
 
-  /** A dragged or resized date of a series opens in the editor, as that date rather than the series' first. */
+  /** A dragged or resized date of a series opens in the editor with its new times, which asks what they apply to. */
   const openOccurrence = useCallback(
-    (eventId: string, masterId: string) => {
+    (eventId: string, masterId: string, dropped: EventClickInfo['dropped']) => {
       setSelectedEvent(masterId)
       const de = displayEvents.find((event) => event.id === eventId)
-      if (de) onEventClick?.({ eventId, masterEventId: masterId, instanceDate: de.instanceDate, position: { ...lastClickPos.current } })
+      if (de) onEventClick?.({ eventId, masterEventId: masterId, instanceDate: de.instanceDate, position: { ...lastClickPos.current }, dropped })
     },
     [displayEvents, setSelectedEvent, onEventClick],
   )
@@ -1060,7 +1062,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
       if (newStart.getTime() !== moveStart.originalStart.getTime()) {
         if (moveStart.eventId.includes('__')) {
-          openOccurrence(moveStart.eventId, moveStart.masterId)
+          openOccurrence(moveStart.eventId, moveStart.masterId, { startDate: newStart, endDate: newEnd })
         } else {
           void updateEvent(moveStart.masterId, { startDate: newStart, endDate: newEnd })
           // Phase 2B: Show undo toast
@@ -1458,7 +1460,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
         if (newEnd.getTime() !== resizeStart.originalEnd.getTime()) {
           if (resizeStart.eventId.includes('__')) {
-            openOccurrence(resizeStart.eventId, resizeStart.masterId)
+            openOccurrence(resizeStart.eventId, resizeStart.masterId, { endDate: newEnd })
           } else {
             void updateEvent(resizeStart.masterId, { endDate: newEnd })
             // Phase 2B: Show undo toast for resize

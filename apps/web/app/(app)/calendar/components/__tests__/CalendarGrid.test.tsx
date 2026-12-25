@@ -539,7 +539,7 @@ describe('CalendarGrid timed-event integration', () => {
   it.each([
     ['dragged', 200, 260],
     ['resized', 296, 360],
-  ])('a %s date of a series opens in the editor as that date, not as the first one', (_name, fromY, toY) => {
+  ])('a %s date of a series opens in the editor as that date with its new times', (name, fromY, toY) => {
     const onEventClick = vi.fn()
     const { target } = renderGestureHarness(false, {
       startDate: new Date(2026, 5, 3, 9, 0), endDate: new Date(2026, 5, 3, 10, 0), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
@@ -552,6 +552,14 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.calendarState.setSelectedEvent).toHaveBeenCalledWith('event-1')
     expect(onEventClick).toHaveBeenCalledTimes(1)
     expect(onEventClick.mock.calls[0]![0]).toMatchObject({ masterEventId: 'event-1', instanceDate: new Date(2026, 6, 13, 9, 0) })
+    const { startDate, endDate } = onEventClick.mock.calls[0]![0].dropped
+    if (name === 'dragged') {
+      expect(startDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 9, 0).getTime())
+      expect(endDate.getTime() - startDate.getTime()).toBe(60 * 60 * 1000)
+    } else {
+      expect(startDate).toBeUndefined()
+      expect(endDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 10, 0).getTime())
+    }
   })
 
   it('#1097: a zero-length event (no DTEND) can be dragged and keeps its zero length', () => {
