@@ -9,6 +9,7 @@ import { itemKey } from '@silentsuite/core/utils/ical-parser'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportListSelector from './ImportListSelector'
+import { readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
 import { assignImportUids, withoutStored } from './import-identity'
@@ -234,7 +235,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           setError('File is too large. Maximum size is 10 MB.')
           return
         }
-        const text = await file.text()
+        const text = await readImportText(file)
         const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({ item: event, text: JSON.stringify(event) })))
         const todoMatches = text.match(/BEGIN:VTODO/gi)
         if (todoMatches) todoCount += todoMatches.length

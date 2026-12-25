@@ -8,6 +8,7 @@ import type { VTodo } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
+import { readImportText } from './read-import-text'
 import { assignImportUids, withoutStored } from './import-identity'
 import { taskToImportTask } from './import-mappers'
 import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
@@ -223,7 +224,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
           setError('File is too large. Maximum size is 10 MB.')
           return
         }
-        const text = await file.text()
+        const text = await readImportText(file)
         if (file.name.endsWith('.csv')) {
           allTasks.push(...await assignImportUids(parseTodoistCsv(text).map((todo) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo) }))))
         } else {

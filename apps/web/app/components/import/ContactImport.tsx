@@ -9,6 +9,7 @@ import type { VCard } from '@silentsuite/core/utils/vcard-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
+import { readImportText } from './read-import-text'
 import { assignImportUids } from './import-identity'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
@@ -180,7 +181,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           setError('File is too large. Maximum size is 50 MB.')
           return
         }
-        const text = await file.text()
+        const text = await readImportText(file)
         if (!current()) return
         const { cards, incomplete } = splitVCardFile(text)
         unreadable += incomplete
