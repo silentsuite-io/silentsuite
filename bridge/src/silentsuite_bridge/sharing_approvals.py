@@ -70,7 +70,7 @@ def parse(raw):
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, ValueError):
+    except (UnicodeError, ValueError, RecursionError):
         return None
     # The same strict shape the web app accepts.
     if not isinstance(data, dict) or data.keys() != _RECORD_KEYS or type(data["v"]) is not int or data["v"] != 1:
