@@ -293,6 +293,23 @@ describe('completed vs incomplete tasks', () => {
     expect(task.completed).toBe(false);
   });
 
+  it('keeps the completion date of a finished task when something else changes', () => {
+    const task = deserializeTask([
+      'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:done', 'SUMMARY:Done', 'STATUS:COMPLETED',
+      'COMPLETED:20260105T101010Z', 'LAST-MODIFIED:20260201T080000Z', 'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n'));
+
+    expect(serializeTask(task)).toContain('\r\nCOMPLETED:20260105T101010Z\r\n');
+    const edited = serializeTask({ ...task, title: 'Renamed', updated_at: new Date('2026-12-25T12:00:00Z') });
+    expect(edited).toContain('\r\nCOMPLETED:20260105T101010Z\r\n');
+    expect(edited).toContain('LAST-MODIFIED:20261225T120000Z');
+  });
+
+  it('falls back to the last change when the completion date is unreadable', () => {
+    const task = fromVTodo('BEGIN:VTODO\r\nUID:odd\r\nSTATUS:COMPLETED\r\nCOMPLETED:soon\r\nLAST-MODIFIED:20260201T080000Z\r\nEND:VTODO');
+    expect(toVTodo(task)).toContain('\r\nCOMPLETED:20260201T080000Z\r\n');
+  });
+
   it('normalizes tasks.org-style completion on re-serialize', () => {
     const task = fromVTodo([
       'BEGIN:VTODO',

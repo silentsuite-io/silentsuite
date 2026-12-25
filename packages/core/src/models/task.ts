@@ -33,6 +33,8 @@ export interface Task {
   /** Absent when the task has no priority (no PRIORITY, or 0). */
   priority?: Priority;
   completed: boolean;
+  /** When a finished task was finished (COMPLETED). Without it, updated_at is written. */
+  completed_at?: Date;
   /** RFC 5545 VTODO STATUS. `completed` remains for legacy callers and is kept in sync. */
   status?: TaskStatus;
   /** RFC 5545 PERCENT-COMPLETE, clamped to 0-100. */
@@ -262,7 +264,7 @@ export function toVTodo(task: Task): string {
   }
 
   if (task.completed) {
-    vtodo.completed = formatICalUtcDateTime(task.updated_at);
+    vtodo.completed = formatICalUtcDateTime(task.completed_at ?? task.updated_at);
   }
 
   return generateVTodo(vtodo);
@@ -282,6 +284,7 @@ export function fromVTodo(vtodoStr: string): Task {
     || vtodo.percentComplete === 100
     || (vtodo.status === undefined && vtodo.completed !== undefined);
   const status = icalStatusToModel(vtodo.status, completed);
+  const completedAt = completed && vtodo.completed ? parseICalDateValue(vtodo.completed) : null;
 
   return {
     id: vtodo.uid,
@@ -294,6 +297,7 @@ export function fromVTodo(vtodoStr: string): Task {
     ...(due?.source ? { due_ical: due.source } : {}),
     priority: icalPriorityToModel(vtodo.priority),
     completed,
+    ...(completedAt && !Number.isNaN(completedAt.getTime()) ? { completed_at: completedAt } : {}),
     status,
     percent_complete: normalizePercent(vtodo.percentComplete, completed),
     location: vtodo.location ?? '',
