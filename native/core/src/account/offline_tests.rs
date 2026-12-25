@@ -673,8 +673,17 @@ fn the_app_starts_fast_with_many_events() {
     let device = Device::new(false);
     let events = (0..10_000).map(|at| {
         // Over ten years, and each tenth is a series.
-        let date = format!("20{:02}{:02}{:02}T", 20 + at / 1000, 1 + at % 12, 1 + at % 28);
-        let rule = if at % 10 == 0 { "\r\nRRULE:FREQ=WEEKLY" } else { "" };
+        let date = format!(
+            "20{:02}{:02}{:02}T",
+            20 + at / 1000,
+            1 + at % 12,
+            1 + at % 28
+        );
+        let rule = if at % 10 == 0 {
+            "\r\nRRULE:FREQ=WEEKLY"
+        } else {
+            ""
+        };
         let event = event(&format!("Event {at}"));
         let event = event.replace("20260602T", &date);
         event.replace("T110000", &format!("T110000{rule}"))

@@ -1297,9 +1297,9 @@ fn internal(detail: &str) -> CoreError {
 }
 
 #[cfg(test)]
-mod offline_tests;
-#[cfg(test)]
 mod kill_tests;
+#[cfg(test)]
+mod offline_tests;
 #[cfg(test)]
 mod queue_tests;
 

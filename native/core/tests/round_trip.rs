@@ -2,7 +2,7 @@
 //! The other client uses the web app's library. `round-trip.mjs` starts the server and this test.
 
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -695,11 +695,22 @@ fn nothing_can_be_read(folder: &Path, words: &[&str]) {
             nothing_can_be_read(&path, words);
             continue;
         }
-        let mut content = fs::read(&path).unwrap();
+        let mut content = match fs::read(&path) {
+            // The app that was just closed is deleting its log.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            content => content.unwrap(),
+        };
         content.extend(path.file_name().unwrap().as_encoded_bytes());
-        for word in words.iter().chain(&[TRAVELLER, "SUMMARY", "Fixture calendar"]) {
+        for word in words
+            .iter()
+            .chain(&[TRAVELLER, "SUMMARY", "Fixture calendar"])
+        {
             let mut parts = content.windows(word.len());
-            assert!(!parts.any(|part| part == word.as_bytes()), "{} can be read", path.display());
+            assert!(
+                !parts.any(|part| part == word.as_bytes()),
+                "{} can be read",
+                path.display()
+            );
         }
     }
 }

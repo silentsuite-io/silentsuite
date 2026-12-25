@@ -356,7 +356,13 @@ fn check_files(folder: &std::path::Path) {
         }
         let content = fs::read(&path).unwrap();
         let words = STATES.iter().copied().flatten().copied();
-        for word in words.chain(["SUMMARY", "BEGIN:VEVENT", "Theirs", "grant-", PASSWORD.as_str()]) {
+        for word in words.chain([
+            "SUMMARY",
+            "BEGIN:VEVENT",
+            "Theirs",
+            "grant-",
+            PASSWORD.as_str(),
+        ]) {
             let mut parts = content.windows(word.len());
             let is_there = parts.any(|part| part == word.as_bytes());
             assert!(!is_there, "{} can be read", path.display());
@@ -396,7 +402,10 @@ fn edits_are_kept(loses: Loses) {
         assert_eq!(after, on_server(&device), "{kill:?}, {ran:?}");
         // The next edit can be there although the user has not heard of it.
         let expected = &STATES[ran.done..(ran.done + 2).min(STATES.len())];
-        assert!(expected.contains(&strings(&after).as_slice()), "{kill:?}, {ran:?}: {after:?}");
+        assert!(
+            expected.contains(&strings(&after).as_slice()),
+            "{kill:?}, {ran:?}: {after:?}"
+        );
         if ran.has_begun {
             assert_eq!(before, after, "{kill:?}, {ran:?}");
         }
@@ -433,7 +442,9 @@ fn a_kept_change_or_the_one_that_replaces_it_survives() {
             let mut account = device.start_offline();
             rename(&mut account, "Lunch break", "Brunch at two").unwrap();
             drop(account);
-            device.other.edit(&device.calendar, &lunch, &event("Theirs"));
+            device
+                .other
+                .edit(&device.calendar, &lunch, &event("Theirs"));
             device.sync_once();
 
             let ran = run(&device, "replace", loses, kill);
@@ -444,7 +455,10 @@ fn a_kept_change_or_the_one_that_replaces_it_survives() {
             if after == ["Brunch at two"] {
                 assert!(left.is_empty(), "{kill:?}, {ran:?}");
             } else {
-                assert!(ran.done == 0 && after == ["Theirs"], "{kill:?}, {ran:?}: {after:?}");
+                assert!(
+                    ran.done == 0 && after == ["Theirs"],
+                    "{kill:?}, {ran:?}: {after:?}"
+                );
                 assert_eq!(left.len(), 1, "{kill:?}, {ran:?}");
                 assert_eq!(left[0].title, "Brunch at two");
             }
@@ -461,14 +475,20 @@ fn a_sign_out_that_is_killed_brings_nothing_back() {
         let account = device.start_offline();
         let is_out = is_signed_out(&account);
         // Until the wish to sign out was stored the user is still signed in, with everything.
-        assert!(is_out || ran.done == 0 || ran.signed_in_again, "{kill:?}, {ran:?}");
+        assert!(
+            is_out || ran.done == 0 || ran.signed_in_again,
+            "{kill:?}, {ran:?}"
+        );
         assert!(!is_out || ran.done < 2, "{kill:?}, {ran:?}");
         drop(account);
         if is_out {
             assert_eq!(*lock(&device.secrets.secret), None, "{kill:?}, {ran:?}");
             let left = fs::read_dir(device.folder()).unwrap();
             let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
-            assert!(left.iter().all(|name| name == "collection-keys"), "{kill:?}: {left:?}");
+            assert!(
+                left.iter().all(|name| name == "collection-keys"),
+                "{kill:?}: {left:?}"
+            );
         } else {
             let (_, account) = start_again(&device);
             assert_eq!(titles(&account), STATES[0], "{kill:?}, {ran:?}");
@@ -482,7 +502,7 @@ fn typed_events_survive_a_kill_at_any_moment() {
     let mut most = 0;
     for at in 0..50 {
         let device = Device::new(false);
-        let time = Duration::from_millis(at * 3);
+        let time = Duration::from_millis(at * 10);
         let ran = run(&device, "type", Loses::Everything, Kill::Later(time));
         check_files(device.folder());
         let account = device.start_offline();
