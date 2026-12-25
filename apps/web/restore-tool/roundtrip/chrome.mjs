@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -146,7 +146,9 @@ async function main() {
       }
       assert.deepEqual(found, files)
       rmSync(download)
-      console.log(`${file}: ${Object.keys(files).length} files as expected in ${Math.round((Date.now() - started) / 1000)} s${await peakMemory(chrome)}`)
+      const size = (statSync(path.join(folder, file)).size / 1024 / 1024).toFixed(1)
+      const seconds = Math.round((Date.now() - started) / 1000)
+      console.log(`${file} (${size} MiB): ${Object.keys(files).length} files as expected in ${seconds} s${await peakMemory(chrome)}`)
       await close()
     }
   } finally {
