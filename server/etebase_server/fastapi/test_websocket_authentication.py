@@ -696,6 +696,7 @@ def directory(monkeypatch, settings):
     spec = importlib.util.find_spec("etebase_server.myauth.ldap")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    fake.connection_class = module.LDAPConnection
     fake.has_user = module.LDAPConnection.get_instance().has_user
     fake.forget_cached_users = module.LDAPConnection._LDAPConnection__user_cache.clear
     monkeypatch.setattr(app_settings, "API_PERMISSIONS_READ", [module.is_user_in_ldap])
@@ -740,6 +741,19 @@ class TestWebsocketDirectoryPermission:
             )
         assert directory.connections == 2
         assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
+
+    @pytest.mark.parametrize("configured, hours, logged", [("", 1, 0), ("5", 5, 0), ("soon", 1, 1)])
+    def test_only_an_invalid_cache_ttl_is_logged_and_only_once(
+        self, directory, settings, caplog, configured, hours, logged
+    ):
+        settings.LDAP_CACHE_TTL = configured
+        directory.connection_class.__instance__ = None  # Read the settings again.
+        for _ in range(3):
+            connection = directory.connection_class.get_instance()
+            assert not connection.has_user("test_user_ws")
+
+        assert connection._LDAPConnection__LDAP_CACHE_TTL == hours
+        assert caplog.text.count("Invalid value for cache_ttl") == logged
 
     def test_user_missing_from_the_directory_gets_no_catch_up(self, ws_client, fake_redis, membership, directory):
         ticket = _issue_ticket(ws_client, membership)
