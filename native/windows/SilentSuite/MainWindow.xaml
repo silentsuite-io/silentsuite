@@ -11,7 +11,7 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <TitleBar x:Name="AppTitleBar" Title="SilentSuite">
+    <TitleBar x:Name="AppTitleBar" Title="SilentSuite" IsTabStop="False">
       <TitleBar.IconSource>
         <ImageIconSource ImageSource="ms-appx:///Assets/SilentSuite.png" />
       </TitleBar.IconSource>

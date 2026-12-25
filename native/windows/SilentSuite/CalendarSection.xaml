@@ -60,7 +60,7 @@
           <KeyboardAccelerator Key="T" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
-      <SelectorBar x:Name="Views" Grid.Column="4">
+      <SelectorBar x:Name="Views" Grid.Column="4" GettingFocus="OnViewsFocus">
         <SelectorBarItem x:Name="MonthItem" Text="Month" />
         <SelectorBarItem x:Name="WeekItem" Text="Week" />
         <SelectorBarItem x:Name="AgendaItem" Text="Agenda" />

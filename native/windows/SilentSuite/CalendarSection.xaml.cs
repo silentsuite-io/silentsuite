@@ -149,6 +149,13 @@ public sealed partial class CalendarSection : Section
     private void OnNew(object sender, RoutedEventArgs e) => NewEvent(
         day == Dates.Today ? DateTime.Today.AddHours(DateTime.Now.Hour + 1) : day.ToDateTime(new TimeOnly(9, 0)));
 
+    // Tab goes to the view that is shown, not to the one that had the focus last.
+    private void OnViewsFocus(UIElement sender, GettingFocusEventArgs e)
+    {
+        if (e.FocusState != FocusState.Keyboard || e.OldFocusedElement is SelectorBarItem) return;
+        e.TrySetNewFocusedElement(Views.SelectedItem);
+    }
+
     private void OnMonthKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) => Select(MonthItem, e);
 
     private void OnWeekKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) => Select(WeekItem, e);
