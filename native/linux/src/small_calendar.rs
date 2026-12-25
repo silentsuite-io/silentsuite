@@ -195,8 +195,7 @@ impl Day {
 
     fn draw(&self, date: CivilDate, selected: CivilDate, today: CivilDate, colors: &[String]) {
         self.label.set_label(&date.day.to_string());
-        self.button
-            .set_action_target_value(Some(&day_target(date)));
+        self.button.set_action_target_value(Some(&day_target(date)));
         self.button.set_action_name(Some("win.show-day"));
         self.button
             .update_property(&[accessible::Property::Label(&text(date, "%A, %B %-d, %Y"))]);

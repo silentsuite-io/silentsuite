@@ -87,7 +87,7 @@ jobs:
         # The system's Python has the bindings for the accessibility bus.
         run: |
           node tests/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
-            xvfb-run -a -s '-screen 0 1280x837x24' dbus-run-session -- \
+            xvfb-run -a -s '-screen 0 1300x860x24' dbus-run-session -- \
             /usr/bin/python3 tests/ui.py target/debug/silentsuite "$RUNNER_TEMP/screenshots"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}

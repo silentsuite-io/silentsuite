@@ -47,6 +47,13 @@ window {
   background: $background;
 }
 
+/* Without a compositor GTK keeps the borders of the window when it fills the screen. */
+window.solid-csd.maximized {
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
 /* Also for keys only: GTK shows it after a key was pressed. */
 *:focus-visible {
   outline: 2px solid $focus-ring;
@@ -768,14 +775,14 @@ statuspage .description {
 
 /* The bar above the page */
 
-.top-bar {
+.page-bar {
   background: $background;
   border-bottom: 1px solid $border;
   min-height: 46px;
   padding: 1px 16px 0;
 }
 
-.top-bar .page-name {
+.page-bar .page-name {
   font-weight: 600;
 }
 

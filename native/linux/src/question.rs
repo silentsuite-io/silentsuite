@@ -68,9 +68,10 @@ pub async fn ask(
         .title(title)
         .child(&content)
         .build();
-    dialog.update_property(&[accessible::Property::Label(title)]);
     if let Some(text) = text {
-        dialog.update_property(&[accessible::Property::Description(text)]);
+        // The title is its name already.
+        let widget = dialog.upcast_ref::<gtk::Widget>();
+        widget.update_property(&[accessible::Property::Description(text)]);
     }
     let (sender, answer) = async_channel::bounded(1);
     for (number, (label, kind)) in answers.iter().enumerate() {

@@ -258,7 +258,7 @@ impl Shell {
 
         let bar = gtk::Box::builder()
             .spacing(4)
-            .css_classes(["top-bar"])
+            .css_classes(["page-bar"])
             .build();
         for part in [
             self.title.upcast_ref::<gtk::Widget>(),
@@ -346,11 +346,8 @@ impl Shell {
 
     pub fn set_collapsed(&self, is_collapsed: bool) {
         self.is_collapsed.set(is_collapsed);
-        self.sidebar.set_width_request(if is_collapsed {
-            COLLAPSED_WIDTH
-        } else {
-            WIDTH
-        });
+        self.sidebar
+            .set_width_request(if is_collapsed { COLLAPSED_WIDTH } else { WIDTH });
         self.name.set_visible(!is_collapsed);
         self.block.set_visible(!is_collapsed);
         for (_, label) in &*self.navigation.borrow() {
@@ -590,10 +587,7 @@ fn open_list_menu(
         item.set_sensitive(is_on);
     }
     if !can_write {
-        let text = format!(
-            "Only an admin of this shared {} can delete it.",
-            words.one
-        );
+        let text = format!("Only an admin of this shared {} can delete it.", words.one);
         menu.add_text(&text, "menu-hint");
     } else if how_many == 1 {
         let text = format!("Create another {} before deleting.", words.one);
