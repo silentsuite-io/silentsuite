@@ -3789,7 +3789,7 @@ export type CreateItemRefusal = 'queue-refused' | 'failed' | 'notebook-deleted'
 /**
  * Why a move that returned null may have left two items: the answer to the copy's upload was lost
  * and the original was not touched ('copy-unknown'), or the copy is saved and the original's delete
- * was not confirmed ('kept-both').
+ * was not confirmed, or was refused and the copy could not be taken back ('kept-both').
  */
 export type MoveUnconfirmed = 'copy-unknown' | 'kept-both'
 
@@ -7222,7 +7222,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         return null
       }
       // The source delete may have landed, but nothing confirmed it and it could not be queued:
-      // the copy stays, since taking it back could leave the item in neither place.
+      // the copy stays, since taking it back could leave the item in neither place. Also said when
+      // the source stays and its copy could not be taken back.
       const keptBoth = (): null => {
         options?.onUnconfirmed?.('kept-both')
         if (!options?.suppressErrorToast) {
@@ -7242,14 +7243,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             beforeDispatch: () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()),
           })
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (result.kind === 'conflict') logger.warn(`[etebase-store] Kept moved ${type} item ${created.uid}: it changed before the rollback`)
+          if (result.kind === 'conflict') {
+            logger.warn(`[etebase-store] Kept moved ${type} item ${created.uid}: it changed before the rollback`)
+            return keptBoth()
+          }
         } catch (rollbackErr) {
           if (!isCurrentAccountEpoch(accountEpoch) || rollbackErr instanceof AccountBoundaryChangedError) return null
           logger.warn(`[etebase-store] Failed to roll back moved ${type} item ${created.uid}`, getSafeErrorDetails(rollbackErr))
+          let rollbackQueued = false
           if (copyRevision) {
             try {
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-              await insertIfNoOutstanding(
+              rollbackQueued = await insertIfNoOutstanding(
                 { type: 'delete', collectionType: type, collectionUid: targetCollection.uid, itemUid: created.uid, expectedEtag: copyRevision },
                 offlineQueueGuard,
               )
@@ -7259,6 +7264,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               console.error('[etebase-store] Failed to queue the rollback of a moved item', getSafeErrorDetails(queueErr))
             }
           }
+          if (!rollbackQueued) return keptBoth()
         }
         return moveFailed()
       }
@@ -7347,6 +7353,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           } catch (rollbackErr) {
             if (!isCurrentAccountEpoch(accountEpoch) || rollbackErr instanceof AccountBoundaryChangedError) return null
             logger.warn(`[etebase-store] Failed to roll back moved ${type} item ${created.uid}`, rollbackErr)
+            console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
+            return keptBoth()
           }
           throw err
         }

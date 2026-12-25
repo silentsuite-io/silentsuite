@@ -1134,6 +1134,25 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(replayRuns).toEqual([])
     })
 
+    it('a single event move whose source delete is refused and whose copy cannot be deleted says both may be there', async () => {
+      const { account, source, target, item, content } = await shownEvent()
+      let targetWrites = 0
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        if (isWriteTo(source)(method, requestPath(url))) return respond(403, { detail: 'Answer 403' })
+        if (isWriteTo(target)(method, requestPath(url)) && (targetWrites += 1) > 1) return respond(502, { detail: 'Answer 502' })
+        return server.handle(url, options)
+      }
+
+      await useCalendarStore.getState().updateEvent(item.uid, { calendarId: target.uid })
+      answerNormally()
+
+      expect(targetWrites).toBe(2)
+      expect(await liveEventCount(account, target)).toBe(1)
+      expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED, { stay: true }])
+    })
+
     // A scoped series edit saves both parts in the source calendar, then moves the new part.
     it.each([
       [502, true],
@@ -1323,6 +1342,70 @@ describe('a move whose answer is lost keeps the copy', () => {
 
       await expectUnmoved(shown)
       expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it.each([403, 409])('says both may be there when the delete of the original is refused with %i and the copy cannot be taken back', async (status) => {
+      const { account, source, target, item } = await shownTask()
+      // The first write to the target saves the copy; the second would take it back.
+      const sourceWrites: string[] = []
+      const targetWrites: string[] = []
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        if (isWriteTo(source)(method, requestPath(url))) {
+          sourceWrites.push('refused')
+          return respond(status, { detail: `Answer ${status}` })
+        }
+        if (isWriteTo(target)(method, requestPath(url)) && targetWrites.push('sent') > 1) return respond(502, { detail: 'Answer 502' })
+        return server.handle(url, options)
+      }
+      const disk = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      onTestFinished(() => disk.restore())
+
+      expect(await move(item, target)).toBe('kept-both')
+      answerNormally()
+
+      expect([sourceWrites.length, targetWrites.length]).toEqual([1, 2])
+      expect(await liveTexts(account, target)).toEqual([CONTENT])
+      expect(await serverState(account, source, item.uid)).toBe(CONTENT)
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[TASK_MOVE_UNCONFIRMED, { stay: true }]])
+    })
+
+    it('says both may be there when the copy changed before it could be taken back', async () => {
+      const { account, source, target, item } = await shownTask()
+      const changed = CONTENT.replace('Water plants', 'Water the garden')
+      EtebaseRequest.default = async (url: string, options: any) => {
+        if (!isWriteTo(source)(String(options?.method ?? 'get').toLowerCase(), requestPath(url))) return server.handle(url, options)
+        // Another device edits the copy while the delete of the original is on its way.
+        answerNormally()
+        const [copy] = await liveItems(account, target)
+        await peerWrites(account, target, copy, changed)
+        return respond(403, { detail: 'Answer 403' })
+      }
+
+      expect(await move(item, target)).toBe('kept-both')
+
+      expect(await liveTexts(account, target)).toEqual([changed])
+      expect(await serverState(account, source, item.uid)).toBe(CONTENT)
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[TASK_MOVE_UNCONFIRMED, { stay: true }]])
+    })
+
+    it('says the task was not moved when the copy is taken back later', async () => {
+      const { account, source, target, item } = await shownTask()
+      let targetWrites = 0
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        if (isWriteTo(source)(method, requestPath(url))) return respond(403, { detail: 'Answer 403' })
+        if (isWriteTo(target)(method, requestPath(url)) && (targetWrites += 1) > 1) return respond(502, { detail: 'Answer 502' })
+        return server.handle(url, options)
+      }
+
+      expect(await move(item, target)).toBe('failed')
+      answerNormally()
+      await replayAll()
+
+      expect(await liveTexts(account, target)).toEqual([])
+      expect(await serverState(account, source, item.uid)).toBe(CONTENT)
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
     })
 
     it.each([true, false])('finishes the move when the delete of the original gets no answer (applied: %s)', async (applied) => {
