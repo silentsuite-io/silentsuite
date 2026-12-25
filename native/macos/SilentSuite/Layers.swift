@@ -29,7 +29,7 @@ struct WebMenu {
 /// What lies over the page and the sidebar: one menu, one hint, and messages that go away.
 @MainActor @Observable
 final class Layers {
-    static let space = "window"
+    nonisolated static let space = "window"
 
     struct Hint {
         enum Side { case trailing, below }
