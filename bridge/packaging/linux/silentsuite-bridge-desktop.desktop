@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SilentSuite Bridge
+Comment=Sync your calendar and contacts apps with SilentSuite
+Exec=/opt/silentsuite-bridge/silentsuite-bridge-desktop
+TryExec=/opt/silentsuite-bridge/silentsuite-bridge-desktop
+Icon=silentsuite-bridge-desktop
+Terminal=false
+Categories=Network;Office;
+StartupWMClass=silentsuite-bridge-desktop

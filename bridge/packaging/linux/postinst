@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+profile=/etc/apparmor.d/silentsuite-bridge-desktop
+if [ "$1" = configure ] && [ -e /etc/apparmor.d/abi/4.0 ]; then
+    # Older AppArmor versions can't read the profile and don't need it.
+    install -m 0644 /opt/silentsuite-bridge/apparmor-profile "$profile"
+    if [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null; then
+        apparmor_parser -r -T -W "$profile" || echo "SilentSuite Bridge: the AppArmor profile was not loaded" >&2
+    fi
+fi

@@ -79,12 +79,12 @@ DEV_CALLEE_PATHS = {
 # collector, gate, policy and notices, README, contract tests and every callee.
 CALLER_PATHS = DEV_CALLEE_PATHS | {
     "bridge/src/silentsuite_bridge/**",
-    "bridge/packaging/windows/**",
+    "bridge/packaging/**",
     "bridge/tests/test_desktop_frozen.py",
 }
 # relink: the Q7 relinking control on the exact archive this job built, before any upload
 # (Codex review of d39e3a9c: Q7 HOLD until the exact package is qualified pre-publication).
-PACKAGE_STEP_ORDER = ("build", "frozen-tests", "facts", "licence-gate", "archive", "installer", "relink", "upload")
+PACKAGE_STEP_ORDER = ("build", "frozen-tests", "facts", "licence-gate", "archive", "installer", "deb", "relink", "upload")
 SOURCE_STEP_ORDER = ("fetch-sources", "verify-sources", "upload-sources")
 PACKAGE_RUNNERS = {"ubuntu-22.04", "windows-latest"}
 FORBIDDEN_TEXT = ("secrets.", "action-gh-release", "gh release", "git tag", "git push", "schedule:")

@@ -36,7 +36,7 @@ on:
       - 'bridge/dev-build/**'
       - 'bridge/entrypoint_desktop.py'
       - 'bridge/silentsuite-bridge-desktop.spec'
-      - 'bridge/packaging/windows/**'
+      - 'bridge/packaging/**'
       - 'bridge/pyproject.toml'
       - 'bridge/tests/desktop_smoke/requirements.txt'
       - 'bridge/src/silentsuite_bridge/**'
@@ -382,6 +382,21 @@ jobs:
           bridge\tests\windows_desktop_installer_check.ps1 -Setup "$out\$name.exe" -Out "$env:RUNNER_TEMP\installer-check"
           $hash = (Get-FileHash "$out\$name.exe" -Algorithm SHA256).Hash.ToLower()
           [IO.File]::AppendAllText("$out\SHA256SUMS", "$hash *$name.exe`n")
+
+      # The commit time keeps development versions in order.
+      - name: Build and check the Linux package
+        id: deb
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          deb="silentsuite-bridge-desktop_dev-${GITHUB_SHA}_amd64.deb"
+          suffix="~dev$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)"
+          bridge/packaging/linux/build-deb.sh "$RUNNER_TEMP/pkg/root" "$RUNNER_TEMP/pkg/out/$deb" "$suffix"
+          xvfb-run -a -s "-screen 0 1280x800x24" bridge/tests/linux_desktop_package_check.sh "$RUNNER_TEMP/pkg/out/$deb"
+          (cd "$RUNNER_TEMP/pkg/out" && sha256sum "$deb" | tee -a SHA256SUMS)
 
       # Q7 on the exact archive written above (assessment.r2.md section 4). The qtbase
       # build inputs are installed only now, after the archive exists.

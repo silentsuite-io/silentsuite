@@ -6,8 +6,8 @@ name: Test Bridge desktop frozen startup (non-publishing)
 # control first freezes the non-product T0 probe in the same environment.
 # Nothing is signed, notarized, released or uploaded except the test receipts
 # and build logs below. No credentials, accounts or services are involved. On
-# Windows the installer built from this bundle is installed, updated and
-# removed again on the throwaway runner.
+# Windows and Linux the installer or package built from this bundle is
+# installed, updated and removed again on the throwaway runner.
 
 on:
   push:
@@ -19,8 +19,9 @@ on:
       - 'bridge/dev-build/notices/*.json'
       - 'bridge/entrypoint_desktop.py'
       - 'bridge/silentsuite-bridge-desktop.spec'
-      - 'bridge/packaging/windows/**'
+      - 'bridge/packaging/**'
       - 'bridge/tests/windows_desktop_installer_check.ps1'
+      - 'bridge/tests/linux_desktop_package_check.sh'
       - 'bridge/src/silentsuite_bridge/**'
       - 'bridge/pyproject.toml'
       - 'bridge/tests/test_desktop_frozen.py'
@@ -216,6 +217,43 @@ jobs:
           bridge\packaging\windows\build-installer.ps1 -SourceRoot $root -OutDir "$env:RUNNER_TEMP\installer" -Name setup
           bridge\tests\windows_desktop_installer_check.ps1 -Setup "$env:RUNNER_TEMP\installer\setup.exe" `
             -Out "$env:RUNNER_TEMP\t4-frozen"
+
+      - name: Install, update and remove with the Linux package
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          root="$RUNNER_TEMP/package-root"
+          mkdir -p "$root"
+          cp -a "$RUNNER_TEMP/frozen/dist/silentsuite-bridge-desktop" bridge/dev-build/notices/NOTICES \
+            bridge/dev-build/README-dev-build.txt "$root/"
+          echo "Test build. See the package job." > "$root/SOURCE.txt"
+          echo "{}" > "$root/BUILD-INFO.json"
+          bridge/packaging/linux/build-deb.sh "$root" "$RUNNER_TEMP/package.deb"
+          xvfb-run -a -s "-screen 0 1280x800x24" bridge/tests/linux_desktop_package_check.sh "$RUNNER_TEMP/package.deb"
+
+      # The runner has many libraries already; these start empty, so a missing dependency shows.
+      - name: Install the Linux package on clean systems
+        if: matrix.runner == 'ubuntu-22.04'
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          for image in ubuntu:22.04 ubuntu:24.04 debian:12 debian:13; do
+            echo "== $image"
+            docker run --rm -v "$RUNNER_TEMP/package.deb:/package.deb:ro" "$image" bash -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /package.deb > /dev/null
+              cd /opt/silentsuite-bridge/_internal
+              find . -type f \( -name "*.so*" -o -name QtWebEngineProcess \) \
+                -exec env LD_LIBRARY_PATH="$PWD" ldd {} + > /tmp/libraries.txt 2>&1 || true
+              grep -q "libc.so.6 =>" /tmp/libraries.txt
+              if grep "not found" /tmp/libraries.txt | sort -u; then echo "missing libraries"; exit 1; fi
+              dpkg --purge silentsuite-bridge-desktop > /dev/null
+              test ! -e /opt/silentsuite-bridge'
+          done
 
       # Receipts and logs only; no bundle or binary is uploaded.
       - name: Upload frozen startup receipt

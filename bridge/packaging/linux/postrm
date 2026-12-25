@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+profile=/etc/apparmor.d/silentsuite-bridge-desktop
+if [ "$1" = remove ] && [ -e "$profile" ]; then
+    if [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null; then
+        apparmor_parser -R "$profile" 2>/dev/null || true
+    fi
+    rm -f "$profile"
+fi

@@ -35,8 +35,8 @@ The program folder is left exactly as PyInstaller built it. The other files
 sit beside it, not inside it.
 
 The Windows installer puts the contents of the program folder and all of these
-files into %LOCALAPPDATA%\Programs\SilentSuite Bridge. This file is called
-README.txt there.
+files into %LOCALAPPDATA%\Programs\SilentSuite Bridge. The Linux package puts
+them into /opt/silentsuite-bridge. This file is called README.txt there.
 
 
 Checking that you have the right build
@@ -127,4 +127,10 @@ are supported.
 The Windows download also holds an installer made from the same program folder.
 It adds a Start menu entry and, if you leave the box ticked, starts the app when
 you sign in. Remove it under Settings > Apps. It isn't signed, so Windows warns
-before it runs. There is no installer for Linux and no code signing.
+before it runs.
+
+The Linux download also holds a .deb package for Debian and Ubuntu made from the
+same program folder. It adds a menu entry. Installing or removing it closes a
+running app. Open the app again after an update. On systems with AppArmor 4 it
+also installs a small profile, so the browser sandbox works fully. The package
+isn't signed.

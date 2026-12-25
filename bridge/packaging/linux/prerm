@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+# A running app loads parts of itself later, so it can't stay open while its files change.
+running() {
+    for exe in /proc/[0-9]*/exe; do
+        [ "$(readlink "$exe" 2>/dev/null)" = /opt/silentsuite-bridge/silentsuite-bridge-desktop ] || continue
+        pid=${exe#/proc/}
+        echo "${pid%/exe}"
+    done
+}
+pids=$(running)
+[ -z "$pids" ] || kill $pids 2>/dev/null || true
+tries=0
+while [ -n "$(running)" ] && [ "$tries" -lt 20 ]; do
+    sleep 0.5
+    tries=$((tries + 1))
+done
+pids=$(running)
+[ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true

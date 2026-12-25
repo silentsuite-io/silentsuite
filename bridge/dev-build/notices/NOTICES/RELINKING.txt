@@ -43,8 +43,8 @@ licences. The same in-place method below works for them.
 Option 1: replace a library inside the bundle
 ---------------------------------------------
 1. Copy the whole extracted program folder (or, after using the Windows
-   installer, %LOCALAPPDATA%\Programs\SilentSuite Bridge) somewhere new and work on the
-   copy. Keep the original for comparison.
+   installer, %LOCALAPPDATA%\Programs\SilentSuite Bridge, or after installing the
+   Linux package, /opt/silentsuite-bridge) somewhere new and work on the copy. Keep the original for comparison.
 2. Get the source for the exact version that shipped. SOURCE.txt says where
    the matching archives are, and NOTICES records the versions.
 3. Build your modified library against that same version, with a compatible

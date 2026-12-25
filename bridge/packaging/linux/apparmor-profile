@@ -1,0 +1,11 @@
+# Ubuntu 24.04 and later let only named programs create the user namespaces that
+# Qt WebEngine's sandbox uses. Without this name the app runs with a weaker sandbox.
+# The profile restricts nothing else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile silentsuite-bridge-desktop /opt/silentsuite-bridge/{silentsuite-bridge-desktop,_internal/PySide6/Qt/libexec/QtWebEngineProcess} flags=(unconfined) {
+  userns,
+
+  include if exists <local/silentsuite-bridge-desktop>
+}
