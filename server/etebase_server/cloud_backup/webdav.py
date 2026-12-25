@@ -24,8 +24,8 @@ from etebase_server.hosted_caldav.transport import _resolve
 
 CONNECT_SECONDS = 5
 IDLE_SECONDS = 30
-BASE_SECONDS = 60
-BYTES_PER_SECOND = 64 << 10  # The slowest transfer we wait for.
+BASE_SECONDS = 30
+BYTES_PER_SECOND = 256 << 10  # The slowest transfer we wait for.
 _BLOCK = 64 << 10
 
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -48,18 +48,24 @@ class Address:
     host: str
     port: int
     path: str  # Percent-encoded, with a slash at both ends.
-    share: bool  # A Nextcloud folder link.
+    share: bool = False  # A Nextcloud folder link.
+    make_folder: bool = False  # The folder is our own and may have to be created.
 
 
-def parse_address(value, *, allow_private=False):
-    """Check the address a user typed. `allow_private` is for self-hosters with a cloud in their own network."""
+def parse_address(value, *, nextcloud=False, allow_private=False):
+    """Check the address a user typed and find the folder it means.
+
+    A Nextcloud folder link always becomes the WebDAV address of that folder. With `nextcloud`, a bare server
+    address means our own folder in the user's files. Anything else is taken as the address of a WebDAV folder.
+    `allow_private` is for self-hosters with a cloud in their own network.
+    """
     try:
-        return _parse(value.strip(), allow_private)
+        return _parse(value.strip(), nextcloud, allow_private)
     except ValueError:
         raise CloudError("invalid") from None
 
 
-def _parse(value, allow_private):
+def _parse(value, nextcloud, allow_private):
     if len(value) > 2000 or re.search(r"[\x00-\x1f\x7f\\?#]", value):
         raise ValueError
     parts = urlsplit(value)
@@ -85,15 +91,31 @@ def _parse(value, allow_private):
             raise ValueError
         if name:
             segments.append(name)
-    # The folder link people copy from Nextcloud is a web page. Its WebDAV address is next to it.
-    if len(segments) > 1 and segments[-2] == "s" and re.fullmatch(r"[A-Za-z0-9-]+", segments[-1]):
-        prefix = segments[:-2]
-        if prefix[-1:] == ["index.php"]:
-            prefix.pop()
-        segments = [*prefix, "public.php", "dav", "files", segments[-1]]
+    share = len(segments) > 1 and segments[-2] == "s" and bool(re.fullmatch(r"[A-Za-z0-9-]+", segments[-1]))
+    make_folder = False
+    if share:
+        # The link people copy is a web page. Its WebDAV address is next to it.
+        segments = [*_without_index(segments[:-2]), "public.php", "dav", "files", segments[-1]]
+    elif nextcloud and "remote.php" not in segments and "public.php" not in segments:
+        segments = _without_index(segments)
+        # One segment can be a Nextcloud in a sub-folder. More is the address of some page inside it.
+        if len(segments) > 1:
+            raise ValueError
+        # This endpoint works without the user's id, which people who sign in by e-mail do not know.
+        segments += ["remote.php", "webdav", "SilentSuite-Backups"]
+        make_folder = True
     path = "".join("/" + quote(name, safe="!$&'()*+,;=:@") for name in segments) + "/"
     tls = parts.scheme == "https"
-    return Address(tls, host, port or (443 if tls else 80), path, segments[-4:-1] == ["public.php", "dav", "files"])
+    return Address(tls, host, port or (443 if tls else 80), path, share, make_folder)
+
+
+def _without_index(segments):
+    return segments[:-1] if segments[-1:] == ["index.php"] else segments
+
+
+def target_digest(address):
+    """Tells whether two connections use the same folder address, without opening the stored login."""
+    return hashlib.sha256(f"webdav\n{address.host}:{address.port}{address.path}".encode()).hexdigest()
 
 
 def _lookup(host, port, allow_private):
@@ -215,39 +237,49 @@ def _accept(response, *statuses):
 class WebDav:
     """The backup files in one folder. Every method raises CloudError and nothing else for remote failures."""
 
-    def __init__(self, url, username, password, *, allow_private=False):
-        self.address = parse_address(url, allow_private=allow_private)
+    def __init__(self, url, username, password, *, nextcloud=False, allow_private=False):
+        self.address = parse_address(url, nextcloud=nextcloud, allow_private=allow_private)
         self._allow_private = allow_private
         if self.address.share:
             username = "anonymous"  # Nextcloud ignores the name here and checks only the link's password.
-        if not username or ":" in username:  # Basic authentication cannot carry a colon in the name.
+        if not password or not username or ":" in username:  # Basic authentication cannot carry a colon in the name.
             raise CloudError("invalid")
         login = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
         self._headers = {"Authorization": "Basic " + login}
 
-    def _request(self, method, name, *, headers=None, body=None, size=0):
+    def _file(self, name):
         if not _NAME.fullmatch(name):
             raise ValueError("Not a backup file name")
+        return self.address.path + name
+
+    def _request(self, method, path, *, headers=None, body=None, size=0):
         to = self.address
         return request(
-            to.host, method, to.path + name, {**self._headers, **(headers or {})}, body,
+            to.host, method, path, {**self._headers, **(headers or {})}, body,
             monotonic() + BASE_SECONDS + size / BYTES_PER_SECOND,
             port=to.port, tls=to.tls, allow_private=self._allow_private,
         )
+
+    def make_folder(self):
+        """Create our own folder, or find it already there. Folders the user named are never created."""
+        if not self.address.make_folder:
+            raise ValueError("Not our own folder")
+        with self._request("MKCOL", self.address.path) as response:
+            _accept(response, 201, 405)
 
     def put(self, name, stream):
         """Upload a seekable binary file from its start."""
         size = stream.seek(0, 2)
         stream.seek(0)
         headers = {"Content-Length": str(size), "Content-Type": "application/octet-stream"}
-        with self._request("PUT", name, headers=headers, body=stream, size=size) as response:
+        with self._request("PUT", self._file(name), headers=headers, body=stream, size=size) as response:
             _accept(response, 200, 201, 204)
 
     def matches(self, name, size, sha256):
         """Download the file and say whether it has this size and hex SHA-256. Reads at most one byte more."""
         digest = hashlib.sha256()
         left = size + 1
-        with self._request("GET", name, size=size) as response:
+        with self._request("GET", self._file(name), size=size) as response:
             _accept(response, 200)
             while left and (block := response.read(min(left, _BLOCK))):
                 digest.update(block)
@@ -258,7 +290,7 @@ class WebDav:
 
     def size(self, name):
         """The size the server reports, or None if the file is gone or the server does not say."""
-        with self._request("HEAD", name) as response:
+        with self._request("HEAD", self._file(name)) as response:
             if response.status == 404:
                 return None
             _accept(response, 200)
@@ -267,5 +299,5 @@ class WebDav:
 
     def delete(self, name):
         """Delete the file. One that is already gone counts as deleted."""
-        with self._request("DELETE", name) as response:
+        with self._request("DELETE", self._file(name)) as response:
             _accept(response, 200, 204, 404)

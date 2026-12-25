@@ -41,6 +41,8 @@ class Nextcloud:
         self.admin = ("admin", os.environ["CLOUD_BACKUP_NEXTCLOUD_PASSWORD"])
         self.user = ("backup-" + secrets.token_hex(4), secrets.token_hex(24))
         self.ocs("POST", "cloud/users", self.admin, userid=self.user[0], password=self.user[1])
+        self.email = f"{self.user[0]}@example.org"
+        self.ocs("PUT", f"cloud/users/{self.user[0]}", self.admin, key="email", value=self.email)
         self.files = f"{self.url}/remote.php/dav/files/{self.user[0]}/Backups/"
         self.call("MKCOL", self.files, self.user)
 
@@ -60,16 +62,16 @@ class Nextcloud:
         password = secrets.token_hex(24)
         share = self.ocs("POST", "apps/files_sharing/api/v1/shares", self.user, path="/Backups", shareType=3,
                          permissions=permissions, password=password)
-        return SimpleNamespace(id=share["id"], token=share["token"], url=share["url"], password=password)
+        return SimpleNamespace(id=share["id"], token=share["token"], password=password)
 
-    def by_link(self, link):
-        return WebDav(link.url, "", link.password, allow_private=True)
+    def by_link(self, link, page="/s/"):
+        return WebDav(self.url + page + link.token, "", link.password, nextcloud=True, allow_private=True)
 
-    def by_app_password(self):
-        return self.with_password(self.ocs("GET", "core/getapppassword", self.user)["apppassword"])
+    def app_password(self, login=None):
+        return self.ocs("GET", "core/getapppassword", (login or self.user[0], self.user[1]))["apppassword"]
 
-    def with_password(self, password):
-        return WebDav(self.files, self.user[0], password, allow_private=True)
+    def by_app_password(self, url, login=None, password=None):
+        return WebDav(url, login or self.user[0], password or self.app_password(), nextcloud=True, allow_private=True)
 
 
 @pytest.fixture(scope="module")
@@ -77,9 +79,16 @@ def nextcloud():
     return Nextcloud()
 
 
-@pytest.fixture(params=["link", "app password"])
+@pytest.fixture(params=["link", "index.php link", "link in a sub-folder", "full address", "server address"])
 def folder(request, nextcloud):
-    return nextcloud.by_link(nextcloud.link()) if request.param == "link" else nextcloud.by_app_password()
+    if request.param == "full address":
+        return nextcloud.by_app_password(nextcloud.files)
+    if request.param == "server address":
+        folder = nextcloud.by_app_password(nextcloud.url)
+        folder.make_folder()
+        return folder
+    page = {"link": "/s/", "index.php link": "/index.php/s/", "link in a sub-folder": "/nextcloud/index.php/s/"}
+    return nextcloud.by_link(nextcloud.link(), page[request.param])
 
 
 def spool(size):
@@ -102,6 +111,37 @@ def test_upload_check_and_delete(folder):
     folder.delete(name)
     assert folder.size(name) is None
     folder.delete(name)
+
+
+@pytest.mark.parametrize("login", ["user name", "e-mail"])
+@pytest.mark.parametrize("page", ["", "/index.php", "/nextcloud"])
+def test_server_address_makes_its_own_folder(page, login):
+    account, name = Nextcloud(), new_name()
+    login = account.user[0] if login == "user name" else account.email
+    folder = account.by_app_password(account.url + page, login)
+    stream, sha256 = spool(MIB)
+    assert failure(folder.put, name, stream) == "not_found"
+    folder.make_folder()
+    folder.put(name, stream)
+    folder.make_folder()
+    assert folder.matches(name, MIB, sha256)
+    # It is an ordinary folder at the top of the user's files.
+    files = account.by_app_password(f"{account.url}/remote.php/dav/files/{account.user[0]}/SilentSuite-Backups")
+    assert files.matches(name, MIB, sha256)
+    folder.delete(name)
+    assert files.size(name) is None
+
+
+@pytest.mark.parametrize("made_as", ["user name", "e-mail"])
+@pytest.mark.parametrize("used_as", ["user name", "e-mail"])
+def test_probe_login_names(nextcloud, made_as, used_as):
+    names = {"user name": nextcloud.user[0], "e-mail": nextcloud.email}
+    folder = nextcloud.by_app_password(nextcloud.url, names[used_as], nextcloud.app_password(names[made_as]))
+    try:
+        folder.make_folder()
+        print("PROBE app password made as", made_as, "used as", used_as, "works")
+    except CloudError as error:
+        print("PROBE app password made as", made_as, "used as", used_as, error.code)
 
 
 def test_full_account(nextcloud, folder):
@@ -166,8 +206,8 @@ def test_deleted_link(nextcloud):
 
 
 def test_revoked_app_password(nextcloud):
-    password = nextcloud.ocs("GET", "core/getapppassword", nextcloud.user)["apppassword"]
-    folder = nextcloud.with_password(password)
+    password = nextcloud.app_password()
+    folder = nextcloud.by_app_password(nextcloud.files, password=password)
     folder.put(new_name(), spool(MIB)[0])
     nextcloud.ocs("DELETE", "core/apppassword", (nextcloud.user[0], password))
     assert failure(folder.put, new_name(), spool(MIB)[0]) == "unauthorized"

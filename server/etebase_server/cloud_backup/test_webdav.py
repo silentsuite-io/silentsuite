@@ -88,10 +88,47 @@ def code_of(action, *args):
     ("https://dav.example.org/My Büro/100%25", "/My%20B%C3%BCro/100%25/"),
     ("https://dav.example.org/s/AbC123", "/public.php/dav/files/AbC123/"),
     ("https://dav.example.org/cloud/index.php/s/AbC123/", "/cloud/public.php/dav/files/AbC123/"),
-    ("https://dav.example.org/public.php/dav/files/AbC123", "/public.php/dav/files/AbC123/"),
+    ("https://dav.example.org/a/index.php", "/a/index.php/"),
 ])
 def test_accepted_address(value, path):
-    assert w.parse_address(value) == w.Address(True, HOST, 443, path, "public.php" in path)
+    assert w.parse_address(value) == w.Address(True, HOST, 443, path, share="public.php" in path)
+
+
+OURS = "remote.php/webdav/SilentSuite-Backups/"
+
+
+@pytest.mark.parametrize("typed,path,share,make_folder", [
+    ("/s/AbC-123", "/public.php/dav/files/AbC-123/", True, False),
+    ("/index.php/s/AbC123/", "/public.php/dav/files/AbC123/", True, False),
+    ("/cloud/index.php/s/AbC123", "/cloud/public.php/dav/files/AbC123/", True, False),
+    ("/remote.php/dav/files/me/My%20Backups", "/remote.php/dav/files/me/My%20Backups/", False, False),
+    ("/cloud/remote.php/webdav", "/cloud/remote.php/webdav/", False, False),
+    ("/public.php/dav/files/AbC123/sub", "/public.php/dav/files/AbC123/sub/", False, False),
+    ("", "/" + OURS, False, True), ("/", "/" + OURS, False, True), ("/index.php", "/" + OURS, False, True),
+    ("/cloud", "/cloud/" + OURS, False, True), ("/cloud/index.php/", "/cloud/" + OURS, False, True),
+])
+def test_nextcloud_address(typed, path, share, make_folder):
+    expected = w.Address(True, HOST, 443, path, share, make_folder)
+    assert w.parse_address(f"https://{HOST}{typed}", nextcloud=True) == expected
+
+
+@pytest.mark.parametrize("typed", [
+    "/apps/files", "/index.php/apps/files", "/index.php/login", "/cloud/apps/files", "/s/not_a_token", "/s/AbC123/download",
+])
+def test_nextcloud_page_that_is_not_a_folder(typed):
+    with pytest.raises(w.CloudError) as caught:
+        w.parse_address(f"https://{HOST}{typed}", nextcloud=True)
+    assert caught.value.code == "invalid"
+
+
+def test_target_digest():
+    digest = w.target_digest(w.parse_address(FOLDER))
+    assert digest == hashlib.sha256(b"webdav\ndav.example.org:443/private-folder/").hexdigest()
+    assert digest == w.target_digest(w.parse_address("https://DAV.example.org:443/private-folder"))
+    for other in (f"https://{HOST}/", f"https://x.{HOST}/private-folder/"):
+        assert digest != w.target_digest(w.parse_address(other))
+    local_address = w.parse_address(f"https://{HOST}:8443/private-folder/", allow_private=True)
+    assert digest != w.target_digest(local_address)
 
 
 REFUSED_ALWAYS = [
@@ -116,6 +153,8 @@ REFUSED_HOSTED = [
 @pytest.mark.parametrize("value", REFUSED_ALWAYS + REFUSED_HOSTED)
 def test_refused_address(value):
     assert code_of(w.parse_address, value) == "invalid"
+    with pytest.raises(w.CloudError):
+        w.parse_address(value, nextcloud=True)
 
 
 @pytest.mark.parametrize("value", REFUSED_ALWAYS)
@@ -329,8 +368,8 @@ def test_time_allowed_grows_with_the_size(monkeypatch):
     asked = Mock()
     monkeypatch.setattr(w, "request", asked)
     monkeypatch.setattr(w, "monotonic", lambda: 1000)
-    client()._request("GET", NAME, size=64 << 20)
-    assert asked.call_args.args[-1] == 1000 + 60 + 1024
+    client()._request("GET", "/", size=256 << 20)
+    assert asked.call_args.args[-1] == 1000 + 30 + 1024
 
 
 @pytest.mark.parametrize("header", [b"", b"Content-Length: 1000000000000\r\n"])
@@ -389,9 +428,39 @@ def test_folder_link_needs_no_user_name(cloud):
     assert base64.b64decode(headers["Authorization"][6:]) == b"anonymous:link-password"
 
 
-@pytest.mark.parametrize("username", ["", "a:b"])
-def test_user_name_that_cannot_work(username):
-    assert code_of(w.WebDav, FOLDER, username, "private-pässword") == "invalid"
+@pytest.mark.parametrize("url,nextcloud", [
+    (FOLDER, False), (f"https://{HOST}/remote.php/dav/files/me/", True), (f"https://{HOST}", True),
+])
+@pytest.mark.parametrize("username,password", [("", "private-pässword"), ("a:b", "private-pässword"), ("user", "")])
+def test_login_that_cannot_work(url, nextcloud, username, password):
+    with pytest.raises(w.CloudError) as caught:
+        w.WebDav(url, username, password, nextcloud=nextcloud)
+    assert caught.value.code == "invalid"
+
+
+def test_folder_link_needs_a_password():
+    assert code_of(w.WebDav, f"https://{HOST}/s/AbC123", "user", "") == "invalid"
+
+
+def test_our_own_folder(cloud):
+    dav = w.WebDav(f"https://{HOST}", "me@example.org", "private-pässword", nextcloud=True)
+    dav.make_folder()
+    dav.make_folder()
+    dav.put(CHECK, io.BytesIO(DATA))
+    assert [request[:2] for request in cloud.requests] == [
+        ("MKCOL", "/" + OURS), ("MKCOL", "/" + OURS), ("PUT", "/" + OURS + CHECK)]
+    for status, code in ((302, "redirect"), (401, "unauthorized"), (403, "forbidden"), (404, "not_found"),
+                         (409, "not_found"), (500, "unreachable"), (503, "unreachable"), (507, "full")):
+        cloud.answer("MKCOL", status)
+        assert code_of(dav.make_folder) == code
+
+
+def test_a_folder_the_user_named_is_never_created(cloud):
+    for dav in (client(), client(f"https://{HOST}/s/AbC123"),
+                client(f"https://{HOST}/remote.php/dav/files/me/", nextcloud=True)):
+        with pytest.raises(ValueError):
+            dav.make_folder()
+    assert not cloud.requests
 
 
 def test_allowed_private_network(dav):

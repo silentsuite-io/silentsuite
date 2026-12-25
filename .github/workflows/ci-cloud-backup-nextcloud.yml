@@ -13,7 +13,7 @@ on:
   # Main pushes run the same check, so a combination of merged pull requests
   # that breaks it shows on main.
   push:
-    branches: [main]
+    branches: [main, feat/backup-webdav-client]
     paths:
       - .github/workflows/ci-cloud-backup-nextcloud.yml
       - server/etebase_server/cloud_backup/webdav.py
@@ -33,12 +33,20 @@ concurrency:
 
 jobs:
   nextcloud:
-    name: Nextcloud Folder Link and App Password
+    name: Nextcloud ${{ matrix.version }} Folder Link and App Password
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest version with this kind of folder link, and the current one (apache images).
+          - version: 29.0.16
+            image: nextcloud@sha256:a7fbfcd4759bdd19b8fb8b1044b47ee3a9471d2e2c8bc68d56a2e671f86cebd2
+          - version: 35.0.4
+            image: nextcloud@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
     env:
-      # nextcloud:35.0.4-apache
-      IMAGE: nextcloud@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
+      IMAGE: ${{ matrix.image }}
       CLOUD_BACKUP_NEXTCLOUD_URL: http://127.0.0.1:8080
       DJANGO_SETTINGS_MODULE: etebase_server.settings
     steps:
@@ -70,10 +78,12 @@ jobs:
           timeout 180 sh -c 'until curl -fsS "$CLOUD_BACKUP_NEXTCLOUD_URL/status.php" 2>/dev/null | grep -q "\"installed\":true"; do sleep 2; done'
           # New accounts start empty, so the quota test counts only its own files.
           docker exec --user www-data nextcloud php occ config:system:set skeletondirectory --value ''
+          # The same Nextcloud once more in a sub-folder, as many people install it.
+          docker exec nextcloud sh -c 'echo "Alias /nextcloud /var/www/html" > /etc/apache2/conf-enabled/subfolder.conf && apache2ctl graceful'
 
       - name: Run the interop tests
         working-directory: server
-        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -v --tb=short
+        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -v -s --tb=short
 
       - name: Remove the Nextcloud container
         if: always()

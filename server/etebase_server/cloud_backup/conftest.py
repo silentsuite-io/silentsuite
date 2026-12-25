@@ -12,6 +12,7 @@ import pytest
 class DavStub:
     def __init__(self):
         self.files = {}  # Path to content.
+        self.folders = set()
         self.requests = []  # (method, path, headers), in order of arrival.
         self.answers = {}  # Method to a function that takes over the whole exchange.
 
@@ -47,6 +48,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.command == "PUT":
             stub.files[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
             self.reply(201)
+        elif self.command == "MKCOL":
+            self.reply(405 if self.path in stub.folders else 201)
+            stub.folders.add(self.path)
         elif self.path not in stub.files:
             self.reply(404)
         elif self.command == "DELETE":
@@ -55,7 +59,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self.reply(200, stub.files[self.path])
 
-    do_PUT = do_GET = do_HEAD = do_DELETE = _serve  # noqa: N815
+    do_PUT = do_GET = do_HEAD = do_DELETE = do_MKCOL = _serve  # noqa: N815
 
 
 class _Server(ThreadingHTTPServer):
