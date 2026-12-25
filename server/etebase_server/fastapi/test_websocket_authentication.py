@@ -641,20 +641,36 @@ class FakeDirectory:
     class NO_RESULTS_RETURNED(LDAPError):  # noqa: N801
         pass
 
+    class TIMEOUT(LDAPError):
+        pass
+
     def __init__(self):
         self.users: t.Set[str] = set()
         self.available = True
+        self.hangs_at: t.Optional[str] = None  # "connect", "bind" or "search"
         self.connections = 0
 
     def initialize(self, _server):
         self.connections += 1
+        # The python-ldap defaults, which both mean no limit.
+        self.network_timeout = None
+        self.timeout = -1
         return self
+
+    def _wait(self, step, limit):
+        if self.hangs_at == step:
+            if limit is None or limit < 0:
+                pytest.fail(f"The {step} would wait forever")
+            raise self.TIMEOUT({"desc": "Timed out"})
 
     def simple_bind_s(self, _who, _password):
         if not self.available:
             raise self.LDAPError({"desc": "Can't contact LDAP server"})
+        self._wait("connect", self.network_timeout)
+        self._wait("bind", self.timeout)
 
     def search_s(self, _base, _scope, filterstr):
+        self._wait("search", self.timeout)
         return [filterstr] if filterstr in self.users else []
 
 
@@ -689,7 +705,7 @@ def directory(monkeypatch, settings):
 @pytest.mark.django_db(transaction=True)
 class TestWebsocketDirectoryPermission:
     @pytest.mark.parametrize("hints", [False, True])
-    @pytest.mark.parametrize("change", ["removed", "unavailable"])
+    @pytest.mark.parametrize("change", ["removed", "unavailable", "hanging"])
     def test_live_delivery_follows_the_directory(self, ws_client, fake_redis, membership, directory, change, hints):
         directory.users.add(membership.user.username)
         ticket = _issue_ticket(ws_client, membership)
@@ -706,6 +722,8 @@ class TestWebsocketDirectoryPermission:
             deliver()
             if change == "removed":
                 directory.users.clear()
+            elif change == "hanging":
+                directory.hangs_at = "search"
             else:
                 directory.available = False
             # A cached answer keeps working and causes no traffic to the directory.
@@ -732,6 +750,16 @@ class TestWebsocketDirectoryPermission:
         directory.available = False
         with pytest.raises(directory.LDAPError):
             directory.has_user("test_user_ws")
+
+    @pytest.mark.parametrize("step", ["connect", "bind", "search"])
+    def test_hanging_directory_is_treated_as_unavailable(self, directory, step):
+        directory.hangs_at = step
+        with pytest.raises(directory.LDAPError):
+            directory.has_user("test_user_ws")
+
+        # The unanswered lookup left nothing in the cache that would let the user in.
+        directory.hangs_at = None
+        assert not directory.has_user("test_user_ws")
 
     def test_other_configured_permissions_are_left_to_http_routes(
         self, ws_client, fake_redis, membership, monkeypatch
