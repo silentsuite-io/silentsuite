@@ -97,7 +97,7 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
     let _ = catch_unwind(|| host::row(handle, uid, etag, flags));
 }
 
-/// `RustSync.next(long, long)`. Blocks until the runner needs the caller again.
+/// `RustSync.next(long, long)`. Runs until the runner needs the caller again.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_next(

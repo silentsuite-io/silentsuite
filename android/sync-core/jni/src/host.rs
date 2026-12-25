@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Lets the caller's sync thread host `runner::sync` for one collection. The runner lives on its
-//! own thread and asks for one step at a time, so provider work, leases, interrupts and
-//! exceptions all stay on the caller's thread. Only integers cross the boundary: the
+//! Lets the caller's sync thread host `runner::sync` for one collection. The runner is a future:
+//! each poll runs it to the next step it needs from the caller, and the answer to that step comes
+//! with the next poll. So everything runs on the caller's thread, and provider work, leases,
+//! interrupts and exceptions stay with the caller. Only integers cross the boundary: the
 //! caller numbers each UID, revision and cursor, and the core compares the numbers.
 //! Rows, SDK items and claimed uploads stay with the caller, who names each by a slot.
 //! The command and reply values mirror RustSync.kt.
 
 use silentsuite_sync_core::runner::{self, Outcome, Page, Plan, Report, Session, Source, Target};
 use silentsuite_sync_core::{restore, upload, Action, Applied, Destination, Item, Local};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::future::{poll_fn, Future};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::task::{Context, Poll, Waker};
 
-// Commands are `argument << CODE_BITS | code`, plus CHECK_FIRST. Every command wakes the other
-// thread, which costs a phone about 2 ms, so the listing sends one command for most items.
+// Commands are `argument << CODE_BITS | code`, plus CHECK_FIRST. The listing sends one command
+// for most items.
 const CODE_BITS: u32 = 8;
-const CODE: i64 = CHECK_FIRST - 1;
 /// The caller must check that its run may go on before it does the command.
 const CHECK_FIRST: i64 = 1 << 7;
 /// Two arguments travel as `first << PAIR_BITS | second`.
@@ -63,8 +64,6 @@ const RESTORE: i64 = 33;
 const CLEAR_DIRTY: i64 = 34;
 const DISCARDED: i64 = 35;
 const RESTORED: i64 = 36;
-/// How long the caller's thread waits for the next command before it sleeps.
-const AWAKE: Duration = Duration::from_millis(5);
 /// The run ended without an outcome. Never a result to act on.
 const BROKEN: i64 = -1;
 
@@ -82,7 +81,7 @@ const APPLY_INVALID: i64 = 1;
 const YES: i64 = 1;
 
 enum Failure {
-    /// The caller closed the run or broke the protocol.
+    /// The caller's answer does not fit the question.
     Stopped,
     /// A discarded change has no server copy to restore.
     Unavailable,
@@ -172,9 +171,15 @@ fn pair(first: i64, second: i64) -> i64 {
     first << PAIR_BITS | second
 }
 
+/// Between the runner and `Run::next`: the open command, then its answer.
+#[derive(Default)]
+struct Mailbox {
+    command: Option<i64>,
+    answer: Option<Answer>,
+}
+
 struct Host {
-    commands: Sender<i64>,
-    answers: Receiver<Answer>,
+    mailbox: Rc<RefCell<Mailbox>>,
     page: Option<Rc<Rows>>,
     /// What this run uploaded, for the listing after it.
     uploads: Option<upload::UploadRun<Host>>,
@@ -187,28 +192,31 @@ struct Host {
 }
 
 impl Host {
-    fn send(&mut self, code: i64, argument: i64) -> Result<(), Failure> {
-        let check = std::mem::take(&mut self.check);
-        self.commands
-            .send(argument << CODE_BITS | check | code)
-            .map_err(|_| Failure::Stopped)
+    fn command(&mut self, code: i64, argument: i64) -> i64 {
+        argument << CODE_BITS | std::mem::take(&mut self.check) | code
     }
 
-    fn ask(&mut self, code: i64, argument: i64) -> Result<Answer, Failure> {
-        self.send(code, argument)?;
-        self.answers.recv().map_err(|_| Failure::Stopped)
+    async fn ask(&mut self, code: i64, argument: i64) -> Answer {
+        let command = self.command(code, argument);
+        self.mailbox.borrow_mut().command = Some(command);
+        poll_fn(|_| match self.mailbox.borrow_mut().answer.take() {
+            Some(answer) => Poll::Ready(answer),
+            None => Poll::Pending,
+        })
+        .await
     }
 
-    fn tell(&mut self, code: i64, argument: i64) -> Result<(), Failure> {
-        self.ask(code, argument).map(|_| ())
+    async fn tell(&mut self, code: i64, argument: i64) -> Result<(), Failure> {
+        self.ask(code, argument).await;
+        Ok(())
     }
 
-    fn flag(&mut self, code: i64, argument: i64) -> Result<bool, Failure> {
-        Ok(self.ask(code, argument)?.value == YES)
+    async fn flag(&mut self, code: i64, argument: i64) -> Result<bool, Failure> {
+        Ok(self.ask(code, argument).await.value == YES)
     }
 
-    fn local_rows(&mut self, code: i64, argument: i64) -> Result<Vec<LocalRow>, Failure> {
-        let rows = self.ask(code, argument)?.rows;
+    async fn local_rows(&mut self, code: i64, argument: i64) -> Result<Vec<LocalRow>, Failure> {
+        let rows = self.ask(code, argument).await.rows;
         Ok(rows
             .into_iter()
             .map(|row| LocalRow {
@@ -220,8 +228,8 @@ impl Host {
     }
 
     /// The reply names the item's slot and describes it in one row. No row means a genuine miss.
-    fn stored(&mut self, code: i64, argument: i64) -> Result<Option<Stored>, Failure> {
-        let answer = self.ask(code, argument)?;
+    async fn stored(&mut self, code: i64, argument: i64) -> Result<Option<Stored>, Failure> {
+        let answer = self.ask(code, argument).await;
         Ok(answer.rows.into_iter().next().map(|row| Stored {
             slot: answer.value,
             uid: row.uid,
@@ -258,16 +266,16 @@ impl Destination for Host {
         Ok(())
     }
 
-    fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Failure> {
+    async fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Failure> {
         let uploads = self.uploads.take();
         let echo = match &uploads {
-            Some(run) => run.pending_etag(self, item.uid, item.etag),
+            Some(run) => run.pending_etag(self, item.uid, item.etag).await,
             None => Ok(None),
         };
         self.uploads = uploads;
         let pending_upload_etag = echo?;
         let local = if self.needs_local(item) {
-            self.ask(LOCAL, self.row(item))?.value
+            self.ask(LOCAL, self.row(item)).await.value
         } else {
             0
         };
@@ -279,44 +287,48 @@ impl Destination for Host {
         })
     }
 
-    fn apply(&mut self, item: &Item<'_>, action: Action) -> Result<Applied<Failure>, Failure> {
+    async fn apply(
+        &mut self,
+        item: &Item<'_>,
+        action: Action,
+    ) -> Result<Applied<Failure>, Failure> {
         // The provider still makes its own reuse checks, so may_reuse is not sent.
         let code = match action {
             Action::Apply { .. } => APPLY,
             Action::KeepEdit => KEEP_EDIT,
         };
-        Ok(match self.ask(code, self.row(item))?.value {
+        Ok(match self.ask(code, self.row(item)).await.value {
             APPLY_INVALID => Applied::Invalid(Failure::Stopped),
             _ => Applied::Persisted,
         })
     }
 
-    fn mark_failure(&mut self, uid: &str) -> Result<(), Failure> {
-        self.tell(MARK_FAILED, number(uid))
+    async fn mark_failure(&mut self, uid: &str) -> Result<(), Failure> {
+        self.tell(MARK_FAILED, number(uid)).await
     }
 
-    fn save_cursor(&mut self, cursor: &str) -> Result<(), Failure> {
-        self.tell(SAVE_CURSOR, number(cursor))
+    async fn save_cursor(&mut self, cursor: &str) -> Result<(), Failure> {
+        self.tell(SAVE_CURSOR, number(cursor)).await
     }
 
-    fn post_process(&mut self) -> Result<(), Failure> {
-        self.tell(POST_PROCESS, 0)
+    async fn post_process(&mut self) -> Result<(), Failure> {
+        self.tell(POST_PROCESS, 0).await
     }
 
-    fn complete(&mut self, cursor: Option<&str>) -> Result<(), Failure> {
-        self.tell(COMPLETE, cursor.map_or(0, number))
+    async fn complete(&mut self, cursor: Option<&str>) -> Result<(), Failure> {
+        self.tell(COMPLETE, cursor.map_or(0, number)).await
     }
 
-    fn clear_failure(&mut self, uid: &str) -> Result<(), Failure> {
-        self.tell(CLEAR_FAILED, number(uid))
+    async fn clear_failure(&mut self, uid: &str) -> Result<(), Failure> {
+        self.tell(CLEAR_FAILED, number(uid)).await
     }
 }
 
 impl Source for Host {
     type Page = Rows;
 
-    fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<Rows>, Failure> {
-        let answer = self.ask(FETCH, cursor.map_or(0, number))?;
+    async fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<Rows>, Failure> {
+        let answer = self.ask(FETCH, cursor.map_or(0, number)).await;
         let mut index = HashMap::new();
         for (position, row) in (0..).zip(&answer.rows) {
             index
@@ -345,63 +357,63 @@ impl upload::Adapter for Host {
         Ok(())
     }
 
-    fn prepare_local(&mut self) -> Result<(), Failure> {
-        self.tell(PREPARE_LOCAL, 0)
+    async fn prepare_local(&mut self) -> Result<(), Failure> {
+        self.tell(PREPARE_LOCAL, 0).await
     }
 
-    fn deleted(&mut self) -> Result<Vec<LocalRow>, Failure> {
-        self.local_rows(DELETED, 0)
+    async fn deleted(&mut self) -> Result<Vec<LocalRow>, Failure> {
+        self.local_rows(DELETED, 0).await
     }
 
-    fn dirty(&mut self, limit: usize) -> Result<Vec<LocalRow>, Failure> {
-        self.local_rows(DIRTY, limit as i64)
+    async fn dirty(&mut self, limit: usize) -> Result<Vec<LocalRow>, Failure> {
+        self.local_rows(DIRTY, limit as i64).await
     }
 
-    fn prepare_dirty(&mut self, row: &mut LocalRow) -> Result<(), Failure> {
-        self.tell(PREPARE_DIRTY, row.slot)
+    async fn prepare_dirty(&mut self, row: &mut LocalRow) -> Result<(), Failure> {
+        self.tell(PREPARE_DIRTY, row.slot).await
     }
 
     fn file_name(row: &LocalRow) -> Option<&str> {
         row.file_name.as_deref()
     }
 
-    fn cached(&mut self, uid: &str) -> Result<Option<Stored>, Failure> {
-        self.stored(CACHED, number(uid))
+    async fn cached(&mut self, uid: &str) -> Result<Option<Stored>, Failure> {
+        self.stored(CACHED, number(uid)).await
     }
 
-    fn pending_create(&mut self, uid: &str) -> Result<Option<Stored>, Failure> {
-        self.stored(PENDING_CREATE, number(uid))
+    async fn pending_create(&mut self, uid: &str) -> Result<Option<Stored>, Failure> {
+        self.stored(PENDING_CREATE, number(uid)).await
     }
 
-    fn create(&mut self, row: &LocalRow) -> Result<Stored, Failure> {
-        self.stored(CREATE, row.slot)?.ok_or(Failure::Stopped)
+    async fn create(&mut self, row: &LocalRow) -> Result<Stored, Failure> {
+        self.stored(CREATE, row.slot).await?.ok_or(Failure::Stopped)
     }
 
-    fn save_pending(&mut self, item: &Stored) -> Result<(), Failure> {
-        self.tell(SAVE_PENDING, item.slot)
+    async fn save_pending(&mut self, item: &Stored) -> Result<(), Failure> {
+        self.tell(SAVE_PENDING, item.slot).await
     }
 
-    fn bind(&mut self, row: &mut LocalRow, item: &Stored) -> Result<(), Failure> {
-        self.tell(BIND, pair(row.slot, item.slot))?;
+    async fn bind(&mut self, row: &mut LocalRow, item: &Stored) -> Result<(), Failure> {
+        self.tell(BIND, pair(row.slot, item.slot)).await?;
         row.file_name = Some(item.uid.clone());
         Ok(())
     }
 
-    fn capture(&mut self, row: &LocalRow, item: &mut Stored) -> Result<Option<i64>, Failure> {
-        let snapshot = self.ask(CAPTURE, pair(row.slot, item.slot))?.value;
+    async fn capture(&mut self, row: &LocalRow, item: &mut Stored) -> Result<Option<i64>, Failure> {
+        let snapshot = self.ask(CAPTURE, pair(row.slot, item.slot)).await.value;
         Ok((snapshot != 0).then_some(snapshot))
     }
 
-    fn tombstone(&mut self, row: &LocalRow, item: &mut Stored) -> Result<(), Failure> {
-        self.tell(TOMBSTONE, pair(row.slot, item.slot))
+    async fn tombstone(&mut self, row: &LocalRow, item: &mut Stored) -> Result<(), Failure> {
+        self.tell(TOMBSTONE, pair(row.slot, item.slot)).await
     }
 
     /// The reply lists the accepted items in the order they were added.
-    fn batch(&mut self, chunk: &mut [upload::Push<Host>]) -> Result<(), Failure> {
+    async fn batch(&mut self, chunk: &mut [upload::Push<Host>]) -> Result<(), Failure> {
         for push in chunk.iter() {
-            self.tell(ADD_TO_BATCH, push.item.slot)?;
+            self.tell(ADD_TO_BATCH, push.item.slot).await?;
         }
-        let accepted = self.ask(BATCH, 0)?.rows;
+        let accepted = self.ask(BATCH, 0).await.rows;
         if accepted.len() != chunk.len() {
             return Err(Failure::Stopped);
         }
@@ -414,24 +426,24 @@ impl upload::Adapter for Host {
         Ok(())
     }
 
-    fn persist(&mut self, item: &Stored) -> Result<(), Failure> {
-        self.tell(PERSIST, item.slot)
+    async fn persist(&mut self, item: &Stored) -> Result<(), Failure> {
+        self.tell(PERSIST, item.slot).await
     }
 
-    fn remove_pending(&mut self, uid: &str) -> Result<(), Failure> {
-        self.tell(REMOVE_PENDING, number(uid))
+    async fn remove_pending(&mut self, uid: &str) -> Result<(), Failure> {
+        self.tell(REMOVE_PENDING, number(uid)).await
     }
 
-    fn delete_local(&mut self, row: LocalRow) -> Result<(), Failure> {
-        self.tell(DELETE_LOCAL, row.slot)
+    async fn delete_local(&mut self, row: LocalRow) -> Result<(), Failure> {
+        self.tell(DELETE_LOCAL, row.slot).await
     }
 
-    fn acknowledge(&mut self, snapshot: &i64, etag: &str) -> Result<bool, Failure> {
-        self.flag(ACKNOWLEDGE, pair(*snapshot, number(etag)))
+    async fn acknowledge(&mut self, snapshot: &i64, etag: &str) -> Result<bool, Failure> {
+        self.flag(ACKNOWLEDGE, pair(*snapshot, number(etag))).await
     }
 
-    fn is_pending(&mut self, snapshot: &i64) -> Result<bool, Failure> {
-        self.flag(IS_PENDING, *snapshot)
+    async fn is_pending(&mut self, snapshot: &i64) -> Result<bool, Failure> {
+        self.flag(IS_PENDING, *snapshot).await
     }
 }
 
@@ -445,40 +457,40 @@ impl restore::Adapter for Host {
         Ok(())
     }
 
-    fn prepare(&mut self) -> Result<(), Failure> {
-        self.tell(PREPARE_LOCAL, 0)
+    async fn prepare(&mut self) -> Result<(), Failure> {
+        self.tell(PREPARE_LOCAL, 0).await
     }
 
-    fn deleted(&mut self) -> Result<Vec<LocalRow>, Failure> {
-        self.local_rows(DELETED, 0)
+    async fn deleted(&mut self) -> Result<Vec<LocalRow>, Failure> {
+        self.local_rows(DELETED, 0).await
     }
 
-    fn dirty(&mut self, limit: usize) -> Result<Vec<LocalRow>, Failure> {
-        self.local_rows(DIRTY, limit as i64)
+    async fn dirty(&mut self, limit: usize) -> Result<Vec<LocalRow>, Failure> {
+        self.local_rows(DIRTY, limit as i64).await
     }
 
     fn file_name(row: &LocalRow) -> Option<&str> {
         row.file_name.as_deref()
     }
 
-    fn has_uuid(&mut self, row: &LocalRow) -> Result<bool, Failure> {
-        self.flag(HAS_UUID, row.slot)
+    async fn has_uuid(&mut self, row: &LocalRow) -> Result<bool, Failure> {
+        self.flag(HAS_UUID, row.slot).await
     }
 
     fn is_group(row: &LocalRow) -> bool {
         row.group
     }
 
-    fn reset_deleted(&mut self, row: &LocalRow) -> Result<(), Failure> {
-        self.tell(RESET_DELETED, row.slot)
+    async fn reset_deleted(&mut self, row: &LocalRow) -> Result<(), Failure> {
+        self.tell(RESET_DELETED, row.slot).await
     }
 
-    fn delete_local(&mut self, row: LocalRow) -> Result<(), Failure> {
-        self.tell(DELETE_LOCAL, row.slot)
+    async fn delete_local(&mut self, row: LocalRow) -> Result<(), Failure> {
+        self.tell(DELETE_LOCAL, row.slot).await
     }
 
-    fn cached(&mut self, uid: &str) -> Result<Option<restore::Cached<i64>>, Failure> {
-        let item = self.stored(CACHED, number(uid))?;
+    async fn cached(&mut self, uid: &str) -> Result<Option<restore::Cached<i64>>, Failure> {
+        let item = self.stored(CACHED, number(uid)).await?;
         Ok(item.map(|item| restore::Cached {
             etag: item.etag,
             deleted: item.deleted,
@@ -486,17 +498,21 @@ impl restore::Adapter for Host {
         }))
     }
 
-    fn apply(&mut self, row: &mut LocalRow, remote: &restore::Cached<i64>) -> Result<(), Failure> {
-        self.tell(RESTORE, pair(row.slot, remote.content))
+    async fn apply(
+        &mut self,
+        row: &mut LocalRow,
+        remote: &restore::Cached<i64>,
+    ) -> Result<(), Failure> {
+        self.tell(RESTORE, pair(row.slot, remote.content)).await
     }
 
-    fn clear_dirty(&mut self, row: &LocalRow, etag: Option<&str>) -> Result<(), Failure> {
-        self.tell(CLEAR_DIRTY, pair(row.slot, etag.map_or(0, number)))
+    async fn clear_dirty(&mut self, row: &LocalRow, etag: Option<&str>) -> Result<(), Failure> {
+        self.tell(CLEAR_DIRTY, pair(row.slot, etag.map_or(0, number))).await
     }
 
-    fn finish(&mut self) -> Result<(), Failure> {
+    async fn finish(&mut self) -> Result<(), Failure> {
         if self.contacts {
-            self.tell(RESTORED, 0)?;
+            self.tell(RESTORED, 0).await?;
         }
         Ok(())
     }
@@ -518,17 +534,17 @@ impl Session for Host {
         self
     }
 
-    fn after_upload(&mut self, accepted: upload::UploadRun<Host>) -> Result<(), Failure> {
+    async fn after_upload(&mut self, accepted: upload::UploadRun<Host>) -> Result<(), Failure> {
         self.uploads = Some(accepted);
-        self.tell(AFTER_UPLOAD, 0)
+        self.tell(AFTER_UPLOAD, 0).await
     }
 }
 
-fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
+/// Runs to the outcome, or to BROKEN if the caller's answers do not fit.
+async fn host(plan: Plan, mailbox: Rc<RefCell<Mailbox>>) -> i64 {
     let contacts = matches!(plan.target, Target::AddressBook);
     let mut host = Host {
-        commands,
-        answers,
+        mailbox,
         page: None,
         uploads: None,
         contacts,
@@ -536,10 +552,10 @@ fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
         asks_local: plan.rebuild || !plan.blocked.is_empty() || (contacts && plan.writable),
         check: 0,
     };
-    let (kind, count) = match runner::sync(plan, &mut host) {
+    let (kind, count) = match runner::sync(plan, &mut host).await {
         Ok(Report { outcome, discarded }) => {
-            if discarded > 0 && host.tell(DISCARDED, discarded as i64).is_err() {
-                return;
+            if discarded > 0 {
+                host.ask(DISCARDED, discarded as i64).await;
             }
             match outcome {
                 Outcome::Complete => (COMPLETED, 0),
@@ -549,75 +565,60 @@ fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
             }
         }
         Err(Failure::Unavailable) => (UNAVAILABLE, 0),
-        Err(Failure::Stopped) => return,
+        Err(Failure::Stopped) => return BROKEN,
     };
-    let _ = host.send(DONE, count << KIND_BITS | kind);
+    host.command(DONE, count << KIND_BITS | kind)
 }
+
+type Runner = Pin<Box<dyn Future<Output = i64>>>;
 
 enum State {
     /// Collecting the failed UIDs before the first step.
     New(Plan),
-    Running(Sender<Answer>, Receiver<i64>),
+    Running(Runner),
     Ended,
 }
 
-pub struct Run {
+struct Run {
     state: State,
+    mailbox: Rc<RefCell<Mailbox>>,
     rows: Vec<Row>,
-}
-
-/// The runner needs microseconds for its next command. A phone runs a thread slower for a while
-/// after it slept, which costs far more, so stay awake for the usual case.
-fn wait(commands: &Receiver<i64>) -> i64 {
-    let until = Instant::now() + AWAKE;
-    loop {
-        match commands.try_recv() {
-            Ok(command) => return command,
-            Err(TryRecvError::Disconnected) => return BROKEN,
-            Err(TryRecvError::Empty) if Instant::now() < until => std::hint::spin_loop(),
-            Err(TryRecvError::Empty) => return commands.recv().unwrap_or(BROKEN),
-        }
-    }
 }
 
 impl Run {
     fn next(&mut self, value: i64) -> i64 {
-        self.state = match std::mem::replace(&mut self.state, State::Ended) {
-            State::New(plan) => {
-                let (answer, answers) = channel();
-                let (command, commands) = channel();
-                std::thread::spawn(move || host(plan, command, answers));
-                State::Running(answer, commands)
-            }
-            State::Running(answer, commands) => {
+        // Ended until the poll returned, so a runner that panicked is never polled again.
+        let mut runner: Runner = match std::mem::replace(&mut self.state, State::Ended) {
+            State::New(plan) => Box::pin(host(plan, Rc::clone(&self.mailbox))),
+            State::Running(runner) => {
                 let rows = std::mem::take(&mut self.rows);
-                if answer.send(Answer { value, rows }).is_err() {
-                    return BROKEN;
-                }
-                State::Running(answer, commands)
+                self.mailbox.borrow_mut().answer = Some(Answer { value, rows });
+                runner
             }
             State::Ended => return BROKEN,
         };
-        let State::Running(_, commands) = &self.state else {
-            return BROKEN;
-        };
-        let command = wait(commands);
-        if command == BROKEN || command & CODE == DONE {
-            self.state = State::Ended;
+        match runner.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(outcome) => outcome,
+            Poll::Pending => {
+                let command = self.mailbox.borrow_mut().command.take();
+                if command.is_some() {
+                    self.state = State::Running(runner);
+                }
+                command.unwrap_or(BROKEN)
+            }
         }
-        command
     }
 }
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
-static RUNS: Mutex<Option<HashMap<i64, Arc<Mutex<Run>>>>> = Mutex::new(None);
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+thread_local! {
+    /// The caller makes all calls for a run on one thread. On any other the handle is unknown.
+    static RUNS: RefCell<HashMap<i64, Run>> = RefCell::new(HashMap::new());
 }
 
-fn find(handle: i64) -> Option<Arc<Mutex<Run>>> {
-    locked(&RUNS).as_ref()?.get(&handle).cloned()
+fn with_run<T>(handle: i64, action: impl FnOnce(&mut Run) -> T) -> Option<T> {
+    RUNS.with_borrow_mut(|runs| runs.get_mut(&handle).map(action))
 }
 
 /// A collection whose local changes are discarded, such as the active Birthdays calendar, is not
@@ -632,51 +633,49 @@ pub fn start(target: Target, writable: bool, shared: i64, remote: i64, rebuild: 
             rebuild,
             blocked: HashSet::new(),
         }),
+        mailbox: Rc::default(),
         rows: Vec::new(),
     };
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-    locked(&RUNS)
-        .get_or_insert_with(HashMap::new)
-        .insert(handle, Arc::new(Mutex::new(run)));
+    RUNS.with_borrow_mut(|runs| runs.insert(handle, run));
     handle
 }
 
 /// Name an item whose last download failed. Only before the first step.
 pub fn block(handle: i64, uid: i64) {
-    let Some(run) = find(handle) else { return };
-    let mut run = locked(&run);
-    if let State::New(plan) = &mut run.state {
-        plan.blocked.insert(uid.to_string());
-    }
+    with_run(handle, |run| {
+        if let State::New(plan) = &mut run.state {
+            plan.blocked.insert(uid.to_string());
+        }
+    });
 }
 
 /// Add one row to the next reply, in order.
 pub fn row(handle: i64, uid: i64, etag: i64, flags: i32) {
-    if let Some(run) = find(handle) {
-        locked(&run).rows.push(Row {
+    with_run(handle, |run| {
+        run.rows.push(Row {
             uid: uid.to_string(),
             etag: etag.to_string(),
             flags,
-        });
-    }
+        })
+    });
 }
 
-/// Answer the previous command and wait for the next one. The first answer is ignored.
+/// Answer the previous command and run to the next one. The first answer is ignored.
 pub fn next(handle: i64, answer: i64) -> i64 {
-    // The registry lock is not held here, so parallel collections do not wait for each other.
-    find(handle).map_or(BROKEN, |run| locked(&run).next(answer))
+    with_run(handle, |run| run.next(answer)).unwrap_or(BROKEN)
 }
 
 /// Ends the run at its current step, if it is still going. Needed after every run.
 pub fn close(handle: i64) {
-    if let Some(runs) = locked(&RUNS).as_mut() {
-        runs.remove(&handle);
-    }
+    RUNS.with_borrow_mut(|runs| runs.remove(&handle));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CODE: i64 = CHECK_FIRST - 1;
 
     fn row(handle: i64, uid: i64, etag: i64, deleted: bool) {
         super::row(handle, uid, etag, i32::from(deleted));
@@ -986,6 +985,15 @@ mod tests {
         // Marking the item as failed needs a check of its own.
         assert_eq!(next(run, APPLY_INVALID), 21 << CODE_BITS | CHECK_FIRST | MARK_FAILED);
         assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
+        close(run);
+    }
+
+    #[test]
+    fn another_thread_does_not_know_the_run() {
+        let run = start(Target::Calendar, true, 7, 9, false);
+        let other = std::thread::spawn(move || next(run, 0));
+        assert_eq!(other.join().unwrap(), BROKEN);
+        assert_eq!(listing(run), (FETCH, 7));
         close(run);
     }
 
