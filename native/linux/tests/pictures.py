@@ -219,7 +219,11 @@ if __name__ == '__main__':
     ui.SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     Atspi.init()
     window_manager = subprocess.Popen(['openbox'])
+    # Without it what is around a menu would be black in place of its shadow.
+    compositor = subprocess.Popen(['xcompmgr'])
+    time.sleep(1)
     try:
         unittest.main(argv=['pictures.py'], verbosity=2)
     finally:
+        compositor.terminate()
         window_manager.terminate()

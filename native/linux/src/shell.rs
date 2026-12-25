@@ -115,6 +115,8 @@ impl Shell {
                 .orientation(gtk::Orientation::Vertical)
                 .css_classes(["sidebar"])
                 .width_request(WIDTH)
+                // What is in it takes all the room there is, and it has just this much.
+                .hexpand(false)
                 .accessible_role(gtk::AccessibleRole::Navigation)
                 .build(),
             name: gtk::Box::builder().css_classes(["brand"]).build(),

@@ -59,7 +59,7 @@ impl SmallCalendar {
         let weekdays: Vec<_> = WEEKDAYS
             .iter()
             .map(|_| {
-                let label = gtk::Label::builder().css_classes(["weekday"]).build();
+                let label = gtk::Label::builder().css_classes(["short-name"]).build();
                 names.append(&label);
                 label
             })

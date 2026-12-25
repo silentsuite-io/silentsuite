@@ -214,6 +214,19 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         .build()
 }
 
+/// Leaves the icon of a page without content as wide as it is, so that its background is a tile.
+pub fn with_tile(page: adw::StatusPage) -> adw::StatusPage {
+    let mut widget = page.first_child();
+    while let Some(now) = widget {
+        if now.has_css_class("icon") {
+            now.set_halign(gtk::Align::Center);
+            break;
+        }
+        widget = now.first_child();
+    }
+    page
+}
+
 /// Dialogs appear and go at once, as in the web app. Other things still move.
 pub fn at_once(change: impl FnOnce()) {
     let settings = gtk::Settings::default();
