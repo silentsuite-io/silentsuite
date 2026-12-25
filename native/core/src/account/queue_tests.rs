@@ -351,6 +351,38 @@ fn a_kept_change_that_is_saved_goes_from_the_file_too() {
 }
 
 #[test]
+fn a_kept_deletion_can_be_done_after_all() {
+    let (device, lunch) = with_lunch();
+    device.sync_once();
+    let mut account = device.start_offline();
+    let opened = shown(&account, "Lunch");
+    waits(account.delete_event(&opened.id, &opened.revision, ALL, None));
+    assert_eq!(titles(&account), nothing());
+    let theirs = event("Theirs");
+    device.other.edit(&device.calendar, &lunch, &theirs);
+    drop(account);
+    let mut account = started(&device);
+    assert_eq!(titles(&account), ["Theirs"]);
+    let entry = entries(&account).remove(0);
+    assert_eq!(entry.state, WaitingState::Conflict);
+    assert_eq!(entry.title, "Lunch");
+    let WaitingContent::ForEvent {
+        occurrence_id: Some(id),
+        revision: Some(revision),
+        scope: ALL,
+        draft: None,
+        schedule_replaced: false,
+    } = entry.content.clone()
+    else {
+        panic!("{entry:?}");
+    };
+    let replaces = Some(entry.change_id.as_str());
+    assert_eq!(account.delete_event(&id, &revision, ALL, replaces), SAVED);
+    assert!(entries(&account).is_empty());
+    assert_eq!(on_server(&device), nothing());
+}
+
+#[test]
 fn a_chain_fails_together_also_after_a_restart() {
     let (device, lunch) = with_lunch();
     let mut account = started(&device);

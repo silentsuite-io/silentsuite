@@ -11,8 +11,10 @@
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
 import { createHmac } from 'node:crypto'
+import { lookup } from 'node:dns/promises'
 import { readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { BlockList } from 'node:net'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -20,8 +22,19 @@ const require = createRequire(new URL('../../../packages/core/package.json', imp
 const Etebase = require('etebase')
 const { decode, encode } = require('@msgpack/msgpack')
 const CALENDAR = 'etebase.vevent'
-const { SS_FIXTURE_DIRECT: server, SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
+const { SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
 const [command, uid] = process.argv.slice(2)
+
+// Without an address the library would use its own default, a public server.
+const server = process.env.SS_FIXTURE_DIRECT ?? process.env.SS_FIXTURE_SERVER
+if (!server) throw new Error('SS_FIXTURE_SERVER is not set')
+const loopback = new BlockList()
+loopback.addSubnet('127.0.0.0', 8, 'ipv4')
+loopback.addAddress('::1', 'ipv6')
+for (const { address, family } of await lookup(new URL(server).hostname, { all: true })) {
+  if (!loopback.check(address, `ipv${family}`)) throw new Error('the server is not on this machine')
+}
+
 // The server limits how often one user signs in, so the session is kept between the commands.
 const session = path.join(work, `${user}.session`)
 

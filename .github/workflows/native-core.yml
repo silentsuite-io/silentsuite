@@ -70,6 +70,8 @@ jobs:
         run: scripts/prepare-etebase.sh
       - name: Test
         run: cargo test --locked
+      - name: Measure the start
+        run: cargo test --locked --release --lib starts_fast -- --ignored --nocapture
       # The bindings are checked even if a test fails.
       - name: Build and generate the Swift bindings
         if: runner.os == 'macOS' && !cancelled()

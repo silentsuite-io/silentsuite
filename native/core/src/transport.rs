@@ -646,6 +646,8 @@ mod tests {
         let client = SdkClient(session);
         for url in [
             "https://other.example.com/base/api/v1/collection/",
+            // The SDK's own default.
+            "https://api.etebase.com/api/v1/collection/",
             "https://sync.example.com:8443/base/api/v1/collection/",
             "http://sync.example.com/base/api/v1/collection/",
             "https://sync.example.com/api/v1/collection/",

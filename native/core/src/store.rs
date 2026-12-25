@@ -203,7 +203,11 @@ impl Store {
     ) -> Result<(), StoreError> {
         let writer = Writer(self.db.transaction()?);
         work(&writer)?;
+        #[cfg(test)]
+        tests::at_commit();
         writer.0.commit()?;
+        #[cfg(test)]
+        tests::at_commit();
         Ok(())
     }
 
@@ -401,9 +405,26 @@ fn read_changes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::files::tests::Folder;
+
+    type Work = Box<dyn Fn()>;
+
+    thread_local! {
+        /// Happens before and after each commit.
+        pub(crate) static AT_COMMIT: RefCell<Option<Work>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn at_commit() {
+        AT_COMMIT.with_borrow(|work| {
+            if let Some(work) = work {
+                work();
+            }
+        });
+    }
 
     impl Folder {
         fn db(&self) -> PathBuf {
