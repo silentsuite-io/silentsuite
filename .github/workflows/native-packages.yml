@@ -1,0 +1,130 @@
+name: Native test packages
+
+# Packs the three native apps and starts each from the packed form. Nothing is uploaded: whoever is
+# signed in at GitHub could download it, and the packages are not for anybody yet.
+on:
+  pull_request:
+    paths:
+      - native/packaging/**
+      - .github/workflows/native-packages.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The apps are not on one branch yet. Once they are, this commit has them all.
+  LINUX: fb4c2301cee99d5e140a900d5b8ed664467abe4a
+  MACOS: bc70c4bf8c2a1cf595ed201f2338913e0eecb701
+  WINDOWS: c8c5822db30e56cdbd03983289d6d96ca27a3f4f
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  # The revision native/windows/make-core.ps1 names.
+  BINDGEN_REVISION: b9c7a749336545753068aff0e454cefe392ae22d
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.LINUX }}
+          path: app
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Install GTK and the test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
+            xvfb xauth openbox dbus libglib2.0-bin desktop-file-utils xdotool shellcheck
+      - name: Check the scripts
+        run: shellcheck native/packaging/*/*.sh
+      - name: Pack
+        run: native/packaging/linux/pack.sh app "$RUNNER_TEMP/out"
+      - name: Say the size and the checksum
+        run: cd "$RUNNER_TEMP/out" && ls -l && sha256sum -- * | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install, start and remove
+        run: |
+          archive=$(ls "$RUNNER_TEMP"/out/*)
+          env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1100x760x24' \
+            dbus-run-session -- native/packaging/linux/start.sh "$archive"
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.MACOS }}
+          path: app
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - name: Pack
+        run: native/packaging/macos/pack.sh app "$RUNNER_TEMP/out"
+      - name: Say the size and the checksum
+        run: cd "$RUNNER_TEMP/out" && ls -l && shasum -a 256 -- * | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Unpack and start
+        run: native/packaging/macos/start.sh "$RUNNER_TEMP"/out/*
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.WINDOWS }}
+          path: app
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Reuse the C# bindings generator
+        id: bindgen
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bindgen
+          key: uniffi-bindgen-cs-${{ runner.os }}-${{ env.BINDGEN_REVISION }}
+      - name: Build the C# bindings generator
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $env:BINDGEN_REVISION --root "$env:RUNNER_TEMP/bindgen"
+      - name: Prepare the patched etebase-rs
+        shell: bash
+        run: app/native/core/scripts/prepare-etebase.sh
+      - name: Pack
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP/bindgen/bin;$env:PATH"
+          native/packaging/windows/pack.ps1 -Source app -Out "$env:RUNNER_TEMP/out"
+      - name: Say the size and the checksum
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP/out" | Format-Table Name, Length
+          Get-FileHash "$env:RUNNER_TEMP/out/*" | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - name: Unpack and start
+        run: native/packaging/windows/start.ps1 -Archive (Get-Item "$env:RUNNER_TEMP/out/*").FullName
