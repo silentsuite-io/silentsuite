@@ -1,0 +1,190 @@
+name: Trial GTK on macOS
+
+on:
+  push:
+    branches: [trial/gtk-macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  HOMEBREW_NO_ENV_HINTS: '1'
+  RESULTS: ${{ github.workspace }}/results
+
+jobs:
+  trial:
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - name: Prepare
+        run: |
+          mkdir -p "$RESULTS"
+          swiftc -O native/linux/trial/probe.swift -o "$RUNNER_TEMP/probe"
+          launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist || true
+          "$RUNNER_TEMP/probe" modes | sort -u | tee "$RESULTS/display-modes.txt"
+          "$RUNNER_TEMP/probe" imes | tee "$RESULTS/input-sources.txt"
+      - name: Install GTK
+        run: |
+          brew install gtk4 libadwaita libsecret adwaita-icon-theme pkgconf 2>&1 | tee "$RESULTS/brew.txt" | tail -5
+          for name in gtk4 libadwaita-1 libsecret-1 pango glib-2.0; do echo "$name $(pkg-config --modversion "$name")"; done | tee "$RESULTS/versions.txt"
+      - name: Build the app
+        id: app
+        continue-on-error: true
+        working-directory: native/linux
+        run: |
+          set -o pipefail
+          ../core/scripts/prepare-etebase.sh
+          { time cargo build --locked --release; } 2>&1 | tee "$RESULTS/build-app.txt"
+      - name: Inter as a font file
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install --quiet fonttools brotli
+          mkdir -p "$RUNNER_TEMP/inter"
+          for file in latin latin-ext; do
+            "$RUNNER_TEMP/fonts/bin/python" -c 'import sys; from fontTools.ttLib import TTFont; f = TTFont(sys.argv[1]); f.flavor = None; f.save(sys.argv[2])' \
+              "apps/web/app/fonts/inter/inter-$file.woff2" "$RUNNER_TEMP/inter/inter-$file.ttf"
+          done
+          ls -l "$RUNNER_TEMP/inter" apps/web/app/fonts/inter
+      - name: Look at the app
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          "$RUNNER_TEMP/probe" mode 1 700 > "$RESULTS/mode-1.txt" & mode=$!
+          sleep 4
+          app="$PWD/native/linux/target/release/silentsuite"
+          native/linux/trial/look.sh "$RESULTS/homebrew" "$app" --demo
+          web="$PWD/apps/web/app/fonts/inter"
+          TRIAL_FONTS="$web/inter-latin.woff2:$web/inter-latin-ext.woff2" native/linux/trial/look.sh "$RESULTS/inter-woff2" "$app" --demo
+          TRIAL_FONTS="$RUNNER_TEMP/inter/inter-latin.ttf:$RUNNER_TEMP/inter/inter-latin-ext.ttf" native/linux/trial/look.sh "$RESULTS/inter-ttf" "$app" --demo
+          "$RUNNER_TEMP/probe" start "$app" --demo | tee "$RESULTS/start-homebrew.txt"
+          kill "$mode"
+      - name: Is there an input method at all
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$RESULTS/textedit"
+          echo "" > "$RUNNER_TEMP/try.txt"; open -e "$RUNNER_TEMP/try.txt"; sleep 5
+          "$RUNNER_TEMP/probe" ime com.apple.inputmethod.Kotoeri.RomajiTyping com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese
+          "$RUNNER_TEMP/probe" front "$(pgrep -x TextEdit)"
+          "$RUNNER_TEMP/probe" keys n i h o n g o; sleep 1; screencapture -x "$RESULTS/textedit/typing.png"
+          "$RUNNER_TEMP/probe" keys space space; sleep 1; screencapture -x "$RESULTS/textedit/choosing.png"
+          "$RUNNER_TEMP/probe" keys return; sleep 1; "$RUNNER_TEMP/probe" keys cmd+a cmd+c; sleep 1
+          echo "TextEdit: '$(pbpaste)'" | tee "$RESULTS/textedit/result.txt"
+          "$RUNNER_TEMP/probe" ime com.apple.keylayout.US
+          pkill -x TextEdit
+      - name: Build GTK for screen readers
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          brew install meson ninja dart-sass gettext gobject-introspection 2>&1 | tail -3
+          version=$(pkg-config --modversion gtk4)
+          curl -sSfL "https://download.gnome.org/sources/gtk/${version%.*}/gtk-$version.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/gtk-$version"
+          # As Homebrew does it: its sass is another program.
+          sed -i '' -e "s/'sassc'/'sass'/" -e "s/'-a', '-M', '-t', 'compact'/'--style', 'compressed'/" gtk/meson.build build-aux/meson/dist-data.py
+          { time { meson setup build --prefix "$RUNNER_TEMP/gtk" --buildtype release -Daccesskit=enabled -Dintrospection=disabled \
+            -Dbuild-examples=false -Dbuild-tests=false -Dbuild-testsuite=false -Dbuild-demos=false \
+            -Dmedia-gstreamer=disabled -Dvulkan=disabled -Dx11-backend=false -Dmacos-backend=true &&
+            meson install -C build; }; } > "$RESULTS/build-gtk.txt" 2>&1 || { tail -60 "$RESULTS/build-gtk.txt"; exit 1; }
+          grep -i "accesskit" "$RESULTS/build-gtk.txt" | head; tail -5 "$RESULTS/build-gtk.txt"
+          ls -l "$RUNNER_TEMP/gtk/lib"
+      - name: Look at the app with a screen reader's eyes
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          "$RUNNER_TEMP/probe" mode 1 420 & mode=$!
+          sleep 4
+          cat > "$RUNNER_TEMP/with-accesskit.sh" <<EOF
+          #!/bin/bash
+          export DYLD_LIBRARY_PATH="$RUNNER_TEMP/gtk/lib"
+          exec "$PWD/native/linux/target/release/silentsuite" "\$@"
+          EOF
+          sed -i '' 's/^ *//' "$RUNNER_TEMP/with-accesskit.sh"; chmod +x "$RUNNER_TEMP/with-accesskit.sh"
+          TRIAL_FONTS="$RUNNER_TEMP/inter/inter-latin.ttf:$RUNNER_TEMP/inter/inter-latin-ext.ttf" native/linux/trial/look.sh "$RESULTS/accesskit" "$RUNNER_TEMP/with-accesskit.sh" --demo
+          kill "$mode"
+      - name: Twice the pixels
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          "$RUNNER_TEMP/probe" mode 2 180 > "$RESULTS/mode-2.txt" & mode=$!
+          sleep 4
+          TRIAL_FONTS="$RUNNER_TEMP/inter/inter-latin.ttf:$RUNNER_TEMP/inter/inter-latin-ext.ttf" native/linux/trial/look.sh "$RESULTS/scale-2" "$PWD/native/linux/target/release/silentsuite" --demo
+          kill "$mode"
+      - name: Pack
+        continue-on-error: true
+        run: |
+          libraries=""; [ -d "$RUNNER_TEMP/gtk/lib" ] && libraries="$RUNNER_TEMP/gtk/lib"
+          mkdir -p "$RUNNER_TEMP/packed"
+          python3 native/linux/trial/bundle.py native/linux/target/release/silentsuite "$RUNNER_TEMP/packed/SilentSuite GTK.app" io.silentsuite.gtk $libraries 2>&1 | tee "$RESULTS/bundle.txt"
+          du -sh "$RUNNER_TEMP/packed/SilentSuite GTK.app" | tee -a "$RESULTS/bundle.txt"
+          hdiutil create -quiet -srcfolder "$RUNNER_TEMP/packed/SilentSuite GTK.app" -format UDZO "$RUNNER_TEMP/gtk.dmg"
+          ls -l "$RUNNER_TEMP/gtk.dmg" | tee -a "$RESULTS/bundle.txt"
+      - name: What has to stay native, from Rust
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          cd native/linux/trial/native
+          cargo build --release 2>&1 | tee "$RESULTS/build-native.txt" | tail -40
+          python3 ../bundle.py target/release/native-trial "$RUNNER_TEMP/packed/GTK Trial.app" io.silentsuite.gtk-trial | head -3
+          (for _ in $(seq 25); do osascript "$GITHUB_WORKSPACE/native/linux/trial/allow.applescript" || true; sleep 2; done) & allows=$!
+          "$RUNNER_TEMP/packed/GTK Trial.app/Contents/MacOS/native-trial" > "$RESULTS/native.txt" 2>&1 & app=$!
+          sleep 40; screencapture -x "$RESULTS/native-1.png"
+          sleep 5; screencapture -x "$RESULTS/native-2.png"
+          kill "$app" "$allows" || true
+          cat "$RESULTS/native.txt"
+      # For comparison, on the same machine.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always()
+        with:
+          ref: feature/native-macos-m3
+          path: swiftui
+          persist-credentials: false
+      - name: The SwiftUI app beside it
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          swiftui/native/macos/build-core.sh > "$RESULTS/build-swiftui.txt" 2>&1
+          xcodebuild build -quiet -project swiftui/native/macos/SilentSuite.xcodeproj -scheme SilentSuite -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/swiftui-build" >> "$RESULTS/build-swiftui.txt" 2>&1
+          app="$RUNNER_TEMP/swiftui-build/Build/Products/Release/SilentSuite.app"
+          du -sh "$app" | tee "$RESULTS/swiftui.txt"
+          "$RUNNER_TEMP/probe" start "$app/Contents/MacOS/SilentSuite" --demo | tee -a "$RESULTS/swiftui.txt"
+          "$app/Contents/MacOS/SilentSuite" --demo & pid=$!
+          sleep 14; ps -o rss=,%cpu= -p "$pid" | tee -a "$RESULTS/swiftui.txt"
+          footprint "$pid" | grep -i footprint | head -3 | tee -a "$RESULTS/swiftui.txt"
+          screencapture -x -o -l "$("$RUNNER_TEMP/probe" id "$pid")" "$RESULTS/swiftui.png"
+          kill "$pid"
+      # Last, because nothing else works after that.
+      - name: Without Homebrew
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          sudo mv /opt/homebrew /opt/homebrew.away
+          "$RUNNER_TEMP/probe" mode 1 400 & mode=$!
+          sleep 4
+          app="$RUNNER_TEMP/packed/SilentSuite GTK.app/Contents/MacOS/silentsuite"
+          TRIAL_FONTS="$RUNNER_TEMP/inter/inter-latin.ttf:$RUNNER_TEMP/inter/inter-latin-ext.ttf" native/linux/trial/look.sh "$RESULTS/packed" "$app" --demo
+          "$RUNNER_TEMP/probe" start "$app" --demo | tee "$RESULTS/start-packed.txt"
+          kill "$mode"
+          cp "$HOME"/Library/Logs/DiagnosticReports/*.ips "$RESULTS/" || echo "no crash report"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gtk-macos
+          path: results
+          retention-days: 7

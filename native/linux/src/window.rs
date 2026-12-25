@@ -184,8 +184,8 @@ impl MainWindow {
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title(NAME)
-                .default_width(1100)
-                .default_height(760)
+                .default_width(1280)
+                .default_height(800)
                 .width_request(720)
                 .height_request(480)
                 .build(),

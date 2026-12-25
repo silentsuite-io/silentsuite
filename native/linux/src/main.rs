@@ -21,6 +21,8 @@ mod secrets;
 mod sign_in;
 mod task_editor;
 mod tasks;
+#[cfg(target_os = "macos")]
+mod trial;
 mod week;
 mod window;
 
@@ -38,6 +40,8 @@ const DEMO_ID: &str = "io.silentsuite.SilentSuite.Demo";
 const SERVICE: &str = "--gapplication-service";
 
 fn main() -> glib::ExitCode {
+    #[cfg(target_os = "macos")]
+    trial::prepare();
     // A made-up account in memory, for the UI tests.
     let is_demo = is_given("--demo");
     let in_background = is_given(reminders::BACKGROUND);
@@ -47,6 +51,10 @@ fn main() -> glib::ExitCode {
     glib::set_application_name(app::NAME);
     app.connect_startup(|app| {
         load_style(include_str!("style.css"));
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("TRIAL_FONTS").is_some() {
+            load_style("* { font-family: Inter; }");
+        }
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &adw::Application, _, _| app.quit())
             .build();
@@ -66,10 +74,14 @@ fn main() -> glib::ExitCode {
     // Starting the app a second time comes here too, in the copy that already runs.
     app.connect_activate(move |app| match app.active_window() {
         Some(window) => window.present(),
-        None => match open_core(is_demo) {
-            Ok(client) => MainWindow::open(app, client, !in_background),
-            Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
-        },
+        None => {
+            match open_core(is_demo) {
+                Ok(client) => MainWindow::open(app, client, !in_background),
+                Err(problem) => window::open_problem(app, &format!("{} {problem}", app::NAME)),
+            }
+            #[cfg(target_os = "macos")]
+            trial::watch(app);
+        }
     });
     let mut arguments = vec!["silentsuite"];
     // The desktop starts it this way for a click on a notification, and then says what to open.
