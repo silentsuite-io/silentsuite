@@ -191,7 +191,7 @@ final class WindowState {
         let alert = NSAlert()
         var canEdit = false
         switch change.content {
-        case .forEvent(_, _, nil), .forTask(_, nil), .forContact(_, _, nil, _):
+        case .forEvent(_, _, _, nil, _), .forTask(_, nil), .forContact(_, _, nil, _):
             alert.messageText = String(localized: "“\(change.title)” was not deleted")
         case .unknown:
             alert.messageText = String(localized: "Changes on this Mac could not be read")
