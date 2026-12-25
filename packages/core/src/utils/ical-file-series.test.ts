@@ -69,8 +69,12 @@ describe('file recurrence units', () => {
       [undefined, [moved]], [undefined, undefined], [undefined, [moved, cancelled]],
     ]);
   });
-  it('reports duplicate masters as failed units when an override comes before them', () => {
-    const events = parseVCalendar(calendar(moved, master, master));
+  it.each([
+    ['an override comes before them', [moved, master, master]],
+    ['the overrides of all copies follow the last one', [master, master, moved, moved]],
+    ['the overrides of all copies follow the first one', [master, moved, moved, master]],
+  ])('reports duplicate masters as failed units when %s', (_, blocks) => {
+    const events = parseVCalendar(calendar(...blocks));
     expect(events).toHaveLength(2);
     expect(events.every(event => event.importError)).toBe(true);
   });

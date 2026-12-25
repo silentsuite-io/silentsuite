@@ -975,9 +975,15 @@ export function parseVCalendar(ical: string): VEvent[] {
     const units = starts.length === 0 ? blocks.map(block => [block])
       : starts.length === 1 ? [[only!, ...blocks.filter(block => block !== only)]]
         : starts.map((start, index) => blocks.slice(start, starts[index + 1]));
+    // With several masters only the order says which override is whose. One before the first master, or
+    // two for one date after the same master, shows a file ordered otherwise: refuse it, never guess.
+    const misordered = starts.length > 1 && (starts[0]! > 0 || units.some(([, ...rest]) => {
+      const dates = rest.map(block => JSON.stringify(topLevelProperty(block, 'RECURRENCE-ID')));
+      return new Set(dates).size < dates.length;
+    }));
     for (const [main, ...rest] of units as [string[], ...string[][]][]) {
       try {
-        if (starts.length > 1 && starts[0]! > 0) throw new Error('Override before several masters with its UID');
+        if (misordered) throw new Error('Unclear which of several masters an override belongs to');
         const overrides = rest.map(block => block
           .filter(line => line.trim().length > 0)
           .map(line => /^(BEGIN|END):/i.test(line) ? line.trim() : line));
