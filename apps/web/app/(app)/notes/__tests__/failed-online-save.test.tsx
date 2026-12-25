@@ -85,7 +85,7 @@ import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-q
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { isQueuedNoteRecord, resetNoteLifecycle, useNoteStore } from '@/app/stores/use-note-store'
+import { getHeldNoteDraft, isQueuedNoteRecord, resetNoteLifecycle, useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
@@ -636,6 +636,114 @@ describe('a note save that fails while the browser stays online', () => {
     expect(server.transactions.length).toBe(writes + 1)
     expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY)
     expect(await queuedEntries()).toEqual([])
+  })
+
+  describe('Retry of a held edit, when the first listing after it still has the row the edit was typed on', () => {
+    /** That listing, as one read before the retried send landed brings it. */
+    async function listOriginalRow(collection: any, item: any) {
+      const at = new Date(1000)
+      act(() => {
+        useNoteStore.getState().syncFromRemote([
+          { id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: item.etag },
+        ])
+      })
+      await settle()
+    }
+
+    /** Presses Retry with its own refresh held back, so the first listing the page gets is the case's. */
+    async function retryWithoutRefresh() {
+      const { simulateSyncCycle } = useSyncStore.getState()
+      const refresh = vi.fn(() => false)
+      onTestFinished(() => useSyncStore.setState({ simulateSyncCycle }))
+      act(() => useSyncStore.setState({ simulateSyncCycle: refresh }))
+      fireEvent.click(noticeButton(RETRIES_TEXT, 'Retry'))
+      await settle()
+      expect(refresh).toHaveBeenCalledTimes(1)
+    }
+
+    /** The third failed send holds the edit while newer typing on it is not saved yet. */
+    async function heldUnderNewerTyping() {
+      const setup = await openSavedNote({ withBanner: true })
+      const { item } = setup
+      await saveFailsOnline(item, { body: TYPED_BODY })
+      server.offline = false
+      const stopServerErrors = writesGetServerErrors()
+      for (let n = 0; n < 2; n++) expect(await successfulPoll()).toBe(0)
+      act(() => showTab())
+      fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+      expect(await successfulPoll()).toBe(0)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+      expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Unsaved changes' })
+      stopServerErrors()
+      return setup
+    }
+
+    it('with newer typing in the editor, and the send losing its connection: that typing stays, joins the edit and is sent at a later poll', async () => {
+      const { account, collection, item } = await heldUnderNewerTyping()
+      const letWritesThrough = writesFailOnNetwork()
+
+      fireEvent.click(noticeButton(RETRIES_TEXT, 'Retry'))
+      const rows = await syncNotes(collection)
+      expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, content: BASE_BODY })
+      expect(bodyBox().value).toBe(MORE_BODY)
+
+      hideTab()
+      await settle()
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+      expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+
+      letWritesThrough()
+      let sent = 0
+      for (let n = 0; n < 3 && sent === 0; n++) sent = await successfulPoll()
+      expect(sent).toBe(1)
+      expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+      expect(await queuedEntries()).toEqual([])
+      await syncNotes(collection)
+      expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Saved' })
+    })
+
+    it('with newer typing in the editor, and the send landing: that typing stays and saves over the sent edit', async () => {
+      const { account, collection, item } = await heldUnderNewerTyping()
+      await retryWithoutRefresh()
+      expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY)
+
+      await listOriginalRow(collection, item)
+      expect(bodyBox().value).toBe(MORE_BODY)
+
+      hideTab()
+      await settle()
+      expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+      expect(await queuedEntries()).toEqual([])
+      expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Saved' })
+    })
+
+    it.each(['loses its connection', 'lands'])('with the server copy shown, and the send that %s: text typed on that copy stays as not saved, and the retried edit reaches the server', async (send) => {
+      const { account, collection, item } = await openSavedNote({ withBanner: true })
+      await saveFailsOnline(item, { body: TYPED_BODY })
+      server.offline = false
+      const stopServerErrors = writesGetServerErrors()
+      for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+      stopServerErrors()
+      const letWritesThrough = send === 'lands' ? () => {} : writesFailOnNetwork()
+      act(() => showTab())
+      await retryWithoutRefresh()
+      await listOriginalRow(collection, item)
+      expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+
+      fireEvent.change(bodyBox(), { target: { value: AFTER_BODY } })
+      hideTab()
+      await settle()
+      expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Not saved' })
+      letWritesThrough()
+      await successfulPoll()
+
+      // Neither text replaced the other: the retried edit is on the server, the newer one in this page.
+      expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY)
+      expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Not saved' })
+      expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(AFTER_BODY)
+    })
   })
 
   it('sends at the next successful poll an edit typed on the held one, after the automatic sends were spent', async () => {

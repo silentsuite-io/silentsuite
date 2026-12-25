@@ -353,6 +353,38 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
   })
 
+  it('counts held text before Log out after a reload whose note list does not load, and shows it once the list loads', async () => {
+    const { collection, item, peerItem } = await refusedText()
+    const { captureSignOutAccount, readLocalOnlyChanges } = await import('@/app/lib/local-only-changes')
+    const logOutCount = async () => (await readLocalOnlyChanges(captureSignOutAccount()))?.count
+    const loaded = useEtebaseStore.getState()
+    resetNoteLifecycle()
+    useNoteStore.setState({ notes: [] })
+    useNotebookStore.setState({ lists: [] } as any)
+    useEtebaseStore.setState({
+      collections: { ...loaded.collections, notes: [] },
+      itemCache: new Map(),
+      domainLoadState: { ...loaded.domainLoadState, notes: 'failed' },
+    } as any)
+    expect(await logOutCount()).toBe(1)
+    await reopenHeldNoteText()
+
+    // Not listed while no list loads, but still kept, and Log out asks.
+    expect(useNoteStore.getState().notes).toEqual([])
+    expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(DRAFT_BODY)
+    expect(await logOutCount()).toBe(1)
+
+    useEtebaseStore.setState({ collections: loaded.collections, itemCache: loaded.itemCache, domainLoadState: loaded.domainLoadState } as any)
+    const at = new Date(1000)
+    useNoteStore.getState().syncFromRemote([
+      { id: item.uid, uid: item.uid, title: BASE_TITLE, content: PEER_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: peerItem.etag },
+    ])
+    expect(useNoteStore.getState().notes.map((note) => [note.id, note.content])).toEqual([[item.uid, PEER_BODY]])
+    // The editor of that row opens on the held text.
+    expect(getHeldNoteDraft(item.uid)?.draft).toEqual({ title: DRAFT_TITLE, content: DRAFT_BODY })
+    expect(await getAll(queueGuard())).toHaveLength(1)
+  })
+
   it('lists reopened held text when the loaded list does not show its note', async () => {
     const { collection, item } = await refusedText()
     resetNoteLifecycle()
