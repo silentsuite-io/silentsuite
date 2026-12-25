@@ -137,6 +137,9 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
   let bob: Account
   let deletedBefore: string[]
   let sharedUids: string[]
+  let homeUid: string
+  // Collections can have content of their own; the app marks its Birthdays calendar there.
+  const homeContent = 'Content of the calendar itself'
   const bobPrivate: State = {}
 
   beforeAll(async () => {
@@ -152,6 +155,9 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
     const state: State = {}
     owner = await signUp(SERVER, alice, alicePassword)
     const home = await addCollection(owner, state, COLLECTION_TYPE_CALENDAR, 'Home')
+    homeUid = home.uid
+    await home.setContent(homeContent)
+    await owner.getCollectionManager().upload(home)
     const dinner = await addItem(owner, state, home, event('dinner', 'Dinner with Zoë 🎄', 'X-KEEP-ME:yes'))
     await addItem(owner, state, home, event('standup', 'Stand-up', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TH', 'EXDATE:20261231T170000Z'))
     const tasks = await addCollection(owner, state, COLLECTION_TYPE_TASKS, 'Tasks')
@@ -215,6 +221,9 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
   it('gives back every item as it was, also those changed or deleted since', async () => {
     expect(await inBackup(beforeFile, alicePassword)).toEqual(before)
     expect(after).not.toEqual(before)
+    const { collections } = await openBackup(beforeFile, alicePassword)
+    const home = collections.find(({ collection }) => collection.uid === homeUid)!.collection
+    expect(Buffer.from(await home.getContent()).toString('utf8')).toBe(homeContent)
   })
 
   it('has the collection another account shared, and nothing else of that account', () => {

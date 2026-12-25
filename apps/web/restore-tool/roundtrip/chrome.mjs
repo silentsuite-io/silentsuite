@@ -98,6 +98,8 @@ async function peakMemory({ send }) {
 }
 
 async function main() {
+  // Node ends without an error when Chrome goes away while nothing waits for it, so success is only set at the end.
+  process.exitCode = 1
   const [page, folder] = process.argv.slice(2)
   const cases = JSON.parse(readFileSync(path.join(folder, 'cases.json'), 'utf8'))
   assert.ok(cases.length > 0)
@@ -151,6 +153,7 @@ async function main() {
       console.log(`${file} (${size} MiB): ${Object.keys(files).length} files as expected in ${seconds} s${await peakMemory(chrome)}`)
       await close()
     }
+    process.exitCode = 0
   } finally {
     chrome.stop()
   }
