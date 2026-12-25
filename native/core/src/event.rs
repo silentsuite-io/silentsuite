@@ -5,6 +5,7 @@
 //! they are read in `host`, the zone the calendar is shown in.
 
 pub(crate) mod edit;
+pub(crate) mod kept;
 
 use std::ops::Range;
 
@@ -15,7 +16,7 @@ use crate::recurrence::{expand, Series};
 use crate::types::*;
 use crate::zones::{
     civil_at, decode_time_zone, fields, resolve_time_zone, wall_time_in_zone, wall_time_to_instant,
-    DAY_MS,
+    DAY_MS, MAX_MS,
 };
 
 /// A date or time as written.
@@ -92,8 +93,10 @@ pub(crate) struct Event {
     end: Option<When>,
     duration: Option<String>,
     rule: Option<String>,
-    /// More dates, which are kept but not shown yet, as in the web app.
-    has_more_dates: bool,
+    /// `RDATE`, which is kept but not shown yet, as in the web app. Sorted, as written.
+    more_dates: Vec<String>,
+    /// The same for `EXRULE`.
+    fewer_dates: Vec<String>,
     excluded: Vec<When>,
     /// Only for a changed occurrence: the time the series had it at.
     replaces: Option<When>,
@@ -142,7 +145,8 @@ impl Event {
             end: None,
             duration: None,
             rule: None,
-            has_more_dates: false,
+            more_dates: Vec::new(),
+            fewer_dates: Vec::new(),
             excluded: Vec::new(),
             replaces: None,
             overrides: Vec::new(),
@@ -162,7 +166,12 @@ impl Event {
                 "DTEND" => event.end = filled(value).map(|end| When::read(&end, &property)),
                 "DURATION" => event.duration = filled(value),
                 "RRULE" => event.rule = filled(value),
-                "RDATE" => event.has_more_dates = true,
+                "RDATE" => {
+                    let zone = property.parameter("TZID").unwrap_or_default();
+                    let dates = value.split(',').map(|date| format!("{zone}:{date}"));
+                    event.more_dates.extend(dates);
+                }
+                "EXRULE" => event.fewer_dates.push(value.to_uppercase()),
                 "EXDATE" => event
                     .excluded
                     .extend(value.split(',').map(|date| When::read(date, &property))),
@@ -170,6 +179,8 @@ impl Event {
                 _ => {}
             }
         }
+        event.more_dates.sort();
+        event.fewer_dates.sort();
         event.start = start?;
         event.start.civil()?;
         if let Some(end) = &event.end {
@@ -246,8 +257,8 @@ impl Event {
         })
     }
 
-    /// Whether there is any occurrence. The start is always one, unless it was deleted. The rules the
-    /// editor can make on weekdays have the next one within 999 weeks.
+    /// Whether there is any occurrence. The start is always one, unless it was deleted. The next one
+    /// can be many years later.
     fn takes_place(&self, host: &TimeZone) -> bool {
         let Some(series) = self.series(host) else {
             return true;
@@ -259,8 +270,8 @@ impl Event {
         let mut excluded = self.excluded(host);
         excluded.extend(replaced.iter().map(|(instance, _)| *instance));
         // Most are found in the first year.
-        [366, 7 * 1000].iter().any(|days| {
-            let end = series.start + days * DAY_MS;
+        let ends = [series.start + 366 * DAY_MS, MAX_MS];
+        ends.into_iter().any(|end| {
             !expand(&series, series.start, end, &excluded).is_empty()
         })
     }
@@ -402,9 +413,9 @@ impl Event {
 
     fn repeat_rule(&self, host: &TimeZone) -> RepeatRule {
         match &self.rule {
-            None if self.has_more_dates => RepeatRule::Custom,
+            None if !self.more_dates.is_empty() => RepeatRule::Custom,
             None => RepeatRule::Never,
-            Some(_) if self.has_more_dates => RepeatRule::Custom,
+            Some(_) if !self.more_dates.is_empty() => RepeatRule::Custom,
             Some(rule) => read_rule(rule, self, host).unwrap_or(RepeatRule::Custom),
         }
     }

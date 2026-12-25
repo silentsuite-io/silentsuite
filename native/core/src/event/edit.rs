@@ -161,15 +161,21 @@ fn times(span: &EventSpan) -> Result<(i64, i64)> {
     }
 }
 
-fn is_utc(component: &Component) -> bool {
+/// Whether nobody has chosen UTC for this start. It does not say so with the zone `UTC` either, which
+/// is not valid beside a `Z`, but some apps write it.
+fn is_plain_instant(component: &Component) -> bool {
     let start = component.property("DTSTART");
-    start.is_some_and(|start| When::read(start.value, &start).is_utc())
+    start.is_some_and(|start| {
+        let start = When::read(start.value, &start);
+        let names_utc = |zone: &str| ["UTC", "Etc/UTC"].contains(&zone);
+        start.is_utc() && !start.zone.as_deref().is_some_and(names_utc)
+    }) && component.property(CHOSEN_ZONE).is_none()
 }
 
 fn set_times(component: &mut Component, form: &Form, start: i64, end: i64) {
     if *form != Form::Utc {
         component.remove(CHOSEN_ZONE);
-    } else if !is_utc(component) {
+    } else if !is_plain_instant(component) {
         component.set(CHOSEN_ZONE, format!("{CHOSEN_ZONE}:UTC"));
     }
     component.set("DTSTART", form.line("DTSTART", &[start]));
@@ -296,6 +302,29 @@ pub(crate) fn exclude(content: &str, key: i64, stamp: &Stamp) -> Result<String> 
     checked(document)
 }
 
+/// The key of the opened occurrence after a change of the whole event. `None` if it does not repeat
+/// then.
+pub(crate) fn moved_key(
+    before: &Event,
+    after: &Event,
+    key: Option<i64>,
+    host: &TimeZone,
+) -> Option<i64> {
+    if !after.repeats() {
+        return None;
+    }
+    let Some(key) = key else {
+        return Some(after.key(after.start_at(host), host));
+    };
+    // As `update_all` moves everything that names an occurrence.
+    let moved_by = after.first_times(host).0 - before.first_times(host).0;
+    let civil = Form::of(before).civil(key) + moved_by;
+    Some(match Form::of(after) {
+        Form::Zone(_, zone) => wall_time_to_instant(&zone, civil),
+        _ => civil,
+    })
+}
+
 fn open(content: &str) -> Result<(Event, Document)> {
     Event::read(content)
         .zip(Document::read(content, "VEVENT"))
@@ -367,7 +396,7 @@ fn separate(
         true
     });
     let mut own = new_event(draft, form, stamp)?;
-    if is_utc(&source) && source.property(CHOSEN_ZONE).is_none() {
+    if is_plain_instant(&source) {
         // It was a plain instant, and the user did not choose UTC now.
         own.remove(CHOSEN_ZONE);
     }
@@ -960,5 +989,34 @@ mod tests {
             form.slot_line("EXDATE", half_past_midnight + HOUR),
             "EXDATE:20261025T013000Z"
         );
+    }
+
+    #[test]
+    fn a_series_can_go_on_many_years_later() {
+        let series = item(
+            "DTSTART;TZID=Europe/Berlin:20260601T100000\n\
+             RRULE:FREQ=YEARLY;INTERVAL=90\nEXDATE;TZID=Europe/Berlin:20260601T100000",
+        );
+        let event = Event::read(&series).unwrap();
+        assert!(event.takes_place(&berlin()));
+        let ended = Event::read(&series.replace("=90", "=90;COUNT=1")).unwrap();
+        assert!(!ended.takes_place(&berlin()));
+    }
+
+    #[test]
+    fn a_time_that_names_utc_twice_stays_in_utc() {
+        let content = item("DTSTART;TZID=UTC:20260601T100000Z\nDTEND;TZID=UTC:20260601T110000Z");
+        let event = Event::read(&content).unwrap();
+        let mut draft = event.occurrence(None, &berlin()).unwrap().draft("home", &berlin());
+        if let EventSpan::Timed { start, end, .. } = &mut draft.span {
+            (start.hour, end.hour) = (12, 13);
+        }
+        let all = EditScope::AllOccurrences;
+        let edited = stamped(|stamp| update(&content, None, &draft, all, stamp));
+        let Ok(Edited::Content(edited, None)) = edited else {
+            panic!("{edited:?}");
+        };
+        assert!(edited.contains("DTSTART:20260601T120000Z"));
+        assert!(edited.contains("X-SILENTSUITE-TZID:UTC"));
     }
 }
