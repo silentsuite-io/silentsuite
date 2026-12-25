@@ -36,7 +36,7 @@ internal object RustSync {
 
     private external fun start(kind: Int, writable: Boolean, shared: Long, remote: Long, rebuild: Boolean): Long
     private external fun block(handle: Long, uid: Long)
-    private external fun row(handle: Long, uid: Long, etag: Long, deleted: Boolean)
+    private external fun row(handle: Long, uid: Long, etag: Long, flags: Int)
     private external fun next(handle: Long, answer: Long): Long
     private external fun close(handle: Long)
 
@@ -77,9 +77,10 @@ internal object RustSync {
         runs++
         fun offer(found: List<LocalResource<*>>) = found.forEach {
             rows += it
-            row(handle, rows.size.toLong(), number(it.fileName), it is LocalGroup)
+            row(handle, rows.size.toLong(), number(it.fileName), if (it is LocalGroup) 1 else 0)
         }
-        fun describe(item: Item) = row(handle, number(item.uid), number(item.etag), item.isDeleted)
+        fun describe(item: Item, changed: Set<String?> = emptySet()) = row(handle, number(item.uid), number(item.etag),
+            (if (item.isDeleted) 1 else 0) or (if (item.uid in changed) 2 else 0))
         fun store(stored: Stored): Long {
             items += stored
             describe(stored.item)
@@ -104,7 +105,10 @@ internal object RustSync {
                     2 -> {
                         val response = sync.fetch(optional(argument))
                         page = response.data
-                        page.forEach(::describe)
+                        // Read once for each page. Looking up every item instead takes a phone 4 to 30 ms each.
+                        val changed: Set<String?> = if (contacts == null && !sync.rebuild && sync.failed.isEmpty()) emptySet()
+                            else (local.findDirty() + local.findDeleted()).map { it.fileName }.toSet()
+                        page.forEach { describe(it, changed) }
                         answer = (number(response.stoken) shl 1) or (if (response.isDone) 1L else 0L)
                     }
                     3 -> page[argument.toInt()].let { listed ->

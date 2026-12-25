@@ -4,9 +4,11 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.content.ContentResolver
+import android.content.Context
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -19,6 +21,8 @@ import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.ui.account.AccountDashboardInput
 import io.silentsuite.sync.ui.account.AccountDashboardLabel
+import io.silentsuite.sync.ui.account.AccountDashboardModel
+import io.silentsuite.sync.ui.account.AccountDashboardState
 import io.silentsuite.sync.ui.account.aggregateAccountDashboard
 import io.silentsuite.sync.ui.account.presentAccountDashboard
 import io.silentsuite.sync.ui.account.reduceAccountDashboardState
@@ -28,7 +32,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Native account status stays reachable while the bundled app signs in or restores. */
+/**
+ * Native account problems stay reachable while the bundled app signs in or restores.
+ * Ordinary progress is not shown here; the page's own header does that.
+ */
 internal class WebHomeStatus(
     private val activity: WebAppActivity,
     private val row: ExactAccountIdentity,
@@ -36,8 +43,7 @@ internal class WebHomeStatus(
 ) {
     private val account = Account(row.name, row.type)
     private val sync = activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button
-    private val subscription = Button(activity).apply {
-        visibility = View.GONE
+    private val subscription = (activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button).apply {
         setOnClickListener {
             if (current()) activity.openNativeDashboard(row, leaveWeb = false)
         }
@@ -50,6 +56,16 @@ internal class WebHomeStatus(
         parent.addView(subscription)
         model.initialize(activity, account, row.creationId)
         model.observe(activity, ::renderSync)
+    }
+
+    /** The rows sit directly above the page, so they follow its theme rather than Android's. */
+    fun applyColors(page: Context) = listOf(sync, subscription).forEach { button ->
+        fun icon(drawable: Int, color: Int) = checkNotNull(ContextCompat.getDrawable(page, drawable)).mutate()
+            .apply { setTint(ContextCompat.getColor(page, color)) }
+        button.setBackgroundColor(ContextCompat.getColor(page, R.color.semantic_background))
+        button.setTextColor(ContextCompat.getColor(page, R.color.semantic_on_surface))
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(R.drawable.ic_error_dark, R.color.semantic_warning), null,
+            icon(R.drawable.widget_month_next, R.color.semantic_on_surface_variant), null)
     }
 
     private fun current() = !activity.isFinishing && !activity.isDestroyed && WebHome.canOpen(activity, row)
@@ -94,14 +110,14 @@ internal class WebHomeStatus(
             systemDashboardState(service, mode, master, info.loadFailed)
         }.toMutableList()
         info.notes?.let {
-            services.add(reduceAccountDashboardState(AccountDashboardInput(
+            services.add(reduceWebHomeState(AccountDashboardInput(
                 loaded = true, running = it.refreshing, setupComplete = true, masterSyncEnabled = master,
                 permissionReady = true, providerReady = true, collectionsAvailable = true, status = it.status,
                 loadFailed = info.loadFailed, pending = it.pending, now = now,
             )))
         }
-        val presentation = presentAccountDashboard(aggregateAccountDashboard(services), null)
-        sync.visibility = if (services.isEmpty() || presentation.label in quietLabels) View.GONE else View.VISIBLE
+        val presentation = webHomePresentation(services)
+        sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
         sync.setText(AccountActivity.dashboardStatusLabel(presentation.label))
         ViewCompat.setAccessibilityLiveRegion(sync, if (model.shouldAnnounce(presentation))
             ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE else ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE)
@@ -115,8 +131,28 @@ internal class WebHomeStatus(
     }
 
     private companion object {
-        val quietLabels = setOf(AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED)
+        val quietLabels = setOf(AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED,
+            AccountDashboardLabel.SYNCING, AccountDashboardLabel.SETTLING, AccountDashboardLabel.QUEUED, AccountDashboardLabel.REQUESTED)
     }
+}
+
+private val progressStates = setOf(AccountDashboardState.RUNNING, AccountDashboardState.SETTLING,
+    AccountDashboardState.QUEUED, AccountDashboardState.REQUESTED)
+
+/** The overview puts progress first. Here progress is silent, so it must not hide another type's problem. */
+internal fun webHomePresentation(services: List<AccountDashboardModel>) = presentAccountDashboard(
+    aggregateAccountDashboard(services.filterNot { it.state in progressStates }.ifEmpty { services }), null)
+
+/**
+ * Progress is quiet here, so work that only waits must not cover the last result: after a network failure Android
+ * keeps its retry pending for half an hour, and newer versions can leave the pending flag set after a job has ended.
+ */
+internal fun reduceWebHomeState(input: AccountDashboardInput): AccountDashboardModel {
+    val model = reduceAccountDashboardState(input)
+    if (model.state != AccountDashboardState.QUEUED && model.state != AccountDashboardState.REQUESTED) return model
+    val last = reduceAccountDashboardState(input.copy(pending = false, status = input.status?.copy(activeRequestId = null)))
+    val requested = input.status?.activeRequestId != null
+    return if (last.failure != null || (!requested && last.state == AccountDashboardState.SUCCESS)) last else model
 }
 
 internal fun systemDashboardState(
@@ -124,7 +160,7 @@ internal fun systemDashboardState(
     state: SystemSyncPolicy.Effective,
     master: Boolean,
     loadFailed: Boolean,
-) = reduceAccountDashboardState(AccountDashboardInput(
+) = reduceWebHomeState(AccountDashboardInput(
     loaded = service != null, running = service?.refreshing == true, setupComplete = true,
     masterSyncEnabled = master, permissionReady = state.permissionGranted,
     providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,

@@ -605,6 +605,14 @@ export async function secureGet(key: string, options: StoredOnlyOptions = {}): P
 }
 
 /**
+ * The durable session, only if it was saved for `owner`. For a sign-in that
+ * Billing has not confirmed yet: this tab's session scope stays as it is.
+ */
+export function secureGetSessionOf(owner: string): Promise<string | null> {
+  return readOwnedStoredSession(owner, true)
+}
+
+/**
  * The session this tab may read (same rules as secureGet) together with the
  * identity saved beside it in the same record or transaction, or null.
  */

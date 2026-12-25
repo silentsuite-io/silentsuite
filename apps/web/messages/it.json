@@ -21,6 +21,8 @@
     "close": "Chiudi"
   },
   "Premium": {
+    "yourPlan": "Il tuo piano",
+    "storage": "Spazio",
     "title": "Di più con Premium",
     "short": "Premium",
     "price": "{price} al mese, pagamento annuale",
@@ -164,8 +166,7 @@
     "attention": "Da controllare",
     "syncFailed": "Sincronizzazione non riuscita",
     "off": "Disattivata",
-    "editMenu": "Modifica menu",
-    "finishMenu": "Fine",
+    "syncOverview": "Riepilogo sincronizzazione",
     "webOnly": "Nell’app",
     "androidOnly": "App esterna",
     "both": "Entrambe",
@@ -569,7 +570,7 @@
     },
     "syncNow": "Sincronizza ora",
     "permissions": "Controlla autorizzazioni",
-    "lastSuccess": "Ultima sincronizzazione riuscita · {time}",
+    "lastSuccess": "Ultima sincronizzazione · {time}",
     "allTypes": "Tutti i tipi sincronizzati",
     "noApp": "Impossibile aprire un’app compatibile.",
     "loadFailed": "Dati di sincronizzazione non disponibili.",
@@ -1005,6 +1006,8 @@
   "CalendarViewsConnected": {
     "label": "Calendari collegati",
     "unavailable": "Impossibile aggiornare i calendari collegati.",
+    "unrestoredDraft": "Impossibile ripristinare una modifica del calendario non confermata. Controlla questo calendario prima di creare un altro evento.",
+    "dismissError": "Impossibile ignorare questa bozza. Sincronizza e riprova.",
     "lastConfirmed": "Ultimo scambio confermato {date}",
     "awaitingFirst": "In attesa del primo scambio",
     "controlStates": {

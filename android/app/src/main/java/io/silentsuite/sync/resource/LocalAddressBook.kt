@@ -35,6 +35,13 @@ internal fun onConfirmedAddressBookRemoval(removed: Boolean, record: () -> Unit)
     if (removed) record()
 }
 
+/**
+ * Whether an address book row must record its owner again: it stores none, or an earlier generation of the
+ * same account. Without a creation ID the main account has no generation to record.
+ */
+internal fun addressBookOwnerOutdated(recorded: String?, mainCreationId: String?,
+    current: SyncStatusStore.MainIdentity): Boolean = !mainCreationId.isNullOrBlank() && recorded != current.storageKey
+
 class LocalAddressBook(
         private val context: Context,
         account: Account,
@@ -208,8 +215,22 @@ class LocalAddressBook(
         generated
     }
 
+    /**
+     * Rows created before 0.5 store no owner generation. Their syncs refuse every parent run and can't report
+     * back to it, so Contacts would never finish. Only for a row whose collection the main account still has.
+     */
+    private fun recordCurrentOwner() {
+        val accountManager = AccountManager.get(context)
+        val owner = mainAccount
+        if (addressBookOwnerOutdated(accountManager.getUserData(account, USER_DATA_MAIN_ACCOUNT_IDENTITY),
+                accountManager.getUserData(owner, AccountSettings.KEY_CREATION_ID), SyncStatusStore(context).identity(owner)))
+            mainAccount = owner
+    }
+
+    /** [cachedCollection] is this row's collection, as the main account has it now. */
     fun update(cachedCollection: CachedCollection) {
         ensureLifecycleCreationId()
+        recordCurrentOwner()
         val col = cachedCollection.col
         val newAccountName = accountName(mainAccount, cachedCollection)
 

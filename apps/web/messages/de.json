@@ -21,6 +21,8 @@
     "close": "Schließen"
   },
   "Premium": {
+    "yourPlan": "Dein Tarif",
+    "storage": "Speicher",
     "title": "Mehr mit Premium",
     "short": "Premium",
     "price": "{price} im Monat, jährliche Zahlung",
@@ -164,8 +166,7 @@
     "attention": "Prüfung nötig",
     "syncFailed": "Sync fehlgeschlagen",
     "off": "Aus",
-    "editMenu": "Menü bearbeiten",
-    "finishMenu": "Fertig",
+    "syncOverview": "Synchronisierungsübersicht",
     "webOnly": "In der App",
     "androidOnly": "Externe App",
     "both": "Beide",
@@ -569,7 +570,7 @@
     },
     "syncNow": "Jetzt synchronisieren",
     "permissions": "Berechtigungen prüfen",
-    "lastSuccess": "Zuletzt erfolgreich synchronisiert · {time}",
+    "lastSuccess": "Zuletzt synchronisiert · {time}",
     "allTypes": "Alle synchronisierten Datentypen",
     "noApp": "Keine passende App konnte geöffnet werden.",
     "loadFailed": "Synchronisierungsdaten nicht verfügbar.",
@@ -1005,6 +1006,8 @@
   "CalendarViewsConnected": {
     "label": "Verbundene Kalender",
     "unavailable": "Verbundene Kalender konnten nicht aktualisiert werden.",
+    "unrestoredDraft": "Eine nicht bestätigte Kalenderänderung konnte nicht wiederhergestellt werden. Prüfen Sie diesen Kalender, bevor Sie einen weiteren Termin erstellen.",
+    "dismissError": "Der Entwurf konnte nicht verworfen werden. Synchronisieren Sie und versuchen Sie es erneut.",
     "lastConfirmed": "Letzter bestätigter Austausch {date}",
     "awaitingFirst": "Warte auf ersten Austausch",
     "controlStates": {

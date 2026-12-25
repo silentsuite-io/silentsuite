@@ -554,8 +554,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
             <SettingsGroup title={t('helpAbout')}>
               {device && <p className="text-sm">SilentSuite {device.appVersion}</p>}
               <div className="flex flex-wrap gap-x-4 text-sm text-[rgb(var(--primary-text))] underline">
-                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/apps/android">{t('guide')}</a>
-                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/faq">{t('faq')}</a>
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/apps/android" rel="noreferrer">{t('guide')}</a>
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/faq" rel="noreferrer">{t('faq')}</a>
                 <a className="touch-target" href="https://github.com/silentsuite-io/silentsuite">{t('source')}</a>
               </div>
               <div className="flex flex-wrap gap-2">

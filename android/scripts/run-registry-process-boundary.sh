@@ -35,6 +35,7 @@ notes_output="app/build/outputs/androidTest-results/notes-removal-process-bounda
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
 calendar_wake_class="io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
+rust_sync_class="io.silentsuite.sync.syncadapter.RustSyncProcessBoundaryRuntimeTest"
 web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
 device_class="io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
 device_output="app/build/outputs/androidTest-results/device-sign-out-process-boundary"
@@ -197,6 +198,10 @@ run_checked_step "${web_calendar_class}" confirmedDeletionOfTheNotesProfileResto
 # Faster calendar updates: the app process ends after consent is saved and before the first registration.
 run_checked_step "${calendar_wake_class}" savesConsentAndStopsBeforeThePushAppIsAsked
 run_checked_step "${calendar_wake_class}" aNewProcessContinuesTheSavedEnrolment
+
+# The Rust sync core (test APK only) and the app's own sync: one is ended in the middle, the other goes on.
+run_checked_step "${rust_sync_class}" everySyncIsInTheMiddleOfItsWorkWhenTheProcessEnds
+run_checked_step "${rust_sync_class}" theOtherSyncFinishesTheWorkInANewProcess
 
 # Notes runs before the registry's last pair leaves an unreadable registry behind.
 run_notes_step control controlRemovesTheRowWithASlotMintedInTheSameProcess

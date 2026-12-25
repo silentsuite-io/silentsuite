@@ -39,7 +39,7 @@ describe('signup analytics transport boundary', () => {
     const fetcher = vi.fn()
 
     sendSignupPageview({
-      pageUrl: 'https://app.silentsuite.io/signup?utm_source=github&utm_content=user@example.com&returnTo=/calendar',
+      pageUrl: 'https://app.silentsuite.io/signup?utm_content=user@example.com&returnTo=/calendar',
       referrer: 'https://github.com/silent-suite/silentsuite/issues/123?token=secret',
       beacon,
       fetcher,
@@ -63,7 +63,7 @@ describe('signup analytics transport boundary', () => {
     const fetcher = vi.fn(async () => new Response(null, { status: 202 }))
 
     sendSignupPageview({
-      pageUrl: 'https://app.silentsuite.io/signup?utm_source=github',
+      pageUrl: 'https://app.silentsuite.io/signup?token=secret',
       referrer: 'https://github.com/silent-suite/silentsuite/issues/123?token=secret',
       beacon,
       fetcher,

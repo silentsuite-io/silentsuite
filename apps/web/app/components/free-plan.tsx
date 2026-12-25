@@ -3,6 +3,7 @@
 import { saveNoteChoice, usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { useEffect, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { loadUsage } from '@/app/lib/hosted-plan-api'
 import { cacheFreeChoices, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
@@ -65,6 +66,7 @@ export function useFreeChoiceNeeded(): boolean | null {
 }
 
 export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
+  const t = useTranslations('Premium')
   const { selection, collections, notes, usage, choices, noteChoices } = useFreeChoices()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -96,17 +98,19 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
   const all = COLLECTION_TYPES.flatMap(type => collections[type])
   return (
     <div className="space-y-3 text-sm text-[rgb(var(--foreground))]">
-      <p>Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, and one encrypted collection shared with you.</p>
+      {preview && <p>Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, and one encrypted collection shared with you.</p>}
       {!preview && (usage && usage.storagePercent !== null ? (
         <div>
-          <p>{usage.storagePercent}% of your free storage is used.</p>
-          <div role="progressbar" aria-label="Free storage used" aria-valuenow={usage.storagePercent}
+          <p className="flex justify-between gap-3">
+            <span className="text-[rgb(var(--muted))]">{t('storage')}</span>
+            <span className="font-semibold">{usage.storagePercent}%</span>
+          </p>
+          <div role="progressbar" aria-label={t('storage')} aria-valuenow={usage.storagePercent}
             className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
-            <div className="h-full rounded-full bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]" style={{ width: usage.storagePercent + '%' }} />
+            <div className={`h-full rounded-full ${usage.storagePercent >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]'}`} style={{ width: usage.storagePercent + '%' }} />
           </div>
         </div>
       ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>Check storage and collections</button>)}
-      {!preview && <p>Premium adds more collections and notes, sharing with others, DAV connections, the birthday calendar, contact maps and links between notes and contacts.</p>}
       {choices.length > 0 && <p>Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused.</p>}
       {choices.map(group => (
         <label key={group.name} className="block">

@@ -136,14 +136,14 @@ impl Destination for Fake {
         Ok(())
     }
 
-    fn local<'a>(&'a mut self, _: &'a Item<'_>) -> Result<Local<'a>, ()> {
+    async fn local<'a>(&'a mut self, _: &'a Item<'_>) -> Result<Local<'a>, ()> {
         Ok(Local {
             pending: self.dirty,
             ..Local::default()
         })
     }
 
-    fn apply(&mut self, item: &Item<'_>, _: Action) -> Result<Applied<()>, ()> {
+    async fn apply(&mut self, item: &Item<'_>, _: Action) -> Result<Applied<()>, ()> {
         if self.malformed == Some(item.uid) {
             return Ok(Applied::Invalid(()));
         }
@@ -151,23 +151,23 @@ impl Destination for Fake {
         Ok(Applied::Persisted)
     }
 
-    fn mark_failure(&mut self, uid: &str) -> Result<(), ()> {
+    async fn mark_failure(&mut self, uid: &str) -> Result<(), ()> {
         self.record(format!("failed {uid}"))
     }
 
-    fn save_cursor(&mut self, cursor: &str) -> Result<(), ()> {
+    async fn save_cursor(&mut self, cursor: &str) -> Result<(), ()> {
         self.record(format!("save {cursor}"))
     }
 
-    fn post_process(&mut self) -> Result<(), ()> {
+    async fn post_process(&mut self) -> Result<(), ()> {
         self.record("post".into())
     }
 
-    fn complete(&mut self, _: Option<&str>) -> Result<(), ()> {
+    async fn complete(&mut self, _: Option<&str>) -> Result<(), ()> {
         self.record("complete".into())
     }
 
-    fn clear_failure(&mut self, uid: &str) -> Result<(), ()> {
+    async fn clear_failure(&mut self, uid: &str) -> Result<(), ()> {
         self.record(format!("clear {uid}"))
     }
 }
@@ -184,14 +184,14 @@ fn interrupted_page_keeps_the_last_applied_checkpoint() {
     for fail_at in ["persist b", "after apply", "save end"] {
         let mut dest = Fake::default();
         let run = listing(Collection::Calendar, false, &[]);
-        let run = more(run.before_fetch(Some("end"), &mut dest).unwrap());
-        let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest);
+        let run = more(run.before_fetch(Some("end"), &mut dest).now().unwrap());
+        let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest).now();
         let run = more(first.unwrap());
         assert_eq!(dest.events, ["persist a", "save mid"]);
         assert_eq!(run.cursor(), Some("mid"));
         dest.events.clear();
         dest.fail_at = Some(fail_at);
-        let page = run.apply_page(&[LIVE, OTHER], Some("end"), true, &mut dest);
+        let page = run.apply_page(&[LIVE, OTHER], Some("end"), true, &mut dest).now();
         assert!(page.is_err());
         assert!(dest.events.iter().all(|e| e.starts_with("persist ")));
     }
@@ -202,11 +202,11 @@ fn replay_fetches_through_matching_ctag_and_defers_retry_checkpoint() {
     let mut dest = Fake::default();
     let run = listing(Collection::Calendar, false, &["a"]);
     assert_eq!(run.cursor(), None);
-    let first = run.apply_page(&[LIVE], Some("old"), false, &mut dest);
+    let first = run.apply_page(&[LIVE], Some("old"), false, &mut dest).now();
     let run = more(first.unwrap());
-    let run = more(run.before_fetch(Some("old"), &mut dest).unwrap());
+    let run = more(run.before_fetch(Some("old"), &mut dest).now().unwrap());
     assert_eq!(dest.events, ["persist a"]);
-    let last = run.apply_page(&[], Some("end"), true, &mut dest);
+    let last = run.apply_page(&[], Some("end"), true, &mut dest).now();
     assert!(matches!(last, Ok(Progress::Complete)));
     assert_eq!(
         dest.events,
@@ -222,7 +222,7 @@ fn failed_certification_or_save_retains_retry_obligation() {
             ..Fake::default()
         };
         let run = listing(Collection::Calendar, true, &["a"]);
-        let page = run.apply_page(&[LIVE], Some("end"), true, &mut dest);
+        let page = run.apply_page(&[LIVE], Some("end"), true, &mut dest).now();
         assert!(page.is_err());
         match fail_at {
             "post" => assert_eq!(dest.events, ["persist a"]),
@@ -241,7 +241,7 @@ fn missing_or_dirty_blocked_item_stays_unresolved() {
         };
         let run = listing(Collection::Calendar, false, &["a"]);
         let items: &[Item<'_>] = if dirty { &[DELETED] } else { &[] };
-        let page = run.apply_page(items, Some("end"), true, &mut dest);
+        let page = run.apply_page(items, Some("end"), true, &mut dest).now();
         assert!(matches!(page, Ok(Progress::Unresolved(1))));
         assert!(dest.events.is_empty());
     }
@@ -254,9 +254,9 @@ fn bad_item_does_not_starve_later_items_or_allow_checkpoint() {
         ..Fake::default()
     };
     let run = listing(Collection::Calendar, false, &[]);
-    let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest);
+    let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest).now();
     let run = more(first.unwrap());
-    let last = run.apply_page(&[OTHER], Some("end"), true, &mut dest);
+    let last = run.apply_page(&[OTHER], Some("end"), true, &mut dest).now();
     assert!(matches!(last, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["failed a", "persist b"]);
 }
@@ -265,7 +265,7 @@ fn bad_item_does_not_starve_later_items_or_allow_checkpoint() {
 fn unresolved_count_includes_each_distinct_missing_failure() {
     let mut dest = Fake::default();
     let run = listing(Collection::Calendar, false, &["a", "b", "a"]);
-    let page = run.apply_page(&[], Some("end"), true, &mut dest);
+    let page = run.apply_page(&[], Some("end"), true, &mut dest).now();
     assert!(matches!(page, Ok(Progress::Unresolved(2))));
     assert!(dest.events.is_empty());
 }
@@ -274,7 +274,7 @@ fn unresolved_count_includes_each_distinct_missing_failure() {
 fn partial_retry_clears_only_recovered_failures() {
     let mut dest = Fake::default();
     let run = listing(Collection::Calendar, false, &["a", "b"]);
-    let page = run.apply_page(&[OTHER], None, true, &mut dest);
+    let page = run.apply_page(&[OTHER], None, true, &mut dest).now();
     assert!(matches!(page, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["persist b", "clear b"]);
 }
@@ -285,7 +285,7 @@ fn done_accepts_missing_or_repeated_cursor_even_at_limit() {
         let mut dest = Fake::default();
         let mut run = listing(Collection::Tasks, false, &[]);
         run.pages = MAX_ITEM_PAGES - 1;
-        let page = run.apply_page(&[], token, true, &mut dest);
+        let page = run.apply_page(&[], token, true, &mut dest).now();
         assert!(matches!(page, Ok(Progress::Complete)));
         if token.is_some() {
             assert_eq!(dest.events, ["save old", "post", "complete"]);
@@ -300,12 +300,12 @@ fn missing_cyclic_and_excess_pages_stop_after_checkpoint() {
     for token in [None, Some("old"), Some("mid"), Some("limit")] {
         let mut dest = Fake::default();
         let run = listing(Collection::Calendar, false, &[]);
-        let first = run.apply_page(&[], Some("mid"), false, &mut dest);
+        let first = run.apply_page(&[], Some("mid"), false, &mut dest).now();
         let mut run = more(first.unwrap());
         if token == Some("limit") {
             run.pages = MAX_ITEM_PAGES - 1;
         }
-        let page = run.apply_page(&[], token, false, &mut dest);
+        let page = run.apply_page(&[], token, false, &mut dest).now();
         assert!(matches!(page, Ok(Progress::Stalled)));
         let mut expected = vec!["save mid".to_string()];
         if let Some(value) = token {
@@ -320,8 +320,8 @@ fn rebuild_without_failed_items_checkpoints_before_certifying() {
     let run = listing(Collection::Calendar, true, &[]);
     assert_eq!(run.cursor(), None);
     let mut dest = Fake::default();
-    let run = more(run.before_fetch(None, &mut dest).unwrap());
-    let page = run.apply_page(&[DELETED], Some("end"), true, &mut dest);
+    let run = more(run.before_fetch(None, &mut dest).now().unwrap());
+    let page = run.apply_page(&[DELETED], Some("end"), true, &mut dest).now();
     assert!(matches!(page, Ok(Progress::Complete)));
     assert_eq!(dest.events, ["persist a", "save end", "post", "complete"]);
 }
@@ -334,13 +334,13 @@ fn skipped_fetch_retries_post_processing_without_certifying() {
         ..Fake::default()
     };
     let run = listing(kind, false, &[]);
-    let page = run.apply_page(&[LIVE], Some("end"), true, &mut dest);
+    let page = run.apply_page(&[LIVE], Some("end"), true, &mut dest).now();
     assert!(page.is_err());
     assert_eq!(dest.events, ["persist a", "save end"]);
 
     dest.fail_at = None;
     let next = Listing::new(kind, Some("end".into()), false, HashSet::new());
-    let result = next.before_fetch(Some("end"), &mut dest);
+    let result = next.before_fetch(Some("end"), &mut dest).now();
     assert!(matches!(result, Ok(Progress::Skipped)));
     assert_eq!(dest.events, ["persist a", "save end", "post"]);
 }
@@ -352,8 +352,8 @@ fn skipped_fetch_reports_unresolved_items_from_the_previous_page() {
         ..Fake::default()
     };
     let run = listing(Collection::Calendar, false, &[]);
-    let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest);
-    let result = more(first.unwrap()).before_fetch(Some("mid"), &mut dest);
+    let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest).now();
+    let result = more(first.unwrap()).before_fetch(Some("mid"), &mut dest).now();
     assert!(matches!(result, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["failed a"]);
 }
@@ -365,7 +365,7 @@ fn invalid_task_aborts_before_marking_or_applying_later_items() {
         ..Fake::default()
     };
     let run = listing(Collection::Tasks, false, &[]);
-    let page = run.apply_page(&[LIVE, OTHER], Some("end"), true, &mut dest);
+    let page = run.apply_page(&[LIVE, OTHER], Some("end"), true, &mut dest).now();
     assert!(page.is_err());
     assert!(dest.events.is_empty());
 }

@@ -107,6 +107,47 @@ class ProviderBoundaryPolicyTest {
             store.status(oldMain, SyncStatusStore.Service.CONTACTS).lastFailureCategory)
     }
 
+    @Test fun `address book without a recorded owner fails the contacts attempt instead of holding it open`() {
+        val main = Account("main", "main-type")
+        val legacy = Account("legacy", "child-type")
+        val current = Account("current", "child-type")
+        val store = boundaryStore(MemoryStorage(), main, legacy, current)
+        val owner = store.identity(main)
+        fun begin(attempt: String, at: Long) {
+            assertTrue(store.beginAttempt(main, SyncStatusStore.Service.CONTACTS, attempt, at, null))
+            assertEquals(SyncStatusStore.ContactsStart.Started(attempt),
+                attachContactsChildrenAtAdapterBoundary(store, main, attempt, setOf(legacy, current), at))
+        }
+
+        // The legacy child's own sync refuses the target and may not close it either.
+        begin("first", 1)
+        val refused = target(store, main, "first", legacy)
+        assertFalse(contactsLifecycleTargetMatches(store, legacy, refused, null, main))
+        assertEquals(SyncStatusStore.MutationResult.REJECTED, closeReplacedContactsChildAtAdapterBoundary(store, refused,
+            contactsParentGenerationMatches(store, refused, null, main)))
+
+        // So the parent reports it, and the other book's success can't make the attempt a success.
+        assertEquals(SyncStatusStore.MutationResult.RECORDED, failRefusedContactsChild(store, refused, null, 2))
+        val other = target(store, main, "first", current)
+        assertEquals(null, failRefusedContactsChild(store, other, owner.storageKey, 2))
+        assertEquals("first", store.status(main, SyncStatusStore.Service.CONTACTS).activeAttemptId)
+        recordContactsChildAtAdapterBoundary(store, other, SyncStatusStore.ChildResult.SUCCESS, timestamp = 3)
+        val failed = store.status(main, SyncStatusStore.Service.CONTACTS)
+        assertEquals(null, failed.activeAttemptId)
+        assertEquals(null, failed.lastSuccessAt)
+        assertEquals(SyncStatusStore.FailureCategory.STORAGE, failed.lastFailureCategory)
+
+        // Once the legacy row records its owner, both children report and the attempt succeeds.
+        begin("second", 4)
+        for (child in listOf(legacy, current)) {
+            val target = target(store, main, "second", child)
+            assertTrue(contactsLifecycleTargetMatches(store, child, target, owner, main))
+            assertEquals(null, failRefusedContactsChild(store, target, owner.storageKey, 5))
+            recordContactsChildAtAdapterBoundary(store, target, SyncStatusStore.ChildResult.SUCCESS, timestamp = 5)
+        }
+        assertEquals(5L, store.status(main, SyncStatusStore.Service.CONTACTS).lastSuccessAt)
+    }
+
     @Test fun `cancelled completion is classified before any fabricated terminal`() {
         val before = SyncCompletionSnapshot(0, 0, 0, 0, false, false)
         assertEquals(CompletedOutcome.CANCELLED,

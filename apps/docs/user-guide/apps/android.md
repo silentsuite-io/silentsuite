@@ -164,9 +164,9 @@ copy on this device**.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
-Open the menu at the top left to switch pages or open **Settings**. The menu
-shows where each page syncs and its current status. Choose **Edit menu** to
-hide or restore pages. You can also tap a hidden page there to open it.
+Open the menu at the top left to switch pages or open **Settings**. A dot next
+to each page shows its sync status: green is synced, pulsing is syncing, amber
+needs your attention, and a gray ring is off, paused or not synced yet.
 
 Tap the sync icon at the top right or pull down at the top of a page to
 refresh the app and request a sync for all enabled Android integrations.
@@ -185,9 +185,9 @@ under **System sync**.
   scheduling new reminders and removes that account’s widget data. Reminders
   already scheduled may still appear.
 
-Tap **Open Android sync overview** from web home to reach the original Android
-screen. SilentSuite opens that screen automatically when it cannot open
-web home for the selected account.
+Tap **Sync overview** in the menu to reach the original Android screen.
+SilentSuite opens that screen automatically when it cannot open web home for
+the selected account.
 
 ## Choosing a Calendar App
 
