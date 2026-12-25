@@ -171,6 +171,20 @@ class Pictures(ui.AppTestCase):
         self.click_on('Delete event')
         self.see('Delete event?')
         self.take('calendar-delete')
+        self.click_on('Cancel')
+        self.see_no('Delete event?')
+        self.press('Cancel')
+        self.editor_closes()
+
+        for title in ['One', 'Two', 'Three', 'Four', 'Five']:
+            self.create(title)
+            self.press('Save')
+            self.editor_closes()
+        self.see('2 more events,')
+        self.take('calendar-month-more')
+        key('ctrl+2')
+        self.see('Week ')
+        self.take('calendar-week-overlap')
 
     def pick(self, title):
         self.press(f'{title},')

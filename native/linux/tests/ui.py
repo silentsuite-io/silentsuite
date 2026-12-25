@@ -551,6 +551,26 @@ class DemoTests(AppTestCase):
         key('Escape')
         self.editor_closes()
 
+    def test_many_on_a_day(self):
+        """The month has room for four. In the week those at the same time stand side by side."""
+        self.launch('--demo', zone='Europe/Berlin', SILENTSUITE_DEMO_NOW='2026-12-24T10:05')
+        self.see_month()
+        self.wait(self.has_focus, 'the window gets no keys')
+        titles = ['One', 'Two', 'Three', 'Four', 'Five']
+        for title in titles:
+            self.create(title)
+            self.press('Save')
+            self.editor_closes()
+        # There is one more on each Thursday.
+        name = self.see('2 more events, Thursday 24 December').get_name()
+        self.screenshot('month-more')
+        self.press(name)
+        self.see('Week ')
+        places = [self.place(self.see(f'{title}, 10:00')) for title in titles]
+        self.assertEqual(len({place.x for place in places}), 5)
+        self.assertEqual(len({place.y for place in places}), 1)
+        self.screenshot('week-side-by-side')
+
     def test_search(self):
         """It goes through the events of a year before and after, and says a series once."""
         self.launch_demo()
