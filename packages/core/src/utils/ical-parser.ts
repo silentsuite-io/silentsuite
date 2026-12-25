@@ -709,7 +709,7 @@ export function partitionRetainedRDates(
 }
 
 /** Whether a retained VALARM still has the anchor its TRIGGER needs. Other components have no rule. */
-function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, durationWritten: boolean): boolean {
+function alarmAnchored(block: string[], hasAnchor: boolean, hasDue: boolean, durationWritten: boolean): boolean {
   if (!/^BEGIN:VALARM$/i.test(block[0]!)) return true;
   let depth = 0;
   for (const line of block) {
@@ -719,8 +719,8 @@ function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, dura
     const trigger = parseProperty(line);
     if (trigger.name !== 'TRIGGER') continue;
     if ((trigger.params['VALUE'] ?? '').toUpperCase() === 'DATE-TIME') return true;
-    if ((trigger.params['RELATED'] ?? '').toUpperCase() === 'END') return hasDue || (hasStart && durationWritten);
-    return hasStart;
+    if ((trigger.params['RELATED'] ?? '').toUpperCase() === 'END') return hasDue || (hasAnchor && durationWritten);
+    return hasAnchor;
   }
   return true;
 }
@@ -729,10 +729,15 @@ function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, dura
  * Retained lines to write for a VTODO: valid properties (source order), then
  * valid components (source order), minus temporal content whose anchor the
  * written DTSTART/DUE no longer supports. Inputs are never changed.
+ *
+ * RFC 5545 counts repeats and reminders from DTSTART, but other apps also write them on tasks that
+ * only have DUE and count from that, as OpenTasks and the Bridge's vobject do. Without either date,
+ * or with an UNTIL of the other form, OpenTasks fails on the task, so those lines are still left out.
  */
 function retainedTodoLines(todo: VTodo): string[] {
   const start = todo.dtstart ? retainedDateForm(todo.dtstart, todo.dtstartParams) : undefined;
   const hasDue = !!todo.due;
+  const anchor = start ?? (todo.due ? retainedDateForm(todo.due, todo.dueParams) : undefined);
   const properties = (todo.unknownProperties ?? []).filter((line) => {
     if (!isRetainableProperty(line, TODO_MODELLED_PROPERTIES)) return false;
     const { name, params, value } = parseProperty(line);
@@ -741,20 +746,20 @@ function retainedTodoLines(todo: VTodo): string[] {
         // RFC 5545: DURATION needs DTSTART and excludes DUE; a DATE start allows days/weeks only.
         return !!start && !hasDue && (!start.date || !/T/i.test(value));
       case 'RRULE':
-        return !!start && untilMatchesStart(value, start);
+        return !!anchor && untilMatchesStart(value, anchor);
       case 'RDATE':
       case 'EXDATE':
-        // RFC 5545 §3.8.5: every value keeps DTSTART's value type and local-time form.
-        return !!start && recurrenceDatesMatchStart(value, params, start);
+        // RFC 5545 §3.8.5: every value keeps the anchor's value type and local-time form.
+        return !!anchor && recurrenceDatesMatchStart(value, params, anchor);
       case 'RECURRENCE-ID':
-        return !!start && recurrenceIdMatchesStart(value, params, start);
+        return !!anchor && recurrenceIdMatchesStart(value, params, anchor);
       default:
         return true;
     }
   });
   const durationWritten = properties.some((line) => parseProperty(line).name === 'DURATION');
   const components = (todo.unknownComponents ?? []).filter(
-    (block) => isRetainableComponent(block, TODO_FORBIDDEN_COMPONENTS) && alarmAnchored(block, !!start, hasDue, durationWritten),
+    (block) => isRetainableComponent(block, TODO_FORBIDDEN_COMPONENTS) && alarmAnchored(block, !!anchor, hasDue, durationWritten),
   );
   return [...properties, ...components.flat()];
 }
@@ -852,7 +857,8 @@ export function generateRetainedComponent(block: readonly string[], top: 'VEVENT
 export function generateRetainedTodoOverrides(writtenTodo: string, blocks: string[][]): string[] {
   const master = unfoldLines(writtenTodo).split('\r\n');
   const uid = topLevelProperty(master, 'UID')?.value;
-  const start = topLevelProperty(master, 'DTSTART');
+  // Without DTSTART a task repeats from DUE, see retainedTodoLines.
+  const start = topLevelProperty(master, 'DTSTART') ?? topLevelProperty(master, 'DUE');
   if (!uid || !start || !(topLevelProperty(master, 'RRULE') || topLevelProperty(master, 'RDATE'))) return [];
   const startForm = retainedDateForm(start.value, start.params);
   return blocks.flatMap((block) => {
@@ -982,25 +988,28 @@ function componentsByUid(ical: string, type: 'VEVENT' | 'VTODO'): string[][][] {
 /**
  * Split a file into tasks, each as the text of one stored item: a series with its changed dates,
  * a changed date whose series is not in the file, or a single task, with the time zone
- * definitions it uses. `uid` is empty when the file gives none.
+ * definitions it uses. `uid` is empty when the file gives none; `changes` are the changed dates
+ * of the series, each also as an item of its own.
  */
-export function splitTaskFile(ical: string): { uid: string; content: string }[] {
+export function splitTaskFile(ical: string): { uid: string; content: string; changes: string[] }[] {
   const definitions = splitCalendarItem(ical, 'VTODO')?.vtimezones ?? [];
+  const item = (unit: string[][]): string => {
+    const lines = unit.flat();
+    const used = new Set(lines.map((line) => decodeTimeZone(parseProperty(line).params['TZID'] ?? '')));
+    const zones = definitions.filter((block) => used.has(topLevelProperty(block, 'TZID')?.value ?? ''));
+    return ['BEGIN:VCALENDAR', ...zones.flat(), ...lines, 'END:VCALENDAR'].join('\r\n');
+  };
   return componentsByUid(ical, 'VTODO').flatMap((blocks) => {
     const masters = blocks.filter((block) => !topLevelProperty(block, 'RECURRENCE-ID'));
     const [series, ...others] = masters;
     const units = series
       ? [[series, ...blocks.filter((block) => !masters.includes(block))], ...others.map((block) => [block])]
       : blocks.map((block) => [block]);
-    return units.map((unit) => {
-      const lines = unit.flat();
-      const used = new Set(lines.map((line) => decodeTimeZone(parseProperty(line).params['TZID'] ?? '')));
-      const zones = definitions.filter((block) => used.has(topLevelProperty(block, 'TZID')?.value ?? ''));
-      return {
-        uid: topLevelProperty(unit[0]!, 'UID')?.value ?? '',
-        content: ['BEGIN:VCALENDAR', ...zones.flat(), ...lines, 'END:VCALENDAR'].join('\r\n'),
-      };
-    });
+    return units.map((unit) => ({
+      uid: topLevelProperty(unit[0]!, 'UID')?.value ?? '',
+      content: item(unit),
+      changes: unit.slice(1).map((block) => item([block])),
+    }));
   });
 }
 

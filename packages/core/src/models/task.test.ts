@@ -1045,3 +1045,27 @@ describe('recurring VTODO item envelope', () => {
     expect(serializeTask(deserializeTask(detached))).toContain('RECURRENCE-ID;VALUE=DATE:20260317');
   });
 });
+
+describe('repeating tasks with only a DUE date', () => {
+  const series = [
+    'BEGIN:VTODO', 'UID:plants', 'SUMMARY:Water plants', 'DUE:20260601T090000Z', 'RRULE:FREQ=WEEKLY',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO',
+  ];
+  const moved = [
+    'BEGIN:VTODO', 'UID:plants', 'RECURRENCE-ID:20260608T090000Z', 'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO',
+  ];
+  const file = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...series, ...moved, 'END:VCALENDAR'].join('\r\n');
+
+  it('keep their rule, reminder and changed dates when edited', () => {
+    const written = serializeTask({ ...deserializeTask(file), title: 'Renamed' });
+    for (const line of ['SUMMARY:Renamed', 'DUE:20260601T090000Z', 'RRULE:FREQ=WEEKLY', 'TRIGGER:-PT15M', ...moved]) {
+      expect(written.split('\r\n')).toContain(line);
+    }
+    expect(written).not.toContain('DTSTART');
+  });
+
+  it('drop them once no date is left to repeat from', () => {
+    const written = serializeTask({ ...deserializeTask(file), due_date: null, due_ical: undefined });
+    expect(written).not.toMatch(/RRULE|RECURRENCE-ID|VALARM/);
+  });
+});

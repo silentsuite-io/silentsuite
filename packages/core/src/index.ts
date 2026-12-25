@@ -158,6 +158,7 @@ export {
   deserializeTask,
   taskICalDateFromProperty,
   taskFromVTodo,
+  tasksFromFile,
 } from './models/task.js';
 export type { Task, TaskStatus, TaskICalDate, TaskICalDateKind } from './models/task.js';
 

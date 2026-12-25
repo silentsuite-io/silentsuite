@@ -1,4 +1,4 @@
-import { parseVTodo, generateVTodo, splitCalendarItem, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
+import { parseProperty, parseVTodo, generateVTodo, splitCalendarItem, splitTaskFile, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
 import type { VTodo } from '../utils/ical-parser.js';
 import { resolveTimeZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import type { Priority } from './types.js';
@@ -348,4 +348,51 @@ export function serializeTask(task: Task): string {
  */
 export function deserializeTask(content: string): Task {
   return fromVTodo(content);
+}
+
+export interface FileTask {
+  task: Task;
+  /** The task's text in the file. */
+  text: string;
+  /** A changed date that its repeating task cannot carry, now a task of its own. */
+  separated: boolean;
+  /** Something the file says about the task cannot be stored, such as a repeat rule without a date. */
+  incomplete: boolean;
+}
+
+/**
+ * The tasks of a file as they will be stored; `uid` is empty where the import has to give one.
+ * What `serializeTask` cannot write is reported instead of vanishing on save.
+ */
+export function tasksFromFile(ical: string): FileTask[] {
+  const read = (content: string): Task => {
+    const task = deserializeTask(content);
+    const valid = (date: Date | null | undefined) => (date && !Number.isNaN(date.getTime()) ? date : null);
+    return { ...task, start_date: valid(task.start_date), due_date: valid(task.due_date) };
+  };
+  const fileTask = (task: Task, text: string, separated: boolean): FileTask => {
+    const stored = deserializeTask(serializeTask(task));
+    const incomplete = (['unknownProperties', 'unknownComponents'] as const)
+      .some((key) => (stored[key]?.length ?? 0) < (task[key]?.length ?? 0));
+    return { task, text, separated, incomplete };
+  };
+  // The series keeps its UID, so the separate task needs another one, and replaces no date any more.
+  const separate = (task: Task, text: string): FileTask => fileTask({
+    ...task,
+    uid: '',
+    unknownProperties: task.unknownProperties?.filter((line) => parseProperty(line).name !== 'RECURRENCE-ID'),
+  }, text, true);
+
+  return splitTaskFile(ical).flatMap(({ uid, content, changes }) => {
+    const task = { ...read(content), uid };
+    if (changes.length === 0) return [fileTask(task, content, false)];
+    const overrides = splitCalendarItem(serializeTask(task), 'VTODO')?.overrides ?? [];
+    const kept = new Set(overrides.map((block) => block.join('\r\n')));
+    return [
+      fileTask({ ...task, overrides }, content, false),
+      ...changes
+        .filter((change) => !kept.has(splitCalendarItem(change, 'VTODO')?.main ?? ''))
+        .map((change) => separate(read(change), change)),
+    ];
+  });
 }

@@ -3,7 +3,7 @@
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { itemKey, splitTaskFile } from '@silentsuite/core/utils/ical-parser'
+import { itemKey } from '@silentsuite/core/utils/ical-parser'
 import type { VTodo } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
@@ -12,7 +12,7 @@ import { readImportText } from './read-import-text'
 import { assignImportUids, withoutStored } from './import-identity'
 import { taskToImportTask } from './import-mappers'
 import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
-import { deserializeTask, isKnownTimeZone, parseTodoistDate, taskFromVTodo } from '@silentsuite/core'
+import { isKnownTimeZone, parseTodoistDate, taskFromVTodo, tasksFromFile } from '@silentsuite/core'
 import type { Task } from '@silentsuite/core'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
@@ -32,6 +32,14 @@ function incompleteImportMessage(saved: number, unsaved: number, uncertain: bool
   }
   if (saved === 0) return `None of the ${total} tasks were saved. They're listed below so you can import them again.`
   return `Imported ${saved} of ${total} tasks. The other ${unsaved} weren't saved and are listed below so you can import them again.`
+}
+
+/** What a file says that its tasks cannot carry; null when everything is kept. */
+function notKeptMessage(separated: number, incomplete: number): string | null {
+  return [
+    separated > 0 && `${separated} changed ${separated === 1 ? 'date of a repeating task becomes a separate task' : 'dates of repeating tasks become separate tasks'}.`,
+    incomplete > 0 && `${incomplete} ${incomplete === 1 ? 'task has' : 'tasks have'} a repeat rule, reminder or other detail that can't be kept.`,
+  ].filter(Boolean).join(' ') || null
 }
 
 interface TaskImportProps {
@@ -193,6 +201,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
   const [isImporting, setIsImporting] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
   const [skippedNotice, setSkippedNotice] = useState<string | null>(null)
+  const [notKeptNotice, setNotKeptNotice] = useState<string | null>(null)
   const [openAccordion, setOpenAccordion] = useState<string | null>(null)
   const importTasks = useTaskStore((s) => s.importTasks)
   const taskLists = useTaskListStore((s) => s.lists)
@@ -216,9 +225,12 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setTasks([])
     setImportedCount(null)
     setSkippedNotice(null)
+    setNotKeptNotice(null)
 
     try {
       const allTasks: Task[] = []
+      let separated = 0
+      let incomplete = 0
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) {
           setError('File is too large. Maximum size is 10 MB.')
@@ -228,7 +240,10 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         if (file.name.endsWith('.csv')) {
           allTasks.push(...await assignImportUids(parseTodoistCsv(text).map((todo) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo) }))))
         } else {
-          allTasks.push(...await assignImportUids(splitTaskFile(text).map(({ uid, content }) => ({ item: { ...deserializeTask(content), uid }, text: content }))))
+          const found = tasksFromFile(text)
+          separated += found.filter((entry) => entry.separated).length
+          incomplete += found.filter((entry) => entry.incomplete).length
+          allTasks.push(...await assignImportUids(found.map(({ task, text: source }) => ({ item: task, text: source }))))
         }
       }
       if (allTasks.length === 0) {
@@ -236,6 +251,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         return
       }
       setTasks(allTasks)
+      setNotKeptNotice(notKeptMessage(separated, incomplete))
     } catch {
       setError('Failed to parse the file. Please make sure it is a valid .ics or .csv file.')
     }
@@ -291,6 +307,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     setError(null)
     setImportedCount(null)
     setSkippedNotice(null)
+    setNotKeptNotice(null)
   }, [])
 
   return (
@@ -334,9 +351,9 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
 
       <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />
 
-      {skippedNotice && (
-        <p className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{skippedNotice}</p>
-      )}
+      {[skippedNotice, notKeptNotice].map((notice) => notice && (
+        <p key={notice} className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{notice}</p>
+      ))}
 
       {error && (
         <div>

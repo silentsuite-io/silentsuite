@@ -1601,7 +1601,7 @@ describe('VTODO retention safety corrections (WEBX-03)', () => {
     expect(withDue.filter((l) => /^due[;:]/i.test(l))).toEqual(['DUE:20261110T100000Z']);
   });
 
-  it('keeps alarms whose trigger anchor is written and drops start-relative alarms without DTSTART', () => {
+  it('keeps alarms while a date they can count from is written, and drops start-relative alarms without any date', () => {
     const startAlarm = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Start', 'TRIGGER:-PT10M', 'END:VALARM'];
     const endAlarm = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:End', 'TRIGGER;RELATED=END:-PT10M', 'END:VALARM'];
     const absAlarm = [
@@ -1616,7 +1616,11 @@ describe('VTODO retention safety corrections (WEBX-03)', () => {
       'UID:task-t6', 'SUMMARY:Start and duration', 'DTSTART:20261110T090000Z', 'DURATION:PT1H', ...endAlarm,
     );
 
-    expect(dueOnly).not.toContain('DESCRIPTION:Start');
+    const noDate = roundTrip('UID:task-t5b', 'SUMMARY:No date', ...startAlarm, ...absAlarm);
+
+    expect(hasBlock(dueOnly, startAlarm)).toBe(true);
+    expect(noDate).not.toContain('DESCRIPTION:Start');
+    expect(hasBlock(noDate, absAlarm)).toBe(true);
     expect(dueOnly.filter((l) => /^due[;:]/i.test(l))).toEqual(['DUE:20261110T100000Z']);
 
     expect(hasBlock(dueOnly, endAlarm)).toBe(true);
@@ -1637,7 +1641,17 @@ describe('VTODO retention safety corrections (WEBX-03)', () => {
     expect(count(utcStart, 'RRULE:FREQ=DAILY;UNTIL=20261120T090000Z')).toBe(1);
   });
 
-  it('control: recurrence without DTSTART, or with an UNTIL of another value type, is not written', () => {
+  it('keeps the recurrence of a task with only a DUE date, while its form matches DUE', () => {
+    const recurrence = (lines: string[]) => lines.filter((l) => /^(rrule|rdate|exdate|recurrence-id)[;:]/i.test(l));
+    const timed = ['RRULE:FREQ=WEEKLY;UNTIL=20261220T090000Z', 'RDATE:20261115T090000Z', 'EXDATE:20261112T090000Z'];
+    const allDay = ['RRULE:FREQ=WEEKLY;UNTIL=20261220', 'EXDATE;VALUE=DATE:20261112'];
+
+    expect(recurrence(roundTrip('UID:task-d1', 'DUE:20261110T090000Z', ...timed))).toEqual(timed);
+    expect(recurrence(roundTrip('UID:task-d2', 'DUE;VALUE=DATE:20261110', ...allDay))).toEqual(allDay);
+    expect(recurrence(roundTrip('UID:task-d3', 'DUE:20261110T090000Z', ...allDay))).toEqual([]);
+  });
+
+  it('control: recurrence without DTSTART and DUE, or with an UNTIL of another value type, is not written', () => {
     const recurrence = (lines: string[]) => lines.filter((l) => /^(rrule|rdate|exdate|recurrence-id)[;:]/i.test(l));
     const noStart = roundTrip(
       'UID:task-t9', 'SUMMARY:No start', 'RRULE:FREQ=WEEKLY', 'RDATE:20261115T090000Z', 'EXDATE:20261112T090000Z',
@@ -1654,7 +1668,7 @@ describe('VTODO retention safety corrections (WEBX-03)', () => {
 });
 
 // ── RECURRENCE-ID form compatibility (WEBX-03, RFC 5545 §3.8.4.4) ──
-// Kept only with a written DTSTART of the same value type (DATE vs DATE-TIME),
+// Kept only with a written DTSTART (without one, DUE) of the same value type (DATE vs DATE-TIME),
 // and floating ("date with local time", §3.3.5 FORM #1) if and only if DTSTART
 // is floating. UTC and TZID forms are both non-floating: this is not UNTIL's
 // UTC rule. The line is kept verbatim; its value is the original occurrence
@@ -1695,7 +1709,9 @@ describe('retained RECURRENCE-ID follows DTSTART value type and local-time form 
     expect(ridLines(roundTrip(start, rid))).toEqual([]);
   });
 
-  it('control: suppresses RECURRENCE-ID when no DTSTART is written', () => {
+  it('judges RECURRENCE-ID by DUE when there is no DTSTART, and suppresses it without either', () => {
+    expect(ridLines(roundTrip('DUE:20261110T090000Z', 'RECURRENCE-ID:20261103T090000Z'))).toEqual(['RECURRENCE-ID:20261103T090000Z']);
+    expect(ridLines(roundTrip('DUE;VALUE=DATE:20261110', 'RECURRENCE-ID:20261103T090000Z'))).toEqual([]);
     expect(ridLines(roundTrip('RECURRENCE-ID:20261103T090000Z'))).toEqual([]);
   });
 });

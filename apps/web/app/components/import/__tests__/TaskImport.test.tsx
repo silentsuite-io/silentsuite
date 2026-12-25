@@ -152,6 +152,25 @@ describe('TaskImport keeps what the file says about a task', () => {
   })
 })
 
+describe('TaskImport says what it cannot keep', () => {
+  it('names changed dates imported as separate tasks and tasks that lose details', async () => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const file = new File([[
+      'BEGIN:VTODO', 'UID:s', 'SUMMARY:Series', 'RRULE:FREQ=WEEKLY', 'END:VTODO',
+      'BEGIN:VTODO', 'UID:s', 'RECURRENCE-ID:20260608T090000Z', 'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO',
+    ].join('\n')], 'tasks.ics')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    const notice = "1 changed date of a repeating task becomes a separate task. 1 task has a repeat rule, reminder or other detail that can't be kept."
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = (mocks.importTasks.mock.calls[0]![0] as { uid: string }[]).map(({ uid }) => uid)
+    expect(uids).toEqual(['s', expect.stringMatching(/^import-/)])
+    expect(screen.getByText(notice)).toBeInTheDocument()
+  })
+})
+
 describe('TaskImport CSV quoted fields across line breaks', () => {
   const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
   const SECTION = 'section,Section name,,,,,,,,,,'
