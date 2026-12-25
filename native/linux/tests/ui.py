@@ -328,7 +328,8 @@ class AppTestCase(unittest.TestCase):
             self.wait(lambda: self.value(name) == text, f'“{name}” does not take the text')
 
     def value(self, name):
-        return Atspi.Text.get_text(self.field(name), 0, -1)
+        field = self.field(name)
+        return Atspi.Text.get_text(field, 0, Atspi.Text.get_character_count(field))
 
     def open(self, title):
         self.press(f'{title},')

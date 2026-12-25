@@ -1066,7 +1066,19 @@ popover.sync-hint > arrow {
 }
 
 entry.cal-search {
-  padding: 8px 11px;
+  padding: 6px 11px;
+}
+
+entry.cal-search > image:first-child {
+  margin-right: 9px;
+}
+
+entry.cal-search > text > placeholder {
+  opacity: 1;
+}
+
+.today-button {
+  min-width: 43px;
 }
 
 cal-found {
@@ -1116,13 +1128,13 @@ cal-event:focus-visible {
 }
 
 cal-event.block,
-cal-event.chip,
+cal-event.short,
 cal-event.long {
   opacity: 0.92;
 }
 
 cal-event.block:hover,
-cal-event.chip:hover,
+cal-event.short:hover,
 cal-event.long:hover {
   opacity: 1;
 }
@@ -1145,7 +1157,7 @@ cal-event.long:hover {
 }
 
 cal-event.bar,
-cal-event.chip {
+cal-event.short {
   border-radius: 4px;
 }
 

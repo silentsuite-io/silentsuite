@@ -291,6 +291,6 @@ fn event_button(bar: &Bar) -> gtk::Button {
         );
     });
     let button = bar.event.button(&picture);
-    button.add_css_class(if is_over_days { "long" } else { "chip" });
+    button.add_css_class(if is_over_days { "long" } else { "short" });
     button
 }

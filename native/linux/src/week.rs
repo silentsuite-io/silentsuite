@@ -44,7 +44,7 @@ const GHOST_TIME: Font = font(10.0, Weight::Medium, 10.0);
 pub enum Drawn {
     New(CivilDateTime, CivilDateTime),
     /// The event at another time.
-    Changed(DayEvent, CivilDateTime, CivilDateTime),
+    Changed(Box<DayEvent>, CivilDateTime, CivilDateTime),
 }
 
 pub struct WeekView {
@@ -610,7 +610,7 @@ impl WeekView {
                 if is_same {
                     return;
                 }
-                Drawn::Changed(block.event, start, end)
+                Drawn::Changed(Box::new(block.event), start, end)
             }
         };
         if let Some(listener) = self.listener.get() {
