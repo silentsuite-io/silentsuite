@@ -78,9 +78,11 @@ RUN addgroup -S -g 102 etebase && adduser -S -u 101 -G etebase etebase
 COPY server/ /app
 
 # Create data directories and ensure entrypoint is executable
-RUN mkdir -p /data /data/media /data/static && \
+# A new volume takes the owner of the directory it is mounted on, so the backup
+# worker can create its key in /backup-key without running as root.
+RUN mkdir -p /data /data/media /data/static /backup-key && \
     chmod +x /app/docker/entrypoint.sh && \
-    chown -R etebase:etebase /app /data
+    chown -R etebase:etebase /app /data /backup-key
 
 # Package init and the verified updater invoke this helper with an isolated Python.
 COPY --chmod=0555 server/docker/upgrade-volume-owner.py /usr/local/libexec/upgrade-volume-owner

@@ -27,7 +27,8 @@ IMAGE_REPOSITORY = "ghcr.io/silentsuite-io/silentsuite-server"
 SUPPORTED_PLATFORMS = ("linux/amd64", "linux/arm64")
 # The optional web app is pinned by one comment line in the bundled Compose file.
 # Installed copies of install.sh reject any new manifest field or bundle file, and
-# installed copies of update.sh reject any new service in docker-compose.yml.
+# installed copies of update.sh reject any new service in docker-compose.yml that a
+# plain "up" starts.
 WEB_IMAGE_REPOSITORY = "ghcr.io/silentsuite-io/silentsuite-web-selfhost"
 WEB_PIN_PREFIX = "# Web app image: "
 WEB_PIN_PLACEHOLDER = f"{WEB_PIN_PREFIX}set by the release build"

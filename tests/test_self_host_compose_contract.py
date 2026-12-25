@@ -46,6 +46,9 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "ETEBASE_WEBAUTHN_ORIGIN",
     "ETEBASE_CALENDAR_WAKE_ORIGIN",
     "ETEBASE_ITEM_PURGE_ENABLED",
+    "ETEBASE_CLOUD_BACKUP_ENABLED",
+    "ETEBASE_CLOUD_BACKUP_PUBLIC_KEY",
+    "ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -115,13 +118,14 @@ def merge(base: dict, override: dict) -> dict:
 
 
 def test_service_identities_are_unchanged():
-    assert set(COMPOSE_DOCUMENT["services"]) == {"postgres", "server"}
+    started = {name for name, service in COMPOSE_DOCUMENT["services"].items() if "profiles" not in service}
+    assert started == {"postgres", "server"}
     assert COMPOSE_DOCUMENT["services"]["server"]["container_name"] == "silentsuite-server"
     assert COMPOSE_DOCUMENT["services"]["postgres"]["container_name"] == "silentsuite-postgres"
 
 
 def test_named_volume_identities_are_unchanged():
-    assert set(COMPOSE_DOCUMENT["volumes"]) == {"pgdata", "server_data"}
+    assert set(COMPOSE_DOCUMENT["volumes"]) == {"pgdata", "server_data", "cloud_backup_key"}
     assert "pgdata:/var/lib/postgresql/data" in COMPOSE_DOCUMENT["services"]["postgres"]["volumes"]
     assert "server_data:/data" in COMPOSE_DOCUMENT["services"]["server"]["volumes"]
 
@@ -191,13 +195,17 @@ ORIGIN_UPGRADES = [
     ("", None, False),
 ]
 PURGE_UPGRADES = [(None, "true", True), (None, "false", False), (None, "", False), ("true", "false", False)]
+CLOUD_BACKUP_UPGRADES = [(None, "false", True), (None, "true", False), ("true", "true", True), ("true", "false", False)]
 
 
 @pytest.mark.parametrize(
     "name,before,after,accepted",
     [("ETEBASE_WEBAUTHN_ORIGIN", *case) for case in ORIGIN_UPGRADES]
     + [("ETEBASE_CALENDAR_WAKE_ORIGIN", *case) for case in ORIGIN_UPGRADES]
-    + [("ETEBASE_ITEM_PURGE_ENABLED", *case) for case in PURGE_UPGRADES],
+    + [("ETEBASE_ITEM_PURGE_ENABLED", *case) for case in PURGE_UPGRADES]
+    + [("ETEBASE_CLOUD_BACKUP_ENABLED", *case) for case in CLOUD_BACKUP_UPGRADES]
+    + [("ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE", *case) for case in CLOUD_BACKUP_UPGRADES]
+    + [("ETEBASE_CLOUD_BACKUP_PUBLIC_KEY", None, "", True), ("ETEBASE_CLOUD_BACKUP_PUBLIC_KEY", None, "1:key", False)],
 )
 def test_upgrade_with_existing_mfa_settings(tmp_path, name, before, after, accepted):
     # Run the updater's actual normalization filter on MFA-aware installations.
@@ -361,11 +369,11 @@ def test_generated_override_still_targets_the_existing_service_and_networks():
 
 def test_existing_override_merges_without_losing_the_managed_image():
     merged = merge(COMPOSE_DOCUMENT, parse(generated_override()))
-    assert set(merged["services"]) == {"postgres", "server"}
+    assert set(merged["services"]) == {"postgres", "server", "cloud-backup"}
     assert merged["services"]["server"]["image"] == MANAGED_IMAGE
     assert merged["services"]["server"]["container_name"] == "silentsuite-server"
     assert merged["services"]["server"]["networks"] == ["silentsuite", "proxy"]
-    assert set(merged["volumes"]) == {"pgdata", "server_data"}
+    assert set(merged["volumes"]) == {"pgdata", "server_data", "cloud_backup_key"}
     assert set(merged["networks"]) == {"silentsuite", "proxy"}
 
 
@@ -413,10 +421,31 @@ def test_web_app_override_adds_only_the_web_app_and_the_installation_password(pr
 
 
 def test_the_web_app_is_not_part_of_the_base_compose_file():
-    """Installed updaters refuse a release that adds a service to this file."""
+    """Installed updaters refuse a release that adds a service a plain "up" starts."""
 
     assert "web" not in COMPOSE_DOCUMENT["services"]
     assert COMPOSE_SOURCE.splitlines().count("# Web app image: set by the release build") == 1
+
+
+def test_only_the_optional_backup_worker_gets_the_private_key():
+    server, worker = COMPOSE_DOCUMENT["services"]["server"], COMPOSE_DOCUMENT["services"]["cloud-backup"]
+    assert worker["profiles"] == ["cloud-backup"]
+    assert worker["image"] == MANAGED_IMAGE
+    assert "cloud_backup_key:/backup-key" in worker["volumes"]
+    assert worker["environment"]["ETEBASE_CLOUD_BACKUP_KEYRING"].startswith("/backup-key/")
+    assert "ports" not in worker
+    assert not any("backup" in volume for volume in server["volumes"])
+    assert "ETEBASE_CLOUD_BACKUP_KEYRING" not in server["environment"]
+
+
+def test_cloud_backups_are_off_by_default_and_their_setup_is_documented():
+    environment = COMPOSE_DOCUMENT["services"]["server"]["environment"]
+    assert environment["ETEBASE_CLOUD_BACKUP_ENABLED"] == "${ETEBASE_CLOUD_BACKUP_ENABLED:-false}"
+    assert environment["ETEBASE_CLOUD_BACKUP_PUBLIC_KEY"] == "${ETEBASE_CLOUD_BACKUP_PUBLIC_KEY:-}"
+    assert environment["ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE"] == "${ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE:-false}"
+    # The CI job that runs the whole stack takes its setup command from this file.
+    setup = [line for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines() if "docker compose run" in line]
+    assert len(setup) == 1 and "/backup-key/keyring.json" in setup[0]
 
 
 @pytest.mark.parametrize("service", ["server", "postgres"])

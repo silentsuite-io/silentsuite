@@ -1,7 +1,7 @@
 # Optional web app, recorded here so the bundle's checksum covers it. The release
 # build replaces the next line with the verified image. The web service itself is
 # in the docker-compose.override.yml that install.sh writes when you ask for it:
-# older updaters refuse any change to the services below.
+# older updaters refuse any change to the services that a plain "up" starts.
 # Web app image: set by the release build
 services:
   postgres:
@@ -86,6 +86,11 @@ services:
       ETEBASE_CALENDAR_WAKE_ORIGIN: ${ETEBASE_CALENDAR_WAKE_ORIGIN:-}
       # "false" refuses every request to purge old versions of deleted items.
       ETEBASE_ITEM_PURGE_ENABLED: ${ETEBASE_ITEM_PURGE_ENABLED:-true}
+      # Experimental automatic backups to a user's own cloud. The server has only
+      # the public key: it can lock a cloud login but never open one.
+      ETEBASE_CLOUD_BACKUP_ENABLED: ${ETEBASE_CLOUD_BACKUP_ENABLED:-false}
+      ETEBASE_CLOUD_BACKUP_PUBLIC_KEY: ${ETEBASE_CLOUD_BACKUP_PUBLIC_KEY:-}
+      ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE: ${ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE:-false}
     volumes:
       - server_data:/data
       - ./success.html:/app/etebase_server/templates/success.html:ro
@@ -104,9 +109,37 @@ services:
     networks:
       - silentsuite
 
+  # Optional: uploads the automatic backups. Starts only with
+  # "--profile cloud-backup". Setup: .env.example, "automatic backups".
+  cloud-backup:
+    profiles: [cloud-backup]
+    image: ${SILENTSUITE_SERVER_IMAGE:?Set by the verified SilentSuite installer or updater}
+    container_name: silentsuite-cloud-backup
+    command: ["python", "manage.py", "cloud_backup_worker"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The server creates the tables and its key file first.
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      ETEBASE_CLOUD_BACKUP_ENABLED: ${ETEBASE_CLOUD_BACKUP_ENABLED:-false}
+      ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE: ${ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE:-false}
+      ETEBASE_CLOUD_BACKUP_KEYRING: /backup-key/keyring.json
+    volumes:
+      # The private key opens every stored cloud login. Never mount this volume
+      # in the server, which is reachable from the web.
+      - cloud_backup_key:/backup-key
+      - server_data:/data:ro
+      - ./etebase-server.ini:/etc/etebase-server/etebase-server.ini:ro
+    networks:
+      - silentsuite
+
 volumes:
   pgdata:
   server_data:
+  cloud_backup_key:
 
 networks:
   silentsuite:

@@ -411,7 +411,9 @@ check_effective_config() {
       then del(.services.server.environment[$mfa[]]) else . end |
       # Later settings arrive one by one, each only with its default.
       reduce (
-        {"ETEBASE_WEBAUTHN_ORIGIN": "", "ETEBASE_CALENDAR_WAKE_ORIGIN": "", "ETEBASE_ITEM_PURGE_ENABLED": "true"} |
+        {"ETEBASE_WEBAUTHN_ORIGIN": "", "ETEBASE_CALENDAR_WAKE_ORIGIN": "", "ETEBASE_ITEM_PURGE_ENABLED": "true",
+          "ETEBASE_CLOUD_BACKUP_ENABLED": "false", "ETEBASE_CLOUD_BACKUP_PUBLIC_KEY": "",
+          "ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE": "false"} |
         to_entries[]
       ) as $setting (.;
         if ($source[0].services.server.environment | has($setting.key) | not) and
