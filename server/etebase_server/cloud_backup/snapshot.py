@@ -29,14 +29,21 @@ MAGIC = b"SSBACKUP1\n"
 KDF = {"alg": "argon2id13", "ops": 4, "mem": 268435456, "saltBytes": 16}
 # Rows loaded at once. Chunk files are read one item at a time.
 PAGE_SIZE = 50
-# Readers refuse a record above 512 MiB, and an item may refer to one stored chunk any number of times.
-# The rest of the record (meta and chunk uids) had to fit in one upload request, 64 MiB by default.
+# These two belong together. Readers skip a record above RECORD_MAX, and an item may refer to one stored
+# chunk any number of times, so the writer caps the chunk bytes of one item. The other 72 MiB are for meta
+# and chunk uids, which had to fit in one upload request (64 MiB by default).
+RECORD_MAX = 512 * 1024 * 1024
 MAX_ITEM_CHUNK_BYTES = 440 * 1024 * 1024
 
 
+class TooLarge(Exception):
+    """The backup would be larger than the caller allows."""
+
+
 class _Records:
-    def __init__(self, stream: t.BinaryIO):
+    def __init__(self, stream: t.BinaryIO, max_bytes: int):
         self.stream = stream
+        self.max_bytes = max_bytes
         self.sha256 = hashlib.sha256()
         self.size = 0
 
@@ -45,23 +52,31 @@ class _Records:
         self.sha256.update(data)
         self.size += len(data)
 
+    def check_room(self, size: int):
+        if self.size + size > self.max_bytes:
+            raise TooLarge
+
     def add(self, record: t.Dict[str, t.Any]):
         body = msgpack_encode(record)
+        self.check_room(4 + len(body))
         self.write(struct.pack(">I", len(body)))
         self.write(body)
 
 
-def _read_chunks(item: models.CollectionItem) -> t.List[t.Tuple[str, t.Optional[bytes]]]:
+def _read_chunks(item: models.CollectionItem, out: _Records) -> t.List[t.Tuple[str, t.Optional[bytes]]]:
     """The item's chunks in order. One that is missing, or no longer fits in the record, has no content."""
     chunks: t.List[t.Tuple[str, t.Optional[bytes]]] = []
-    room = MAX_ITEM_CHUNK_BYTES
+    used = 0
     for relation in item.content.chunks_relation.all():
         content = None
         try:
             with open(relation.chunk.chunkFile.path, "rb") as f:
-                if os.fstat(f.fileno()).st_size <= room:
+                size = used + os.fstat(f.fileno()).st_size
+                if size <= MAX_ITEM_CHUNK_BYTES:
+                    # Includes this item's earlier chunks, which are in memory but not written yet.
+                    out.check_room(size)
                     content = f.read()
-                    room -= len(content)
+                    used += len(content)
         except FileNotFoundError:
             pass
         chunks.append((relation.chunk.uid, content))
@@ -74,10 +89,11 @@ def _plain_key(item: models.CollectionItem):
         item.encryptionKey = bytes(item.encryptionKey)
 
 
-def write_backup(user: UserType, stream: t.BinaryIO) -> t.Tuple[int, str, t.Dict[str, int]]:
+def write_backup(user: UserType, stream: t.BinaryIO, max_bytes: int) -> t.Tuple[int, str, t.Dict[str, int]]:
     """Write the backup and return the file's size, its hex SHA-256 and the counts of its end record.
 
     Must not be called inside a transaction. `damaged` counts the chunks written without content.
+    Raises TooLarge, leaving an unfinished file, when the file would be larger than `max_bytes`.
     """
     # On a hosted server this asks for plans over the network, so it comes before the transaction.
     accessible = hosted.accessible(models.Collection.objects.filter(members__user=user), user.pk)
@@ -85,10 +101,10 @@ def write_backup(user: UserType, stream: t.BinaryIO) -> t.Tuple[int, str, t.Dict
     # omits repeated chunks above a budget.
     context = Context(user, "medium")
     counts = {"collections": 0, "items": 0, "damaged": 0}
-    out = _Records(stream)
+    out = _Records(stream, max_bytes)
 
     def with_chunks(fields: t.Dict[str, t.Any], item: models.CollectionItem) -> t.Dict[str, t.Any]:
-        fields["content"]["chunks"] = chunks = _read_chunks(item)
+        fields["content"]["chunks"] = chunks = _read_chunks(item, out)
         counts["damaged"] += sum(content is None for _, content in chunks)
         return fields
 

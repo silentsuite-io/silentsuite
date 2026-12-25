@@ -1,6 +1,7 @@
 """The backup file holds exactly what the account can sync, as stored, from one moment."""
 
 import hashlib
+import os
 import struct
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
@@ -62,6 +63,12 @@ def add_chunk(item, data):
     return chunk
 
 
+def add_sparse_chunk(item, size):
+    chunk = add_chunk(item, b"")
+    os.truncate(chunk.chunkFile.path, size)
+    return chunk
+
+
 def link_chunk(item, chunk):
     models.RevisionChunkRelation.objects.create(chunk=chunk, revision=item.revisions.get(current=True))
 
@@ -79,9 +86,9 @@ def replace_revision(item, deleted=False):
     models.CollectionItemRevision.objects.filter(pk=revision.pk).update(deleted=deleted)
 
 
-def raw_backup(user, stream=None):
+def raw_backup(user, stream=None, max_bytes=1024 * MIB):
     stream = stream or BytesIO()
-    size, sha256, counts = snapshot.write_backup(user, stream)
+    size, sha256, counts = snapshot.write_backup(user, stream, max_bytes)
     data = stream.getvalue()
     assert (size, sha256) == (len(data), hashlib.sha256(data).hexdigest())
     return data, counts
@@ -286,6 +293,66 @@ def test_repeated_chunks_are_written_each_time_up_to_the_record_limit(alice, mon
     assert contents() == [[b"12345", b"12345", None], [b"next item"]]
 
 
+@pytest.mark.parametrize(
+    "sizes,repeats,written",
+    [
+        ([220 * MIB, 220 * MIB - 1], 0, [True, True]),
+        ([220 * MIB, 220 * MIB + 1], 0, [True, False]),
+        ([200 * MIB], 3, [True, True, False, False]),
+    ],
+    ids=["just under", "just over", "one chunk repeated"],
+)
+def test_no_record_passes_the_format_limit(alice, sizes, repeats, written):
+    item = add_item(_add_collection(alice))
+    for size in sizes:
+        chunk = add_sparse_chunk(item, size)
+    for _ in range(repeats):
+        link_chunk(item, chunk)
+
+    data, counts = raw_backup(alice)
+
+    [_, _, entry, _] = parse(data)
+    assert [content is not None for _, content in entry["content"]["chunks"]] == written
+    assert counts["damaged"] == written.count(False)
+    # The item's record is shorter than the whole file.
+    assert 400 * MIB < len(data) < snapshot.RECORD_MAX
+
+
+def test_a_file_may_be_exactly_the_allowed_size(alice):
+    add_item(_add_collection(alice), b"one")
+    data, _ = raw_backup(alice)
+    assert raw_backup(alice, max_bytes=len(data))[0] == data
+    for max_bytes in (len(data) - 1, len(data) // 2, 0):
+        stream = BytesIO()
+        with pytest.raises(snapshot.TooLarge):
+            snapshot.write_backup(alice, stream, max_bytes)
+        assert len(stream.getvalue()) <= max(max_bytes, len(snapshot.MAGIC))
+
+
+def test_a_chunk_that_passes_the_allowed_size_is_not_read(alice):
+    item = add_item(_add_collection(alice))
+    for _ in range(4):
+        add_sparse_chunk(item, 8 * MIB)
+    tracemalloc.start()
+    try:
+        with pytest.raises(snapshot.TooLarge):
+            snapshot.write_backup(alice, BytesIO(), 20 * MIB)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert 16 * MIB < peak < 20 * MIB
+
+
+@pytest.mark.parametrize("byte_size", [None, 1])
+def test_chunk_sizes_come_from_the_files(alice, byte_size):
+    chunk = add_chunk(add_item(_add_collection(alice)), b"x" * MIB)
+    models.CollectionItemChunk.objects.filter(pk=chunk.pk).update(byte_size=byte_size)
+    [item] = backup(alice)[1]
+    assert item["content"]["chunks"] == [[chunk.uid, b"x" * MIB]]
+    with pytest.raises(snapshot.TooLarge):
+        raw_backup(alice, max_bytes=MIB)
+
+
 def test_memory_follows_the_largest_item_not_the_account(alice):
     collection = _add_collection(alice)
     for _ in range(12):
@@ -294,7 +361,7 @@ def test_memory_follows_the_largest_item_not_the_account(alice):
     with open("/dev/null", "wb") as sink:
         tracemalloc.start()
         try:
-            size, _, _ = snapshot.write_backup(alice, sink)
+            size, _, _ = snapshot.write_backup(alice, sink, 1024 * MIB)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
