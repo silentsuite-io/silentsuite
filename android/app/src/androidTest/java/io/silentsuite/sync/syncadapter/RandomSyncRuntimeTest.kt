@@ -687,6 +687,8 @@ class RandomSyncRuntimeTest {
         var server: Shown? = null
         var phoneChanged = false
         var serverChanged = false
+        /** What the server had in between. The phone may have taken a group's members from it and kept its own name. */
+        val past = ArrayList<Shown?>()
         /** What a change made in the middle of a write replaced. */
         val raced = ArrayList<Shown?>()
 
@@ -837,6 +839,7 @@ class RandomSyncRuntimeTest {
                     // A deleted contact is not shown in its groups either, though nobody changed those.
                     gone += before.keys - after.filterValues { "broken" !in it }.keys
                     for (name in before.keys + after.keys) if (before[name] != after[name]) track(name).apply {
+                        past += before[name]
                         server = after[name]
                         serverChanged = true
                     }
@@ -979,7 +982,7 @@ class RandomSyncRuntimeTest {
                 }
                 if (here != there || here != null && look.uids[name]?.let { look.revisions[it] == revisions[it] } != true) continue
                 // The phone and the server agree on it, so this is what came of all changes so far.
-                if (!right(here, track.allowed(), look)) {
+                if (!right(here, track.allowed(), look, track.past)) {
                     if (!right(here, track.allowed() + track.raced, look) || track.raced.isEmpty())
                         return Problem(if (here == null) "loses an item" else "loses a change", "$name is $here, but $track")
                     racedLosses++
@@ -989,11 +992,12 @@ class RandomSyncRuntimeTest {
             return null
         }
 
-        private fun right(state: Shown?, allowed: List<Shown?>, look: Look): Boolean {
+        private fun right(state: Shown?, allowed: List<Shown?>, look: Look, past: List<Shown?> = emptyList()): Boolean {
             if (state in allowed) return true
             if (type != Type.CONTACTS || state == null) return false
             // Labels and members are merged one by one. A member without a contact cannot be shown.
-            val some = allowed.filterNotNull()
+            if (allowed.all { it == null }) return false
+            val some = (allowed + past).filterNotNull()
             return some.isNotEmpty() && (state.keys + some.flatMap { it.keys }).toSet().all { key ->
                 key.startsWith("member ") && key.removePrefix("member ").let { it !in look.shown || it in gone } || some.any { it[key] == state[key] }
             }
