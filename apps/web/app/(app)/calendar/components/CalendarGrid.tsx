@@ -1123,7 +1123,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       isDraggingRef.current = false
       dragEndTimeRef.current = null
     },
-    [effectiveView, getDayColumnInfo, getTimeFromY, buildDateFromHour, userTz],
+    [canWrite, effectiveView, getDayColumnInfo, getTimeFromY, buildDateFromHour, userTz],
   )
 
   const handleMouseMove = useCallback(

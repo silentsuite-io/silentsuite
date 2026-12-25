@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { StrictMode, useSyncExternalStore, type ComponentProps } from 'react'
 import type { CalendarEvent } from '@silentsuite/core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CalendarGrid, scheduleXLocaleFor } from '../CalendarGrid'
 
 const packageJson = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
@@ -60,6 +60,7 @@ const mocks = vi.hoisted(() => {
     },
   }
   return {
+    canWrite: true,
     calendar,
     calendarState,
     preferencesState,
@@ -128,7 +129,7 @@ vi.mock('@/app/lib/birthday-calendar/session', () => ({
 }))
 
 vi.mock('@/app/stores/use-auth-store', () => ({
-  useAuthStore: (selector: (state: { canWrite: () => boolean }) => unknown) => selector({ canWrite: () => true }),
+  useAuthStore: (selector: (state: { canWrite: () => boolean }) => unknown) => selector({ canWrite: () => mocks.canWrite }),
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => {
@@ -581,10 +582,11 @@ describe('CalendarGrid timed-event integration', () => {
     /** Draws a one-hour event 'Neighbour' beside the grabbed one; the grid is in UTC, 100 px an hour from 07:00. */
     function grab(start: Date, end: Date, neighbour: Date, neighbourEnd: Date) {
       mocks.projectedSegment = false
-      render(<StrictMode><CalendarGrid events={[
+      const events = [
         event({ id: 'grabbed', title: 'Grabbed', startDate: start, endDate: end }),
         event({ id: 'neighbour', title: 'Neighbour', startDate: neighbour, endDate: neighbourEnd }),
-      ]} /></StrictMode>)
+      ]
+      const view = render(<StrictMode><CalendarGrid events={events} /></StrictMode>)
       const element = screen.getByTestId('projected-event')
       const grid = screen.getByTestId('time-grid')
       markEventElement(element, 'Grabbed')
@@ -594,7 +596,8 @@ describe('CalendarGrid timed-event integration', () => {
         vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
       }
       Object.defineProperty(grid, 'scrollHeight', { configurable: true, value: 1600 })
-      return { target: screen.getByTestId('projected-segment'), y }
+      const rerender = () => view.rerender(<StrictMode><CalendarGrid events={events} /></StrictMode>)
+      return { target: screen.getByTestId('projected-segment'), y, rerender }
     }
 
     it.each(['UTC', 'Europe/Berlin', 'America/New_York'])('calendar in UTC, device in %s', (zone) => {
@@ -634,6 +637,17 @@ describe('CalendarGrid timed-event integration', () => {
       fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(16)) })
       fireEvent.mouseMove(target, { clientX: 28, clientY: y(utc(16)) })
       fireEvent.mouseUp(target, { clientX: 28, clientY: y(utc(16)) })
+      expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    })
+
+    it('not once the calendar can no longer be changed', () => {
+      onTestFinished(() => { mocks.canWrite = true })
+      const { target, y, rerender } = grab(utc(15), utc(17), utc(8), utc(9))
+      mocks.canWrite = false
+      rerender()
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(16)) })
+      fireEvent.mouseMove(target, { clientX: 20, clientY: y(utc(18)) })
+      fireEvent.mouseUp(target, { clientX: 20, clientY: y(utc(18)) })
       expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
     })
 
