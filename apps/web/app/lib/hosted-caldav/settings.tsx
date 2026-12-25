@@ -8,9 +8,10 @@ import { useHydratedNativeAccount } from '../calendar-session'
 import { verifiedNativeOrigin } from '../native-origin'
 import { useOwnServerLacks } from '../own-server-feature'
 import {
-  HostedError, identifier, listSources, notifyHostedChanges, openHostedScope, rights,
+  HostedError, listSources, notifyHostedChanges, openHostedScope,
   setHostedEnabled, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
 } from './client'
+import { identifier, rights } from './fields'
 
 const button = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
 const primary = button + ' bg-[rgb(var(--primary-strong))] text-white'
