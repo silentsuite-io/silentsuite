@@ -37,6 +37,7 @@ public static class Native
     [DllImport("user32", SetLastError = true)] static extern bool PostMessageW(IntPtr window, int message, IntPtr w, IntPtr l);
     [DllImport("user32", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr w, IntPtr l, int flags, int time, out IntPtr result);
     [DllImport("shell32")] static extern bool Shell_NotifyIconW(int what, byte[] data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessageW(string name);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
     [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
@@ -80,19 +81,37 @@ public static class Native
     }
 
     // The taskbar takes a change to an icon only if it has that icon. This one changes nothing.
-    public static bool HasIcon(IntPtr window)
+    public static bool HasIcon(IntPtr window) { return NotifyIcon(1, window, 1); }
+
+    public static bool RemoveIcon(IntPtr window) { return NotifyIcon(2, window, 1); }
+
+    // Whether this machine has a taskbar that takes icons, and `HasIcon` can tell.
+    public static bool CanTellIcons(IntPtr window)
+    {
+        var before = NotifyIcon(1, window, 99);
+        var added = NotifyIcon(0, window, 99);
+        var after = NotifyIcon(1, window, 99);
+        NotifyIcon(2, window, 99);
+        return !before && added && after;
+    }
+
+    static bool NotifyIcon(int what, IntPtr window, int id)
     {
         var data = new byte[976]; // NOTIFYICONDATAW with its size, the window and the number of the icon.
         BitConverter.GetBytes(data.Length).CopyTo(data, 0);
         BitConverter.GetBytes((long)window).CopyTo(data, 8);
-        BitConverter.GetBytes(1).CopyTo(data, 16);
-        return Shell_NotifyIconW(1, data);
+        BitConverter.GetBytes(id).CopyTo(data, 16);
+        return Shell_NotifyIconW(what, data);
     }
 
     // The menu of the icon is one of Windows itself, which UI Automation does not show.
     public static bool HasMenu() { return IsWindowVisible(FindWindowW("#32768", null)); }
 
-    public static bool HasTaskbar() { return FindWindowW("Shell_TrayWnd", null) != IntPtr.Zero; }
+    // What Windows sends to all windows when there is a new taskbar.
+    public static void TellNewTaskbar(IntPtr window)
+    {
+        Check(PostMessageW(window, RegisterWindowMessageW("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero));
+    }
 
     // 0x2000 is a normal program, 0x3000 one that runs as administrator.
     public static int Level(int process)

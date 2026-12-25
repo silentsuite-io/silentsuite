@@ -23,5 +23,10 @@
     </InfoBar>
     <ToggleSwitch x:Name="TitlesSwitch" Header="Show titles" Toggled="OnTitles" />
     <ToggleSwitch x:Name="StartSwitch" Header="Start with Windows" Toggled="OnStart" />
+    <TextBlock
+        x:Name="About"
+        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+        IsTextSelectionEnabled="True"
+        Style="{ThemeResource CaptionTextBlockStyle}" />
   </StackPanel>
 </UserControl>

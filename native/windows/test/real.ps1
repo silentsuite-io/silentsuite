@@ -758,7 +758,7 @@ Check 'a reminder of a real event, and the window comes back when the session en
     Switch-To 'RemindersSwitch' $true
     Close-Settings
     $at = [DateTime]::UtcNow.AddSeconds(60).ToString("yyyyMMdd'T'HHmmss'Z'")
-    New-Text 'Rings soon' ([DateTime]::Today) 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Rings', "TRIGGER;VALUE=DATE-TIME:$at", 'END:VALARM' |
+    New-Text 'Rings soon' ([DateTime]::Today.AddDays(1)) 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Rings', "TRIGGER;VALUE=DATE-TIME:$at", 'END:VALARM' |
         node $otherClient add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Event 'Rings soon' | Out-Null

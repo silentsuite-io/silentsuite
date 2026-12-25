@@ -25,6 +25,9 @@
     <Product>SilentSuite</Product>
     <Company>SilentSuite</Company>
     <Version>0.0.1</Version>
+    <!-- Set in the environment when a build is packed. -->
+    <InformationalVersion Condition="'$(SILENTSUITE_COMMIT)' != ''">$(Version) ($(SILENTSUITE_COMMIT), $(SILENTSUITE_DATE))</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 

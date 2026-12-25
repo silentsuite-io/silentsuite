@@ -12,6 +12,7 @@ public sealed partial class SettingsView : UserControl
     {
         this.reminders = reminders;
         InitializeComponent();
+        About.Text = $"{Product.Name} {Product.Version}";
         Show(isStored: true);
     }
 

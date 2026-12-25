@@ -256,18 +256,16 @@ function Wait-Hidden {
     Wait-Icon
 }
 
-function Wait-Icon { Wait-For 'the icon in the notification area' { [Native]::HasIcon($script:handle) } | Out-Null }
+# On a CI machine Explorer runs as administrator, and Windows does not let a normal program talk to it. On
+# the computer of a user both are normal programs.
+function Test-Taskbar {
+    $explorer = Get-Process explorer | Select-Object -First 1
+    [Native]::Level($script:process.Id) -ge [Native]::Level($explorer.Id)
+}
 
-# On a CI machine Explorer runs as administrator, and Windows does not let a normal program talk to it.
-# On the computer of a user it is a normal program itself.
-function Restart-Explorer {
-    Set-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon' AutoRestartShell 0 -Type DWord
-    Get-Process explorer -ErrorAction Ignore | Stop-Process -Force
-    Wait-For 'the end of the taskbar' { -not [Native]::HasTaskbar() } | Out-Null
-    [void][Native]::StartNormal("$env:SystemRoot/explorer.exe", '')
-    Wait-For 'a new taskbar' { [Native]::HasTaskbar() } 60 | Out-Null
-    $levels = Get-Process explorer | ForEach-Object { try { '0x{0:X}' -f [Native]::Level($_.Id) } catch { 'gone' } }
-    "  Explorer has started again, level $($levels -join ', ')"
+function Wait-Icon {
+    if (Test-Taskbar) { Wait-For 'the icon in the notification area' { [Native]::HasIcon($script:handle) } | Out-Null }
+    else { '  (the icon is not checked: Explorer runs as administrator here, and the app does not)' }
 }
 
 function Wait-Shown { Wait-For 'the window to come back' { Test-Shown } 70 | Out-Null }

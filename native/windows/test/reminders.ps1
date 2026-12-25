@@ -35,12 +35,10 @@ function Reset-Reminders {
     Remove-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' $id -ErrorAction Ignore
 }
 
-Restart-Explorer
-Start-Sleep -Seconds 5
-
 Check 'closing the window quits while reminders are off' {
     Open-Settings
     Assert (-not (Test-On 'RemindersSwitch')) 'reminders are off at first'
+    Assert ((Wait-Id 'About').Current.Name -match '^SilentSuite Test \d+\.\d+\.\d+$') "the name and the version, not: $((Wait-Id 'About').Current.Name)"
     Assert (-not (Wait-Id 'StartSwitch').Current.IsEnabled -and -not (Wait-Id 'TitlesSwitch').Current.IsEnabled) 'the others need reminders'
     Assert (-not [Native]::HasIcon($handle)) 'no icon'
     Close-Settings
@@ -95,8 +93,6 @@ Check 'a start with Windows shows no window, and turning reminders off removes e
     Assert ($shown -match '<text>Event at \d' -and $shown.Contains('<text>Task due</text>')) "no titles, but: $shown"
     Assert (-not ($shown -match 'Stand-up|offer')) 'no titles'
     Assert (-not (Test-Shown)) 'still no window'
-    Restart-Explorer
-    Wait-Icon # The new taskbar has it, too.
     Send-IconClick
     Wait-Shown
     $script:window = $auto::FromHandle($handle)
@@ -114,6 +110,35 @@ Check 'a start with Windows shows no window, and turning reminders off removes e
 }
 
 Reset-Reminders
+$asUser = $false # For the icon.
+Check 'an icon stands for the hidden window' {
+    Assert ([Native]::CanTellIcons($handle)) 'a taskbar that takes icons'
+    Turn-On
+    Close-Settings
+    Wait-Icon
+    Close-Window
+    Wait-Hidden
+    # For the picture only: Windows puts a new icon behind an arrow.
+    $taskbar = $auto::RootElement.FindFirst($scope::Children, [Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'Shell_TrayWnd'))
+    $arrow = $taskbar.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Show Hidden Icons'))
+    if ($arrow) { Invoke-Element $arrow } else { '  (no arrow in the taskbar)' }
+    Save-Screenshot 'icon' -WholeScreen
+    Send '{ESC}'
+    "  notifications of an app that runs as administrator: $(@(Get-Notifications $id).Count)"
+
+    # A new taskbar has no icons of the one before.
+    Assert ([Native]::RemoveIcon($handle)) 'the icon to go'
+    Assert (-not [Native]::HasIcon($handle)) 'no icon'
+    [Native]::TellNewTaskbar($handle)
+    Wait-Icon
+    Send-IconClick
+    Wait-Shown
+    Send-Quit
+    Wait-Exit
+}
+
+Reset-Reminders
+$asUser = $true
 Check 'closing asks about typed text, and so does the end of Windows' {
     Turn-On
     Close-Settings
@@ -130,12 +155,6 @@ Check 'closing asks about typed text, and so does the end of Windows' {
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Hidden
     Assert ([Native]::AskToEnd($handle) -eq 1) 'Windows may end while the window is hidden'
-    # For the picture only: Windows puts a new icon behind an arrow.
-    $taskbar = $auto::RootElement.FindFirst($scope::Children, [Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'Shell_TrayWnd'))
-    $arrow = $taskbar.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Show Hidden Icons'))
-    if ($arrow) { Invoke-Element $arrow } else { '  (no arrow in the taskbar)' }
-    Save-Screenshot 'icon' -WholeScreen
-    Send '{ESC}'
     Assert (-not $process.HasExited) 'the question alone ends nothing'
     Send-IconClick
     Wait-Shown
