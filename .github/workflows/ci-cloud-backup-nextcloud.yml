@@ -83,7 +83,7 @@ jobs:
 
       - name: Run the interop tests
         working-directory: server
-        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -k probe -v -s --tb=short
+        run: python -m pytest etebase_server/cloud_backup/test_nextcloud_interop.py -v --tb=short
 
       - name: Remove the Nextcloud container
         if: always()

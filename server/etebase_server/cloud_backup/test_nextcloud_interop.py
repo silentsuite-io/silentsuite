@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import tempfile
-import time
 import urllib.parse
 import urllib.request
 from types import SimpleNamespace
@@ -118,8 +117,10 @@ def test_upload_check_and_delete(folder):
 @pytest.mark.parametrize("page", ["", "/index.php", "/nextcloud"])
 def test_server_address_makes_its_own_folder(page, login):
     account, name = Nextcloud(), new_name()
-    login = account.user[0] if login == "user name" else account.email
-    folder = account.by_app_password(account.url + page, login)
+    if login == "user name":
+        folder = account.by_app_password(account.url + page)
+    else:
+        folder = account.by_app_password(account.url + page, account.email, account.user[1])
     stream, sha256 = spool(MIB)
     assert failure(folder.put, name, stream) == "not_found"
     folder.make_folder()
@@ -133,23 +134,20 @@ def test_server_address_makes_its_own_folder(page, login):
     assert files.size(name) is None
 
 
-def test_probe_login_names():
+def test_an_app_password_belongs_to_one_login_name():
+    """Which name depends on the version when it was made in an e-mail login. Nextcloud shows it next to the password."""
     account = Nextcloud()
-    names = {"user name": account.user[0], "e-mail": account.email}
-    passwords = {f"app password made by {name}": account.app_password(login) for name, login in names.items()}
-    passwords["account password"] = account.user[1]
-    account.by_app_password(account.url).make_folder()
-    urls = {"webdav": account.url, "dav/files": f"{account.url}/remote.php/dav/files/{names['user name']}/SilentSuite-Backups"}
-    for kind, password in passwords.items():
-        for used_as, login in names.items():
-            for endpoint, url in urls.items():
-                began = time.monotonic()
-                try:
-                    account.by_app_password(url, login, password).put(new_name(), spool(MIB)[0])
-                    result = "works"
-                except CloudError as error:
-                    result = error.code
-                print("PROBE", kind, "| used as", used_as, "|", endpoint, "|", result, round(time.monotonic() - began, 1))
+
+    def works(login, password):
+        try:
+            account.by_app_password(account.url, login, password).make_folder()
+        except CloudError as error:
+            assert error.code == "unauthorized"
+            return False
+        return True
+    by_name, by_email = account.app_password(), account.app_password(account.email)
+    assert works(account.user[0], by_name) and not works(account.email, by_name)
+    assert works(account.user[0], by_email) != works(account.email, by_email)
 
 
 def test_full_account(nextcloud, folder):
