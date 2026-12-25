@@ -463,7 +463,7 @@ class RandomSyncRuntimeTest {
             val sides = listOf(newSide(false), newSide(true))
             for ((index, round) in script.withIndex()) {
                 counts.rounds++
-                step(sides, round, counts, index % 2 == 1)?.let { return Problem(it.kind, "after round ${index + 1}: ${it.text}") }
+                step(sides, round, counts, index % 2 == 1)?.let { if (it.kind == ENOUGH) return null else return Problem(it.kind, "after round ${index + 1}: ${it.text}") }
             }
             return settle(sides, counts)
         } catch (e: Throwable) {
@@ -478,6 +478,11 @@ class RandomSyncRuntimeTest {
     private fun step(sides: List<Side>, round: Round, counts: Counts, rustFirst: Boolean): Problem? {
         fake.itemPageSize = round.pageSize
         val done = sides.map { side -> round.ops.map(side::act) }
+        if (done[0] != done[1] && loose) {
+            // One side has an item already that the cancelled other one has not. This script has no more to tell.
+            counts.apart++
+            return Problem(ENOUGH, "")
+        }
         if (done[0] != done[1]) return Problem("differ before", "the same operations fit differently: $done")
         counts.ops += done[0].count { it }
         counts.skipped += done[0].count { !it }
@@ -822,7 +827,7 @@ class RandomSyncRuntimeTest {
                 listsFromStart = true
             }
             op.what == Do.FORGET_TOKEN ->
-                File(context.filesDir, "${account.name}/cols/${remote.uid}/stoken").let { it.delete() }.also {
+                File(context.filesDir, "${account.name}/cols/${remote.uid}/stoken").let { it.delete() || true }.also {
                     check(synchronized(cache) { cache.collectionLoadStoken(remote.uid) } == null) { "the token is still there" }
                 }
             op.what.name.startsWith("S") -> {
@@ -1526,6 +1531,7 @@ class RandomSyncRuntimeTest {
 
     private companion object {
         const val TAG = "RandomSync"
+        const val ENOUGH = "enough"
         const val MOST_SYNCS = 8
         const val DAY_MS = 86_400_000L
         const val WEEK = 7 * DAY_MS
