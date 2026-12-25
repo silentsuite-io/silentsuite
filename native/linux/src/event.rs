@@ -80,7 +80,7 @@ impl DayEvent {
     }
 
     pub fn dot(&self) -> gtk::Label {
-        dot(&self.color)
+        dot(&self.color, self.occurrence.waiting)
     }
 
     /// The class with this event's colour, see `color_styles`.
@@ -103,6 +103,9 @@ impl DayEvent {
         let mut spoken = vec![self.title()];
         spoken.extend(time.as_deref());
         spoken.extend([self.calendar.as_str(), day.as_str()]);
+        if self.occurrence.waiting {
+            spoken.push("Not synced yet");
+        }
         widget.update_property(&[accessible::Property::Label(&spoken.join(", "))]);
     }
 
@@ -113,7 +116,8 @@ impl DayEvent {
         let mut classes = vec!["flat", "event-line"];
         if self.is_all_day() {
             classes.push(&class);
-        } else {
+        }
+        if !self.is_all_day() || self.occurrence.waiting {
             line.append(&self.dot());
         }
         if let Some(time) = self.start_text() {
@@ -130,8 +134,10 @@ impl DayEvent {
     }
 }
 
-pub fn dot(color: &str) -> gtk::Label {
-    let markup = format!("<span foreground=\"{color}\">●</span>");
+/// The colour of a calendar. A ring if the server has not confirmed the change yet.
+pub fn dot(color: &str, is_waiting: bool) -> gtk::Label {
+    let shape = if is_waiting { "○" } else { "●" };
+    let markup = format!("<span foreground=\"{color}\">{shape}</span>");
     gtk::Label::builder()
         .label(markup)
         .use_markup(true)

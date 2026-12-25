@@ -236,6 +236,22 @@ class AppTestCase(unittest.TestCase):
         self.wait(lambda: self.field('Title'), 'the editor does not open')
         self.type(title, 'Title')
 
+    def save_without_answer(self):
+        """The editor closes, and the bar has the change."""
+        self.press('Save')
+        self.editor_closes()
+        self.see_text('Not confirmed by the server')
+
+    def change_account(self, name, remember=True, shows='Stand-up,'):
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.type(name, 'Email or Username')
+        self.type('made-up', 'Password')
+        if not remember:
+            self.press('Keep Me Signed In')
+        self.press('Sign In')
+        self.see(shows)
+
     def editor_closes(self):
         self.wait(lambda: self.field('Title') is None, 'the editor does not close')
 
@@ -369,43 +385,21 @@ class DemoTests(AppTestCase):
         self.assertEqual(self.value('Title'), 'conflict')
         self.screenshot('save-conflict')
 
+        # The core has the change now, so the editor is not needed any more.
         self.type('unconfirmed', 'Title')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.assertEqual(self.value('Title'), 'unconfirmed')
-        # Saving again could make a second event.
-        for control in [self.controls('Save')[-1], self.field('Title')]:
-            self.assertFalse(self.is_on(control))
-        self.screenshot('save-unconfirmed')
+        self.save_without_answer()
+        self.assertIn('Not synced yet', self.see('unconfirmed,').get_name())
+        self.screenshot('waiting')
         self.press('Check Again')
-        self.editor_closes()
-        self.see('unconfirmed,')
+        self.see_no('Not confirmed by the server')
         self.assertEqual(self.count('unconfirmed'), 1)
-
-        # The same after the editor is closed.
-        self.create('unconfirmed')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Close')
-        self.editor_closes()
-        self.see_text('Not confirmed by the server: unconfirmed')
-        self.screenshot('unconfirmed-bar')
-        self.press('Check Again')
-        self.see_no('Check Again')
-        self.assertEqual(self.count('unconfirmed'), 2)
+        self.assertNotIn('Not synced yet', self.see('unconfirmed,').get_name())
 
     def test_unsaved_change_is_kept(self):
         """The core keeps a change without an answer until the user says what to do with it."""
         self.launch_demo()
         self.create('unconfirmed conflict')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Check Again')
-        self.see_text('changed elsewhere')
-        self.assertEqual(self.value('Title'), 'unconfirmed conflict')
-        self.press('Cancel')
-        self.editor_closes()
-
+        self.save_without_answer()
         self.press('Check Again')
         self.see('“unconfirmed conflict” was not saved')
         self.screenshot('not-saved')
@@ -417,15 +411,19 @@ class DemoTests(AppTestCase):
         self.assertFalse(self.nodes('unconfirmed conflict,'))
 
     def fail_to_save(self, title, scope=None):
-        """Changes an event and closes the editor before it is known that this is not saved."""
+        """Changes an event, which somebody else has changed meanwhile, and leaves it unsaved."""
         self.open(title)
         self.type('unconfirmed conflict', 'Title')
         self.press('Save')
         if scope:
             self.press(scope)
-        self.see_text('did not answer')
-        self.press('Close')
         self.editor_closes()
+        self.press('Check Again')
+        self.see('“unconfirmed conflict” was not saved')
+        # The other version comes two seconds after the conflict, and changes nothing the month shows.
+        time.sleep(3)
+        self.press('Cancel')
+        self.see_no('“unconfirmed conflict” was not saved')
 
     def edit_again(self):
         self.press('Check Again')
@@ -477,7 +475,7 @@ class DemoTests(AppTestCase):
         self.press('Discard and Reload')
         self.wait(lambda: self.value('Title') == 'Zahnarzt Müller', 'the event is not read again', 15)
         self.assertEqual(self.value('Location'), 'Changed elsewhere')
-        self.see_no('This event was changed elsewhere')
+        self.see_no('This was changed elsewhere')
 
         # The next change is made to that version.
         self.type('Rescued', 'Title')
@@ -486,18 +484,77 @@ class DemoTests(AppTestCase):
         self.see('Rescued,')
 
     def test_change_found_by_a_sync(self):
-        """The editor still says that there was no answer. It closes by itself."""
+        """It was saved after all."""
         self.launch_demo()
         self.create('unconfirmed found')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.editor_closes()
-        self.assertEqual(self.count('unconfirmed found'), 1)
+        self.save_without_answer()
         self.see_no('Not confirmed by the server')
+        self.assertEqual(self.count('unconfirmed found'), 1)
+
+    def test_late_answer_opens_nothing_over_the_editor(self):
+        self.launch_demo()
+        self.create('unconfirmed conflict late')
+        self.save_without_answer()
+        self.press('Check Again')
+        self.create('Picnic')
+        # The answer takes four seconds.
+        time.sleep(6)
+        self.assertFalse(self.nodes('“unconfirmed conflict late” was not saved'))
+        self.assertEqual(self.value('Title'), 'Picnic')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Picnic,')
+        # The change is still there.
+        self.press('Check Again')
+        self.see('“unconfirmed conflict late” was not saved')
+
+    def test_offline(self):
+        self.launch_demo()
+        self.change_account('offline')
+        self.create('Picnic')
+        self.save_without_answer()
+        self.assertIn('Not synced yet', self.see('Picnic,').get_name())
+        self.screenshot('offline')
+        # This one brings the connection.
+        self.create('online')
+        self.press('Save')
+        self.see_no('Not confirmed by the server')
+        self.assertNotIn('Not synced yet', self.see('Picnic,').get_name())
+
+    def test_locked(self):
+        """The account was not checked for a week."""
+        self.launch_demo()
+        self.change_account('locked', shows='No Connection')
+        self.assertFalse(self.nodes('Not confirmed by the server'))
+        self.screenshot('locked')
+        self.press('Try Again')
+        self.see('Stand-up,')
+        self.assertFalse(self.nodes('No Connection'))
+
+    def test_kept_changes(self):
+        """An account with a change of each kind that was not saved, and one that cannot be read."""
+        unreadable = 'Changes on this device could not be read'
+        self.launch_demo()
+        self.change_account('kept')
+        self.press('Check Again')
+        # Cancel goes on to the next one, and this is the last.
+        for _ in range(8):
+            self.wait(lambda: self.controls('Discard'), 'no question')
+            if self.nodes(unreadable):
+                break
+            key('Escape')
+            time.sleep(1)
+        self.see(unreadable)
+        self.screenshot('unreadable')
+        self.press('Discard')
+        self.see_no(unreadable)
+        self.see_text('Not confirmed by the server')
 
     def test_quitting_asks_first(self):
         question = 'Quit and delete changes?'
         self.launch_demo()
+        # Nothing is stored for this one.
+        self.change_account('somebody', remember=False)
         self.create('Picnic')
         # Closing the window would close the editor first.
         for keys in ['ctrl+q', 'ctrl+w']:
@@ -507,10 +564,7 @@ class DemoTests(AppTestCase):
             self.see_no(question)
             self.assertEqual(self.value('Title'), 'Picnic')
         self.type('unconfirmed', 'Title')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Close')
-        self.editor_closes()
+        self.save_without_answer()
 
         key('ctrl+w')
         self.see(question)
@@ -531,6 +585,14 @@ class DemoTests(AppTestCase):
             self.editor_closes()
             key(keys)
             self.assertEqual(self.app.wait(10), 0)
+
+        # Neither is there one for a change that is stored on this device.
+        self.start()
+        self.see('Stand-up,', timeout=30)
+        self.create('unconfirmed')
+        self.save_without_answer()
+        key('ctrl+q')
+        self.assertEqual(self.app.wait(10), 0)
 
     def end_session(self):
         """The save finds out that the session has ended."""
@@ -557,10 +619,7 @@ class DemoTests(AppTestCase):
     def test_other_account_while_changes_wait(self):
         self.launch_demo()
         self.create('unconfirmed')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Close')
-        self.editor_closes()
+        self.save_without_answer()
         self.end_session()
         self.type('somebody else', 'Email or Username')
         self.type('made-up', 'Password')
@@ -596,10 +655,7 @@ class DemoTests(AppTestCase):
     def test_sign_out_and_in(self):
         self.launch_demo()
         self.create('unconfirmed')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Close')
-        self.editor_closes()
+        self.save_without_answer()
 
         self.sign_out()
         self.see('Sign out and delete changes?')

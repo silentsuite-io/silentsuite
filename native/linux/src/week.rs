@@ -193,7 +193,12 @@ fn draw_lines(area: &gtk::DrawingArea, context: &gtk::cairo::Context, width: i32
 
 fn button(event: &DayEvent, block: Block) -> gtk::Button {
     let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    text.append(&title_label(event.title()));
+    let title = gtk::Box::builder().spacing(4).build();
+    if event.occurrence.waiting {
+        title.append(&event.dot());
+    }
+    title.append(&title_label(event.title()));
+    text.append(&title);
     if let Some(time) = event.start_text().filter(|_| block.end - block.start >= 45) {
         let time = dim_label(&time);
         time.set_xalign(0.0);

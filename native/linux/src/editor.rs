@@ -1,5 +1,5 @@
-//! Creates, changes or deletes an event. It closes only when the change is saved or the user
-//! closes it; until then the fields keep what was typed.
+//! Creates, changes or deletes an event. It closes when the core has the change, saved or waiting
+//! for the server, or when the user closes it; until then the fields keep what was typed.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -11,12 +11,12 @@ use adw::prelude::*;
 use gtk::{accessible, glib};
 use silentsuite_core::{
     device_zone, Calendar, CivilDate, CoreClient, CoreError, EditScope, EventDetails, EventDraft,
-    RefusalReason, RepeatFrequency, RepeatRule, SaveResult, UnconfirmedSave,
+    RefusalReason, RepeatFrequency, RepeatRule, SaveResult, WaitingChange, WaitingContent,
 };
 
 use crate::dates::{add_days, first_weekday, text, today, weekday};
 use crate::form::{Ending, EventForm, Repeat, WEEKDAYS};
-use crate::model::message;
+use crate::model::{message, refusal};
 use crate::moment_row::MomentRow;
 use crate::sign_in::name_entry;
 
@@ -24,31 +24,15 @@ pub enum Target {
     New(CivilDate),
     /// The ID of an occurrence.
     Existing(String),
-    /// A change that was not saved, and why.
-    Unsaved(Box<UnconfirmedSave>, Problem),
+    /// A change that the core keeps because it was not saved, and why.
+    Kept(Box<WaitingChange>, Problem),
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Problem {
     Conflict,
     Refused(RefusalReason),
-    /// The change may have been saved, so it must not be sent again as a new one.
-    Unconfirmed {
-        save_id: String,
-    },
     Other(String),
-}
-
-impl Problem {
-    /// Nothing if the change is saved.
-    pub fn of(result: SaveResult) -> Option<Self> {
-        match result {
-            SaveResult::Saved => None,
-            SaveResult::Conflict => Some(Self::Conflict),
-            SaveResult::Refused { reason, .. } => Some(Self::Refused(reason)),
-            SaveResult::Unconfirmed { save_id } => Some(Self::Unconfirmed { save_id }),
-        }
-    }
 }
 
 const REPEATS: [(&str, Repeat); 5] = [
@@ -74,8 +58,8 @@ pub struct Editor {
     details: RefCell<Option<EventDetails>>,
     form: RefCell<Option<EventForm>>,
     problem: RefCell<Option<Problem>>,
-    /// The change the core keeps for this editor. It is kept until the user has saved something
-    /// else instead, so closing the editor loses nothing.
+    /// The change this editor was opened for. The core keeps it until this editor has saved, so
+    /// closing the editor loses nothing.
     kept: RefCell<Option<String>>,
     /// What the fields were filled with.
     filled: RefCell<Option<EventDraft>>,
@@ -140,7 +124,7 @@ impl Editor {
                 editor.update();
                 editor.title.grab_focus();
             }
-            Target::Unsaved(change, problem) => {
+            Target::Kept(change, problem) => {
                 glib::spawn_future_local(editor.clone().reopen(*change, problem));
             }
             Target::Existing(id) => {
@@ -166,25 +150,22 @@ impl Editor {
         draft.is_some() && (self.busy.get() || draft != *self.filled.borrow())
     }
 
-    /// The core has news about the session or the changes without an answer.
+    /// The core has news about the session or the changes that wait.
     pub fn refresh(self: &Rc<Self>, session_ended: bool) {
         self.session_ended.set(session_ended);
         self.update();
         glib::spawn_future_local(self.clone().close_if_settled());
     }
 
-    /// A sync can find the change on the server. Then the core no longer keeps it, and it is saved.
+    /// Nothing is left to do for the kept change, for example because a sync has sent it.
     async fn close_if_settled(self: Rc<Self>) {
-        let problem = self.problem.borrow().clone();
-        let Some(Problem::Unconfirmed { save_id }) = &problem else {
+        let Some(id) = self.kept.borrow().clone() else {
             return;
         };
-        let Ok(waiting) = self.client.unconfirmed_saves().await else {
+        let Ok(waiting) = self.client.waiting_changes().await else {
             return;
         };
-        let is_waiting = waiting.iter().any(|save| save.save_id == *save_id);
-        if !is_waiting && !self.busy.get() && *self.problem.borrow() == problem {
-            self.keep(None).await;
+        if !self.busy.get() && !waiting.iter().any(|change| change.change_id == id) {
             self.close();
         }
     }
@@ -235,7 +216,7 @@ impl Editor {
             header: adw::HeaderBar::builder()
                 .show_start_title_buttons(false)
                 .build(),
-            cancel: gtk::Button::new(),
+            cancel: gtk::Button::builder().label("Cancel").build(),
             save: gtk::Button::builder()
                 .label("Save")
                 .css_classes(["suggested-action"])
@@ -459,7 +440,7 @@ impl Editor {
             #[weak(rename_to = this)]
             self,
             move |_| {
-                glib::spawn_future_local(this.solve());
+                glib::spawn_future_local(this.reload());
             }
         ));
     }
@@ -590,14 +571,11 @@ impl Editor {
         let problem = self.problem.borrow();
         let busy = self.busy.get();
         let can_write = details.as_ref().is_none_or(|details| details.can_write);
-        let is_unconfirmed = matches!(*problem, Some(Problem::Unconfirmed { .. }));
-        let can_edit = can_write && !busy && !is_unconfirmed && self.form.borrow().is_some();
+        let can_edit = can_write && !busy && self.form.borrow().is_some();
 
         for group in &self.groups {
             group.set_sensitive(can_edit);
         }
-        self.cancel
-            .set_label(if is_unconfirmed { "Close" } else { "Cancel" });
         self.cancel.set_visible(can_write);
         self.cancel.set_sensitive(!busy);
         self.save.set_visible(can_write);
@@ -620,22 +598,12 @@ impl Editor {
         let (text, button) = match &*problem {
             None => ("", None),
             Some(Problem::Conflict) => (
-                "This event was changed elsewhere. Your change is not saved.",
+                "This was changed elsewhere. Your change is not saved.",
                 // While the session has ended the event could not be changed after that.
                 (details.is_some() && !self.session_ended.get())
                     .then_some("Discard and Reload"),
             ),
-            Some(Problem::Refused(RefusalReason::Server)) => {
-                ("The server refused this change. It is not saved.", None)
-            }
-            Some(Problem::Refused(RefusalReason::RepeatDaysFixed)) => (
-                "These events cannot all move to another day. Move only this one, or change the days.",
-                None,
-            ),
-            Some(Problem::Unconfirmed { .. }) => (
-                "The server did not answer. This change may be saved.",
-                Some("Check Again"),
-            ),
+            Some(Problem::Refused(reason)) => (refusal(*reason), None),
             Some(Problem::Other(text)) => (text.as_str(), None),
         };
         // Also without a problem: screen readers find the text of a banner that is not shown.
@@ -666,7 +634,11 @@ impl Editor {
 
     /// Shows the event as it is on the server instead of what the user typed. After a conflict the
     /// core still has to fetch that; if it does not come, everything stays as it is.
-    async fn reload(self: Rc<Self>, occurrence_id: String) {
+    async fn reload(self: Rc<Self>) {
+        let details = self.details.borrow().clone();
+        let Some(occurrence_id) = details.map(|details| details.occurrence_id) else {
+            return;
+        };
         self.busy.set(true);
         self.update();
         let outdated = self.outdated.borrow().clone();
@@ -689,25 +661,31 @@ impl Editor {
     }
 
     /// Shows what the user typed over the event as it is now.
-    async fn reopen(self: Rc<Self>, change: UnconfirmedSave, problem: Problem) {
-        let Some(mut draft) = change.draft else {
-            return;
+    async fn reopen(self: Rc<Self>, change: WaitingChange, problem: Problem) {
+        let WaitingContent::ForEvent {
+            occurrence_id,
+            scope,
+            draft: Some(mut draft),
+        } = change.content
+        else {
+            return self.close();
         };
-        self.kept.replace(Some(change.save_id));
+        self.kept.replace(Some(change.change_id));
         self.busy.set(true);
         self.update();
-        let details = match change.occurrence_id {
+        let details = match occurrence_id {
             Some(id) => self.client.event_details(id).await,
             None => Err(CoreError::NotFound),
         };
         self.busy.set(false);
         match details {
-            Ok(details) => {
+            // In a calendar that became read-only it is as good as gone.
+            Ok(details) if details.can_write || self.writable("").is_empty() => {
                 self.details.replace(Some(details));
             }
-            Err(CoreError::NotFound) => {
+            Ok(_) | Err(CoreError::NotFound) => {
                 // It becomes a new event. The draft of one occurrence has the rule of its series.
-                if change.scope == EditScope::ThisOccurrence {
+                if scope == EditScope::ThisOccurrence {
                     draft.repeat = RepeatRule::Never;
                 }
                 draft.calendar_id = self.writable(&draft.calendar_id);
@@ -722,15 +700,6 @@ impl Editor {
         self.problem.replace(Some(problem));
         self.update();
         self.title.grab_focus();
-    }
-
-    /// Has the core forget the change it kept until now, if there was one.
-    async fn keep(&self, save_id: Option<String>) {
-        let old = self.kept.replace(save_id);
-        if let Some(old) = old.filter(|old| Some(old) != self.kept.borrow().as_ref()) {
-            // It fails if this was the change that is now saved: the core has forgotten that one.
-            let _ = self.client.dismiss_save(old).await;
-        }
     }
 
     fn draft(&self) -> Option<EventDraft> {
@@ -752,16 +721,20 @@ impl Editor {
     async fn save(self: Rc<Self>) {
         let Some(draft) = self.draft() else { return };
         let client = self.client.clone();
+        let replaces = self.kept.borrow().clone();
         let Some(details) = self.details.borrow().clone() else {
             if self.is_refused(None) {
                 return;
             }
             return self
-                .run(None, async move { client.create_event(draft).await })
+                .run(async move { client.create_event(draft, replaces).await })
                 .await;
         };
         if details.draft == draft {
-            self.keep(None).await;
+            if let Some(id) = replaces {
+                // It fails only if nothing is left to do for the change.
+                let _ = client.discard_change(id).await;
+            }
             self.close();
             return;
         }
@@ -782,9 +755,10 @@ impl Editor {
             };
             scope = chosen;
         }
-        self.run(None, async move {
+        let id = details.occurrence_id;
+        self.run(async move {
             client
-                .update_event(details.occurrence_id, details.revision, draft, scope)
+                .update_event(id, details.revision, draft, scope, replaces)
                 .await
         })
         .await;
@@ -803,42 +777,13 @@ impl Editor {
             return;
         };
         let client = self.client.clone();
-        self.run(None, async move {
+        let replaces = self.kept.borrow().clone();
+        self.run(async move {
             client
-                .delete_event(details.occurrence_id, details.revision, scope)
+                .delete_event(details.occurrence_id, details.revision, scope, replaces)
                 .await
         })
         .await;
-    }
-
-    /// What the button beside the problem does.
-    async fn solve(self: Rc<Self>) {
-        let problem = self.problem.borrow().clone();
-        match problem {
-            Some(Problem::Conflict) => {
-                let id = self
-                    .details
-                    .borrow()
-                    .as_ref()
-                    .map(|details| details.occurrence_id.clone());
-                if let Some(id) = id {
-                    self.reload(id).await;
-                }
-            }
-            Some(Problem::Unconfirmed { save_id }) => {
-                let client = self.client.clone();
-                // If this gets no answer either, the change is still unconfirmed.
-                let problem = Problem::Unconfirmed {
-                    save_id: save_id.clone(),
-                };
-                self.run(
-                    Some(problem),
-                    async move { client.retry_save(save_id).await },
-                )
-                .await;
-            }
-            Some(Problem::Refused(_) | Problem::Other(_)) | None => {}
-        }
     }
 
     async fn ask(
@@ -865,50 +810,36 @@ impl Editor {
         chosen.map(|(_, scope)| *scope)
     }
 
-    /// Makes a change and shows what became of it. `if_failed` is for a change that was made
-    /// before: the problem that stays if it cannot be found out now.
-    async fn run(
-        self: &Rc<Self>,
-        if_failed: Option<Problem>,
-        change: impl Future<Output = Result<SaveResult, CoreError>>,
-    ) {
+    /// Makes a change and shows what became of it.
+    async fn run(self: &Rc<Self>, change: impl Future<Output = Result<SaveResult, CoreError>>) {
         let focus = self.dialog.root().and_then(|root| root.focus());
         self.busy.set(true);
         self.update();
-        let result = match change.await {
-            // A sync has found it on the server meanwhile, so the core no longer keeps it.
-            Err(CoreError::NotFound) if if_failed.is_some() => Ok(SaveResult::Saved),
-            result => result,
-        };
-        match &result {
-            Ok(SaveResult::Saved) => self.keep(None).await,
-            Ok(SaveResult::Unconfirmed { save_id }) => self.keep(Some(save_id.clone())).await,
+        let result = change.await;
+        self.busy.set(false);
+        let problem = match result {
+            Ok(SaveResult::Saved | SaveResult::Waiting { .. }) => {
+                self.problem.replace(None);
+                self.update();
+                return self.close();
+            }
             Ok(SaveResult::Conflict) => {
                 let details = self.details.borrow();
                 self.outdated
                     .replace(details.as_ref().map(|details| details.revision.clone()));
+                Some(Problem::Conflict)
             }
-            _ => {}
-        }
-        self.busy.set(false);
-        let is_saved = matches!(result, Ok(SaveResult::Saved));
-        let problem = match result {
-            Ok(result) => Problem::of(result),
+            Ok(SaveResult::Refused { reason, .. }) => Some(Problem::Refused(reason)),
             // Another banner says so, with a way to sign in.
-            Err(CoreError::SessionEnded) => if_failed,
-            Err(error) => Some(if_failed.unwrap_or_else(|| Problem::Other(message(&error)))),
+            Err(CoreError::SessionEnded) => None,
+            Err(error) => Some(Problem::Other(message(&error))),
         };
         self.problem.replace(problem);
         self.update();
-        if is_saved {
-            self.close();
-            return;
-        }
         if let Some(focus) = focus {
             // It was lost while the fields were off.
             focus.grab_focus();
         }
-        // The sync that finds it can be faster than this.
         self.clone().close_if_settled().await;
     }
 }

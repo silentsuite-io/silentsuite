@@ -7,15 +7,15 @@ use std::time::UNIX_EPOCH;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SessionState, SyncPhase, SyncStatus,
-    UnconfirmedSave,
+    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SaveResult, SessionState, SyncPhase,
+    SyncStatus, WaitingChange, WaitingContent, WaitingState,
 };
 
 use crate::agenda::AgendaView;
 use crate::dates::{first_weekday, time_text, today, Mode};
 use crate::editor::{Editor, Problem, Target};
 use crate::event::{arrange, color_styles, dot};
-use crate::model::{message, Changed, Model};
+use crate::model::{message, refusal, Changed, Model};
 use crate::month::MonthView;
 use crate::sign_in::SignIn;
 use crate::week::WeekView;
@@ -47,7 +47,8 @@ pub struct MainWindow {
     account_menu: gio::Menu,
     sync: gtk::Button,
     access: adw::Banner,
-    unconfirmed: adw::Banner,
+    /// The changes that wait.
+    waiting: adw::Banner,
     views: gtk::Stack,
     month: Rc<MonthView>,
     week: Rc<WeekView>,
@@ -61,8 +62,10 @@ pub struct MainWindow {
     hidden: RefCell<HashSet<String>>,
     /// Those the sidebar shows.
     calendars: RefCell<Vec<Calendar>>,
-    /// While changes without an answer are looked for on the server.
+    /// While the changes that wait are sent again.
     checking: Cell<bool>,
+    /// Whether the page that says so is shown.
+    locked: Cell<bool>,
     /// While it is open.
     editor: RefCell<Option<Rc<Editor>>>,
     /// While the user is asked whether to quit.
@@ -93,7 +96,7 @@ impl MainWindow {
             account_menu: gio::Menu::new(),
             sync: icon_button("view-refresh-symbolic", "Sync", "win.sync"),
             access: adw::Banner::new(""),
-            unconfirmed: adw::Banner::builder()
+            waiting: adw::Banner::builder()
                 .use_markup(false)
                 .button_label("Check Again")
                 .build(),
@@ -110,6 +113,7 @@ impl MainWindow {
             hidden: RefCell::default(),
             calendars: RefCell::default(),
             checking: Cell::default(),
+            locked: Cell::default(),
             editor: RefCell::default(),
             quitting: Cell::default(),
         });
@@ -129,6 +133,9 @@ impl MainWindow {
             Changed::Calendar => watcher.draw(),
             Changed::Sync => {
                 watcher.draw_sync();
+                if watcher.locked.get() != watcher.model.is_locked() {
+                    watcher.draw();
+                }
                 watcher.refresh_editor();
             }
         });
@@ -155,13 +162,14 @@ impl MainWindow {
         ));
     }
 
-    /// The core keeps changes without an answer only until the app ends, so this asks first.
+    /// Asks first if something is lost: typed text, or a change that could not be stored.
     fn quit(self: &Rc<Self>) {
         let Some(app) = self.window.application() else {
             return;
         };
         let editor = self.editor.borrow().clone();
-        let waiting = self.model.unconfirmed().len();
+        let waiting = self.model.waiting();
+        let waiting = waiting.iter().filter(|change| !change.stored).count();
         if waiting == 0 && !editor.is_some_and(|editor| editor.has_changes()) {
             app.quit();
             return;
@@ -327,16 +335,29 @@ impl MainWindow {
             &problem_page("Could Not Load the Calendar"),
             Some("problem"),
         );
+        let again = gtk::Button::builder()
+            .label("Try Again")
+            .action_name("win.sync")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        let locked = adw::StatusPage::builder()
+            .icon_name("network-offline-symbolic")
+            .title("No Connection")
+            .description("Connect to the internet to see your data.")
+            .child(&again)
+            .build();
+        self.views.add_named(&locked, Some("locked"));
         let content = adw::ToolbarView::builder().content(&self.views).build();
         content.add_top_bar(&self.header());
         content.add_top_bar(&self.access);
-        content.add_top_bar(&self.unconfirmed);
+        content.add_top_bar(&self.waiting);
         self.access.connect_button_clicked(glib::clone!(
             #[weak(rename_to = main)]
             self,
             move |_| main.sign_in_again()
         ));
-        self.unconfirmed.connect_button_clicked(glib::clone!(
+        self.waiting.connect_button_clicked(glib::clone!(
             #[weak(rename_to = main)]
             self,
             move |_| {
@@ -480,7 +501,7 @@ impl MainWindow {
             Some(SessionState::SignedIn {
                 access: AccountAccess::Unconfirmed,
                 ..
-            }) if !self.model.sync().is_none_or(is_syncing) => {
+            }) if !self.model.is_locked() && !self.model.sync().is_none_or(is_syncing) => {
                 ("This account is not confirmed yet. Changes are off.", None)
             }
             Some(SessionState::Ended { .. }) => ("Your session has ended.", Some("Sign In")),
@@ -566,8 +587,14 @@ impl MainWindow {
         let mode = self.mode.get();
         self.title
             .set_label(&mode.title(self.date.get(), first_weekday()));
-        if self.model.failed() {
-            self.views.set_visible_child_name("problem");
+        self.locked.set(self.model.is_locked());
+        if self.locked.get() || self.model.failed() {
+            let page = if self.locked.get() {
+                "locked"
+            } else {
+                "problem"
+            };
+            self.views.set_visible_child_name(page);
             return;
         }
         let days = {
@@ -597,7 +624,7 @@ impl MainWindow {
         }
         for calendar in calendars {
             let line = gtk::Box::builder().spacing(6).build();
-            line.append(&dot(&calendar.color));
+            line.append(&dot(&calendar.color, false));
             let name = gtk::Label::builder()
                 .label(calendar.name.as_str())
                 .xalign(0.0)
@@ -660,13 +687,20 @@ impl MainWindow {
         ]);
 
         self.draw_access();
-        let saves = self.model.unconfirmed();
-        let titles: Vec<_> = saves.iter().map(|save| save.title.as_str()).collect();
-        let text = format!("Not confirmed by the server: {}", titles.join(", "));
-        // Screen readers find the text of a banner that is not shown.
-        self.unconfirmed
-            .set_title(if saves.is_empty() { "" } else { &text });
-        self.unconfirmed.set_revealed(!saves.is_empty());
+        let waiting = self.model.waiting();
+        let titles = waiting.iter().map(|change| change.title.as_str());
+        let titles: Vec<_> = titles.filter(|title| !title.is_empty()).collect();
+        let is_shown = !waiting.is_empty() && !self.model.is_locked();
+        let text = if !is_shown {
+            // Screen readers find the text of a banner that is not shown.
+            String::new()
+        } else if titles.is_empty() {
+            format!("Changes not confirmed by the server: {}", waiting.len())
+        } else {
+            format!("Not confirmed by the server: {}", titles.join(", "))
+        };
+        self.waiting.set_title(&text);
+        self.waiting.set_revealed(is_shown);
     }
 
     fn edit(self: &Rc<Self>, target: Target) {
@@ -677,7 +711,10 @@ impl MainWindow {
         let id = match &target {
             Target::New(_) => None,
             Target::Existing(id) => Some(id.clone()),
-            Target::Unsaved(change, _) => change.occurrence_id.clone(),
+            Target::Kept(change, _) => match &change.content {
+                WaitingContent::ForEvent { occurrence_id, .. } => occurrence_id.clone(),
+                _ => None,
+            },
         };
         let editor = Editor::open(
             self.model.client.clone(),
@@ -714,59 +751,83 @@ impl MainWindow {
         if self.checking.replace(true) {
             return;
         }
-        for save in self.model.unconfirmed() {
-            let result = self.model.client.retry_save(save.save_id.clone()).await;
-            // In all other cases it stays in the list.
-            match result.map(Problem::of) {
-                // A sync has found it on the server meanwhile.
-                Ok(None) | Err(CoreError::NotFound) => {}
-                // Nothing may come over an editor that was opened meanwhile.
-                _ if self.editor.borrow().is_some() => break,
-                Ok(Some(problem @ (Problem::Conflict | Problem::Refused(_)))) => {
-                    if self.is_edited(save, problem).await {
-                        break;
-                    }
-                }
-                Ok(Some(_)) => {
+        for change in self.model.waiting() {
+            let is_unreadable = change.state == WaitingState::Unreadable;
+            let result = if is_unreadable {
+                None
+            } else {
+                let id = change.change_id.clone();
+                Some(self.model.client.retry_change(id).await)
+            };
+            // Nothing is left to do for one that is not found: a sync may have sent it.
+            if let Some(Ok(SaveResult::Saved) | Err(CoreError::NotFound)) = result {
+                continue;
+            }
+            // Nothing may come over what was opened meanwhile. The change stays in the list.
+            if self.window.visible_dialog().is_some() {
+                break;
+            }
+            let problem = match result {
+                None => None,
+                Some(Ok(SaveResult::Conflict)) => Some(Problem::Conflict),
+                Some(Ok(SaveResult::Refused { reason, .. })) => Some(Problem::Refused(reason)),
+                Some(Ok(_)) => {
                     self.say("The server did not answer.", "").await;
                     break;
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     self.say(&message(&error), "").await;
                     break;
                 }
+            };
+            if self.is_edited(change, problem).await {
+                break;
             }
         }
         self.checking.set(false);
     }
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
-    /// then saves it, the core keeps it.
-    async fn is_edited(self: &Rc<Self>, save: UnconfirmedSave, problem: Problem) -> bool {
-        let what = if save.draft.is_some() {
-            "saved"
-        } else {
-            "deleted"
+    /// then saves it, the core keeps it. Without a problem it is one that cannot be read.
+    async fn is_edited(self: &Rc<Self>, change: WaitingChange, problem: Option<Problem>) -> bool {
+        let title = &change.title;
+        let what = match &change.content {
+            WaitingContent::Unknown => "Changes on this device could not be read".to_owned(),
+            WaitingContent::ForEvent { draft: None, .. }
+            | WaitingContent::ForTask { draft: None, .. }
+            | WaitingContent::ForContact { draft: None, .. } => {
+                format!("“{title}” was not deleted")
+            }
+            _ => format!("“{title}” was not saved"),
         };
-        let alert = adw::AlertDialog::new(
-            Some(&format!("“{}” was not {what}", save.title)),
-            Some("The server refused the change, or the event was changed elsewhere."),
-        );
+        let why = match &problem {
+            Some(Problem::Conflict) => Some("It was changed elsewhere."),
+            Some(Problem::Refused(reason)) => Some(refusal(*reason)),
+            Some(Problem::Other(_)) | None => None,
+        };
+        let alert = adw::AlertDialog::new(Some(&what), why);
         alert.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
         alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        let has_draft = matches!(change.content, WaitingContent::ForEvent { draft: Some(_), .. });
         let can_create = self.model.calendars().iter().any(|to| to.can_write);
-        if save.draft.is_some() && can_create {
+        if problem.is_some() && has_draft && can_create {
             alert.add_response("edit", "Edit");
         }
         let response = alert.choose_future(Some(&self.window)).await;
-        match response.as_str() {
-            "discard" => {
-                // It fails only if a sync has found the change on the server meanwhile.
-                let _ = self.model.client.dismiss_save(save.save_id).await;
+        match (response.as_str(), problem) {
+            ("discard", _) => {
+                // It fails only if nothing is left to do for the change.
+                let _ = self.model.client.discard_change(change.change_id).await;
                 false
             }
-            "edit" => {
-                self.edit(Target::Unsaved(Box::new(save), problem));
+            ("edit", Some(problem)) => {
+                // Read again: the core fits the draft to what is on the server now.
+                let waiting = self.model.client.waiting_changes().await.unwrap_or_default();
+                let now = waiting
+                    .into_iter()
+                    .find(|now| now.change_id == change.change_id);
+                let Some(now) = now else { return false };
+                self.edit(Target::Kept(Box::new(now), problem));
                 true
             }
             _ => false,

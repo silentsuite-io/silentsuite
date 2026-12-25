@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gtk::glib;
 use silentsuite_core::{
     device_zone, Calendar, ChangeListener, CivilDate, CoreChange, CoreClient, CoreError, DayEvents,
-    SessionState, SyncStatus, UnconfirmedSave,
+    OfflineCopy, RefusalReason, SessionState, SyncStatus, WaitingChange,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,8 +27,8 @@ pub struct Model {
     calendars: RefCell<Vec<Calendar>>,
     days: RefCell<Vec<DayEvents>>,
     sync: RefCell<Option<SyncStatus>>,
-    /// Changes the server did not answer. Only the user can have them sent again.
-    unconfirmed: RefCell<Vec<UnconfirmedSave>>,
+    /// Changes the server has not confirmed, or has not taken.
+    waiting: RefCell<Vec<WaitingChange>>,
     failed: Cell<bool>,
     shown: Cell<Option<(CivilDate, i32)>>,
     latest_request: Cell<u32>,
@@ -43,7 +43,7 @@ impl Model {
             calendars: RefCell::default(),
             days: RefCell::default(),
             sync: RefCell::default(),
-            unconfirmed: RefCell::default(),
+            waiting: RefCell::default(),
             failed: Cell::default(),
             shown: Cell::default(),
             latest_request: Cell::default(),
@@ -76,8 +76,15 @@ impl Model {
         self.sync.borrow().clone()
     }
 
-    pub fn unconfirmed(&self) -> Vec<UnconfirmedSave> {
-        self.unconfirmed.borrow().clone()
+    pub fn waiting(&self) -> Vec<WaitingChange> {
+        self.waiting.borrow().clone()
+    }
+
+    /// There is data on this device, but it cannot be shown before the account is checked again.
+    pub fn is_locked(&self) -> bool {
+        let sync = self.sync.borrow();
+        sync.as_ref()
+            .is_some_and(|sync| sync.copy_state == OfflineCopy::Locked)
     }
 
     pub fn failed(&self) -> bool {
@@ -98,6 +105,7 @@ impl Model {
                     CoreChange::Session => model.read_session().await,
                     CoreChange::Calendars | CoreChange::Events => model.read_calendar(false).await,
                     CoreChange::Sync => model.read_sync().await,
+                    CoreChange::Tasks | CoreChange::Contacts => {}
                 }
             }
         });
@@ -124,9 +132,9 @@ impl Model {
 
     async fn read_sync(&self) {
         let sync = self.client.sync_status().await.ok();
-        let unconfirmed = self.client.unconfirmed_saves().await.unwrap_or_default();
+        let waiting = self.client.waiting_changes().await.unwrap_or_default();
         self.sync.replace(sync);
-        self.unconfirmed.replace(unconfirmed);
+        self.waiting.replace(waiting);
         self.tell(Changed::Sync);
     }
 
@@ -183,6 +191,18 @@ impl ChangeListener for Listener {
     }
 }
 
+pub fn refusal(reason: RefusalReason) -> &'static str {
+    match reason {
+        RefusalReason::Server => "The server refused this change. It is not saved.",
+        RefusalReason::RepeatDaysFixed => {
+            "These events cannot all move to another day. Move only this one, or change the days."
+        }
+        RefusalReason::NotWritable => "This is read-only now. The change is not saved.",
+        RefusalReason::PlanLimit => "Your plan does not allow this change. It is not saved.",
+        RefusalReason::NotStored => "This change could be neither sent nor stored.",
+    }
+}
+
 /// What the user is told. The core's own `detail` is English text for a bug report.
 pub fn message(error: &CoreError) -> String {
     let text = match error {
@@ -195,10 +215,10 @@ pub fn message(error: &CoreError) -> String {
         CoreError::NotSignedIn | CoreError::SessionEnded => {
             "Your session has ended. Sign in again."
         }
-        CoreError::ReadOnly => "This calendar is read-only.",
+        CoreError::ReadOnly => "This is read-only.",
         CoreError::AccessUnconfirmed => "This account is not confirmed yet.",
         CoreError::Unsupported { .. } => "This is not possible yet.",
-        CoreError::NotFound => "This event no longer exists.",
+        CoreError::NotFound => "This no longer exists.",
         CoreError::TooManyAttempts {
             retry_after_seconds: Some(seconds),
         } => {
