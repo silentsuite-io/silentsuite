@@ -1,4 +1,5 @@
 import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone } from './zoned-time.js';
+import { utf8Size } from './utf8.js';
 /**
  * Lightweight iCalendar (RFC 5545) parser/generator.
  * Supports VEVENT components with common properties.
@@ -121,7 +122,7 @@ function foldLine(line: string): string {
   let current = '';
   let octets = 0;
   for (const character of line) {
-    const size = Buffer.byteLength(character, 'utf8');
+    const size = utf8Size(character);
     if (octets + size > 75) {
       parts.push(current);
       current = ' '; // The continuation marker counts towards the next line's limit.
