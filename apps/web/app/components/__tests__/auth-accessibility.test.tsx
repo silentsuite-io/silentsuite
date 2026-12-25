@@ -60,6 +60,6 @@ it('uses accessible default button colors and leaves other variants unchanged', 
   expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('bg-red-500', 'hover:bg-red-600')
   expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('border', 'border-navy-300')
   expect(screen.getByRole('button', { name: 'Back' })).toHaveClass('bg-navy-200', 'hover:bg-navy-300')
-  expect(screen.getByRole('button', { name: 'Ghost' })).toHaveClass('hover:bg-navy-100')
+  expect(screen.getByRole('button', { name: 'Ghost' })).toHaveClass('hover:bg-[rgb(var(--muted))]/20')
   expect(screen.getByRole('button', { name: 'Link' })).toHaveClass('text-teal-500')
 })

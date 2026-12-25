@@ -9,9 +9,11 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-teal-700 text-white shadow hover:bg-teal-800',
         destructive: 'bg-red-500 text-white shadow-sm hover:bg-red-600',
-        outline: 'border border-navy-300 bg-transparent shadow-sm hover:bg-navy-100',
+        // These two keep the page's text colour, so their hover is a tint of the theme: a fixed
+        // light fill hides the label in dark mode. No dark: variant, it would outrank a caller's hover.
+        outline: 'border border-navy-300 bg-transparent shadow-sm hover:bg-[rgb(var(--muted))]/20',
         secondary: 'bg-navy-200 text-navy-900 shadow-sm hover:bg-navy-300',
-        ghost: 'hover:bg-navy-100',
+        ghost: 'hover:bg-[rgb(var(--muted))]/20',
         link: 'text-teal-500 underline-offset-4 hover:underline',
       },
       size: {
