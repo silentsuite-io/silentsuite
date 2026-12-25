@@ -244,7 +244,7 @@ impl Line {
     /// `top` is where the line begins, which is above its letters.
     pub fn draw(&self, snapshot: &gtk::Snapshot, left: f64, top: f64, color: &gdk::RGBA) {
         let baseline = f64::from(self.layout.baseline()) / f64::from(pango::SCALE);
-        let top = (top + self.baseline).round() - baseline;
+        let top = top + self.baseline - baseline;
         snapshot.save();
         snapshot.translate(&point(left, top));
         snapshot.append_layout(&self.layout, color);

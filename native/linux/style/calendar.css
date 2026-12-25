@@ -20,7 +20,7 @@
 }
 
 entry.cal-search {
-  padding: 5px 11px 6px;
+  padding: 6px 11px 5px;
 }
 
 entry.cal-search > image {
@@ -44,6 +44,10 @@ entry.cal-search > text > placeholder,
 
 .today-button {
   min-width: 43px;
+}
+
+.today-button:focus:focus-visible {
+  outline-color: $accent-line-500;
 }
 
 cal-found {
