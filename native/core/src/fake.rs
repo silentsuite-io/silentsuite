@@ -27,6 +27,8 @@ const CHANGED_AFTER: Duration = Duration::from_secs(2);
 const ONLINE_AFTER: Duration = Duration::from_secs(1);
 /// Long enough to hide the window first.
 const CLOSED_AFTER: Duration = Duration::from_secs(3);
+/// Long enough to hide the window again in between.
+const ENDED_AFTER_LOCK: Duration = Duration::from_secs(8);
 
 pub(crate) struct FakeAccount {
     pub(crate) session: SessionState,

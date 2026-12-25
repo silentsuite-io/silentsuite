@@ -597,6 +597,18 @@ fn an_account_can_close_some_time_after_a_save() {
     let has_ended = || matches!(state(), SessionState::Ended { .. });
     assert!(!has_ended());
     app.until("end", has_ended);
+
+    let app = App::new("ada", true);
+    let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
+    let has_ended = || {
+        let state = block_on(app.0.session_state()).unwrap();
+        matches!(state, SessionState::Ended { .. })
+    };
+    assert_eq!(app.create("locked and ended later", 2), SAVED);
+    app.until("lock", || copy() == OfflineCopy::Locked);
+    assert!(!has_ended());
+    app.until("end", has_ended);
+    assert_eq!(copy(), OfflineCopy::Locked);
 }
 
 #[test]
