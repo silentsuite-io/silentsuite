@@ -366,6 +366,7 @@ ADDED_KEY="$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secr
 ./update.sh enable-web-app > "$FIXTURE_WORK/added-log"
 grep -qF "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)" "$FIXTURE_WORK/added-log"
 grep -qx 'ETEBASE_BOOTSTRAP_ADMIN_TOKEN=' .env
+[ "$(grep -c 'bootstrap_token=' .env)" = 0 ]
 [ "$(stat -c %a .env)" = 600 ]
 [ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
 [ "$(owner_login "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)")" = 200 ]
