@@ -11,11 +11,18 @@ final class Reminders {
     /// The account they are on for, so nobody else who signs in gets them. See `identity(of:)`.
     private var onFor: String?
     private var account: String?
-    /// The user has turned off the notifications of this app in System Settings.
-    private(set) var isBlocked = false
+    /// The user has turned off the notifications of this app in System Settings, or every place for them.
+    private(set) var isBlocked = false {
+        didSet { if isBlocked != oldValue { blockedChanged() } }
+    }
+    @ObservationIgnored var blockedChanged: () -> Void = {}
     private(set) var startsAtLogin = SMAppService.mainApp.status == .enabled
     var showsTitles: Bool {
-        didSet { settings.set(showsTitles, forKey: Self.titlesKey) }
+        didSet {
+            settings.set(showsTitles, forKey: Self.titlesKey)
+            // The titles that are shown already.
+            if !showsTitles { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+        }
     }
 
     @ObservationIgnored private let client: CoreClient
@@ -82,9 +89,9 @@ final class Reminders {
     /// Also finds out whether macOS shows them. If not, the core is not asked, and what is due waits.
     func showDue() async {
         guard isOn else { return }
-        let status = await Self.permission()
-        isBlocked = status == .denied
-        guard isOn, status == .authorized || status == .provisional else { return }
+        guard let mayShow = await Self.permission() else { return }
+        isBlocked = !mayShow
+        guard isOn, mayShow else { return }
         let due = (try? await client.takeDueReminders(displayZone: deviceZone())) ?? []
         // They may have been turned off meanwhile.
         guard isOn else { return }
@@ -95,10 +102,17 @@ final class Reminders {
         }
     }
 
-    private static func permission() async -> UNAuthorizationStatus {
+    /// Nothing until the user has decided.
+    private static func permission() async -> Bool? {
         await withCheckedContinuation { answer in
             UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
-                answer.resume(returning: settings.authorizationStatus)
+                let hasPlace = settings.alertStyle != .none || settings.notificationCenterSetting == .enabled
+                    || settings.lockScreenSetting == .enabled
+                switch settings.authorizationStatus {
+                case .notDetermined: answer.resume(returning: nil)
+                case .authorized, .provisional: answer.resume(returning: hasPlace)
+                default: answer.resume(returning: false)
+                }
             }
         }
     }

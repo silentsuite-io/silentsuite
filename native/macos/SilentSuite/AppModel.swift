@@ -85,6 +85,7 @@ final class AppModel {
     func start() {
         guard !isListening else { return }
         isListening = true
+        reminders.blockedChanged = { [weak self] in self?.comeUp() }
         Task { await listen() }
     }
 
@@ -133,7 +134,7 @@ final class AppModel {
         let before = needsUser
         needsUser = switch session {
         case .signedOut, .ended: true
-        case .signedIn: isLocked
+        case .signedIn: isLocked || reminders.isOn && reminders.isBlocked
         case .opening, nil: false
         }
         if needsUser && !before { showWindow() }

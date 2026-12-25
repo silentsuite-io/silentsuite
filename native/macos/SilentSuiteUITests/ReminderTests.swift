@@ -148,6 +148,12 @@ final class ReminderTests: AppTestCase {
         openSettings(app)
         XCTAssertTrue(isOn("reminders", in: app))
         XCTAssertFalse(isOn("showTitles", in: app))
+        // Titles that are shown already go away as well. These have none, but nobody can tell.
+        set("showTitles", to: true, in: app)
+        set("showTitles", to: false, in: app)
+        wait("the reminders are still shown\n\(center.debugDescription)", in: app) {
+            !self.notification("Event at").exists && !self.notification("Task due").exists
+        }
         XCTAssertTrue(isOn("startAtLogin", in: app))
         set("reminders", to: false, in: app)
         XCTAssertFalse(isOn("startAtLogin", in: app))
