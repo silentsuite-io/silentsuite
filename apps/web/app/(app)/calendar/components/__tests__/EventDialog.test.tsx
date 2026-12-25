@@ -1237,6 +1237,19 @@ describe('EventDialog edits a later occurrence at its own date (WEB-01)', () => 
     expect(patch.endDate).toEqual(new Date('2026-06-02T09:30:00Z'))
   })
 
+  it('moving the Wednesday of a Monday, Wednesday, Friday series for all events names that Wednesday', async () => {
+    const wednesday = new Date('2026-06-17T09:00:00Z')
+    const event = { ...weekly(), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=9' }
+    renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={wednesday} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-06-18' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-06-18' } })
+
+    const [, patch, scope, instance] = await saveWithScope(/All events/)
+
+    expect([scope, instance]).toEqual(['all', wednesday])
+    expect(patch).toEqual({ startDate: new Date('2026-06-02T09:00:00Z'), endDate: new Date('2026-06-02T09:30:00Z') })
+  })
+
   it.each([
     [/This event/],
     [/This and all future/],
