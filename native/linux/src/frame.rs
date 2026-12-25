@@ -14,7 +14,7 @@ use silentsuite_core::{
     CivilDate, CoreClient, CoreError, RefusalReason, SaveResult, WaitingChange,
 };
 
-use crate::model::{message, refusal};
+use crate::model::{discard_problem, message, refusal};
 
 /// What an editor is opened for. The texts are IDs.
 pub enum Target {
@@ -47,6 +47,10 @@ pub trait Fields {
     fn delete(self: Rc<Self>);
     /// Shows what is on the server instead of what the user typed.
     fn reload(self: Rc<Self>);
+    /// The server has the kept new item after all, and the user has typed more since. Looks for that
+    /// item, so that the next save changes it. Without it a save goes on naming the kept change, which
+    /// the core refuses: a save that names none would make a second item.
+    fn adopt(self: Rc<Self>);
 }
 
 pub struct Frame {
@@ -223,15 +227,32 @@ impl Frame {
         glib::spawn_future_local(async move { this.close_if_settled().await });
     }
 
-    /// Nothing is left to do for the kept change, for example because a sync has sent it.
+    /// Nothing is left to do for the kept change, for example because a sync has sent it. What the
+    /// user has typed since stays open.
     async fn close_if_settled(&self) {
         let Some(id) = self.kept() else { return };
         let Ok(waiting) = self.client.waiting_changes().await else {
             return;
         };
-        if !self.busy.get() && !waiting.iter().any(|change| change.change_id == id) {
-            self.close();
+        if self.busy.get()
+            || self.kept().as_ref() != Some(&id)
+            || waiting.iter().any(|change| change.change_id == id)
+        {
+            return;
         }
+        if !self.has_changes() {
+            self.close();
+        } else if self.revision().is_some() {
+            self.set_settled();
+        } else {
+            self.tell(|fields| fields.adopt());
+        }
+    }
+
+    /// From now on it is about what is stored, and not about the kept change.
+    pub fn set_settled(&self) {
+        self.kept.take();
+        self.update();
     }
 
     pub fn close(&self) {
@@ -243,8 +264,10 @@ impl Frame {
     /// Closes without saving, because the fields say what is stored already.
     pub async fn close_unchanged(&self) {
         if let Some(id) = self.kept() {
-            // It fails only if nothing is left to do for the change.
-            let _ = self.client.discard_change(id).await;
+            let result = self.client.discard_change(id).await;
+            if let Some(problem) = result.err().as_ref().and_then(discard_problem) {
+                return self.set_problem(Problem::Other(problem));
+            }
         }
         self.close();
     }
@@ -391,6 +414,10 @@ impl Frame {
             Ok(SaveResult::Refused { reason, .. }) => Some(Problem::Refused(reason)),
             // Another banner says so, with a way to sign in.
             Err(CoreError::SessionEnded) => None,
+            // The kept change is gone, because the server has the new item after all.
+            Err(CoreError::NotFound) if self.kept().is_some() && self.revision().is_none() => {
+                Some(Problem::Conflict)
+            }
             Err(error) => Some(Problem::Other(message(&error))),
         };
         self.problem.replace(problem);
@@ -400,6 +427,12 @@ impl Frame {
             focus.grab_focus();
         }
         self.close_if_settled().await;
+    }
+
+    pub async fn say(&self, what: &str) {
+        let alert = adw::AlertDialog::new(Some(what), None);
+        alert.add_response("ok", "OK");
+        alert.choose_future(Some(&self.dialog)).await;
     }
 
     /// Asks before something is deleted.

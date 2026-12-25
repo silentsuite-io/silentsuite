@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::{accessible, glib};
 use silentsuite_core::{
     device_zone, Calendar, CivilDate, CoreClient, CoreError, EditScope, EventDetails, EventDraft,
-    RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
+    EventSpan, RepeatFrequency, RepeatRule, WaitingChange, WaitingContent,
 };
 
 use crate::dates::{add_days, first_weekday, text, today, weekday};
@@ -477,6 +477,40 @@ impl Editor {
         Ok(())
     }
 
+    /// See `Fields::adopt`. It is the event that says what the kept change said.
+    async fn find_saved(self: Rc<Self>) {
+        let Some(saved) = self.filled.borrow().clone() else {
+            return;
+        };
+        let first = match &saved.span {
+            EventSpan::AllDay { first_day, .. } => *first_day,
+            EventSpan::Timed { start, .. } => start.date,
+        };
+        // In this device's time zone it can be on the day before or after.
+        let client = &self.frame.client;
+        let days = client.days(add_days(first, -1), 3, device_zone()).await;
+        let events = days.unwrap_or_default().into_iter();
+        for event in events.flat_map(|day| day.occurrences) {
+            if event.calendar_id != saved.calendar_id || event.title != saved.title {
+                continue;
+            }
+            let Ok(details) = client.event_details(event.id).await else {
+                continue;
+            };
+            let now = EventForm::from_draft(&details.draft, device_zone()).draft();
+            if details.can_write && now == saved {
+                self.set_details(details);
+                self.frame.set_settled();
+                // The core cannot move it to the one the user may have chosen.
+                let choices = self.choices.borrow().clone();
+                if let Some(index) = choices.iter().position(|id| *id == saved.calendar_id) {
+                    self.calendar.set_selected(index as u32);
+                }
+                return;
+            }
+        }
+    }
+
     fn draft(&self) -> Option<EventDraft> {
         self.form.borrow().as_ref().map(EventForm::draft)
     }
@@ -600,6 +634,10 @@ impl Fields for Editor {
 
     fn reload(self: Rc<Self>) {
         glib::spawn_future_local(self.reload_event());
+    }
+
+    fn adopt(self: Rc<Self>) {
+        glib::spawn_future_local(self.find_saved());
     }
 }
 

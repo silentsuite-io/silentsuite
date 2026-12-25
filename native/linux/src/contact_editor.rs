@@ -14,7 +14,7 @@ use silentsuite_core::{
 };
 
 use crate::contacts::{kind_name, picture, PHONES, PLACES};
-use crate::frame::{Fields, Frame, Problem, Target};
+use crate::frame::{Fields, Frame, Target};
 use crate::labels::{remove_button, Labels};
 use crate::moment_row::DayRow;
 use crate::notes::Notes;
@@ -289,6 +289,8 @@ pub struct ContactEditor {
     /// What the fields say when nothing was typed.
     filled: RefCell<Option<ContactDraft>>,
     photo: RefCell<PhotoEdit>,
+    /// The one of a kept change is not typed.
+    filled_photo: RefCell<PhotoEdit>,
     stored_photo: RefCell<Option<Vec<u8>>>,
 
     avatar: adw::Avatar,
@@ -359,6 +361,7 @@ impl ContactEditor {
             source: RefCell::default(),
             filled: RefCell::default(),
             photo: RefCell::new(PhotoEdit::Keep),
+            filled_photo: RefCell::new(PhotoEdit::Keep),
             stored_photo: RefCell::default(),
             avatar: adw::Avatar::new(64, None, true),
             choose_photo: button("Choose Photo…"),
@@ -490,9 +493,7 @@ impl ContactEditor {
                 self.show();
                 self.frame.changed();
             }
-            None => self
-                .frame
-                .set_problem(Problem::Other("This picture cannot be used.".to_owned())),
+            None => self.frame.say("This picture cannot be used.").await,
         }
     }
 
@@ -545,6 +546,7 @@ impl ContactEditor {
         }
         self.show();
         self.filled.replace(Some(self.draft()));
+        self.filled_photo.replace(self.photo.borrow().clone());
         self.frame.set_filled();
     }
 
@@ -667,19 +669,40 @@ impl ContactEditor {
             }
             Ok(_) | Err(CoreError::NotFound) => {
                 draft.book_id = self.writable(&draft.book_id);
-                // They name rows of a card that is gone.
-                let rows = draft.phones.iter_mut().chain(&mut draft.emails);
-                rows.for_each(|row| row.stored_row = None);
-                draft
-                    .addresses
-                    .iter_mut()
-                    .for_each(|row| row.stored_row = None);
+                make_new(&mut draft);
             }
             Err(error) => return Err(error),
         }
         self.photo.replace(photo);
         self.fill(Some(draft));
         Ok(())
+    }
+
+    /// See `Fields::adopt`. It is the contact that says what the kept change said.
+    async fn find_saved(self: Rc<Self>) {
+        let Some(saved) = self.filled.borrow().clone() else {
+            return;
+        };
+        let client = &self.frame.client;
+        let contacts = client.contacts(String::new()).await;
+        for contact in contacts.unwrap_or_default() {
+            if contact.book_id != saved.book_id {
+                continue;
+            }
+            let Ok(details) = client.contact_details(contact.id).await else {
+                continue;
+            };
+            if details.can_write && is_saved(&details.draft, &saved) {
+                self.set_details(details).await;
+                self.frame.set_settled();
+                // The core cannot move it to the one the user may have chosen.
+                let choices = self.choices.borrow().clone();
+                if let Some(index) = choices.iter().position(|id| *id == saved.book_id) {
+                    self.book.set_selected(index as u32);
+                }
+                return;
+            }
+        }
     }
 
     async fn save_contact(self: Rc<Self>) {
@@ -755,7 +778,7 @@ impl ContactEditor {
 
 impl Fields for ContactEditor {
     fn has_typed(&self) -> bool {
-        *self.photo.borrow() != PhotoEdit::Keep
+        *self.photo.borrow() != *self.filled_photo.borrow()
             || self.filled.borrow().as_ref() != Some(&self.draft())
     }
 
@@ -777,6 +800,10 @@ impl Fields for ContactEditor {
 
     fn reload(self: Rc<Self>) {
         glib::spawn_future_local(self.reload_contact());
+    }
+
+    fn adopt(self: Rc<Self>) {
+        glib::spawn_future_local(self.find_saved());
     }
 }
 
@@ -837,6 +864,38 @@ fn small_photo(path: &Path) -> Option<Vec<u8>> {
     picture.save_to_bufferv("jpeg", &[("quality", "85")]).ok()
 }
 
+/// The card is gone, so its rows are new ones. For those the core takes only the kinds it knows.
+fn make_new(draft: &mut ContactDraft) {
+    fn known(kind: &mut String, kinds: &[&str]) {
+        if !kinds.contains(&kind.as_str()) {
+            "other".clone_into(kind);
+        }
+    }
+    for row in &mut draft.phones {
+        row.stored_row = None;
+        known(&mut row.kind, &PHONES);
+    }
+    for row in &mut draft.emails {
+        row.stored_row = None;
+        known(&mut row.kind, &PLACES);
+    }
+    for row in &mut draft.addresses {
+        row.stored_row = None;
+        known(&mut row.kind, &PLACES);
+    }
+}
+
+/// Whether `now`, which is stored, came from the new card `draft`. Its rows have a place now, and the
+/// core may have made its name.
+fn is_saved(now: &ContactDraft, draft: &ContactDraft) -> bool {
+    let mut now = now.clone();
+    make_new(&mut now);
+    if draft.shown_name.is_empty() {
+        now.shown_name.clear();
+    }
+    now == *draft
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,6 +918,25 @@ mod tests {
             labels: Vec::new(),
             favorite: false,
         }
+    }
+
+    #[test]
+    fn a_new_card_is_found_when_it_is_stored() {
+        let row = |stored_row, kind: &str| ContactRow {
+            stored_row,
+            kind: kind.to_owned(),
+            value: "+49 30 23125 101".to_owned(),
+        };
+        let mut new = card("", "Ada", "");
+        new.phones = vec![row(Some(4), "Boat"), row(None, "home,fax")];
+        make_new(&mut new);
+        assert_eq!(new.phones, [row(None, "other"), row(None, "home,fax")]);
+
+        let mut stored = card("Ada", "Ada", "");
+        stored.phones = vec![row(Some(0), "other"), row(Some(1), "home,fax")];
+        assert!(is_saved(&stored, &new));
+        stored.phones.pop();
+        assert!(!is_saved(&stored, &new));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use crate::dates::{first_weekday, time_text, today, Mode};
 use crate::editor::Editor;
 use crate::event::{arrange, color_styles, dot};
 use crate::frame::{Frame, Problem, Target};
-use crate::model::{message, refusal, Changed, Model};
+use crate::model::{discard_problem, message, refusal, Changed, Model};
 use crate::month::MonthView;
 use crate::sign_in::SignIn;
 use crate::task_editor::TaskEditor;
@@ -137,6 +137,9 @@ pub struct MainWindow {
     hidden: RefCell<HashSet<String>>,
     /// Those the sidebar shows.
     lists: RefCell<Vec<ItemList>>,
+    /// The tasks and contacts that are changed without an editor. Until they are read again, another
+    /// click would change a version that is not there any more.
+    changing: RefCell<HashSet<String>>,
     /// While the changes that wait are sent again.
     checking: Cell<bool>,
     /// Whether the page that says so is shown.
@@ -197,6 +200,7 @@ impl MainWindow {
             today: Cell::new(today),
             hidden: RefCell::default(),
             lists: RefCell::default(),
+            changing: RefCell::default(),
             checking: Cell::default(),
             locked: Cell::default(),
             editor: RefCell::default(),
@@ -255,7 +259,9 @@ impl MainWindow {
         let editor = self.editor.borrow().clone();
         let waiting = self.model.waiting();
         let waiting = waiting.iter().filter(|change| !change.stored).count();
-        if waiting == 0 && !editor.is_some_and(|editor| editor.has_changes()) {
+        let is_changing = !self.changing.borrow().is_empty();
+        let has_changes = is_changing || editor.is_some_and(|editor| editor.has_changes());
+        if waiting == 0 && !has_changes {
             app.quit();
             return;
         }
@@ -575,11 +581,17 @@ impl MainWindow {
             #[weak(rename_to = main)]
             self,
             move |task, done| {
+                if !main.changing.borrow_mut().insert(task.id.clone()) {
+                    // The box says what the user chose until then.
+                    return main.draw();
+                }
                 glib::spawn_future_local(async move {
                     let client = &main.model.client;
-                    let result = client.set_task_done(task.id, task.revision, done).await;
+                    let id = task.id.clone();
+                    let result = client.set_task_done(id, task.revision, done).await;
+                    main.model.read_tasks().await;
+                    main.changing.borrow_mut().remove(&task.id);
                     main.say_if_not_saved(&task.title, result).await;
-                    // The box says what the user chose until then.
                     main.draw();
                 });
             }
@@ -588,11 +600,17 @@ impl MainWindow {
             #[weak(rename_to = main)]
             self,
             move |contact, favorite| {
+                if !main.changing.borrow_mut().insert(contact.id.clone()) {
+                    return;
+                }
                 glib::spawn_future_local(async move {
                     let client = &main.model.client;
+                    let id = contact.id.clone();
                     let result = client
-                        .set_contact_favorite(contact.id, contact.revision, favorite)
+                        .set_contact_favorite(id, contact.revision, favorite)
                         .await;
+                    main.model.read_contacts().await;
+                    main.changing.borrow_mut().remove(&contact.id);
                     main.say_if_not_saved(&contact.name, result).await;
                 });
             }
@@ -809,6 +827,13 @@ impl MainWindow {
         for buttons in &self.calendar_buttons {
             buttons.set_visible(area == Area::Calendar);
         }
+        // Their keys work without the buttons.
+        for name in ["view", "previous", "next", "today"] {
+            let action = self.window.lookup_action(name);
+            if let Some(action) = action.and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(area == Area::Calendar);
+            }
+        }
         let mode = self.mode.get();
         self.title.set_label(&match area {
             Area::Calendar => mode.title(self.date.get(), first_weekday()),
@@ -1008,40 +1033,53 @@ impl MainWindow {
         if self.checking.replace(true) {
             return;
         }
+        let unanswered = self.check_all().await;
+        self.checking.set(false);
+        if let Some(why) = unanswered {
+            if self.window.visible_dialog().is_none() {
+                self.say(&why, "").await;
+            }
+        }
+    }
+
+    /// Gives why there was no answer for some. What was not saved can be edited or discarded without
+    /// a connection as well.
+    async fn check_all(self: &Rc<Self>) -> Option<String> {
+        let mut unanswered = None;
         for change in self.model.waiting() {
-            let is_unreadable = change.state == WaitingState::Unreadable;
-            let result = if is_unreadable {
-                None
-            } else {
-                let id = change.change_id.clone();
-                Some(self.model.client.retry_change(id).await)
+            let mut problem = match change.state {
+                WaitingState::Conflict => Some(Problem::Conflict),
+                WaitingState::Refused { reason } => Some(Problem::Refused(reason)),
+                WaitingState::Waiting | WaitingState::Unreadable => None,
             };
-            // Nothing is left to do for one that is not found: a sync may have sent it.
-            if let Some(Ok(SaveResult::Saved) | Err(CoreError::NotFound)) = result {
+            let is_unreadable = change.state == WaitingState::Unreadable;
+            // Without an answer for one there is none for the others.
+            if !is_unreadable && unanswered.is_none() {
+                let id = change.change_id.clone();
+                match self.model.client.retry_change(id).await {
+                    // Nothing is left to do for one that is not found: a sync may have sent it.
+                    Ok(SaveResult::Saved) | Err(CoreError::NotFound) => continue,
+                    Ok(SaveResult::Conflict) => problem = Some(Problem::Conflict),
+                    Ok(SaveResult::Refused { reason, .. }) => {
+                        problem = Some(Problem::Refused(reason));
+                    }
+                    Ok(SaveResult::Waiting { .. }) => {
+                        unanswered = Some("The server did not answer.".to_owned());
+                    }
+                    Err(error) => unanswered = Some(message(&error)),
+                }
+            }
+            // While the account is locked the core does not say what they are about.
+            let is_hidden = matches!(change.content, WaitingContent::Unknown);
+            if !is_unreadable && (problem.is_none() || is_hidden) {
                 continue;
             }
             // Nothing may come over what was opened meanwhile. The change stays in the list.
-            if self.window.visible_dialog().is_some() {
-                break;
-            }
-            let problem = match result {
-                None => None,
-                Some(Ok(SaveResult::Conflict)) => Some(Problem::Conflict),
-                Some(Ok(SaveResult::Refused { reason, .. })) => Some(Problem::Refused(reason)),
-                Some(Ok(_)) => {
-                    self.say("The server did not answer.", "").await;
-                    break;
-                }
-                Some(Err(error)) => {
-                    self.say(&message(&error), "").await;
-                    break;
-                }
-            };
-            if self.is_edited(change, problem).await {
-                break;
+            if self.window.visible_dialog().is_some() || self.is_edited(change, problem).await {
+                return None;
             }
         }
-        self.checking.set(false);
+        unanswered
     }
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
@@ -1077,8 +1115,10 @@ impl MainWindow {
         let response = alert.choose_future(Some(&self.window)).await;
         match (response.as_str(), problem) {
             ("discard", _) => {
-                // It fails only if nothing is left to do for the change.
-                let _ = self.model.client.discard_change(change.change_id).await;
+                let result = self.model.client.discard_change(change.change_id).await;
+                if let Some(why) = result.err().as_ref().and_then(discard_problem) {
+                    self.say(&why, "").await;
+                }
                 false
             }
             ("edit", Some(problem)) => {

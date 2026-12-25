@@ -901,6 +901,12 @@ class ContactTests(AppTestCase):
     def test_list_and_card(self):
         self.launch_contacts()
         self.see('New Contact')
+        # The keys of the calendar do not move it while it is not shown.
+        key('alt+Right', 'alt+1')
+        self.see('New Event')
+        self.see(f'{datetime.datetime.now(datetime.timezone.utc):%B %Y}')
+        key('alt+3')
+        self.see('New Contact')
         self.select('Ada Lovelace', 'Write ada@example.org')
         self.screenshot('contacts-light')
         self.press('Remove from Favorites')
@@ -923,6 +929,25 @@ class ContactTests(AppTestCase):
         subprocess.run(['xdotool', 'type', 'hopper'], check=True)
         self.see_no('Ada Lovelace')
         self.see('Dr. Grace Hopper')
+
+    def test_kept_contact(self):
+        """Somebody else has put the phones of the contact in another order, and added one."""
+        self.launch_demo()
+        self.change_account('kept')
+        self.press('Check Again')
+        for _ in range(8):
+            self.wait(lambda: self.controls('Discard'), 'no question')
+            if self.nodes('“Ada Lovelace” was not saved'):
+                break
+            key('Escape')
+            time.sleep(1)
+        self.press('Edit')
+        self.wait(lambda: self.field('Given Name') and self.value('Given Name') == 'Ada',
+                  'the editor does not have what was typed')
+        self.press('Save')
+        self.contact_closes()
+        self.select('Ada Lovelace', 'Call +49 30 23125 199')
+        self.see('Call +49 30 23125 107')
 
     def test_dark(self):
         self.launch_contacts(ADW_DEBUG_COLOR_SCHEME='prefer-dark')

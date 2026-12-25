@@ -246,7 +246,7 @@ impl Model {
         self.read_contacts().await;
     }
 
-    async fn read_contacts(&self) {
+    pub async fn read_contacts(&self) {
         let request = self.latest_contacts.get() + 1;
         self.latest_contacts.set(request);
         let search = self.contact_search.borrow().clone();
@@ -311,6 +311,17 @@ pub fn refusal(reason: RefusalReason) -> &'static str {
         RefusalReason::NotWritable => "This is read-only now. The change is not saved.",
         RefusalReason::PlanLimit => "Your plan does not allow this change. It is not saved.",
         RefusalReason::NotStored => "This change could be neither sent nor stored.",
+    }
+}
+
+/// Why a kept change could not be discarded. Nothing if there was nothing left to discard.
+pub fn discard_problem(error: &CoreError) -> Option<String> {
+    match error {
+        CoreError::NotFound => None,
+        CoreError::WaitingChanges { .. } => {
+            Some("Other waiting changes are based on this one.".to_owned())
+        }
+        error => Some(message(error)),
     }
 }
 

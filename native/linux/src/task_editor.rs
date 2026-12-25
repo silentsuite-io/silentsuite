@@ -11,7 +11,7 @@ use silentsuite_core::{
     TaskPriority, TaskProgress, WaitingChange, WaitingContent,
 };
 
-use crate::dates::time_text;
+use crate::dates::{time_text, today};
 use crate::frame::{Fields, Frame, Target};
 use crate::labels::Labels;
 use crate::moment_row::DayRow;
@@ -343,6 +343,33 @@ impl TaskEditor {
         Ok(())
     }
 
+    /// See `Fields::adopt`. It is the task that says what the kept change said.
+    async fn find_saved(self: Rc<Self>) {
+        let Some(saved) = self.filled.borrow().clone() else {
+            return;
+        };
+        let client = &self.frame.client;
+        let tasks = client.tasks(today(), device_zone()).await;
+        for task in tasks.unwrap_or_default() {
+            if task.list_id != saved.list_id || task.title != saved.title {
+                continue;
+            }
+            let Ok(details) = client.task_details(task.id).await else {
+                continue;
+            };
+            if details.can_write && details.draft == saved {
+                self.set_details(details);
+                self.frame.set_settled();
+                // The core cannot move it to the one the user may have chosen.
+                let choices = self.choices.borrow().clone();
+                if let Some(index) = choices.iter().position(|id| *id == saved.list_id) {
+                    self.list.set_selected(index as u32);
+                }
+                return;
+            }
+        }
+    }
+
     async fn save_task(self: Rc<Self>) {
         let draft = self.draft();
         let client = self.frame.client.clone();
@@ -424,6 +451,10 @@ impl Fields for TaskEditor {
 
     fn reload(self: Rc<Self>) {
         glib::spawn_future_local(self.reload_task());
+    }
+
+    fn adopt(self: Rc<Self>) {
+        glib::spawn_future_local(self.find_saved());
     }
 }
 
