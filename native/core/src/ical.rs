@@ -268,9 +268,22 @@ impl Component {
             }
         }
         let end = self.0.len() - 1;
-        let inner = blocks(&from.0[..from.0.len() - 1]).unwrap_or_default();
-        let wanted = inner.into_iter().filter(|block| block.is_a(components));
+        let wanted = from.inner(components).into_iter();
         self.0.splice(end..end, wanted.flat_map(|block| block.0));
+    }
+
+    /// The components of one kind in it.
+    pub(crate) fn inner(&self, kind: &str) -> Vec<Self> {
+        let mut inner = blocks(&self.0[..self.0.len() - 1]).unwrap_or_default();
+        inner.retain(|block| block.is_a(kind));
+        inner
+    }
+
+    /// Gives its own properties of this name another one.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        for at in self.lines_of(from) {
+            self.0[at].replace_range(..from.len(), to);
+        }
     }
 }
 

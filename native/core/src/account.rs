@@ -29,6 +29,7 @@ use crate::files;
 use crate::kind::Kind;
 use crate::pins::{self, Pins};
 use crate::queue::{Change, Queue};
+use crate::reminders::Looks;
 use crate::server::{Hosted, Server};
 use crate::sign_in::{SignIn, SignedIn};
 use crate::store::{self, Contents, StoredCollection, Writer};
@@ -39,6 +40,7 @@ use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
+mod reminders;
 
 use changes::unseal;
 
@@ -70,6 +72,8 @@ pub(crate) struct RealAccount {
     billing_wait: Rc<Cell<Option<NextCheck>>>,
     /// What the user chose for the sign-in under way.
     remember: bool,
+    /// Whether the app has asked for reminders in this run. Nobody looks for them before.
+    gives_reminders: bool,
     open: Option<Open>,
 }
 
@@ -89,6 +93,7 @@ struct Open {
     billing_wait: Rc<Cell<Option<NextCheck>>>,
     pins: Pins,
     copy: LocalCopy,
+    looks: Looks,
     /// How far the list of collections was read.
     stoken: Option<String>,
     /// Calendars, task lists and address books.
@@ -256,6 +261,7 @@ impl RealAccount {
             changes,
             billing_wait: Rc::default(),
             remember: false,
+            gives_reminders: false,
             open: None,
         })
     }
@@ -403,6 +409,7 @@ impl RealAccount {
             billing_wait: self.billing_wait.clone(),
             pins,
             copy: LocalCopy::none(file.with_extension(store::EXTENSION)),
+            looks: Looks::default(),
             stoken: None,
             collections: BTreeMap::new(),
             round: None,
@@ -436,10 +443,11 @@ impl RealAccount {
         let before = self.open.take();
         let replaced = before.as_ref().map(|before| before.session.clone());
         // After the session ended, the user signs in again and goes on. The file is closed here.
-        let mut queue = None;
+        let (mut queue, mut looks) = (None, None);
         if let Some(before) = before.filter(|before| before.owner == open.owner) {
             queue = Some(before.queue);
             open.accepted = before.accepted;
+            looks = Some(before.looks);
             open.copy.take_over(&before.copy);
         }
         let signed_in = open.kept.signed_in.borrow();
@@ -455,6 +463,8 @@ impl RealAccount {
         view.is_from_disk = is_start;
         view.sync.phase = SyncPhase::Syncing;
         let contents = open.copy.open(open.kept.is_saved.get());
+        // The end of the session has deleted what was stored.
+        open.looks = looks.unwrap_or_else(|| Looks::from(contents.looked));
         open.restore_changes(queue, &contents.changes);
         open.restore(contents, &mut view);
         open.show_state(&mut view);
@@ -1324,6 +1334,8 @@ mod kill_tests;
 mod offline_tests;
 #[cfg(test)]
 mod queue_tests;
+#[cfg(test)]
+mod reminder_tests;
 
 #[cfg(test)]
 mod tests {

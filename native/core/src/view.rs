@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 
 use crate::days::{arrange, invalid, range, time_zone};
+use crate::event::alarms::rings;
 use crate::event::edit::Stamp;
 use crate::event::kept::{self, Versions};
 use crate::event::Event;
 use crate::kind::{Kind, Parsed};
 use crate::queue::Change;
+use crate::reminders::{Mark, LATE_MS};
 use crate::types::*;
 use crate::zones::{civil_at, wall_time_to_instant, DAY_MS};
 use crate::Result;
@@ -274,6 +276,56 @@ impl View {
             }
         }
         arrange(first, day_count, shown)
+    }
+
+    /// What has rung after `after`, but nothing that is late and over. `host` is this device's zone.
+    pub(crate) fn due_reminders(
+        &self,
+        after: Mark,
+        now: i64,
+        host: &TimeZone,
+        (zone, zone_name): (&TimeZone, &str),
+    ) -> Vec<Reminder> {
+        let mut due = Vec::new();
+        for one in self.all(Kind::Event).chain(self.all(Kind::Task)) {
+            let (alarms, event, task) = match &one.item.parsed {
+                Parsed::Event(event) => (&event.alarms, Some(&**event), None),
+                Parsed::Task(task) => (&task.alarms, task.as_event.as_deref(), Some(task)),
+                Parsed::Contact(_) => continue,
+            };
+            for ring in rings(alarms, event, after, now, host) {
+                let shown = ring.shown.as_ref();
+                let own = shown.filter(|_| ring.is_of_shown);
+                let is_task = task.is_some();
+                let is_ahead = own.is_some_and(|own| own.is_ahead(is_task, now, host));
+                if now - ring.at > LATE_MS && !is_ahead {
+                    continue;
+                }
+                let title = match (shown, task) {
+                    (Some(shown), _) => shown.title(),
+                    (None, Some(task)) => task.title(),
+                    (None, None) => continue,
+                };
+                let reminder = Reminder {
+                    id: format!("{}/{}/{}", one.uid, ring.index, ring.at),
+                    title: title.to_owned(),
+                    when: own.map(|own| own.when(is_task, host, zone, zone_name)),
+                    target: if is_task {
+                        ReminderTarget::ForTask {
+                            task_id: items::item_id(one.collection_id, one.uid),
+                        }
+                    } else {
+                        let key = shown.and_then(|shown| shown.key);
+                        ReminderTarget::ForEvent {
+                            occurrence_id: occurrence_id(one.collection_id, one.uid, key),
+                        }
+                    },
+                };
+                due.push((ring.at, reminder));
+            }
+        }
+        due.sort_by_key(|(at, _)| *at);
+        due.into_iter().map(|(_, reminder)| reminder).collect()
     }
 
     /// In one step with what they make of the items.

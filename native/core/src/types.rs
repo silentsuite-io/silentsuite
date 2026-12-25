@@ -575,6 +575,26 @@ pub enum CoreChange {
     /// The address books and what is in them.
     Contacts,
     Sync,
+    /// Something is due, see `take_due_reminders`.
+    Reminders,
+}
+
+/// To be shown now.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Reminder {
+    /// Names the notification. The same reminder has the same one if it is given again.
+    pub id: String,
+    pub title: String,
+    /// When the event starts or the task is due. Nothing if there is no such time.
+    pub when: Option<TaskDate>,
+    pub target: ReminderTarget,
+}
+
+/// What a click opens.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReminderTarget {
+    ForEvent { occurrence_id: String },
+    ForTask { task_id: String },
 }
 
 /// A call that throws changed nothing. `detail` is for a bug report, in English, and never holds

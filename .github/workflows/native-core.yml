@@ -8,6 +8,8 @@ on:
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/fixtures/reminders.json
+      - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
       - packages/core/src/utils/zoned-time.ts
@@ -23,6 +25,8 @@ on:
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/fixtures/reminders.json
+      - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
       - packages/core/src/utils/zoned-time.ts

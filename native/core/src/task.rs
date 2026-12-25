@@ -4,8 +4,9 @@
 use jiff::tz::TimeZone;
 
 use crate::days::{date, date_time, invalid};
+use crate::event::alarms::Alarm;
 use crate::event::edit::{clock, midnight, set_stamp, unsupported, Form, Stamp};
-use crate::event::{day_of, time_of, zone_name, When};
+use crate::event::{day_of, time_of, zone_name, Event, When};
 use crate::ical::{escape, CalendarItem, Component, Document, Property};
 use crate::lists::keep_change;
 use crate::types::*;
@@ -23,14 +24,20 @@ pub(crate) struct Task {
     pub(crate) repeats: bool,
     /// False if a change could lose something.
     pub(crate) can_change: bool,
+    pub(crate) alarms: Vec<Alarm>,
+    /// The task as an event, if it has alarms and a date.
+    pub(crate) as_event: Option<Box<Event>>,
 }
 
 impl Task {
     /// `None` for content that is not a task.
     pub(crate) fn read(content: &str) -> Option<Self> {
         let item = CalendarItem::read(content, TODO)?;
+        let (alarms, as_event) = Event::of_task(&item);
         Some(Self {
             can_change: Document::read(content, TODO).is_some(),
+            alarms,
+            as_event: as_event.map(Box::new),
             ..Self::of(&item.main)
         })
     }
@@ -95,7 +102,15 @@ impl Task {
             start,
             repeats,
             can_change: true,
+            alarms: Vec::new(),
+            as_event: None,
         }
+    }
+
+    /// Whether there is still something to do.
+    pub(crate) fn is_open(component: &Component) -> bool {
+        let progress = Self::of(component).draft.progress;
+        !matches!(progress, TaskProgress::Completed | TaskProgress::Cancelled)
     }
 
     /// For the editor, with the dates in their own zones.
