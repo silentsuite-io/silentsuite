@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "PastDueCancel": {
+    "endsNow": "Il tuo abbonamento termina ora e non ti verrà addebitato altro.",
+    "cancelled": "Il tuo abbonamento è stato annullato."
+  },
   "NowFree": {
     "title": "SilentSuite ora è gratuito",
     "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",

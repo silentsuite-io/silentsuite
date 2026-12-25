@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "PastDueCancel": {
+    "endsNow": "Your subscription ends now and nothing more is charged.",
+    "cancelled": "Your subscription was cancelled."
+  },
   "NowFree": {
     "title": "SilentSuite is now free",
     "keep": "Keep using SilentSuite on the Free plan. No card and no time limit.",
