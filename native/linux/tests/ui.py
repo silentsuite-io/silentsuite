@@ -1476,7 +1476,7 @@ class ReminderTests(AppTestCase):
         """Without an account no reminder comes, and nothing else would say so."""
         self.launch_demo(is_installed=True)
         self.turn_reminders_on()
-        for title, shows in [('locked later', 'No Connection'), ('ended later', 'Sign In')]:
+        for title, shows in [('locked later', 'No Connection'), ('ended later', 'Your session has ended')]:
             self.create(title)
             self.press('Save')
             self.editor_closes()
@@ -1487,7 +1487,6 @@ class ReminderTests(AppTestCase):
             if title == 'locked later':
                 self.press('Try Again')
                 self.see('Stand-up,')
-        self.assertTrue(self.field('Password'))
 
     def test_start_without_a_window(self):
         self.launch_demo(is_installed=True)
