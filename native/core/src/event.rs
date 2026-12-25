@@ -4,11 +4,13 @@
 //! All-day events and events without a time zone have no instant of their own. As in the web app
 //! they are read in `host`, the zone the calendar is shown in.
 
+pub(crate) mod alarms;
 pub(crate) mod edit;
 pub(crate) mod kept;
 
 use std::ops::Range;
 
+use alarms::Alarm;
 use jiff::tz::TimeZone;
 
 use crate::ical::{CalendarItem, Component, Property};
@@ -98,6 +100,7 @@ pub(crate) struct Event {
     /// The same for `EXRULE`.
     fewer_dates: Vec<String>,
     excluded: Vec<When>,
+    pub(crate) alarms: Vec<Alarm>,
     /// Only for a changed occurrence: the time the series had it at.
     replaces: Option<When>,
     overrides: Vec<Event>,
@@ -119,6 +122,7 @@ impl Event {
     pub(crate) fn read(content: &str) -> Option<Self> {
         let item = CalendarItem::read(content, "VEVENT")?;
         let mut event = Self::read_component(&item.main)?;
+        event.read_alarms(&item.main);
         if event.rule.is_some() {
             event.overrides = item
                 .overrides
@@ -148,6 +152,7 @@ impl Event {
             more_dates: Vec::new(),
             fewer_dates: Vec::new(),
             excluded: Vec::new(),
+            alarms: Vec::new(),
             replaces: None,
             overrides: Vec::new(),
         };
@@ -181,7 +186,9 @@ impl Event {
         }
         event.more_dates.sort();
         event.fewer_dates.sort();
-        event.start = start?;
+        // A deleted occurrence may only say which one it is.
+        let own = || event.replaces.clone().filter(|_| event.cancelled);
+        event.start = start.or_else(own)?;
         event.start.civil()?;
         if let Some(end) = &event.end {
             end.civil()?;

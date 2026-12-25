@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::reminders::Mark;
 use crate::store::{self, Contents, Store, StoreError, Writer};
 use crate::types::OfflineCopy;
 use crate::wipe::Wipes;
@@ -11,8 +12,9 @@ use crate::wipe::Wipes;
 /// Whether an account that stays signed in also keeps its data on this device. The web app has a
 /// setting for it, which is off.
 const KEEP_A_COPY: bool = true;
-/// A look for changes that finds none comes every 30 seconds and is not worth a write each time.
-const SYNCED_PAUSE: Duration = Duration::from_secs(5 * 60);
+/// A look for changes that finds none comes every 30 seconds, one for reminders every minute. Neither
+/// is worth a write each time.
+const PAUSE: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct LocalCopy {
     file: PathBuf,
@@ -23,6 +25,7 @@ pub(crate) struct LocalCopy {
     /// next start goes on from what is there.
     has_failed: bool,
     synced: Option<Instant>,
+    looked: Option<Instant>,
     /// There is a file that cannot be used, so nobody can say whether changes wait in it.
     is_unread: bool,
 }
@@ -35,6 +38,7 @@ impl LocalCopy {
             is_complete: false,
             has_failed: false,
             synced: None,
+            looked: None,
             is_unread: false,
         }
     }
@@ -158,9 +162,17 @@ impl LocalCopy {
     }
 
     pub(crate) fn set_last_synced(&mut self, at: i64) {
-        if self.synced.is_none_or(|last| last.elapsed() > SYNCED_PAUSE) {
+        if self.synced.is_none_or(|last| last.elapsed() > PAUSE) {
             self.synced = Some(Instant::now());
             self.write(|copy| copy.set_last_synced(at));
+        }
+    }
+
+    /// How far reminders were looked for. `is_needed` if one would ring again or be lost otherwise.
+    pub(crate) fn set_looked(&mut self, mark: Mark, is_needed: bool) {
+        if is_needed || self.looked.is_none_or(|last| last.elapsed() > PAUSE) {
+            self.looked = Some(Instant::now());
+            self.write(|copy| copy.set_looked(mark));
         }
     }
 

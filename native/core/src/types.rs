@@ -315,11 +315,15 @@ pub enum WaitingContent {
     /// `delete_contact`, not the one from `contact_details`, and read `waiting_changes` again after a
     /// `Conflict`. `None` if the contact is new, gone or not read yet; `contact_details` says which.
     /// Rows another client has added are in the draft too; leaving one out deletes it.
+    ///
+    /// `photo_lost`: it can only become a new contact, and its picture cannot be saved there. Say so in
+    /// the editor.
     ForContact {
         contact_id: Option<String>,
         revision: Option<String>,
         draft: Option<ContactDraft>,
         photo: PhotoEdit,
+        photo_lost: bool,
     },
     /// It cannot be read, or `OfflineCopy` is `Locked`.
     Unknown,
@@ -524,7 +528,7 @@ pub struct ContactDetails {
 pub enum PhotoEdit {
     Keep,
     Remove,
-    /// At most 750,000 bytes. Scale it down to 256 pixels first, as the web app does.
+    /// At most 749,980 bytes. Scale it down to 256 pixels first, as the web app does.
     Replace {
         jpeg: Vec<u8>,
     },
@@ -575,6 +579,26 @@ pub enum CoreChange {
     /// The address books and what is in them.
     Contacts,
     Sync,
+    /// Something is due, see `take_due_reminders`.
+    Reminders,
+}
+
+/// To be shown now.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Reminder {
+    /// Names the notification. The same reminder has the same one if it is given again.
+    pub id: String,
+    pub title: String,
+    /// When the event starts or the task is due. Nothing if there is no such time.
+    pub when: Option<TaskDate>,
+    pub target: ReminderTarget,
+}
+
+/// What a click opens.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReminderTarget {
+    ForEvent { occurrence_id: String },
+    ForTask { task_id: String },
 }
 
 /// A call that throws changed nothing. `detail` is for a bug report, in English, and never holds

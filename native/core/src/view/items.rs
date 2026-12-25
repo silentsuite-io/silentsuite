@@ -58,7 +58,7 @@ impl View {
                 progress: draft.progress,
                 labels: draft.labels.clone(),
                 repeats: task.repeats,
-                can_write: task.can_change && self.can_write(one.collection),
+                can_write: task.can_change && self.can_change(one.collection, one.item),
                 waiting: one.is_waiting,
             });
         }
@@ -72,7 +72,7 @@ impl View {
         let (list, item) = self.item(list, uid)?;
         match &item.parsed {
             Parsed::Task(task) => {
-                let can_write = task.can_change && self.can_write(list);
+                let can_write = task.can_change && self.can_change(list, item);
                 Ok((task, &item.revision, can_write))
             }
             _ => Err(CoreError::NotFound),
@@ -117,7 +117,7 @@ impl View {
                 favorite: draft.favorite,
                 has_photo: contact.has_photo,
                 is_group: contact.is_group,
-                can_write: contact.can_change && self.can_write(one.collection),
+                can_write: contact.can_change && self.can_change(one.collection, one.item),
                 waiting: one.is_waiting,
             };
             found.push((contact_key(draft), entry));
@@ -132,7 +132,7 @@ impl View {
         let (book, item) = self.item(book, uid)?;
         match &item.parsed {
             Parsed::Contact(contact) => {
-                let can_write = contact.can_change && self.can_write(book);
+                let can_write = contact.can_change && self.can_change(book, item);
                 Ok((contact, &item.revision, can_write))
             }
             _ => Err(CoreError::NotFound),
@@ -225,11 +225,14 @@ impl View {
                 None
             }
         };
+        let photo = left.map_or(PhotoEdit::Keep, |left| contact::photo_edit(base, left));
+        let is_new = revision.is_none() && photo == PhotoEdit::Keep;
         WaitingContent::ForContact {
             contact_id,
             revision,
             draft,
-            photo: left.map_or(PhotoEdit::Keep, |left| contact::photo_edit(base, left)),
+            photo,
+            photo_lost: is_new && left.is_some_and(contact::has_picture),
         }
     }
 }

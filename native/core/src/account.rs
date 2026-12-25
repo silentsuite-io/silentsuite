@@ -4,6 +4,7 @@
 //! whole sync. A step is one answer from the server, or one check of a hosted account, which takes a
 //! few short requests.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -28,6 +29,7 @@ use crate::files;
 use crate::kind::Kind;
 use crate::pins::{self, Pins};
 use crate::queue::{Change, Queue};
+use crate::reminders::Looks;
 use crate::server::{Hosted, Server};
 use crate::sign_in::{SignIn, SignedIn};
 use crate::store::{self, Contents, StoredCollection, Writer};
@@ -38,6 +40,7 @@ use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
+mod reminders;
 
 use changes::unseal;
 
@@ -69,6 +72,8 @@ pub(crate) struct RealAccount {
     billing_wait: Rc<Cell<Option<NextCheck>>>,
     /// What the user chose for the sign-in under way.
     remember: bool,
+    /// Whether the app has asked for reminders in this run. Nobody looks for them before.
+    gives_reminders: bool,
     open: Option<Open>,
 }
 
@@ -88,6 +93,7 @@ struct Open {
     billing_wait: Rc<Cell<Option<NextCheck>>>,
     pins: Pins,
     copy: LocalCopy,
+    looks: Looks,
     /// How far the list of collections was read.
     stoken: Option<String>,
     /// Calendars, task lists and address books.
@@ -255,6 +261,7 @@ impl RealAccount {
             changes,
             billing_wait: Rc::default(),
             remember: false,
+            gives_reminders: false,
             open: None,
         })
     }
@@ -402,6 +409,7 @@ impl RealAccount {
             billing_wait: self.billing_wait.clone(),
             pins,
             copy: LocalCopy::none(file.with_extension(store::EXTENSION)),
+            looks: Looks::default(),
             stoken: None,
             collections: BTreeMap::new(),
             round: None,
@@ -435,10 +443,11 @@ impl RealAccount {
         let before = self.open.take();
         let replaced = before.as_ref().map(|before| before.session.clone());
         // After the session ended, the user signs in again and goes on. The file is closed here.
-        let mut queue = None;
+        let (mut queue, mut looks) = (None, None);
         if let Some(before) = before.filter(|before| before.owner == open.owner) {
             queue = Some(before.queue);
             open.accepted = before.accepted;
+            looks = Some(before.looks);
             open.copy.take_over(&before.copy);
         }
         let signed_in = open.kept.signed_in.borrow();
@@ -454,6 +463,8 @@ impl RealAccount {
         view.is_from_disk = is_start;
         view.sync.phase = SyncPhase::Syncing;
         let contents = open.copy.open(open.kept.is_saved.get());
+        // The end of the session has deleted what was stored.
+        open.looks = looks.unwrap_or_else(|| Looks::from(contents.looked));
         open.restore_changes(queue, &contents.changes);
         open.restore(contents, &mut view);
         open.show_state(&mut view);
@@ -659,9 +670,7 @@ impl RealAccount {
         match page {
             Ok(Page { done: false, .. }) => {}
             Ok(_) => {
-                if let Some(behind) = &mut lock(&self.view).behind {
-                    behind.remove(uid);
-                }
+                lock(&self.view).was_read(uid);
                 round.left.pop();
             }
             Err(Failure::Other) => {
@@ -1168,10 +1177,13 @@ fn take_in(item: &Item, synced: &mut Synced, shown: &mut CollectionView) -> bool
         return shown.items.remove(uid).is_some();
     };
     synced.items.insert(uid.to_owned(), item.clone());
-    let content = String::from_utf8_lossy(&content).into_owned();
-    let Some(stored) = StoredItem::read(shown.kind, item.etag().to_owned(), content) else {
+    let content = String::from_utf8_lossy(&content);
+    let is_damaged = matches!(content, Cow::Owned(_));
+    let stored = StoredItem::read(shown.kind, item.etag().to_owned(), content.into_owned());
+    let Some(mut stored) = stored else {
         return shown.items.remove(uid).is_some();
     };
+    stored.is_damaged = is_damaged;
     shown.items.insert(uid.to_owned(), stored);
     true
 }
@@ -1322,6 +1334,8 @@ mod kill_tests;
 mod offline_tests;
 #[cfg(test)]
 mod queue_tests;
+#[cfg(test)]
+mod reminder_tests;
 
 #[cfg(test)]
 mod tests {

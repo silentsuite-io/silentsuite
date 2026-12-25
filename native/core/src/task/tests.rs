@@ -457,11 +457,13 @@ fn what_hangs_on_a_date_goes_with_it() {
 
 /// Some apps repeat a task that has only a due date.
 #[test]
-fn a_rule_without_a_start_stays_when_the_due_date_moves() {
+fn a_rule_and_an_alarm_without_a_start_stay_when_the_due_date_moves() {
     let rule = "RRULE:FREQ=DAILY;UNTIL=20261120T090000Z";
-    let content = task(&["DUE;VALUE=DATE:20261110", rule]);
-    let saved = edit(&content, |draft| draft.due = Some(on(2026, 11, 12)));
+    let mut lines = vec!["DUE;VALUE=DATE:20261110", rule];
+    lines.extend(START_ALARM);
+    let saved = edit(&task(&lines), |draft| draft.due = Some(on(2026, 11, 12)));
     assert!(has(&saved, rule) && has(&saved, "DUE;VALUE=DATE:20261112"));
+    assert_eq!(reminders(&saved), [true, false, false]);
 }
 
 #[test]

@@ -438,6 +438,38 @@ fn a_sync_can_find_that_a_change_was_saved() {
 }
 
 #[test]
+fn reminders_are_given_once() {
+    let client = client();
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Recorder(sender, client.clone())));
+    let take = || block_on(client.take_due_reminders(BERLIN.to_owned())).unwrap();
+    assert_eq!(take(), []);
+    hears(&heard, &[CoreChange::Reminders]);
+    let due = take();
+    let titles: Vec<&str> = due.iter().map(|one| one.title.as_str()).collect();
+    assert_eq!(titles, ["Stand-up", "Send the offer"]);
+    assert_eq!(take(), []);
+
+    let ReminderTarget::ForEvent { occurrence_id } = &due[0].target else {
+        panic!("expected an event");
+    };
+    let event = block_on(client.event_details(occurrence_id.clone())).unwrap();
+    let EventSpan::Timed { start, zone, .. } = event.draft.span else {
+        panic!("expected a time");
+    };
+    assert_eq!(due[0].when, Some(TaskDate::Timed { at: start, zone }));
+    let ReminderTarget::ForTask { task_id } = &due[1].target else {
+        panic!("expected a task");
+    };
+    let task = block_on(client.task_details(task_id.clone())).unwrap();
+    assert_eq!(due[1].when, task.draft.due);
+
+    block_on(client.sign_out(false)).unwrap();
+    let signed_out = block_on(client.take_due_reminders(BERLIN.to_owned()));
+    assert_eq!(signed_out, Err(CoreError::NotSignedIn));
+}
+
+#[test]
 fn after_a_conflict_the_other_version_arrives() {
     let client = client();
     let (sender, heard) = mpsc::channel();

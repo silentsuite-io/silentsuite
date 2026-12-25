@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use super::tests::Store as Secrets;
 use super::*;
 use crate::admission::tests::{admission, json, summary};
+use crate::reminders::Mark;
 use crate::sign_in::tests::PASSWORD;
 use crate::store::Store;
 use crate::test_server::{signed_in, Line, Loses, Other, TestServer};
@@ -715,7 +716,9 @@ fn the_app_starts_fast_with_many_events() {
         };
         let event = event(&format!("Event {at}"));
         let event = event.replace("20260602T", &date);
-        event.replace("T110000", &format!("T110000{rule}"))
+        let event = event.replace("T110000", &format!("T110000{rule}"));
+        let alarm = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
+        event.replace("END:VEVENT", &format!("{alarm}END:VEVENT"))
     });
     device.other.add_all(&device.calendar, events);
     let book = device.other.add_collection(Kind::Contact, "Friends");
@@ -740,4 +743,17 @@ fn the_app_starts_fast_with_many_events() {
     let all = start.elapsed();
     println!("and 2,000 contacts shown after {all:?}");
     assert!(all < Duration::from_secs(3));
+
+    // One look for reminders, and the one after some weeks.
+    let host = TimeZone::get(BERLIN).unwrap();
+    let now = 1_780_387_200_000; // 2026-06-02T08:00:00Z
+    let look = |passed: i64| {
+        let start = Instant::now();
+        let mark = Mark::new(now - passed, &host);
+        lock(&account.view).due_reminders(mark, now, &host, (&host, BERLIN));
+        start.elapsed()
+    };
+    let (minute, weeks) = (look(60_000), look(42 * DAY));
+    println!("a look for reminders after a minute {minute:?}, after six weeks {weeks:?}");
+    assert!(minute < Duration::from_millis(100));
 }
