@@ -54,6 +54,16 @@ def test_upgrade_migrations_also_run_at_start():
     assert "(context.applicationContext as App).runUpgradeMigrations()" in receiver
 
 
+def test_update_receivers_act_only_on_the_update_broadcast():
+    # Only the system can send this protected action.
+    check = "if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return"
+    for path in (APP, APP.with_name("AccountSettings.kt")):
+        receiver = path.read_text(encoding="utf-8").split("class AppUpdatedReceiver : BroadcastReceiver() {", 1)[1]
+        body = receiver.split("override fun onReceive(context: Context, intent: Intent) {", 1)[1]
+        statements = [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith("//")]
+        assert statements[0] == check, path.name
+
+
 def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     script = SCRIPT.read_text(encoding="utf-8")
     runtime = RUNTIME.read_text(encoding="utf-8")

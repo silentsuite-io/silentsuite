@@ -11,6 +11,8 @@ export FIXTURE_TRANSITIONAL=v0.5.24-beta
 export FIXTURE_TRANSFERRED=v0.5.24-beta.2
 export FIXTURE_NEXT=v0.5.24-beta.3
 export COMPOSE_PROJECT_NAME=silentsuite-upgrade-ci
+WEB_PROJECT=silentsuite-upgrade-web
+ADDED_PROJECT=silentsuite-upgrade-added
 PRIOR=v0.5.23-beta
 PROXY=silentsuite-upgrade-ci-proxy
 INSTALL="$FIXTURE_WORK/install"
@@ -23,19 +25,20 @@ cleanup() {
     "$FIXTURE_REAL_DOCKER" ps -a --format '{{.Names}} {{.Status}}' >&2 || true
   fi
   local project
-  for project in "$COMPOSE_PROJECT_NAME" silentsuite-recovery; do
+  for project in "$COMPOSE_PROJECT_NAME" silentsuite-recovery "$WEB_PROJECT" "$ADDED_PROJECT"; do
     while IFS= read -r container; do
       [ -z "$container" ] || "$FIXTURE_REAL_DOCKER" rm -f "$container" >/dev/null
     done < <("$FIXTURE_REAL_DOCKER" ps -aq --filter "label=com.docker.compose.project=$project")
     while IFS= read -r volume; do
       [ -z "$volume" ] || "$FIXTURE_REAL_DOCKER" volume rm "$volume" >/dev/null
     done < <("$FIXTURE_REAL_DOCKER" volume ls -q --filter "label=com.docker.compose.project=$project")
-    "$FIXTURE_REAL_DOCKER" network rm "${project}_silentsuite" >/dev/null 2>&1 || true
+    "$FIXTURE_REAL_DOCKER" network rm "${project}_silentsuite" "${project}_web" >/dev/null 2>&1 || true
   done
   "$FIXTURE_REAL_DOCKER" network rm "$PROXY" >/dev/null 2>&1 || true
   rm -rf -- "$FIXTURE_WORK"
 }
 trap cleanup EXIT
+trap 'printf "Upgrade fixture stopped at line %s.\n" "$LINENO" >&2' ERR
 
 retry_rejected() {
   if "$@"; then echo "Expected command to fail: $*" >&2; exit 1; fi
@@ -63,6 +66,8 @@ migration_table() {
 }
 
 assert_original_bindings() {
+  # The server reads its welcome page through a bind mount, under its own user.
+  "$FIXTURE_REAL_DOCKER" exec silentsuite-server cat /app/etebase_server/templates/success.html >/dev/null
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{.Id}}' silentsuite-postgres)" = "$PG_ID" ]
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' silentsuite-server)" = "$SERVER_VOLUME" ]
   [ "$("$FIXTURE_REAL_DOCKER" inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' silentsuite-postgres)" = "$PG_VOLUME" ]
@@ -81,8 +86,8 @@ if [ -n "${PRIOR_RELEASE:-}" ]; then
   cp "$PRIOR_RELEASE/$archive" "$PRIOR_RELEASE/prior-release.json" "$FIXTURE_WORK/"
   installer_path="$FIXTURE/prior-bin:$PATH"
 else
-  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silent-suite/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
-  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silent-suite/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silentsuite-io/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silentsuite-io/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
 fi
 printf '75e423c08b9626ce420a9ec1f41480351899adefea6e69a88543fe18f73769e5  %s\n' "$FIXTURE_WORK/$archive" | sha256sum --check
 tar -xzf "$FIXTURE_WORK/$archive" -C "$FIXTURE_WORK"
@@ -160,9 +165,18 @@ for tag in "$FIXTURE_TRANSITIONAL" "$FIXTURE_TRANSFERRED" "$FIXTURE_NEXT"; do
   fi
   "$FIXTURE_REAL_DOCKER" build --tag "$local_ref" "$FIXTURE_WORK/build" >/dev/null
   digest="$("$FIXTURE_REAL_DOCKER" image inspect --format '{{.Id}}' "$local_ref")"
+  # A stand-in for the web app: only its identity and lifecycle matter here.
+  web_ref="silentsuite-upgrade-web-fixture:$tag"
+  printf 'FROM %s\nLABEL org.opencontainers.image.revision=%s upgrade-fixture.release=%s\nCMD ["node", "-e", "%s"]\n' \
+    "$(sed -nE 's/^FROM (node:22-alpine@sha256:[0-9a-f]{64}) AS runner$/\1/p' "$ROOT/Dockerfile.web")" "$FIXTURE_COMMIT" "$tag" \
+    "require('http').createServer((q, s) => s.end('$tag')).listen(3000)" |
+    "$FIXTURE_REAL_DOCKER" build --tag "$web_ref" - >/dev/null
+  web_digest="$("$FIXTURE_REAL_DOCKER" image inspect --format '{{.Id}}' "$web_ref")"
+  printf 'ghcr.io/silentsuite-io/silentsuite-web-selfhost@%s %s\n' "$web_digest" "$web_ref" >> "$FIXTURE_WORK/images"
   mkdir "$FIXTURE_WORK/$tag"
   python3 "$ROOT/scripts/build-self-host-bundle.py" --tag "$tag" --source-commit "$FIXTURE_COMMIT" \
     --index-digest "$digest" --amd64-digest "sha256:$(printf '%064d' 1)" --arm64-digest "sha256:$(printf '%064d' 2)" \
+    --web-index-digest "$web_digest" \
     --self-host-dir "$ROOT/self-host" --output-dir "$FIXTURE_WORK/$tag"
   publisher=silentsuite-io
   if [ "$tag" = "$FIXTURE_TRANSITIONAL" ]; then
@@ -235,6 +249,7 @@ grep -qxF ETEBASE_MFA_ENROLLMENT_ENABLED=false "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_MFA_ENCRYPTION_KEY= "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_WEBAUTHN_ORIGIN= "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_CALENDAR_WAKE_ORIGIN= "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_ITEM_PURGE_ENABLED=true "$FIXTURE_WORK/server-env"
 rm -- "$FIXTURE_WORK/server-env"
 probe read
 retry_rejected ./update.sh upgrade --version "$PRIOR"
@@ -276,6 +291,98 @@ probe read
 [ -z "$(migration_table)" ]
 [ "$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)" = "$ORIGINAL_KEY" ]
 "$FIXTURE_REAL_DOCKER" volume inspect "$SERVER_VOLUME" "$PG_VOLUME" >/dev/null
+
+# The helpers find the recovered stack from its own directory.
+(
+  unset COMPOSE_PROJECT_NAME
+  cd "$RECOVERED"
+  ./backup.sh inspect >/dev/null
+  ./close-signups.sh >/dev/null
+)
+"$FIXTURE_REAL_DOCKER" exec silentsuite-server cat /app/etebase_server/templates/success.html >/dev/null
+
+# An installation that hosts the web app, from the installer through an upgrade.
+"$FIXTURE_REAL_DOCKER" rm -f silentsuite-server silentsuite-postgres >/dev/null
+export COMPOSE_PROJECT_NAME="$WEB_PROJECT"
+WEB_INSTALL="$FIXTURE_WORK/web-install"
+SILENTSUITE_DIR="$WEB_INSTALL" SILENTSUITE_DOMAIN=localhost SILENTSUITE_PROXY_NETWORK="$PROXY" SILENTSUITE_WEB_APP=yes \
+  bash "$ROOT/self-host/install.sh" --version "$FIXTURE_TRANSFERRED" > "$FIXTURE_WORK/web-install-log"
+cd "$WEB_INSTALL"
+web_field() { "$FIXTURE_REAL_DOCKER" inspect --format "$1" silentsuite-web; }
+web_release() { web_field '{{index .Config.Labels "upgrade-fixture.release"}}'; }
+[ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
+[ "$("$FIXTURE_REAL_CURL" -fsS http://127.0.0.1:3736/login)" = "$FIXTURE_TRANSFERRED" ]
+[ "$(web_field '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}')" = "$PROXY ${WEB_PROJECT}_web " ]
+# verify.sh asks the running containers, not the release fixtures.
+PATH="${PATH#"$FIXTURE/bin:"}" ./verify.sh
+# The installation password the installer wrote unlocks sign-up; anything else does not.
+owner_login() {
+  "$FIXTURE_REAL_CURL" -sS -o "$FIXTURE_WORK/owner-reply" -w '%{http_code}' -H 'Host: localhost' -H 'Origin: https://localhost' \
+    -H 'X-Forwarded-Proto: https' -H 'Content-Type: application/json' \
+    --data "{\"password\":\"$1\",\"username\":\"fixture@example.test\"}" http://127.0.0.1:3735/api/v1/owner/login/
+}
+[ "$(owner_login "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)")" = 200 ]
+jq -e '.registration_token | length > 0' "$FIXTURE_WORK/owner-reply" >/dev/null
+[ "$(owner_login wrong-installation-password-000000)" = 403 ]
+rm -- "$FIXTURE_WORK/owner-reply"
+cp docker-compose.override.yml "$FIXTURE_WORK/web-override"
+grep -v '_IMAGE=' .env > "$FIXTURE_WORK/web-env"
+# A hand-edited override is still refused before anything stops.
+printf '\n# operator override\n' >> docker-compose.override.yml
+rejected_with "Only the override file generated by the installer is supported." ./update.sh upgrade --version "$FIXTURE_NEXT"
+cp "$FIXTURE_WORK/web-override" docker-compose.override.yml
+[ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
+./update.sh upgrade --version "$FIXTURE_NEXT"
+[ "$(jq -r .tag server-image.json)" = "$FIXTURE_NEXT" ]
+[ "$(server_health)" = healthy ]
+[ "$(migration_table)" = upgrade_fixture_migrated ]
+[ "$(web_release)" = "$FIXTURE_NEXT" ]
+[ "$(web_field '{{.State.Health.Status}}')" = healthy ]
+cmp -s docker-compose.override.yml "$FIXTURE_WORK/web-override"
+cmp -s <(grep -v '_IMAGE=' .env) "$FIXTURE_WORK/web-env"
+./update.sh >/dev/null
+[ "$(web_release)" = "$FIXTURE_NEXT" ]
+./close-signups.sh >/dev/null
+[ "$(web_release)" = "$FIXTURE_NEXT" ]
+printf 'Installed and upgraded an installation that hosts the web app.\n'
+
+# An installation set up without the web app adds it later, keeps its data and
+# can still be upgraded.
+"$FIXTURE_REAL_DOCKER" rm -f silentsuite-server silentsuite-postgres silentsuite-web >/dev/null
+export COMPOSE_PROJECT_NAME="$ADDED_PROJECT"
+SILENTSUITE_DIR="$FIXTURE_WORK/added-install" SILENTSUITE_DOMAIN=localhost SILENTSUITE_PROXY_NETWORK= SILENTSUITE_WEB_APP=no \
+  bash "$ROOT/self-host/install.sh" --version "$FIXTURE_TRANSFERRED" > "$FIXTURE_WORK/added-install-log"
+cd "$FIXTURE_WORK/added-install"
+[ ! -e docker-compose.override.yml ]
+database_id() { "$FIXTURE_REAL_DOCKER" exec silentsuite-postgres sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "select system_identifier from pg_control_system()"'; }
+ADDED_DATABASE="$(database_id)"
+ADDED_KEY="$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)"
+# Another project name would start a second, empty stack.
+(
+  export COMPOSE_PROJECT_NAME=silentsuite-upgrade-other
+  rejected_with "Set COMPOSE_PROJECT_NAME=$ADDED_PROJECT in .env first." ./update.sh enable-web-app
+)
+[ ! -e docker-compose.override.yml ]
+./update.sh enable-web-app > "$FIXTURE_WORK/added-log"
+grep -qF "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)" "$FIXTURE_WORK/added-log"
+grep -qx 'ETEBASE_BOOTSTRAP_ADMIN_TOKEN=' .env
+[ "$(grep -c 'bootstrap_token=' .env)" = 0 ]
+[ "$(stat -c %a .env)" = 600 ]
+[ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]
+[ "$(owner_login "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)")" = 200 ]
+[ "$(owner_login wrong-installation-password-000000)" = 403 ]
+rm -- "$FIXTURE_WORK/owner-reply"
+[ "$(database_id)" = "$ADDED_DATABASE" ]
+[ "$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secret.txt)" = "$ADDED_KEY" ]
+# Repeating it changes no setting.
+cp .env "$FIXTURE_WORK/added-env"
+./update.sh enable-web-app >/dev/null
+cmp -s .env "$FIXTURE_WORK/added-env"
+./update.sh upgrade --version "$FIXTURE_NEXT"
+[ "$(web_release)" = "$FIXTURE_NEXT" ]
+[ "$(server_health)" = healthy ]
+[ "$(database_id)" = "$ADDED_DATABASE" ]
+printf 'Added the web app to an existing installation and upgraded it.\n'
 printf 'Installed the verified %s archive with the %s.\n' "$PRIOR" "$setup_installer"
 printf 'Staged the first upgrade target with the %s.\n' "$staging_installer"
 printf 'Verified the staged updater, local upgrade, transfer identity, interruption and fresh-volume recovery.\n'

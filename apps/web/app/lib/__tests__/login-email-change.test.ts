@@ -136,6 +136,36 @@ describe.each([
   })
 })
 
+describe('whoami identity while another tab saves the session', () => {
+  it('keeps a newer session saved just before the rename is written', async () => {
+    state.user.rememberDevice = true
+    await secureSet('etebase_session', session('old@example.test'), { persist: true, owner: 'billing-1' })
+    state.live = { authToken: 'tok-saved', user: { username: 'old@example.test' } }
+    const newer = session('old@example.test', 'tok-newer')
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
+    // Wrapping the renamed session is the last step before its write.
+    const wrap = vi.spyOn(crypto.subtle, 'encrypt').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('silentsuite-secure', 1)
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const tx = open.result.transaction('keyval', 'readwrite')
+          tx.objectStore('keyval').put(newer, 'etebase_session')
+          tx.oncomplete = () => { open.result.close(); resolve() }
+          tx.onerror = () => reject(tx.error)
+        }
+      })
+      return encrypt(...args)
+    })
+    whoami({ id: 7, loginVersion: 1, username: 'new@example.test' })
+    await syncLoginIdentity()
+    expect(wrap).toHaveBeenCalled()
+    wrap.mockRestore()
+    expect(await secureGetSessionWithIdentity()).toEqual({ session: newer, identity: null })
+    expect(state.live.user.username).toBe('old@example.test')
+  })
+})
+
 describe('whoami scope guards', () => {
   it('does nothing for a custom server or when no session is saved', async () => {
     await syncLoginIdentity()

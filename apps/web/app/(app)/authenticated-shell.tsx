@@ -12,6 +12,7 @@ import { PartialLoadBanner } from '@/app/components/partial-load-banner'
 import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
 import { OfflineToast } from '@/app/components/OfflineToast'
 import { NowFreeDialog } from '@/app/components/now-free-dialog'
+import { PremiumDialog } from '@/app/components/premium-offer'
 import { ReleaseNotesDialog } from '@/app/components/release-notes-dialog'
 import { ToastContainer } from '@/app/components/Toast'
 import { FeedbackPrompt } from '@/app/components/feedback-prompt'
@@ -74,6 +75,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
             </ToastContainer>
             <NowFreeDialog />
             <ReleaseNotesDialog />
+            <PremiumDialog />
           </div>
         </Delivery>
       </SyncProvider>

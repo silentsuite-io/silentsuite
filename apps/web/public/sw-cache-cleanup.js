@@ -136,11 +136,16 @@ async function keepPage(url, signal, prepare = false) {
   await cache.put(url, response)
 }
 
+// The renewal of the app pages that the last activation started.
+let renewing
+
 self.addEventListener('activate', (event) => {
   // Storage errors must still allow the updated worker to activate. The app pages dropped
   // from "app-shell" and "pages" are then fetched again from this build in the background,
   // so a page that opened offline before the update still does. Activation does not wait
-  // for the network.
+  // for the network: the browser holds back every request until it ends. Instead the
+  // worker sends itself a message, whose event keeps it running for up to 10 seconds
+  // while the pages arrive.
   event.waitUntil(Promise.all([
     dropUnusedEntries().catch(() => []),
     dropAppShell().catch(() => caches.delete('app-shell').catch(() => {}).then(() => [])),
@@ -150,7 +155,13 @@ self.addEventListener('activate', (event) => {
     const open = windows.map(client => new URL(client.url))
       .filter(url => isAppPage(url) && APP_PAGE.test(url.pathname))
       .map(url => url.origin + url.pathname)
-    for (const url of new Set([...shell, ...pages, ...open])) keepPage(url).catch(() => {})
+    const urls = [...new Set([...shell, ...pages, ...open])]
+    if (urls.length === 0) return
+    renewing = Promise.race([
+      Promise.all(urls.map(url => keepPage(url).catch(() => {}))),
+      new Promise(resolve => setTimeout(resolve, 10000)),
+    ])
+    self.registration.active?.postMessage({ type: 'RENEWING_APP_SHELL' })
   }))
 })
 
@@ -186,6 +197,10 @@ self.addEventListener('fetch', (event) => {
 // language the server writes pages in. Fetch the kept pages again, within 10 seconds; a
 // page that fails stays as it was.
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'RENEWING_APP_SHELL') {
+    event.waitUntil(renewing)
+    return
+  }
   const prepare = event.data?.type === 'PREPARE_OFFLINE_SHELL'
   if (!prepare && event.data?.type !== 'REFRESH_APP_SHELL') return
   const controller = new AbortController()

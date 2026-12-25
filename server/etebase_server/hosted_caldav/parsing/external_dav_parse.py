@@ -182,7 +182,10 @@ def _calendar_envelope(raw, create_uid=None):
         if marker is None:
             _require(stack and ":" in line and not re.match(r"(?:BEGIN|END)[:;]", line, re.I | re.ASCII))
             if create_uid is not None and len(stack) == 1:
-                name = re.split(r"[;:]", line, maxsplit=1)[0].upper()
+                name = re.split(r"[;:]", line, maxsplit=1)[0]
+                # Uppercasing maps some non-ASCII letters to ASCII ones.
+                _require(name.isascii())
+                name = name.upper()
                 _require(name != "RECURRENCE-ID")
                 if name in ("UID", "DTSTART", "DTSTAMP"):
                     _require(name not in create_fields and not line.endswith(":"))

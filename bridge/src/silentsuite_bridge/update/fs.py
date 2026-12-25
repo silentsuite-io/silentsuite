@@ -50,7 +50,11 @@ function Remove-StagedCandidate {
 
 function Stop-InstalledBridge {
     $name = [IO.Path]::GetFileNameWithoutExtension($Target)
+    $session = (Get-Process -Id $PID).SessionId
     foreach ($process in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+        # Another signed-in user's Bridge: leave it alone and go on. Session 0
+        # (services, scheduled tasks) does not tell whose it is.
+        if (-not $process.Path -and $process.SessionId -notin @(0, $session)) { continue }
         # The updater's own launcher needs a moment to clean up and exit.
         if ($process.WaitForExit(3000)) { continue }
         # Without a readable path this may be the installed Bridge, run by an

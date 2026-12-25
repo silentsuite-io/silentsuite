@@ -8,7 +8,7 @@ import { ETEBASE_SERVER_URL } from '../config'
 import { ensureFingerprint } from '../data-cache'
 import { admitOfflineCopy } from '../offline-admission'
 import { offlineDatabase, offlineGeneration } from '../offline-generation'
-import { REPLICA_KEY, secureClear, secureClearIfSession, secureGet, secureRemove, secureSet } from '../secure-storage'
+import { REPLICA_KEY, secureClear, secureGet, secureRemove, secureSet } from '../secure-storage'
 import { NAME_STORE_KEYS, resetOwnedPreferencesInMemory, setSessionScope, tabScopedStateStorage as names } from '../session-scope'
 
 const owner = 'synthetic-owner'
@@ -88,10 +88,9 @@ it('binds ciphertext to record and generation, rotates IVs and survives same-acc
   await expect(next.open('a', sealed)).rejects.toThrow()
 })
 
-it.each(['clear', 'conditional', 'recreated', 'removed'])('retires the key on %s', async mode => {
+it.each(['clear', 'recreated', 'removed'])('retires the key on %s', async mode => {
   const access = (await admitOfflineCopy(true))!
   if (mode === 'clear') await secureClear()
-  if (mode === 'conditional') await secureClearIfSession(async saved => saved === 'saved')
   if (mode === 'removed') await secureRemove(session)
   if (mode === 'recreated') await secureSet(session, 'other', { persist: true, owner, identity: { ...identity, id: 22 } })
   expect(access.current()).toBe(false)
@@ -230,14 +229,6 @@ it('rejects a decrypt that completed after another tab signed out', async () => 
   const pending = access.open('record', sealed)
   writeLogoutGeneration()
   await expect(pending).rejects.toThrow()
-})
-
-it('keeps the active key when conditional removal targets a different session', async () => {
-  const first = (await admitOfflineCopy(true))!
-  expect(await secureClearIfSession(async () => false)).toBe(false)
-  expect(first.current()).toBe(false)
-  setSessionScope('device', owner)
-  expect((await admitOfflineCopy())?.generation).toBe(first.generation)
 })
 
 it('does not overwrite a newer preference during opt-in', async () => {

@@ -82,6 +82,9 @@ internal class CalendarWakeStore(
     private val lock = Any()
     private val revision = MutableStateFlow(0L)
     private val unsavedOff = mutableSetOf<String>()
+
+    /** The last write failed: [Backing.read] may show what the disk does not hold, and the next process would not find. */
+    private var unsaved = false
     val changes: StateFlow<Long> get() = revision
 
     fun records(): List<WakeRecord> = synchronized(lock) { backing.read().values.toList() }
@@ -92,13 +95,15 @@ internal class CalendarWakeStore(
     private fun save(creationId: String, record: WakeRecord?): Boolean = backing.write(creationId, record).also {
         // A write saves the whole file, and with it an earlier turn-off that failed.
         if (it) unsavedOff.clear()
+        unsaved = !it
         revision.value++
     }
 
+    /** True only when the result is on the disk: an unchanged record is written again after a failed write. */
     private fun update(creationId: String, change: (WakeRecord) -> WakeRecord): Boolean = synchronized(lock) {
         val current = backing.read()[creationId] ?: return@synchronized false
         val next = change(current)
-        next == current || save(creationId, next)
+        (next == current && !unsaved) || save(creationId, next)
     }
 
     /** Applies only while [id] is still the current enrolment. */

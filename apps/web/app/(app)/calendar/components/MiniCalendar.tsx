@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -101,6 +101,7 @@ export function MiniCalendar() {
   const calendars = useShownCalendars()
 
   const [focusedDay, setFocusedDay] = useState<number | null>(null)
+  const selectedDayRef = useRef<HTMLButtonElement>(null)
   const today = useMemo(() => new Date(), [])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
@@ -192,6 +193,12 @@ export function MiniCalendar() {
 
   const monthLabel = formatDate(new Date(miniYear, miniMonth), 'system', { month: 'long', year: 'numeric' })
 
+  // Another month puts the selected date in a different cell; move focus from the old cell to it.
+  useEffect(() => {
+    const selected = selectedDayRef.current
+    if (selected?.parentElement?.contains(document.activeElement)) selected.focus()
+  }, [currentDate])
+
   function moveFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.altKey || event.ctrlKey || event.metaKey) return
     const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
@@ -243,6 +250,7 @@ export function MiniCalendar() {
         {days.map((cell, i) => (
           <button
             key={i}
+            ref={cell.isSelected ? selectedDayRef : undefined}
             tabIndex={(focusedDay === null ? cell.isSelected : focusedDay === i) ? 0 : -1}
             onFocus={() => setFocusedDay(i)}
             onBlur={() => setFocusedDay(null)}

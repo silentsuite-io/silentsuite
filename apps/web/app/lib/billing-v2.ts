@@ -221,13 +221,6 @@ function requireAbsoluteHttpUrl(value: string): string {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Billing return URL must be an absolute HTTP(S) URL')
   return url.toString()
 }
-export function buildSameOriginReturnUrl(path: string, origin: string): string {
-  if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Billing return URL must be a root-relative same-origin path')
-  const base = requireAbsoluteHttpUrl(origin)
-  const url = new URL(path, base)
-  if (url.origin !== new URL(base).origin) throw new Error('Billing return URL must be same-origin')
-  return url.toString()
-}
 function sameProviders(value: unknown, expected: AnnualProvider[]): value is AnnualProvider[] {
   return Array.isArray(value) && value.length === expected.length && value.every((provider, index) => provider === expected[index])
 }
@@ -448,13 +441,6 @@ export async function consumeSignupEmailOwnership(params: { fetcher: BillingV2Fe
   const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2/consume'), jsonInit('POST', { contractVersion: 2, email: params.email, token: params.token })))
   if (!isObject(body) || !hasReferralResponseKeys(body, ['contractVersion', 'emailOwnershipToken', 'expiresAt']) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.emailOwnershipToken, 'email-ownership') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return valid email proof')
   return body as unknown as EmailOwnership
-}
-
-export async function fetchAuthenticatedAnnualOffer(params: { fetcher: BillingV2Fetch; billingApiUrl: string }): Promise<AnnualOfferResponse> {
-  const { fetcher } = params
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2'), jsonInit('GET')))
-  assertAnnualOfferResponse(body)
-  return body
 }
 
 /**

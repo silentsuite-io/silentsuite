@@ -68,11 +68,55 @@ describe('Import from Google button', () => {
     expect(importer.evaluated).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-google-import', 'popup,width=520,height=680')
+    expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-google-import-calendar', 'popup,width=520,height=680')
     expect(popup.sessionStorage.clear).toHaveBeenCalled()
     await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(result))
     expect(importer.evaluated).toHaveBeenCalledTimes(1)
     expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'client-1.apps.googleusercontent.com', popup }))
+  })
+
+  it('calendar and contacts runs use different popup windows', () => {
+    importer.loadGoogleCalendars.mockReturnValue(new Promise(() => undefined))
+    importer.loadGoogleContacts.mockReturnValue(new Promise(() => undefined))
+    render(<><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    for (const button of screen.getAllByRole('button', { name: 'Import from Google' })) fireEvent.click(button)
+    const names = vi.mocked(window.open).mock.calls.map((call) => call[1])
+    expect(names).toEqual(['silentsuite-google-import-calendar', 'silentsuite-google-import-contacts'])
+  })
+
+  it('replaces a popup left on the sign-in page by an earlier run, in the same click', async () => {
+    const stale = {
+      get sessionStorage(): Storage { throw new DOMException('Blocked a cross-origin frame', 'SecurityError') },
+      close: vi.fn(),
+    }
+    vi.mocked(window.open).mockReturnValueOnce(stale as unknown as Window)
+    const onLoaded = vi.fn()
+    const onError = vi.fn()
+    importer.loadGoogleCalendars.mockResolvedValue({ calendars: [], unreadable: 0 })
+    popup.sessionStorage.clear.mockClear()
+    render(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={onError} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
+    expect(stale.close).toHaveBeenCalledTimes(1)
+    expect(popup.sessionStorage.clear).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onLoaded).toHaveBeenCalled())
+    expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ popup }))
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('opens no sign-in when the new popup cannot be cleared either', () => {
+    const blocked = {
+      get sessionStorage(): Storage { throw new DOMException('Denied', 'SecurityError') },
+      close: vi.fn(),
+    }
+    vi.mocked(window.open).mockReturnValue(blocked as unknown as Window)
+    const onError = vi.fn()
+    render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
+    expect(window.open).toHaveBeenCalledTimes(2)
+    expect(blocked.close).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenCalledExactlyOnceWith('The Google import failed. Please try again.')
+    expect(importer.loadGoogleCalendars).not.toHaveBeenCalled()
   })
 
   it('cancel and leaving the page end the run and drop the token', async () => {

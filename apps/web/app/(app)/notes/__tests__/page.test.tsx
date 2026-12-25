@@ -1519,6 +1519,43 @@ describe('NotesPage', () => {
       expect(screen.getByRole('button', { name: 'Preview' })).not.toHaveFocus()
     })
 
+    it('moves focus from Back to the open note\'s row when the screen widens and Back goes', () => {
+      const resize = resizable()
+      open()
+      const back = screen.getByRole('button', { name: 'Back to notes' })
+      const openRow = document.querySelector<HTMLElement>('[data-note-id="n1"]')!
+      act(() => back.focus())
+      resize(false)
+      expect(openRow).toHaveFocus()
+
+      // Chromium can take the focus of the hidden button before the page hears of the new width.
+      resize(true)
+      act(() => back.focus())
+      act(() => back.blur())
+      expect(document.body).toHaveFocus()
+      resize(false)
+      expect(openRow).toHaveFocus()
+
+      // Focus on anything else stays.
+      resize(true)
+      const title = screen.getByRole('textbox', { name: 'Note title' })
+      act(() => back.focus())
+      act(() => title.focus())
+      resize(false)
+      expect(title).toHaveFocus()
+    })
+
+    it('leaves focus alone when the screen widens after a press beside Back, which is still on screen', () => {
+      const resize = resizable()
+      open()
+      const back = screen.getByRole('button', { name: 'Back to notes' })
+      back.getClientRects = () => [new DOMRect(0, 0, 44, 44)] as unknown as DOMRectList
+      act(() => back.focus())
+      act(() => back.blur())
+      resize(false)
+      expect(document.body).toHaveFocus()
+    })
+
     it('keeps focus on the notebook menu when the screen crosses the breakpoint and the row moves', () => {
       const resize = resizable()
       // The menu is turned off with a single notebook, and a turned-off menu cannot hold focus.

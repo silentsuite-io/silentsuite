@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import ssl
 import stat
 import subprocess
@@ -100,13 +101,14 @@ def test_bad_arguments(monkeypatch, capsys, client, args):
     client.assert_not_called()
 
 
-def test_terminal(monkeypatch, capsys, client, tmp_path):
+@pytest.mark.parametrize("args", [ARGS, ARGS + ["--server", "https://DAV.Example.org:443/"]])
+def test_terminal(monkeypatch, capsys, client, tmp_path, args):
     client.return_value.getresponse.side_effect = [
         reply(201, START), reply(202, {"code": "authorization_pending"}, "6"),
         reply(429, {"code": "rate_limited"}, "11"), reply(503, {"code": "unavailable"}, "1"),
         reply(200, RESULT),
     ]
-    assert run(monkeypatch, ARGS) == 0
+    assert run(monkeypatch, args) == 0
     assert pair.time.sleep.call_args_list == [call(5), call(6), call(11), call(5)]
     for index, request in enumerate(client.return_value.request.call_args_list):
         assert request.args == ("POST", API + ("/poll" if index else ""))
@@ -224,6 +226,33 @@ def test_stop_and_clean_up(monkeypatch, client, tmp_path, capsys, failure, exit_
     assert not captured.out and reason in captured.err
     for value in ("unexpected", START["userCode"], START["pollSecret"], RESULT["username"], RESULT["password"]):
         assert value not in captured.err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink")
+def test_preflight_symlinked_handoff(monkeypatch, client, tmp_path, capsys):
+    link = tmp_path.resolve() / "alias"
+    link.symlink_to(tmp_path.resolve())
+    assert run(monkeypatch, ARGS + ["--handoff-file", str(link / "challenge")]) == 1
+    client.assert_not_called()
+    error = capsys.readouterr().err
+    assert "symlinks" in error and "revoke" not in error and str(link) not in error
+    assert not list((tmp_path / "agent" / "shares").iterdir())
+
+
+def test_terminate_while_waiting(monkeypatch, client, tmp_path):
+    previous = signal.getsignal(signal.SIGTERM)
+    handoff = tmp_path.resolve() / "challenge"
+    client.return_value.getresponse.return_value = reply(201, START)
+
+    def terminate(seconds):
+        assert handoff.exists()
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+    pair.time.sleep.side_effect = terminate
+    assert run(monkeypatch, ARGS + ["--handoff-file", str(handoff)]) == 130
+    assert signal.getsignal(signal.SIGTERM) == previous
+    assert not handoff.exists()
+    assert not list((tmp_path / "agent" / "shares").iterdir())
 
 
 def test_preflight_existing_handoff(monkeypatch, client, tmp_path):

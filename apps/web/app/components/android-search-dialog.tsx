@@ -36,12 +36,12 @@ function useMatches(scope: Scope, available: Available, text: string) {
   const bridge = useConnectedCalendars()
   const hosted = useHostedEvents()
   const events = useShownEventsOf(useMemo(() => [...native, ...bridge.events, ...hosted.events], [native, bridge, hosted]))
-  const query = text.trim().toLowerCase()
+  const query = foldForSearch(text.trim())
   if (!query) return []
   const include = (page: SearchPage) => available[page] && (scope === 'all' || scope === page)
   const visible = (lists: { visible: boolean; id: string }[]) => new Set(lists.filter(l => l.visible).map(l => l.id))
   const matches = (item: { title: string; description?: string; location?: string; categories?: string[] }) =>
-    [item.title, item.description, item.location, ...(item.categories ?? [])].some(value => value?.toLowerCase().includes(query))
+    [item.title, item.description, item.location, ...(item.categories ?? [])].some(value => value != null && foldForSearch(value).includes(query))
   const rows: Match[] = []
   if (include('tasks')) {
     const ids = visible(taskLists)
@@ -61,8 +61,7 @@ function useMatches(scope: Scope, available: Available, text: string) {
   }
   if (include('notes')) {
     const ids = visible(notebooks)
-    const needle = foldForSearch(query)
-    for (const note of notes) if (note.notebookId && ids.has(note.notebookId) && needle && noteMatchesFoldedQuery(note, needle))
+    for (const note of notes) if (note.notebookId && ids.has(note.notebookId) && noteMatchesFoldedQuery(note, query))
       rows.push({ page: 'notes', id: note.id, title: note.title })
   }
   return rows

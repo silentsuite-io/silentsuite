@@ -77,9 +77,9 @@ function note(id: string, overrides: Partial<Note> = {}): Note {
   }
 }
 
-const UNREADABLE_TOAST = 'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.'
-const CHANGED_TOAST = 'Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.'
-const NOT_A_NOTE_TOAST = 'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.'
+const UNREADABLE_TOAST = 'Note not moved: some of its details could not be read.'
+const CHANGED_TOAST = 'Note not moved: it changed. Move it again after the next sync.'
+const NOT_A_NOTE_TOAST = 'Note not moved: another app changed it into an item that is not a note.'
 
 /** A cached SDK item saved at `revision` whose metadata decodes through `getMeta`. */
 function savedItem(revision: string, getMeta: () => unknown = () => ({ name: 'Note', mtime: 1 })) {
@@ -293,7 +293,7 @@ describe('useNoteStore', () => {
 
       await expect(useNoteStore.getState().updateNote('note-1', { content: 'x' })).resolves.toBe(false)
 
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not saved: the server did not confirm the change. Your text is still here.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not saved. Your text is still here.')
       errorSpy.mockRestore()
     })
 
@@ -431,7 +431,7 @@ describe('useNoteStore', () => {
       moveItem.mockRejectedValueOnce(new Error('boom'))
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       await expect(useNoteStore.getState().moveNote('note-1', 'notes-2')).resolves.toBeNull()
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not moved. Move it again after the next sync.')
       expect(useNoteStore.getState().notes).toEqual([original])
       errorSpy.mockRestore()
     })
@@ -706,7 +706,7 @@ describe('useNoteStore', () => {
 
       await expect(result).resolves.toBe(false)
       expect(useNoteStore.getState().notes).toEqual([original])
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not deleted: the delete could not be completed. The note is still in your list.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not deleted. It is still in your list.')
       errorSpy.mockRestore()
     })
   })

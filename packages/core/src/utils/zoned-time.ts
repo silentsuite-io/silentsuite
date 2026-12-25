@@ -88,3 +88,8 @@ export function resolveTimeZone(value: string): string | undefined {
   const candidate = Object.prototype.hasOwnProperty.call(WINDOWS_TO_IANA, decoded) ? WINDOWS_TO_IANA[decoded]! : decoded;
   return isKnownTimeZone(candidate) ? candidate : undefined;
 }
+
+/** True for UTC itself under any of its zone names, not for zones that only share its offset. */
+export function isUtcTimeZone(value: string): boolean {
+  return /^(Etc\/)?(UTC|UCT|Universal|Zulu)$/i.test(resolveTimeZone(value) ?? '');
+}

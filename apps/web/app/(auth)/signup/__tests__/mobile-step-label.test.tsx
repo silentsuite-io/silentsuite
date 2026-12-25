@@ -21,17 +21,24 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-describe('sign-up mobile step label (SIGNUP-18)', () => {
-  it('names the current step on phones only, with the desktop label', async () => {
-    vi.resetModules()
-    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
-    vi.stubEnv('NEXT_PUBLIC_ETEBASE_SERVER_URL', '')
-    delete process.env.NEXT_PUBLIC_OWNER_REGISTRATION
-    const { default: SignupPage } = await import('../page')
-    render(<SignupPage />)
+async function firstStepLine(selfHosted: 'true' | 'false') {
+  vi.resetModules()
+  vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', selfHosted)
+  vi.stubEnv('NEXT_PUBLIC_ETEBASE_SERVER_URL', '')
+  delete process.env.NEXT_PUBLIC_OWNER_REGISTRATION
+  const { default: SignupPage } = await import('../page')
+  render(<SignupPage />)
+  return screen.findByTestId('signup-mobile-step-label')
+}
 
-    const line = await screen.findByTestId('signup-mobile-step-label')
-    expect(line.textContent).toBe('Step 1 of 3: Email')
+describe('sign-up mobile step label (SIGNUP-18)', () => {
+  it('counts all four hosted steps from the first screen, on phones only', async () => {
+    const line = await firstStepLine('false')
+    expect(line.textContent).toBe('Step 1 of 4: Email')
     expect(line.className.split(' ')).toContain('sm:hidden')
+  })
+
+  it('shows the self-host steps from the first screen on a self-hosted server', async () => {
+    expect((await firstStepLine('true')).textContent).toBe('Step 1 of 3: Account')
   })
 })

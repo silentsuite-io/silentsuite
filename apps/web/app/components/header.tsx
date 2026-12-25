@@ -8,8 +8,9 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
 import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
+import { PremiumButton } from './premium-offer'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { Crown, LogOut, Menu, Settings, Lock } from 'lucide-react'
+import { LogOut, Menu, Settings, Lock } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -38,7 +39,6 @@ export function Header() {
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
   const { user, logout } = useAuthStore()
-  const hostedPlan = useAuthStore(s => s.hostedPlan)
   const [menuOpen, setMenuOpen] = useState(false)
   // Changes only on this device that a sign-out would delete, counted for this account.
   const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
@@ -113,7 +113,8 @@ export function Header() {
       items[(idx + 1) % items.length]?.focus()
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      items[(idx - 1 + items.length) % items.length]?.focus()
+      // -1 is the menu itself, focused by a click on the email address.
+      items[(Math.max(idx, 0) - 1 + items.length) % items.length]?.focus()
     } else if (e.key === 'Home') {
       e.preventDefault()
       items[0]?.focus()
@@ -146,19 +147,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-1">
-        {/* Store builds never link to web payment. */}
-        {hostedPlan === 'free' && !isAndroidBundle && !isIOSStore && (
-          <DesktopBrowserLink
-            href="/settings/subscription"
-            aria-label={chrome('upgradePremium')}
-            className="mr-1 flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:min-h-8"
-          >
-            <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-            {/* Icon only on the narrowest phones, so the page title keeps its room. */}
-            <span className="hidden [@container(min-width:24rem)]:inline [@container(min-width:38rem)]:hidden">{chrome('upgradePremiumShort')}</span>
-            <span className="hidden [@container(min-width:38rem)]:inline">{chrome('upgradePremium')}</span>
-          </DesktopBrowserLink>
-        )}
+        <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
@@ -187,8 +176,10 @@ export function Header() {
 
           {menuOpen && (
             <div
-              className="absolute right-0 top-full z-[100] mt-1 w-48 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
+              className="absolute right-0 top-full z-[100] mt-1 w-48 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg focus:outline-none"
               role="menu"
+              // Focusable, so a click on the email address keeps focus inside and the menu open.
+              tabIndex={-1}
               aria-label={chrome('userMenu')}
               onKeyDown={handleMenuKeyDown}
               onBlur={(event) => {

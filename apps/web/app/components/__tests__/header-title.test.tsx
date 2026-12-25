@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import en from '@/messages/en.json'
@@ -39,25 +39,24 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
-  it('offers Upgrade to Premium only to Free accounts outside the store apps', () => {
+  it('offers Premium only to Free accounts outside the store apps', () => {
     nav.plan = 'free'
     const free = renderHeader('en')
-    const link = screen.getByRole('link', { name: 'Upgrade to Premium' })
-    expect(link).toHaveAttribute('href', '/settings/subscription')
-    expect(screen.getByText('Upgrade')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
+    expect(screen.getByRole('button', { name: 'Get more with Premium' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('Premium')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
     free.unmount()
 
     for (const plan of ['premium', null] as const) {
       nav.plan = plan
       const view = renderHeader('en')
       expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+      expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
       view.unmount()
     }
     nav.plan = 'free'
     nav.android = true
     renderHeader('en')
-    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
   })
 
   it.each([
@@ -146,7 +145,17 @@ describe('Header route title', () => {
   })
 })
 
-describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => {
+/** A pointer click with the focus change a browser makes on mouse down, which jsdom leaves out. */
+function pointerClick(target: HTMLElement) {
+  if (fireEvent.mouseDown(target)) {
+    const focusable = target.closest<HTMLElement>('a[href], button, [tabindex]')
+    act(() => focusable ? focusable.focus() : (document.activeElement as HTMLElement).blur())
+  }
+  fireEvent.mouseUp(target)
+  fireEvent.click(target)
+}
+
+describe.each(['Toggle theme', 'User menu'])('%s dismissal', (name) => {
   async function openMenu() {
     nav.android = false
     renderHeader('en')
@@ -174,4 +183,29 @@ describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => 
     expect(next).toHaveFocus()
     expect(screen.queryByRole('menu')).toBeNull()
   })
+
+  it('closes and stays closed when its button is clicked again', async () => {
+    const { button } = await openMenu()
+    pointerClick(button)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+it('keeps the user menu open and usable after a click on the email address', async () => {
+  nav.android = false
+  renderHeader('en')
+  fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+  const menu = screen.getByRole('menu')
+  const [first] = screen.getAllByRole('menuitem')
+  await waitFor(() => expect(first).toHaveFocus())
+  pointerClick(within(menu).getByText('long.address@example.test'))
+  expect(menu).toBeInTheDocument()
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+  expect(first).toHaveFocus()
+  pointerClick(within(menu).getByText('long.address@example.test'))
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+  expect(screen.getAllByRole('menuitem').at(-1)).toHaveFocus()
+  pointerClick(screen.getByRole('heading', { level: 1 }))
+  expect(screen.queryByRole('menu')).toBeNull()
 })

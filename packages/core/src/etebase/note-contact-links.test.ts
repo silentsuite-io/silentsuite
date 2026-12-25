@@ -113,6 +113,12 @@ async function sameKeyCopy(account: Etebase.Account, root: Etebase.Collection): 
   return copy;
 }
 
+/** Damage the stored content, so decrypting it fails. */
+function damageContent(collection: Etebase.Collection): void {
+  const chunk = collection.encryptedCollection.item.content.chunks[0][1]!;
+  chunk[chunk.length - 1] ^= 1;
+}
+
 interface StoredRoot {
   collection: Etebase.Collection;
   items: Map<string, Uint8Array>;
@@ -461,6 +467,41 @@ describe('private Notes–Contacts Etebase transport', () => {
     expect(server.transactions.map(({ rootUid }) => rootUid)).not.toContain(shared.collection.uid);
     expect(shared.items.size).toBe(1);
     expect(vi.mocked(manager.getItemManager).mock.calls.map(([collection]) => collection.uid)).not.toContain(shared.collection.uid);
+  });
+
+  it.each(['stamped', 'unreadable'])('skips another account\'s shared %s links collection and never pins its key', async (kind) => {
+    const account = fixtureAccount();
+    const other = fixtureAccount(45);
+    const server = memoryServer();
+    const { manager, transport, seedPair } = server.connect(account);
+    const own = server.addRoot(await markedRoot(account, manager), account.user.username);
+    await seedPair(own, pair, 1);
+    const copy = memberCopy(account, other, await markedRoot(other));
+    const twin = await sameKeyCopy(account, copy);
+    if (kind === 'unreadable') damageContent(copy);
+    const shared = server.addRoot(copy, other.user.username);
+    shared.members.push({ username: account.user.username, accessLevel: Etebase.CollectionAccessLevel.ReadWrite });
+    await seedPair(shared, anotherPair, 9);
+
+    expect(await transport.read()).toEqual([pair]);
+    expect(new Set((await transport.setLinked(anotherPair, true)).map(noteContactPairKey))).toEqual(new Set([pair, anotherPair].map(noteContactPairKey)));
+    expect(server.transactions.map(({ rootUid }) => rootUid)).toEqual([own.collection.uid]);
+    expect(shared.items.size).toBe(1);
+    // A pinned key would make this collection, which uses the same one, refused.
+    await expect(admitCollections(account, [twin])).resolves.toBeUndefined();
+  });
+
+  it.each(['pre-update', 'stamped'])('fails the read when this account\'s %s collection is unreadable', async (kind) => {
+    const account = fixtureAccount();
+    const server = memoryServer();
+    const { manager, transport } = server.connect(account);
+    const own = kind === 'stamped' ? await markedRoot(account, manager) : await legacyRoot(manager);
+    damageContent(own);
+    server.addRoot(own, account.user.username);
+
+    await expect(transport.read()).rejects.toThrow('Private links could not be read');
+    await expect(transport.setLinked(pair, true)).rejects.toThrow('Private links could not be read');
+    expect(server.rootUploads).toEqual([]);
   });
 
   it.each(['two shared collections with one key', 'a shared collection with a pinned calendar key'])('keeps links readable and writable with %s', async (kind) => {

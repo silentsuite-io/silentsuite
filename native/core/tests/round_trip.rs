@@ -1,0 +1,779 @@
+//! The whole way of an event between the app and another client, through the repo's own sync server.
+//! The other client uses the web app's library. `round-trip.mjs` starts the server and this test.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use futures_executor::block_on;
+use serde_json::Value;
+use silentsuite_core::*;
+
+const BERLIN: &str = "Europe/Berlin";
+const READER: &str = "reader@example.test";
+const WRITER: &str = "writer@example.test";
+const UNLUCKY: &str = "unlucky@example.test";
+const RETURNER: &str = "returner@example.test";
+const SUBSCRIBER: &str = "subscriber@example.test";
+
+fn setting(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
+}
+
+/// Runs the other client and returns what it printed.
+fn other_client(user: &str, arguments: &[&str], event: &str) -> String {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/second-client.mjs");
+    let mut client = Command::new("node")
+        .arg(script)
+        .args(arguments)
+        .env("SS_FIXTURE_USER", user)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = client.stdin.take().unwrap();
+    input.write_all(event.as_bytes()).unwrap();
+    drop(input);
+    let output = client.wait_with_output().unwrap();
+    assert!(output.status.success(), "the other client failed");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn event(title: &str, more: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:round-trip\r\nSUMMARY:{title}\r\n\
+         DTSTART;TZID=Europe/Berlin:20260602T100000\r\n\
+         DTEND;TZID=Europe/Berlin:20260602T110000\r\n{more}END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    // Shorter than the pause between two syncs, so a sync that fails first is not passed over.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !is_so() {
+        assert!(Instant::now() < end, "waited too long: {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The title of each event in the first week of June 2026, with its day.
+fn week(client: &CoreClient) -> Vec<(i32, String)> {
+    let first = CivilDate {
+        year: 2026,
+        month: 6,
+        day: 1,
+    };
+    let days = block_on(client.days(first, 7, BERLIN.to_owned())).unwrap();
+    days.into_iter()
+        .flat_map(|day| {
+            let events = day.occurrences.into_iter();
+            events.map(move |event| (day.date.day, event.title))
+        })
+        .collect()
+}
+
+fn phase(client: &CoreClient) -> SyncPhase {
+    block_on(client.sync_status()).unwrap().phase
+}
+
+fn sign_in(client: &CoreClient, user: &str, password: String) -> Result<SignInStep, CoreError> {
+    sign_in_with(client, user, password, false)
+}
+
+fn sign_in_with(
+    client: &CoreClient,
+    user: &str,
+    password: String,
+    remember: bool,
+) -> Result<SignInStep, CoreError> {
+    let server = ServerChoice::SelfHosted {
+        url: setting("SS_FIXTURE_SERVER"),
+    };
+    block_on(client.sign_in(server, user.to_owned(), password, remember))
+}
+
+fn open(folder: &Path, store: &Arc<Store>) -> Arc<CoreClient> {
+    CoreClient::open(folder.to_str().unwrap().to_owned(), store.clone()).unwrap()
+}
+
+/// Outlives the app like the system's store does.
+#[derive(Default)]
+struct Store {
+    secret: Mutex<Option<Vec<u8>>>,
+    fails: AtomicBool,
+}
+
+impl Store {
+    fn content(&self) -> Option<Vec<u8>> {
+        self.secret.lock().unwrap().clone()
+    }
+
+    fn put(&self, secret: Option<Vec<u8>>) -> Result<(), SecretStoreError> {
+        if self.fails.load(Ordering::Relaxed) {
+            return Err(SecretStoreError::Failed);
+        }
+        *self.secret.lock().unwrap() = secret;
+        Ok(())
+    }
+}
+
+impl SecretStore for Store {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        Ok(self.content())
+    }
+
+    fn save(&self, secret: Vec<u8>) -> Result<(), SecretStoreError> {
+        self.put(Some(secret))
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.put(None)
+    }
+}
+
+fn data_folder(user: &str) -> PathBuf {
+    Path::new(&setting("SS_FIXTURE_WORK")).join(format!("app-{user}"))
+}
+
+/// The only file below `folder`.
+fn only_file(folder: &Path) -> PathBuf {
+    let entries: Vec<PathBuf> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    if entries[0].is_dir() {
+        only_file(&entries[0])
+    } else {
+        entries[0].clone()
+    }
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn an_event_from_another_client_is_shown() {
+    let password = setting("SS_FIXTURE_PASSWORD");
+    let folder = data_folder(READER);
+    let client = open(&folder, &Arc::default());
+
+    // Before the account exists. Signing in must not create it, or signing up would fail.
+    assert_eq!(
+        sign_in(&client, READER, password.clone()),
+        Err(CoreError::WrongCredentials)
+    );
+    other_client(READER, &["signup"], "");
+    assert_eq!(
+        sign_in(&client, READER, password.chars().rev().collect()),
+        Err(CoreError::WrongCredentials)
+    );
+
+    let uid = other_client(READER, &["add"], &event("Müller 日本", ""));
+    assert_eq!(
+        sign_in(&client, READER, password.clone()),
+        Ok(SignInStep::Done)
+    );
+    let first = [(2, "Müller 日本".to_owned())];
+    wait_until("the first event", || week(&client) == first);
+    wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
+    let calendars = block_on(client.calendars()).unwrap();
+    assert_eq!(calendars.len(), 1);
+    assert_eq!(calendars[0].name, "Fixture calendar");
+    assert_eq!(calendars[0].color, "#3B82F6");
+    assert!(calendars[0].can_write);
+
+    let repeats = event("Daily", "RRULE:FREQ=DAILY;COUNT=3\r\n");
+    other_client(READER, &["edit", &uid], &repeats);
+    block_on(client.sync_now()).unwrap();
+    let daily = [2, 3, 4].map(|day| (day, "Daily".to_owned()));
+    wait_until("the changed event", || week(&client) == daily);
+
+    other_client(READER, &["delete", &uid], "");
+    block_on(client.sync_now()).unwrap();
+    wait_until("the deletion", || week(&client).is_empty());
+
+    other_client(READER, &["add"], &event("Last", ""));
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(block_on(client.calendars()), Err(CoreError::NotSignedIn));
+    drop(client);
+
+    // The known keys outlive the sign-out. If the server came with another key, nothing would be
+    // read, so another known key does the same.
+    let pins = only_file(&folder);
+    let known = fs::read_to_string(&pins).unwrap();
+    let (uid, _) = known.split_once(' ').unwrap();
+    fs::write(&pins, format!("{uid} another-key\n")).unwrap();
+    let client = open(&folder, &Arc::default());
+    assert_eq!(sign_in(&client, READER, password), Ok(SignInStep::Done));
+    wait_until("the refusal", || phase(&client) == SyncPhase::Failed);
+    assert_eq!(block_on(client.calendars()), Ok(Vec::new()));
+    assert!(week(&client).is_empty());
+
+    fs::write(&pins, known).unwrap();
+    block_on(client.sync_now()).unwrap();
+    let last = [(2, "Last".to_owned())];
+    wait_until("the event with the right key", || week(&client) == last);
+    block_on(client.sign_out(false)).unwrap();
+}
+
+/// The app of a second user, who makes changes.
+struct Writer {
+    client: Arc<CoreClient>,
+    calendar: String,
+}
+
+impl Writer {
+    fn occurrence(&self, title: &str, on: i32) -> Occurrence {
+        let first = CivilDate {
+            year: 2026,
+            month: 6,
+            day: on,
+        };
+        let days = block_on(self.client.days(first, 1, BERLIN.to_owned())).unwrap();
+        let mut events = days[0].occurrences.iter();
+        events.find(|event| event.title == title).unwrap().clone()
+    }
+
+    fn open(&self, title: &str, on: i32) -> EventDetails {
+        let id = self.occurrence(title, on).id;
+        block_on(self.client.event_details(id)).unwrap()
+    }
+
+    fn create(&self, title: &str, day: i32) -> SaveResult {
+        let draft = draft(&self.calendar, title, day);
+        block_on(self.client.create_event(draft)).unwrap()
+    }
+
+    /// Saves what the editor opened under another title.
+    fn rename(&self, opened: &EventDetails, title: &str, scope: EditScope) -> SaveResult {
+        let draft = EventDraft {
+            title: title.to_owned(),
+            ..opened.draft.clone()
+        };
+        let (id, revision) = (opened.occurrence_id.clone(), opened.revision.clone());
+        block_on(self.client.update_event(id, revision, draft, scope)).unwrap()
+    }
+
+    fn retry(&self, save_id: &str) -> SaveResult {
+        block_on(self.client.retry_save(save_id.to_owned())).unwrap()
+    }
+
+    fn unconfirmed(&self) -> Vec<String> {
+        let saves = block_on(self.client.unconfirmed_saves()).unwrap();
+        saves.into_iter().map(|save| save.title).collect()
+    }
+
+    fn sync_until(&self, what: &str, is_so: impl Fn() -> bool) {
+        block_on(self.client.sync_now()).unwrap();
+        wait_until(what, is_so);
+    }
+
+    fn shows(&self, expected: &[(i32, &str)]) -> bool {
+        let expected = expected
+            .iter()
+            .map(|(day, title)| (*day, (*title).to_owned()));
+        week(&self.client) == expected.collect::<Vec<_>>()
+    }
+}
+
+/// An hour in the morning, before the other client's events.
+fn draft(calendar: &str, title: &str, day: i32) -> EventDraft {
+    let at = |hour| CivilDateTime {
+        date: CivilDate {
+            year: 2026,
+            month: 6,
+            day,
+        },
+        hour,
+        minute: 0,
+        second: 0,
+    };
+    EventDraft {
+        calendar_id: calendar.to_owned(),
+        title: title.to_owned(),
+        location: String::new(),
+        description: String::new(),
+        span: EventSpan::Timed {
+            start: at(8),
+            end: at(9),
+            zone: Some(BERLIN.to_owned()),
+        },
+        repeat: RepeatRule::Never,
+    }
+}
+
+/// What the other client finds on the server.
+fn stored() -> Vec<Value> {
+    serde_json::from_str(&other_client(WRITER, &["show"], "")).unwrap()
+}
+
+/// The only stored event with this line.
+fn stored_with(line: &str) -> Value {
+    let mut found = stored().into_iter().filter(|event| {
+        let mut lines = event["content"].as_str().unwrap().split("\r\n");
+        lines.any(|stored| stored == line)
+    });
+    let event = found
+        .next()
+        .unwrap_or_else(|| panic!("nothing with {line}"));
+    assert!(found.next().is_none(), "more than one with {line}");
+    event
+}
+
+fn save_id(result: SaveResult) -> String {
+    match result {
+        SaveResult::Unconfirmed { save_id } => save_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// While this is there, changes get no answer, see `round-trip.mjs`.
+struct Lost(PathBuf);
+
+impl Lost {
+    fn answers() -> Self {
+        Self::losing("answer")
+    }
+
+    fn requests() -> Self {
+        Self::losing("request")
+    }
+
+    fn everything() -> Self {
+        Self::losing("everything")
+    }
+
+    fn losing(what: &str) -> Self {
+        let file = Path::new(&setting("SS_FIXTURE_WORK")).join("lose");
+        fs::write(&file, what).unwrap();
+        Self(file)
+    }
+}
+
+impl Drop for Lost {
+    fn drop(&mut self) {
+        fs::remove_file(&self.0).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn changes_reach_the_other_client() {
+    const ONE: EditScope = EditScope::ThisOccurrence;
+    const ALL: EditScope = EditScope::AllOccurrences;
+    let password = setting("SS_FIXTURE_PASSWORD");
+    let client = open(&data_folder(WRITER), &Arc::default());
+    other_client(WRITER, &["signup"], "");
+    assert_eq!(
+        sign_in(&client, WRITER, password.clone()),
+        Ok(SignInStep::Done)
+    );
+    wait_until("the first sync", || phase(&client) == SyncPhase::Idle);
+    let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+    let app = Writer { client, calendar };
+
+    // A new event.
+    assert_eq!(app.create("Arzt; 日本", 2), SaveResult::Saved);
+    assert!(app.shows(&[(2, "Arzt; 日本")]));
+    let new = stored_with("SUMMARY:Arzt\\; 日本");
+    assert_eq!(new["meta"]["name"], new["uid"]);
+    stored_with("DTSTART;TZID=Europe/Berlin:20260602T080000");
+
+    // A change keeps what the app does not know.
+    let series = "X-OTHER;X-A=1:kept\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+                  BEGIN:VALARM\r\nACTION:DISPLAY\r\nX-MORE:kept\r\nEND:VALARM\r\n";
+    let uid = other_client(WRITER, &["add"], &event("Daily", series));
+    let daily = [(2, "Arzt; 日本"), (2, "Daily"), (3, "Daily"), (4, "Daily")];
+    app.sync_until("the series", || app.shows(&daily));
+    let opened = app.open("Daily", 3);
+    assert_eq!(app.rename(&opened, "Class", ALL), SaveResult::Saved);
+    let changed = stored_with("SUMMARY:Class");
+    assert_eq!(changed["uid"], *uid);
+    let content = changed["content"].as_str().unwrap();
+    assert!(content.contains("\r\nX-OTHER;X-A=1:kept\r\n"));
+    assert!(content.contains("\r\nX-MORE:kept\r\nEND:VALARM\r\n"));
+    assert_eq!(changed["meta"]["name"], "event");
+    assert_eq!(changed["meta"]["other"]["kept"], true);
+
+    // The editor's version is out of date now, which shows before the server is asked.
+    assert_eq!(app.rename(&opened, "Old", ALL), SaveResult::Conflict);
+
+    // One occurrence leaves the series, both in one step.
+    let opened = app.open("Class", 3);
+    assert_eq!(app.rename(&opened, "Moved", ONE), SaveResult::Saved);
+    let split = [(2, "Arzt; 日本"), (2, "Class"), (3, "Moved"), (4, "Class")];
+    assert!(app.shows(&split));
+    assert_eq!(stored().len(), 3);
+    stored_with("SUMMARY:Moved");
+    let series = stored_with("EXDATE;TZID=Europe/Berlin:20260603T100000");
+    assert_eq!(series["uid"], *uid);
+
+    // If the series changed meanwhile, neither of the two is saved.
+    let opened = app.open("Class", 4);
+    let theirs = event("Theirs", "RRULE:FREQ=DAILY;COUNT=3\r\n");
+    other_client(WRITER, &["edit", &uid], &theirs);
+    assert_eq!(app.rename(&opened, "Mine", ONE), SaveResult::Conflict);
+    assert_eq!(stored().len(), 3);
+    assert_eq!(stored_with("SUMMARY:Theirs")["uid"], *uid);
+    let theirs = [
+        (2, "Arzt; 日本"),
+        (2, "Theirs"),
+        (3, "Moved"),
+        (3, "Theirs"),
+        (4, "Theirs"),
+    ];
+    let sorted = |mut events: Vec<(i32, String)>| {
+        events.sort();
+        events
+    };
+    let expected = sorted(theirs.map(|(day, title)| (day, title.to_owned())).into());
+    app.sync_until("the other version", || {
+        sorted(week(&app.client)) == expected
+    });
+
+    for (title, day) in [("Theirs", 3), ("Moved", 3), ("Arzt; 日本", 2)] {
+        let event = app.occurrence(title, day);
+        let deleted = app.client.delete_event(event.id, event.revision, ALL);
+        assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    }
+    assert!(app.shows(&[]));
+    assert!(stored().is_empty());
+
+    // The access token is too old. The session is renewed and the change saved, once.
+    assert_eq!(other_client(WRITER, &["renewals"], ""), "0");
+    other_client(WRITER, &["expire"], "");
+    assert_eq!(app.create("Renewed", 1), SaveResult::Saved);
+    stored_with("SUMMARY:Renewed");
+    assert_eq!(other_client(WRITER, &["renewals"], ""), "1");
+
+    unanswered_changes_are_sorted_out(&app);
+    two_factor_ends_the_session(&app, password);
+
+    // Calendars that this user can only read: one of someone else, and one the web app fills.
+    other_client(WRITER, &["share"], "");
+    other_client(WRITER, &["birthdays", "active"], "");
+    let calendars = || block_on(app.client.calendars()).unwrap();
+    app.sync_until("the other calendars", || calendars().len() == 3);
+    for calendar in calendars() {
+        let is_own = calendar.name == "Fixture calendar";
+        assert_eq!(calendar.can_write, is_own, "{}", calendar.name);
+        if !is_own {
+            let refused = app.client.create_event(draft(&calendar.id, "No", 1));
+            assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
+        }
+    }
+    let has_birthdays = || calendars().iter().any(|one| one.name == "Birthdays");
+    other_client(WRITER, &["birthdays", "retired"], "");
+    app.sync_until("the end of the birthdays", || !has_birthdays());
+    assert_eq!(calendars().len(), 2);
+    other_client(WRITER, &["birthdays", "active"], "");
+    app.sync_until("the birthdays again", has_birthdays);
+    block_on(app.client.sign_out(false)).unwrap();
+}
+
+/// Starts and ends with one event on the first day.
+fn unanswered_changes_are_sorted_out(app: &Writer) {
+    const ALL: EditScope = EditScope::AllOccurrences;
+
+    // Saved, but the app does not know. It finds the event and does not save it twice.
+    let lost = Lost::answers();
+    let save = save_id(app.create("Two", 2));
+    assert_eq!(app.unconfirmed(), ["Two"]);
+    assert_eq!(
+        block_on(app.client.sign_out(false)),
+        Err(CoreError::WaitingChanges { count: 1 })
+    );
+    assert_eq!(app.retry(&save), SaveResult::Saved);
+    assert!(app.unconfirmed().is_empty());
+    // Without the user, the next sync finds it.
+    save_id(app.create("Three", 3));
+    assert_eq!(app.unconfirmed(), ["Three"]);
+    drop(lost);
+    app.sync_until("the end of the doubt", || app.unconfirmed().is_empty());
+    let three = [(1, "Renewed"), (2, "Two"), (3, "Three")];
+    wait_until("all events", || app.shows(&three));
+    assert_eq!(stored().len(), 3);
+
+    // Not saved.
+    let lost = Lost::requests();
+    let save = save_id(app.rename(&app.open("Two", 2), "Second", ALL));
+    assert_eq!(
+        app.retry(&save),
+        SaveResult::Unconfirmed {
+            save_id: save.clone()
+        }
+    );
+    assert_eq!(app.unconfirmed(), ["Second"]);
+    drop(lost);
+    assert_eq!(app.retry(&save), SaveResult::Saved);
+    stored_with("SUMMARY:Second");
+
+    // Not saved, and then someone else changed the event.
+    let lost = Lost::requests();
+    let opened = app.open("Three", 3);
+    let save = save_id(app.rename(&opened, "Third", ALL));
+    drop(lost);
+    let uid = stored_with("SUMMARY:Three")["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
+    assert_eq!(app.retry(&save), SaveResult::Conflict);
+    // What the user typed stays until the user no longer needs it.
+    let kept = block_on(app.client.unconfirmed_saves()).unwrap();
+    assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
+    assert_eq!(kept[0].occurrence_id, Some(opened.occurrence_id));
+    assert_eq!(kept[0].scope, ALL);
+    assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
+    assert!(app.unconfirmed().is_empty());
+    stored_with("SUMMARY:Theirs");
+
+    let left = [(1, "Renewed"), (2, "Second"), (2, "Theirs")];
+    app.sync_until("the other version", || app.shows(&left));
+    for title in ["Second", "Theirs"] {
+        let event = app.occurrence(title, 2);
+        let deleted = app.client.delete_event(event.id, event.revision, ALL);
+        assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    }
+}
+
+/// A change without an answer outlives the end of the session.
+fn two_factor_ends_the_session(app: &Writer, password: String) {
+    let lost = Lost::requests();
+    let save = save_id(app.create("Waiting", 5));
+    drop(lost);
+    let codes = other_client(WRITER, &["two-factor"], "");
+    let session = || block_on(app.client.session_state()).unwrap();
+    app.sync_until("the end of the session", || {
+        matches!(session(), SessionState::Ended { .. })
+    });
+    assert!(app.shows(&[(1, "Renewed")]));
+    let refused = app.client.create_event(draft(&app.calendar, "No", 1));
+    assert_eq!(block_on(refused), Err(CoreError::SessionEnded));
+
+    assert_eq!(
+        sign_in(&app.client, WRITER, password),
+        Ok(SignInStep::TwoFactorNeeded)
+    );
+    let confirm =
+        |method, code: &str| block_on(app.client.confirm_two_factor(method, code.to_owned()));
+    assert_eq!(
+        confirm(TwoFactorMethod::RecoveryCode, "0000-0000-0000-0000"),
+        Err(CoreError::WrongTwoFactorCode)
+    );
+    let code = codes.lines().next().unwrap();
+    assert_eq!(confirm(TwoFactorMethod::RecoveryCode, code), Ok(()));
+    wait_until("the sync", || phase(&app.client) == SyncPhase::Idle);
+    assert_eq!(app.unconfirmed(), ["Waiting"]);
+    assert_eq!(app.retry(&save), SaveResult::Saved);
+    stored_with("SUMMARY:Waiting");
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_damaged_event_does_not_hide_the_others() {
+    other_client(UNLUCKY, &["signup"], "");
+    let damaged = other_client(UNLUCKY, &["add"], &event("Damaged", ""));
+    other_client(UNLUCKY, &["add"], &event("Whole", ""));
+    other_client(UNLUCKY, &["damage", &damaged], "");
+    let client = open(&data_folder(UNLUCKY), &Arc::default());
+    let signed_in = sign_in(&client, UNLUCKY, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    let whole = [(2, "Whole".to_owned())];
+    wait_until("the other event", || week(&client) == whole);
+    wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
+    let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+    let saved = block_on(client.create_event(draft(&calendar, "New", 1)));
+    assert_eq!(saved, Ok(SaveResult::Saved));
+    block_on(client.sign_out(false)).unwrap();
+}
+
+/// `None` when signed out, else whether the session is stored.
+fn remembered(client: &CoreClient) -> Option<bool> {
+    match block_on(client.session_state()).unwrap() {
+        SessionState::SignedIn { remembered, .. } => Some(remembered),
+        SessionState::SignedOut => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Starts the app again.
+fn reopen(store: &Arc<Store>) -> Arc<CoreClient> {
+    let client = open(&data_folder(RETURNER), store);
+    let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+    wait_until("the stored session", || !is_opening());
+    client
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_session_outlives_the_app_if_the_user_wants() {
+    let password = || setting("SS_FIXTURE_PASSWORD");
+    let store = Arc::<Store>::default();
+    other_client(RETURNER, &["signup"], "");
+    other_client(RETURNER, &["add"], &event("Here", ""));
+    let here = [(2, "Here".to_owned())];
+
+    let client = reopen(&store);
+    assert_eq!(remembered(&client), None);
+    let signed_in = sign_in_with(&client, RETURNER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(true));
+    // Two clients must not use the folder at the same time, and this one goes on with its step.
+    let shows_it = |client: &CoreClient| {
+        let phase = phase(client);
+        let failed = matches!(phase, SyncPhase::Offline | SyncPhase::Failed);
+        assert!(!failed, "the sync ended with {phase:?}");
+        week(client) == here && phase == SyncPhase::Idle
+    };
+    wait_until("the first sync", || shows_it(&client));
+    drop(client);
+
+    // After the first time the access token is too old, so each start needs what the one before
+    // stored when it renewed the session.
+    for _ in 0..3 {
+        let client = reopen(&store);
+        assert_eq!(remembered(&client), Some(true));
+        wait_until("the event", || shows_it(&client));
+        drop(client);
+        other_client(RETURNER, &["expire"], "");
+    }
+
+    // Neither is the session deleted, nor can the server be asked to end it.
+    let client = reopen(&store);
+    wait_until("the event", || shows_it(&client));
+    store.fails.store(true, Ordering::Relaxed);
+    let lost = Lost::everything();
+    let refused = block_on(client.sign_out(false));
+    assert_eq!(refused, Err(CoreError::SessionStillStored));
+    assert_eq!(remembered(&client), Some(true));
+    drop(lost);
+    // One of the two is enough. What is left does not work any more.
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(remembered(&client), None);
+    drop(client);
+    assert!(store.content().is_some());
+    let client = reopen(&store);
+    wait_until("the end of the session", || {
+        let state = block_on(client.session_state());
+        matches!(state, Ok(SessionState::Ended { .. }))
+    });
+
+    // The store does not take the new session.
+    let signed_in = sign_in_with(&client, RETURNER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(false));
+    store.fails.store(false, Ordering::Relaxed);
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(store.content(), None);
+
+    // Without the wish to stay, nothing is stored.
+    assert_eq!(sign_in(&client, RETURNER, password()), Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(false));
+    assert_eq!(store.content(), None);
+    block_on(client.sign_out(false)).unwrap();
+    drop(client);
+    assert_eq!(remembered(&reopen(&store)), None);
+}
+
+/// What the hosted service's Billing says from now on.
+fn billing_says(state: &str) {
+    static REVISION: AtomicU32 = AtomicU32::new(100);
+    let revision = REVISION.fetch_add(1, Ordering::Relaxed);
+    let file = Path::new(&setting("SS_FIXTURE_WORK")).join("billing-state.json");
+    let state = format!(r#"{{"revision":{revision},"states":["{state}"]}}"#);
+    fs::write(file, state).unwrap();
+}
+
+fn access(client: &CoreClient) -> Option<AccountAccess> {
+    match block_on(client.session_state()).unwrap() {
+        SessionState::SignedIn { access, hosted, .. } => {
+            assert!(hosted);
+            Some(access)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_hosted_account_may_do_what_billing_says() {
+    use AccountAccess::{ReadOnly, ReadWrite, Unconfirmed};
+
+    other_client(SUBSCRIBER, &["signup"], "");
+    other_client(SUBSCRIBER, &["add"], &event("Here", ""));
+    let store = Arc::<Store>::default();
+    let start = || {
+        let folder = data_folder(SUBSCRIBER).to_str().unwrap().to_owned();
+        let (hosted, billing) = (setting("SS_FIXTURE_HOSTED"), setting("SS_FIXTURE_BILLING"));
+        let client = CoreClient::open_for_tests(folder, store.clone(), &hosted, &billing).unwrap();
+        let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+        wait_until("the stored session", || !is_opening());
+        client
+    };
+    let sign_in = |client: &CoreClient| {
+        let password = setting("SS_FIXTURE_PASSWORD");
+        block_on(client.sign_in(ServerChoice::Hosted, SUBSCRIBER.to_owned(), password, true))
+    };
+    let add = |client: &CoreClient| {
+        let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+        block_on(client.create_event(draft(&calendar, "New", 1)))
+    };
+    let shows = |client: &CoreClient, titles: usize| {
+        week(client).len() == titles && phase(client) == SyncPhase::Idle
+    };
+
+    billing_says("incomplete");
+    let client = start();
+    assert_eq!(sign_in(&client), Err(CoreError::NoHostedAccess));
+    assert_eq!(
+        block_on(client.session_state()),
+        Ok(SessionState::SignedOut)
+    );
+    assert_eq!(store.content(), None);
+
+    billing_says("unavailable");
+    assert_eq!(sign_in(&client), Ok(SignInStep::Done));
+    assert_eq!(access(&client), Some(Unconfirmed));
+    wait_until("the event", || shows(&client, 1));
+    assert_eq!(add(&client), Err(CoreError::AccessUnconfirmed));
+    billing_says("active");
+    block_on(client.sync_now()).unwrap();
+    wait_until("the access", || access(&client) == Some(ReadWrite));
+    wait_until("the sync", || shows(&client, 1));
+    assert_eq!(add(&client), Ok(SaveResult::Saved));
+    drop(client);
+
+    // It was admitted before, so it goes on without Billing.
+    billing_says("unavailable");
+    let client = start();
+    wait_until("the old access", || access(&client) == Some(ReadWrite));
+    wait_until("both events", || shows(&client, 2));
+    drop(client);
+
+    billing_says("trialEnded");
+    let client = start();
+    wait_until("the end of the trial", || access(&client) == Some(ReadOnly));
+    wait_until("both events", || shows(&client, 2));
+    assert_eq!(add(&client), Err(CoreError::ReadOnly));
+    drop(client);
+
+    billing_says("missing");
+    let client = start();
+    let has_ended = || {
+        let state = block_on(client.session_state());
+        matches!(state, Ok(SessionState::Ended { .. }))
+    };
+    wait_until("the end of the access", has_ended);
+    assert_eq!(sign_in(&client), Err(CoreError::NoHostedAccess));
+    assert!(has_ended());
+    billing_says("active");
+    assert_eq!(sign_in(&client), Ok(SignInStep::Done));
+    assert_eq!(access(&client), Some(ReadWrite));
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(store.content(), None);
+}

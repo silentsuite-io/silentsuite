@@ -31,12 +31,14 @@ object WidgetEventReader {
         val args = (listOf(context.getString(R.string.account_type)) + names).toTypedArray()
         val events = mutableListOf<WidgetEvent>()
         try {
+            val shown = if (options.calendars.isEmpty()) null
+                else WidgetCalendar.ids(options.calendars, WidgetCalendar.read(context, names))
             val cursor = context.contentResolver.query(uri, arrayOf(Instances.EVENT_ID, Instances.BEGIN,
                 Instances.END, Instances.ALL_DAY, Instances.TITLE, Instances.CALENDAR_COLOR, Calendars.ACCOUNT_NAME, Instances.CALENDAR_ID),
                 selection, args, null) ?: return Result(access.state, emptyList(), failed = true)
             cursor.use {
                 while (it.moveToNext()) {
-                    if (options.calendars.isNotEmpty() && it.getString(7) !in options.calendars) continue
+                    if (shown != null && it.getString(7) !in shown) continue
                     events += WidgetEvent(it.getLong(0), it.getLong(1), it.getLong(2),
                         it.getInt(3) != 0, it.getString(4).orEmpty(), it.getInt(5), it.getString(6))
                 }

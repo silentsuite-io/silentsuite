@@ -9,8 +9,8 @@
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isCustomServer, isSelfHosted } from '@/app/lib/self-hosted'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { secureGetSessionWithIdentity, secureRemoveIfEqual, secureSet } from '@/app/lib/secure-storage'
-import type { SessionIdentity } from '@/app/lib/session-scope'
+import { replaceSessionIfEqual, secureGetSessionWithIdentity, secureRemoveIfEqual } from '@/app/lib/secure-storage'
+import { getSessionScope, type SessionIdentity } from '@/app/lib/session-scope'
 import { fetchWhoami, serverBase } from '@/app/lib/sync-session-identity'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -116,10 +116,8 @@ async function runIdentitySync(): Promise<void> {
 
   account.user.username = next.username
   const updated = await core.saveSession(account)
-  // Write only over the exact session that was read; anything newer wins.
-  const again = await secureGetSessionWithIdentity()
-  if (!again || again.session !== saved.session || !current()) return
-  await secureSet('etebase_session', updated, { persist: user.rememberDevice === true, owner: user.id, identity: next })
+  // Write only over the exact session that was read; anything newer, from any tab, wins.
+  if (!await replaceSessionIfEqual(saved.session, updated, current, getSessionScope(), { owner: user.id, identity: next })) return
   if (!current()) {
     await secureRemoveIfEqual('etebase_session', updated)
     return

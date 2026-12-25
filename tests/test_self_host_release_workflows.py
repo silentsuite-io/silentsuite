@@ -702,6 +702,10 @@ def test_the_bundle_is_packed_by_trusted_code_from_candidate_content():
     assert "--self-host-dir candidate/self-host" in build
     verify = step_named(RELEASE["jobs"]["publish-index"], "Verify the self-host release bundle")["run"]
     assert "python3 trusted/scripts/verify-self-host-bundle.py" in verify
+    # The bundle pins the web app image this same run verified.
+    attach = step_named(RELEASE["jobs"]["attach-release-assets"], "Re-verify the assets before they leave the workflow")
+    for run in (build, verify, attach["run"]):
+        assert '--web-index-digest "$WEB_INDEX"' in run
 
 
 @pytest.mark.parametrize(
@@ -1192,10 +1196,11 @@ def test_intel_cryptography_build_checks_openssl_before_extraction():
     assert '[[ "$linked" == "OpenSSL $version "* ]]' in script
 
 
-def test_shared_caldav_fixtures_trigger_bridge_tests():
+def test_shared_caldav_fixtures_and_the_workflow_itself_trigger_bridge_tests():
     triggers = load(BRIDGE_TEST_LINUX_WORKFLOW)["on"]
     for event in ("push", "pull_request"):
         assert "tests/fixtures/external-caldav/**" in triggers[event]["paths"]
+        assert ".github/workflows/test-bridge-linux.yml" in triggers[event]["paths"]
 
 
 def test_bridge_dependencies_come_from_the_hash_locked_requirements():

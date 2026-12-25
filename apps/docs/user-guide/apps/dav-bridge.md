@@ -258,9 +258,18 @@ client must be present in the certificate's Subject Alternative Names
 (SANs). Do not bypass certificate verification. The auto-generated localhost
 certificate from `--setup-macos-apple-accounts` covers `localhost`,
 `127.0.0.1`, and `::1` only; an explicit Tailscale IP or MagicDNS name is
-not in that SAN set and must be added to a custom certificate. Certificate
-support for explicit Tailscale IPs and MagicDNS names is tracked in
-[#518](https://github.com/silentsuite-io/silentsuite/issues/518).
+not in that SAN set. Add the exact names and addresses your clients use when
+you create the certificate:
+
+```bash
+silentsuite-bridge --setup-macos-apple-accounts \
+  --dns-san bridge-name.your-tailnet.ts.net \
+  --ip-san 100.64.10.20
+```
+
+If a certificate already exists, add `--replace-existing`. Clients must then
+trust the new certificate. On macOS, the command also turns on HTTPS. On Linux and
+Windows, it prints the setting to change. Restart the Bridge afterwards.
 
 Opening a remote or wildcard listener in a browser can show `Radicale
 works!` or a similar generic Radicale status response. That confirms the
@@ -339,7 +348,19 @@ The dashboard shows:
 - Add / Re-authenticate, Log out, and Remove account actions
 - Recent sync log
 
+If a shared collection becomes read-only for you while the Bridge still has unsynced changes to it, the server refuses them and the dashboard lists them. Choose **Download** to keep a copy, then **Discard refused changes** to go back to the shared version.
+
 Use **Log out** to remove local bridge credentials while keeping that account's local cache for re-login. Use **Remove account** to delete local bridge credentials and that account's decrypted local bridge cache on this computer. Other configured accounts are not affected.
+
+## Sign-in Key
+
+The Bridge saves your sign-in in its data folder. By default, anyone who copies that folder, for example from a backup, can open your account.
+
+On the dashboard, turn on **Keep the sign-in key in this computer's credential store** in the **Experimental** card and restart the Bridge. It then encrypts the saved sign-in with a key kept in the macOS Keychain, Windows Credential Manager or, on Linux, GNOME Keyring or KWallet. A copy of the folder can't open your account without that key. Programs running under your own computer account may still be able to read it.
+
+- It is off by default. Copies made before you turned it on stay readable.
+- If the credential store is locked, the account doesn't sync until you unlock it.
+- Before you install an older Bridge, turn the setting off and restart the Bridge once. Otherwise you have to sign in again.
 
 ## External Sharing
 
@@ -645,7 +666,7 @@ Do not copy the browser address-bar URL from the temporary sign-in page into Thu
 2. Confirm the dashboard shows your configured account and a recent successful sync. If the sync log shows an error, fix that first.
 3. In Thunderbird, use the full account URL from the dashboard: `http://127.0.0.1:37358/your@email.com/`.
 4. Use your SilentSuite account email as the username and your Bridge DAV password as the password.
-5. If discovery still returns nothing, copy the dashboard sync log plus `%LOCALAPPDATA%\silentsuite\silentsuite-bridge\bridge.log` into a support report. Do not include passwords or session tokens.
+5. If discovery still returns nothing, choose **Report a problem or request a feature** at the bottom of the dashboard. See [Reporting a Problem](../reporting-a-problem.md). Do not include passwords or session tokens.
 
 ### No tray icon
 

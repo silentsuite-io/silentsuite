@@ -16,17 +16,16 @@ NGINX_DIGEST = "sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec1
 POSTGRES_IMAGE = "postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e"
 FIELDS = {
     "app_proxy": {"environment"},
-    "router": {"image", "restart", "volumes", "depends_on"},
+    "router": {"image", "restart", "entrypoint", "depends_on"},
     "web": {"image", "restart"},
     "init": {"image", "user", "network_mode", "restart", "entrypoint", "environment", "volumes"},
     "server": {"image", "restart", "entrypoint", "depends_on", "environment", "volumes", "healthcheck"},
-    "postgres": {"image", "restart", "shm_size", "environment", "volumes", "healthcheck"},
+    "postgres": {"image", "restart", "stop_grace_period", "shm_size", "environment", "volumes", "healthcheck"},
 }
 BINDS = {
-    "app_proxy": [], "web": [],
-    "router": [("router", "/etc/nginx/conf.d", True)],
-    "init": [("bootstrap", "/bootstrap", True), ("server", "/data", False), ("server-config", "/config", False)],
-    "server": [("server", "/data", False), ("server-config", "/etc/etebase-server", True), ("bootstrap", "/bootstrap", True)],
+    "app_proxy": [], "web": [], "router": [],
+    "init": [("server", "/data", False), ("server-config", "/config", False)],
+    "server": [("server", "/data", False), ("server-config", "/etc/etebase-server", True)],
     "postgres": [("postgres", "/var/lib/postgresql/data", False)],
 }
 ENVIRONMENT = {
@@ -90,8 +89,7 @@ def validate_tree(root):
 
 
 def validate(document, data_root):
-    require(isinstance(document, dict) and set(document) == {"version", "services"}, "unsupported Compose root")
-    require(document["version"] == "3.7", "unsupported Compose version")
+    require(isinstance(document, dict) and set(document) == {"services"}, "unsupported Compose root")
     services = document["services"]
     require(isinstance(services, dict) and set(services) == set(FIELDS), "unexpected service set")
     validate_tree(data_root)
@@ -110,14 +108,20 @@ def validate(document, data_root):
             require(isinstance(service["image"], str), f"{name}: image must be a string")
             require(service["restart"] == ("no" if name == "init" else "on-failure"), f"{name}: restart changed")
     require(services["init"]["user"] == "0:0" and services["init"]["network_mode"] == "none", "init isolation changed")
-    for name, script in (("init", "init.sh"), ("server", "server-start.sh")):
-        require(services[name]["entrypoint"] == ["/bin/sh", f"/bootstrap/{script}"], f"{name}: startup changed")
+    # The scripts live in the Compose file, so they must not read the caller's environment.
+    for name, arguments in (("router", []), ("init", []), ("server", ["server-start"])):
+        entrypoint = services[name]["entrypoint"]
+        require(isinstance(entrypoint, list) and len(entrypoint) == 3 + len(arguments)
+                and entrypoint[:2] == ["/bin/sh", "-c"] and entrypoint[3:] == arguments
+                and isinstance(entrypoint[2], str), f"{name}: startup changed")
+        require("$" not in entrypoint[2].replace("$$", ""), f"{name}: interpolated startup script")
     require(services["router"]["image"] in {
         f"nginxinc/nginx-unprivileged@{NGINX_DIGEST}",
         f"nginxinc/nginx-unprivileged:1.30.6-alpine@{NGINX_DIGEST}",
     }, "router digest changed")
     require(services["postgres"]["image"] == POSTGRES_IMAGE, "postgres digest changed")
     require(services["postgres"]["shm_size"] == "128mb", "postgres shared memory changed")
+    require(services["postgres"]["stop_grace_period"] == "1m", "postgres stop grace period changed")
     require(services["router"]["depends_on"] == {
         "web": {"condition": "service_started", "restart": True},
         "server": {"condition": "service_healthy", "restart": True},

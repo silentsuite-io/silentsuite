@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { isCompositionKey } from '@/app/lib/composition-key'
 import { visibleTop } from './visible-area'
 
 const LINE_BREAKS = /[\r\n]+/g
@@ -9,10 +10,6 @@ const LINE_BREAKS = /[\r\n]+/g
 function fitHeight(field: HTMLTextAreaElement) {
   field.style.height = 'auto'
   field.style.height = `${field.scrollHeight}px`
-}
-
-function isCompositionKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229
 }
 
 /**
@@ -188,11 +185,12 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         onClick={() => { setFolded(false); onReturn?.() }}
         onKeyDown={(event) => {
           // Enter that commits an input method's word, and Escape that cancels one, belong to the input method.
-          // (On Safari the committing Enter has keyCode 229 while isComposing is already false.)
           if (isCompositionKey(event)) return
           if (event.key === 'Enter') {
             // The keyboard's Done key sends Enter: it closes the title like Escape does, never adds a line, and hands over to the text where there is one.
             event.preventDefault()
+            // Still held from the row that opened the note, or from the Enter that folded the title.
+            if (event.repeat) return
             if (open) setFolded(true)
             if (!event.ctrlKey && !event.metaKey && !event.altKey) onEnterRef.current?.()
           } else if (event.key === 'Escape' && open) {

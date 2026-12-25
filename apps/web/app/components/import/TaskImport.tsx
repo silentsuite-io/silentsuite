@@ -214,8 +214,8 @@ function importedDate(value: string | undefined, params?: Record<string, string>
   return isNaN(date.getTime()) ? { date: null } : { date, source }
 }
 
-function mapPriorityToStore(icalPriority?: number): Priority {
-  if (icalPriority === undefined || icalPriority === 0) return 'medium'
+function mapPriorityToStore(icalPriority?: number): Priority | undefined {
+  if (!icalPriority) return undefined
   if (icalPriority <= 1) return 'urgent'
   if (icalPriority <= 4) return 'high'
   if (icalPriority <= 6) return 'medium'

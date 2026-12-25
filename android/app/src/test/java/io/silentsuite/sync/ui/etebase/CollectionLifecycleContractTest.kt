@@ -73,6 +73,15 @@ class CollectionLifecycleContractTest {
     }
 
     @Test
+    fun fileImportOpensOnlyProviderContent() {
+        val source = File(imports, "ImportFragment.kt").readText()
+        val open = "contentResolver.openInputStream(uri)"
+        assertEquals(2, source.split(open).size)
+        assertTrue(source.substringBefore(open).substringAfterLast("try {")
+            .contains("if (uri.scheme != ContentResolver.SCHEME_CONTENT)\n"))
+    }
+
+    @Test
     fun plaintextDraftsAndMemberActionsNeverEnterSavedState() {
         val members = File(etebase, "CollectionMembersFragment.kt").readText()
         val edit = File(etebase, "EditCollectionFragment.kt").readText()
@@ -131,6 +140,8 @@ class CollectionLifecycleContractTest {
             position = save.indexOf(step, position + 1)
             assertTrue(step, position >= 0)
         }
+        assertTrue(save.contains("showCollectionSaveError(applicationContext.getString(R.string.collection_save_error))"))
+        assertFalse(save.contains("showCollectionSaveError(\""))
     }
 
     @Test

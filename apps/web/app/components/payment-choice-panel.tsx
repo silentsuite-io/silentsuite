@@ -1,12 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch, PaymentSessionRecoveryError } from '@/app/lib/authenticated-payment-fetch'
-import { Crown, Lock } from 'lucide-react'
+import { Bitcoin, CreditCard, Lock } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
 import {
@@ -108,13 +108,31 @@ interface PaymentChoicePanelProps {
   /** Pass null when the surrounding dialog already shows the heading. */
   title?: string | null
   successPoll?: () => void | Promise<void>
+  /** What the plan includes, shown under the order summary. */
+  benefits?: ReactNode
 }
-function PriceDisplay({ offer }: { offer: AnnualOffer }) {
+
+/** Payment on the left, order summary on the right; one below the other on a phone. */
+const CHECKOUT_GRID = 'grid gap-6 md:grid-cols-[1.25fr_1fr] md:items-start'
+/** Everything but the checkout itself stays a narrow column in the wide dialog. */
+const NARROW = 'mx-auto w-full max-w-md'
+const OPTION = 'flex min-h-12 items-center gap-3 rounded-lg border px-3 py-2 text-sm text-[rgb(var(--foreground))]'
+const OPTION_ON = 'border-[rgb(var(--primary-text))] ring-1 ring-inset ring-[rgb(var(--primary-text))]'
+
+/** The amount comes only from the signed terms of the selected or started payment. */
+function OrderSummary({ disclosure, label, children }: { disclosure: AnnualDisclosure | null | undefined; label: string; children?: ReactNode }) {
   return (
-    <span className="text-sm font-medium text-[rgb(var(--foreground))]">
-      {annualOfferAnnualLabel(offer)}
-      <span className="ml-1 text-xs text-emerald-600 dark:text-emerald-500">({annualOfferMonthlyLabel(offer)}, billed annually)</span>
-    </span>
+    <section aria-label="Summary" className="space-y-3 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-4">
+      <h3 className="font-semibold text-[rgb(var(--foreground))]">Summary</h3>
+      <p className="text-sm text-[rgb(var(--foreground))]">{label}</p>
+      {disclosure && (
+        <p className="flex items-baseline justify-between gap-3 border-t border-[rgb(var(--border))] pt-3 text-lg font-semibold text-[rgb(var(--foreground))]">
+          <span>Due today</span>
+          <span>{formatDisclosureAmount(disclosure)}</span>
+        </p>
+      )}
+      {children}
+    </section>
   )
 }
 
@@ -254,6 +272,7 @@ export default function PaymentChoicePanel({
   onBusyChange,
   title = 'Continue with silentsuite.io',
   successPoll,
+  benefits,
 }: PaymentChoicePanelProps) {
   const accountId = useAuthStore(state => state.user?.id ?? null)
   const owner = useRef({ accountId, epoch: getAccountEpoch() })
@@ -284,6 +303,7 @@ export default function PaymentChoicePanel({
   const [bitcoinSession, setBitcoinSession] = useState<BitcoinPaymentSession | null>(null)
   const [currentFlow, setCurrentFlow] = useState<CurrentPaymentFlow | null>(null)
   const [loading, setLoading] = useState<string | null>(null)
+  const [chosenProvider, setChosenProvider] = useState<'stripe' | 'btcpay'>('stripe')
   const [cardProcessing, setCardProcessing] = useState(false)
   const [bitcoinCompleting, setBitcoinCompleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -639,6 +659,8 @@ export default function PaymentChoicePanel({
       }
       if (cancelWaitId) cancelWaits.delete(cancelWaitKey(owner.current.accountId, cancelWaitId))
       setCancelBlockedUntil(null)
+      // The control named the other method, so that one is selected next.
+      if (otherProviderAvailable) setChosenProvider(provider === 'btcpay' ? 'stripe' : 'btcpay')
       setCurrentFlow(null)
       setClientSecret(null)
       setPaymentPlan(null)
@@ -801,7 +823,7 @@ export default function PaymentChoicePanel({
 
   if (bitcoinSession && paymentDisclosure && CRYPTO_CHECKOUT_ENABLED) {
     return (
-      <BitcoinPaymentPanel
+      <div className={NARROW}><BitcoinPaymentPanel
         session={bitcoinSession}
         title={`Pay ${formatDisclosureAmount(paymentDisclosure)}/year annual with Bitcoin, Lightning and Monero`}
         description={`Scan the QR code or copy the payment details to pay ${formatDisclosureAmount(paymentDisclosure)} for ${paymentPlan ? annualOfferPlanLabel(paymentPlan) : 'this annual payment'}. ${compactAnnualPaymentCopy(paymentDisclosure)}${paymentReferral ? ` ${paymentReferral}` : ''}`}
@@ -829,65 +851,46 @@ export default function PaymentChoicePanel({
           await onSuccess()
           if (accountCurrent()) await successPoll?.()
         }}
-      />
+      /></div>
     )
   }
 
   if (clientSecret && paymentDisclosure) {
     return (
-      <div className="space-y-4">
-        <button
-          type="button"
-          onClick={() => { void cancelCurrentFlow('stripe') }}
-          disabled={cancellationDisabled}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:text-[rgb(var(--foreground))] disabled:opacity-50"
-        >
-          {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
-        </button>
-
-        <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <Crown className="h-4 w-4 text-amber-400" />
-              <div>
-                <span className="text-sm font-medium text-[rgb(var(--foreground))]">{paymentPlan ? annualOfferPlanLabel(paymentPlan) : 'Annual payment'}</span>
-                <p className="text-xs text-[rgb(var(--muted))]">Annual card payment</p>
-              </div>
+      <div className={CHECKOUT_GRID}>
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => { void cancelCurrentFlow('stripe') }}
+            disabled={cancellationDisabled}
+            className="inline-flex min-h-11 items-center text-sm font-medium text-[rgb(var(--muted))] underline underline-offset-4 transition-colors hover:text-[rgb(var(--foreground))] disabled:opacity-50"
+          >
+            {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
+          </button>
+          <StripePaymentForm
+            clientSecret={clientSecret}
+            onSuccess={async () => {
+              if (!accountCurrent()) return
+              await onSuccess()
+              if (accountCurrent()) await successPoll?.()
+            }}
+            submitLabel={`Pay ${formatDisclosureAmount(paymentDisclosure)}`}
+            mode="payment"
+            returnPath="/settings/subscription"
+            onProcessingChange={setCardProcessing}
+          />
+          {error && (
+            <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3">
+              <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
             </div>
-            <div className="text-right">
-              <p className="text-xs text-[rgb(var(--muted))]">Amount due</p>
-              <p className="text-sm font-semibold text-[rgb(var(--foreground))]">
-                {formatDisclosureAmount(paymentDisclosure)}
-              </p>
-            </div>
-          </div>
-          <p className="mt-2 text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(paymentDisclosure)} {paymentReferral}</p>
+          )}
+          <StripeTrustNote />
         </div>
-        <StripeTrustNote />
-        <StripePaymentForm
-          clientSecret={clientSecret}
-          onSuccess={async () => {
-            if (!accountCurrent()) return
-            await onSuccess()
-            if (accountCurrent()) await successPoll?.()
-          }}
-          submitLabel={`Pay ${formatDisclosureAmount(paymentDisclosure)}`}
-          mode="payment"
-          returnPath="/settings/subscription"
-          onProcessingChange={setCardProcessing}
-        />
-        {error && (
-          <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3">
-            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-          </div>
-        )}
-        <button
-          onClick={() => { void cancelCurrentFlow('stripe') }}
-          disabled={cancellationDisabled}
-          className="w-full text-center text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors disabled:opacity-50"
-        >
-          {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
-        </button>
+        <div className="max-md:order-first">
+          <OrderSummary disclosure={paymentDisclosure} label={paymentPlan ? 'Premium, 1 year' : 'Annual payment'}>
+            <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(paymentDisclosure)} {paymentReferral}</p>
+          </OrderSummary>
+        </div>
       </div>
     )
   }
@@ -911,7 +914,7 @@ export default function PaymentChoicePanel({
     const heldOutcome = currentFlow.status === 'provider_confirmed' || currentFlow.status === 'provider_creation_conflict'
     const statusOnly = unidentified || heldOutcome || unprovenBitcoin || (!currentFlow.cancellable && recoverBitcoin)
     return (
-      <div className="space-y-5">
+      <div className={`space-y-5 ${NARROW}`}>
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Payment already in progress</h2>
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-left">
           <h3 className="font-medium text-[rgb(var(--foreground))]">
@@ -969,8 +972,56 @@ export default function PaymentChoicePanel({
     )
   }
 
+  const cardChoosable = Boolean(stripeOption && stripeAvailable)
+  const cryptoChoosable = Boolean(btcpayAnnualOption && btcpayAvailable)
+  const provider = chosenProvider === 'btcpay' && cryptoChoosable ? 'btcpay' : cardChoosable ? 'stripe' : cryptoChoosable ? 'btcpay' : null
+  // A method can be chosen only once no payment is in progress and no verification is open.
+  const choosable = Boolean(annualOffer && currentFlowLoaded && optionsLoaded && !blocking && provider)
+  const terms = choosable && provider ? accountDisclosures?.[provider] : null
+
+  const errorBox = error && (
+    <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3">
+      <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+    </div>
+  )
+  const actions = (
+    <>
+      {/* Next to the button, so a failed start is seen on a phone too. */}
+      {annualOffer && errorBox}
+      {!currentFlowLoaded ? (
+        <Button
+          disabled={!currentFlowLoadFailed || loading !== null}
+          onClick={retryCurrentFlow}
+          variant="outline"
+          className="w-full"
+        >
+          {currentFlowLoadFailed ? 'Retry payment status' : 'Checking current payment...'}
+        </Button>
+      ) : !optionsLoaded ? (
+        <Button disabled className="w-full">
+          Loading payment options...
+        </Button>
+      ) : choosable && annualOffer ? (
+        provider === 'stripe' ? (
+          <Button onClick={startStripe} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to card payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferRenewalCopy(annualOffer.offer)}`}>
+            {loading === 'stripe' ? 'Setting up...' : 'Continue to card payment'}
+          </Button>
+        ) : (
+          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to crypto payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferAnnualLabel(annualOffer.offer)}`}>
+            {loading === 'btcpay' ? 'Opening cryptocurrency checkout...' : 'Continue to crypto payment'}
+          </Button>
+        )
+      ) : termsUnavailable ? null : (
+        <p className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm text-[rgb(var(--muted))]">
+          {offerUnavailableMessage}
+        </p>
+      )}
+      {terms && <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(terms)}</p>}
+    </>
+  )
+
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${annualOffer ? '' : NARROW}`}>
       {title && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{title}</h2>}
       {!annualOffer && (
         <p role="status" className="text-sm text-[rgb(var(--muted))]">
@@ -979,21 +1030,8 @@ export default function PaymentChoicePanel({
       )}
 
       {annualOffer?.referralDays === 30 && <p className="text-sm">{referralBenefitCopy(annualOffer)}</p>}
-      {annualOffer && (
-        <div className="flex items-center justify-end" data-plan-id={annualOffer.offer.planId}>
-          <div className="flex items-center gap-2">
-            <Crown className="h-3.5 w-3.5 text-amber-400" />
-            <span className="sr-only">{annualOfferPlanLabel(annualOffer.offer)}</span>
-            <PriceDisplay offer={annualOffer.offer} />
-          </div>
-        </div>
-      )}
 
-      {error && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-3">
-          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-        </div>
-      )}
+      {!annualOffer && errorBox}
 
       {(offerRefreshFailed || initialOfferFailed || termsUnavailable) && (
         <Button
@@ -1011,40 +1049,41 @@ export default function PaymentChoicePanel({
         </Button>
       )}
 
-      {currentFlowLoaded && !blocking && btcpayAnnualOption && btcpayAvailable && annualOffer && (
-        <div className="space-y-2">
-          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Pay ${annualOfferAnnualLabel(annualOffer.offer)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOffer.offer)}`}>
-            {loading === 'btcpay' ? 'Opening cryptocurrency checkout...' : 'Bitcoin, Lightning and Monero'}
-          </Button>
-          {accountDisclosures?.btcpay && <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(accountDisclosures.btcpay)}</p>}
+      {annualOffer ? (
+        <div className={CHECKOUT_GRID}>
+          <div className="space-y-5">
+            <section aria-label="Plan" className="space-y-2" data-plan-id={annualOffer.offer.planId}>
+              <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">Plan</h3>
+              <div className={`${OPTION} ${OPTION_ON} justify-between`}>
+                <span>
+                  <span className="block font-semibold">12 months</span>
+                  <span className="block text-xs text-[rgb(var(--muted))]">{annualOfferMonthlyLabel(annualOffer.offer)}</span>
+                </span>
+                <span className="font-semibold">{annualOfferAnnualLabel(annualOffer.offer)}</span>
+              </div>
+            </section>
+            {choosable && (
+              <fieldset className="space-y-2" disabled={loading !== null}>
+                <legend className="mb-2 text-sm font-semibold text-[rgb(var(--foreground))]">Pay with</legend>
+                {([
+                  ['stripe', 'Card', CreditCard, cardChoosable],
+                  ['btcpay', 'Bitcoin, Lightning or Monero', Bitcoin, cryptoChoosable],
+                ] as const).map(([id, label, Icon, shown]) => shown && (
+                  <label key={id} className={`${OPTION} cursor-pointer focus-within:ring-2 focus-within:ring-emerald-500 ${provider === id ? OPTION_ON : 'border-[rgb(var(--border))]'}`}>
+                    <input type="radio" name="payment-method" checked={provider === id} onChange={() => setChosenProvider(id)} className="h-4 w-4 shrink-0 accent-emerald-600" />
+                    <Icon className="h-5 w-5 shrink-0 text-[rgb(var(--muted))]" aria-hidden="true" />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
+          <OrderSummary disclosure={terms} label="Premium, 1 year">
+            {actions}
+            {benefits}
+          </OrderSummary>
         </div>
-      )}
-
-      {!currentFlowLoaded ? (
-        <Button
-          disabled={!currentFlowLoadFailed || loading !== null}
-          onClick={retryCurrentFlow}
-          variant="outline"
-          className="w-full"
-        >
-          {currentFlowLoadFailed ? 'Retry payment status' : 'Checking current payment...'}
-        </Button>
-      ) : !optionsLoaded ? (
-        <Button disabled className="w-full">
-          Loading payment options...
-        </Button>
-      ) : stripeOption && stripeAvailable && annualOffer && !blocking ? (
-        <div className="space-y-2">
-          <Button onClick={startStripe} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to card payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferRenewalCopy(annualOffer.offer)}`}>
-            {loading === 'stripe' ? 'Setting up...' : 'Continue to card payment'}
-          </Button>
-          {accountDisclosures?.stripe && <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(accountDisclosures.stripe)}</p>}
-        </div>
-      ) : termsUnavailable ? null : (
-        <p className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm text-[rgb(var(--muted))]">
-          {offerUnavailableMessage}
-        </p>
-      )}
+      ) : actions}
 
       {onCancel && (
         <>

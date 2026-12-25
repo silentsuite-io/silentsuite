@@ -9,10 +9,11 @@ from asgiref.sync import sync_to_async
 from django.db.models import Q
 from django.utils import timezone
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
+from fastapi.concurrency import run_in_threadpool
 from redis import asyncio as aioredis
 from redis.exceptions import ConnectionError
 
-from etebase_server.django import models
+from etebase_server.django import app_settings, models
 from etebase_server.django.token_auth.models import AuthToken
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
@@ -20,7 +21,7 @@ from etebase_server.myauth.models import UserType, get_typed_user_model
 from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import AuthData, build_item_queryset
-from ..exceptions import HttpError, NotSupported
+from ..exceptions import CustomHttpException, HttpError, NotSupported
 from ..msgpack import MsgpackRoute, msgpack_decode, msgpack_encode
 from ..redis import redisw
 from ..utils import BaseModel, permission_responses
@@ -119,8 +120,33 @@ def websocket_can_read(websocket: WebSocket, ticket: TicketInner) -> bool:
         return False
 
 
+@django_db_cleanup_decorator
+def websocket_permissions_allow(ticket: TicketInner, permissions: t.List[t.Callable[..., t.Any]]) -> bool:
+    user = User.objects.filter(id=ticket.user).first()
+    if user is None:
+        return False
+    try:
+        for permission in permissions:
+            permission(user=user)
+    except CustomHttpException:
+        return False
+    return True
+
+
 async def verify_websocket_access(websocket: WebSocket, ticket: TicketInner) -> bool:
-    if await sync_to_async(websocket_can_read)(websocket, ticket):
+    # Permissions are FastAPI dependencies. Only those marked as needing just the user can run here.
+    permissions = [p for p in app_settings.API_PERMISSIONS_READ if getattr(p, "recheck_on_websocket", False)]
+    # A permission may wait for another server. Use the thread pool, like HTTP requests do:
+    # sync_to_async runs the checks of all websockets on one shared thread.
+    try:
+        allowed = not permissions or await run_in_threadpool(websocket_permissions_allow, ticket, permissions)
+    except Exception:
+        # For example, the directory is down. Clients do not reconnect after a policy violation, so
+        # use the code that lets them ask for a new ticket once the check works again.
+        logger.warning("Could not check the read permissions of an open websocket", exc_info=True)
+        await websocket.close(code=status.WS_1012_SERVICE_RESTART)
+        return False
+    if allowed and await sync_to_async(websocket_can_read)(websocket, ticket):
         return True
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
     return False

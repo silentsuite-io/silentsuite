@@ -5,6 +5,9 @@ import io.silentsuite.sync.notes.FreeNotes
 import io.silentsuite.sync.notes.edit.PendingEntry.State
 import io.silentsuite.sync.notes.edit.PendingNotesStore.EntryHeader
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,6 +33,24 @@ class HostedPlanTest {
         for (uid in listOf("unknown", "ordinary"))
             assertEquals(HostedPlan.Selection.FAILED, state.submit(client, "unused", uid, 7L))
         assertEquals(plan, state.free.value)
+    }
+
+    @Test fun aRenewedSessionReadsThePlanAtOnce() {
+        val state = HostedPlan()
+        val sent = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            sent += chain.request().header("Authorization")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(401)
+                .message("test").body("".toResponseBody()).build()
+        }.build()
+        val expired = "Token " + "a".repeat(40)
+        val renewed = "Token " + "b".repeat(40)
+        state.refresh(client, expired)
+        state.refresh(client, expired)
+        assertEquals("one session keeps the pause between reads", listOf<String?>(expired), sent)
+        state.refresh(client, renewed)
+        state.refresh(client, renewed)
+        assertEquals(listOf<String?>(expired, renewed), sent)
     }
 
     @Test fun onlyAnEditableOwnedGeneratedCalendarCanBeVacated() {

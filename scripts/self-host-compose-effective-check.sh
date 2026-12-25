@@ -29,24 +29,9 @@ cp "$ROOT/self-host/docker-compose.yml" "$WORKDIR/docker-compose.yml"
 : > "$WORKDIR/success.html"
 : > "$WORKDIR/etebase-server.ini"
 
-# Byte-identical to the override install.sh generates; the contract tests assert
-# these two stay in step.
-cat > "$WORKDIR/docker-compose.override.yml" <<OVERRIDE
-# Auto-generated: connects the server to your reverse proxy network.
-# Delete this file if you no longer need proxy network integration.
-services:
-  server:
-    networks:
-      - silentsuite
-      - proxy
-
-networks:
-  silentsuite:
-    driver: bridge
-  proxy:
-    external: true
-    name: $PROXY_NETWORK
-OVERRIDE
+# Render exactly what the installer writes.
+eval "$(sed -n '/^generated_override() {/,/^}/p' "$ROOT/self-host/install.sh")"
+generated_override "$PROXY_NETWORK" no > "$WORKDIR/docker-compose.override.yml"
 
 cat > "$WORKDIR/.env" <<ENVEOF
 SILENTSUITE_SERVER_IMAGE=$PLACEHOLDER_IMAGE
@@ -220,6 +205,41 @@ if failures:
     sys.exit(1)
 print("effective configuration matches the self-host compatibility contract")
 PY
+
+echo "== The web app option adds one isolated service =="
+mkdir "$WORKDIR/web"
+cp "$WORKDIR/docker-compose.yml" "$WORKDIR/.env" "$WORKDIR/success.html" "$WORKDIR/etebase-server.ini" "$WORKDIR/web/"
+cat >> "$WORKDIR/web/.env" <<ENVEOF
+SILENTSUITE_WEB_IMAGE=ghcr.io/silentsuite-io/silentsuite-web-selfhost@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ETEBASE_OWNER_PASSWORD=placeholder-value-not-a-secret
+ETEBASE_REGISTRATION_TOKEN=placeholder-value-not-a-secret
+ENVEOF
+(
+  cd "$WORKDIR/web"
+  docker compose -f docker-compose.yml config --format json > base.json
+  for proxy in "" "$PROXY_NETWORK"; do
+    generated_override "$proxy" yes > docker-compose.override.yml
+    docker compose config --format json > web.json
+    python3 - "$proxy" <<'PY'
+import json
+import sys
+
+proxy = {"proxy"} if sys.argv[1] else set()
+base = json.load(open("base.json"))
+full = json.load(open("web.json"))
+web = full["services"].pop("web")
+server, before = full["services"]["server"], base["services"]["server"]
+assert set(web["networks"]) == {"web"} | proxy, web["networks"]
+assert [(p["host_ip"], str(p["published"]), str(p["target"])) for p in web["ports"]] == [("127.0.0.1", "3736", "3000")]
+for name in ("ETEBASE_OWNER_PASSWORD", "ETEBASE_REGISTRATION_TOKEN"):
+    assert server["environment"].pop(name)
+assert set(server.pop("networks")) == {"silentsuite"} | proxy
+before.pop("networks")
+assert full["services"] == base["services"], "the web app option changed another service"
+assert full["volumes"] == base["volumes"]
+PY
+  done
+)
 
 echo "== An unset server image must fail closed =="
 (

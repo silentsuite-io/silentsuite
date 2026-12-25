@@ -57,7 +57,10 @@ data class AccountDashboardPresentation(
     val lastMeaningfulAt: Long?,
     val accessibilityKey: String,
     val secondaryIssues: List<DashboardSecondaryIssue> = emptyList(),
-)
+) {
+    /** False when another service's issue takes the detail line that would name the task apps. */
+    val explainsTaskApp get() = label == AccountDashboardLabel.TASK_APP_NEEDED && secondaryIssues.isEmpty()
+}
 data class AccountDashboardResult(val timestamp: Long, val success: Boolean)
 
 /** Pure lifecycle precedence. Expiry is a store command, never a render side effect. */
@@ -202,6 +205,14 @@ fun presentAccountDashboard(model: AccountDashboardModel, lastMeaningfulAt: Long
     val key = "${model.state}:${model.failure}:${semantics.label}:$lastMeaningfulAt"
     return AccountDashboardPresentation(semantics.label, semantics.icon, semantics.tone, semantics.action, lastMeaningfulAt, key, model.secondaryIssues)
 }
+
+/** The first service whose network rule an all-current headline would contradict, or null. */
+fun heldServiceIndex(overall: AccountDashboardPresentation, held: List<Boolean>): Int? =
+    held.indexOf(true).takeIf { it >= 0 && overall.label == AccountDashboardLabel.SYNCED }
+
+/** A service held back by a network rule is waiting, neither current nor failed. */
+fun AccountDashboardPresentation.heldByNetwork() = copy(icon = AccountDashboardIcon.PAUSED,
+    tone = AccountDashboardTone.NEUTRAL, accessibilityKey = "$accessibilityKey:held")
 
 private fun failureSemantics(category: SyncStatusStore.FailureCategory?): Semantics = when (category) {
     SyncStatusStore.FailureCategory.AUTHENTICATION -> Semantics(AccountDashboardLabel.AUTHENTICATION, AccountDashboardIcon.WARNING, AccountDashboardTone.WARNING, AccountDashboardAction.OPEN_ACCOUNT_SETTINGS)

@@ -124,8 +124,8 @@ Android parses with commonmark-java. It has no worker and no time budget. Each b
 - **Memory.** Android does not format a body that is large for the app's memory. It shows it as plain text, with a line saying so.
   - The check runs before parsing: more characters than 1/32 of the memory the app may use, or more than 1/512 of it in work units (2 for each line with text, 1 for each blank line and for each character that can start an element).
   - With a 192 MB heap that allows about 1.2 MB of ordinary mixed Markdown, and about 0.4 MB of one-letter paragraphs.
-  - A body that passes the check and still runs out of memory is shown the same way.
-- **Table cells.** Android counts columns times lines in every table before parsing, with padding and whatever the line ends. A table's lines end at a blank line or a heading. It shows the body as plain text over 100,000 cells.
+  - A body that passes the check and still runs out of memory is shown the same way. If the plain text does not fit either, only that line shows; Android does not try the same text again.
+- **Table cells.** Android counts the header's columns times the rows of every table before parsing, header row and padding included, whatever the line ends. A table's rows end at a blank line, a heading or a list item. It shows the body as plain text over 100,000 cells.
 - **Grid or text.** A table is laid out as a grid only up to the limits below, since a grid builds every cell's view at once. A larger table shows as text, one line per table row, with its inline formatting and live links.
   - 400 cells
   - 10,000 characters, link addresses included

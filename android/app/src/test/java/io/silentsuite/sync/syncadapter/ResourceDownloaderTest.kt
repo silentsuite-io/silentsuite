@@ -21,6 +21,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.logging.Handler
@@ -154,6 +155,30 @@ class ResourceDownloaderTest {
         val photo = contact.substringAfter("is Photo ->").substringBefore("it.download(url")
         assertTrue(photo.contains("Constants.log.info(\"Downloading photo\")"))
         assertFalse(photo.contains("\$url"))
+    }
+
+    @Test
+    fun aFailedDownloadLogsTheErrorTypeWithoutTheHost() {
+        val dns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                throw UnknownHostException("Unable to resolve host $hostname")
+        }
+        val records = mutableListOf<LogRecord>()
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) { records += record }
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        val log = io.silentsuite.sync.log.Logger.log
+        log.addHandler(handler)
+        try {
+            assertNull(ResourceDownloader.fetchBounded(client.newBuilder().proxy(Proxy.NO_PROXY).dns(dns).build(),
+                    "http://photos.example/photo.jpg".toHttpUrl()))
+        } finally {
+            log.removeHandler(handler)
+        }
+        assertEquals(listOf("Couldn't download external resource (java.net.UnknownHostException)"), records.map { it.message })
+        assertNull(records.single().thrown)
     }
 
     @Test

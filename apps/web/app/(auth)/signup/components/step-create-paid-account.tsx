@@ -207,7 +207,7 @@ export function StepCreatePaidAccount({
         )}
 
         {free && <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-1 shrink-0" checked={acknowledged}
+          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600" checked={acknowledged}
             onChange={event => setAcknowledged(event.target.checked)} />
           I understand that SilentSuite cannot recover my password. If I lose it, I lose access to my encrypted data.
         </label>}

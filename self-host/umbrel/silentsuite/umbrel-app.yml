@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: silentsuite
 category: files
 name: SilentSuite
-version: "0.5.26-beta"
+version: "0.5.26-beta-patch.1"
 tagline: End-to-end encrypted calendar, contacts, tasks and notes
 description: >-
   SilentSuite keeps your calendar, contacts, tasks and notes end-to-end encrypted.
@@ -25,10 +25,15 @@ support: https://github.com/silentsuite-io/silentsuite/issues
 port: 39128
 gallery: []
 path: ""
+defaultUsername: ""
+# Umbrel shows the per-install APP_PASSWORD; the server accepts it as the installation password.
 deterministicPassword: true
+# The web app needs a secure context for encryption, and owner login refuses http:// origins.
 requiresHttps: true
 storage:
   dataRoot: data
-releaseNotes: ""
+releaseNotes: >-
+  Updates now also refresh SilentSuite's startup scripts and web routing on existing
+  installations. Your data and passwords stay as they are.
 submitter: SilentSuite
 submission: ""

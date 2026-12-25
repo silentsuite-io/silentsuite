@@ -193,6 +193,21 @@ class CalendarWakeTest {
         assertEquals(listOf(changed), server.lists)
     }
 
+    @Test fun nothingIsSentUntilTheNextProcessWouldKnowItWas() {
+        begin()
+        answered()
+        memory.writes = false
+        assertEquals(Outcome.RETRY, run())
+        assertEquals("the next process would not know of it", emptyList<String>(), server.calls)
+
+        memory.writes = true
+        assertEquals(Outcome.RETRY, run())
+        assertEquals(listOf("PUT ${enrollment.id}"), server.calls)
+        val next = memory.reopened()
+        next.turnOff("generation")
+        assertNotNull("so turning off there still removes it", next.get("generation")!!.cleanupUntil)
+    }
+
     @Test fun wakesDuringASyncAskForOneMore() {
         activate()
         assertFalse(record.followUp)

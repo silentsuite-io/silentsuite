@@ -28,6 +28,7 @@ The server knows:
 - How much encrypted data is stored
 - How many items each collection holds, and how often each one changes
 - When data was last synced
+- Which items are deleted, and when it received each deletion
 
 Without External sharing, the server **cannot** see:
 
@@ -52,7 +53,7 @@ To decrypt your data, the web app needs your account's encryption key, so a sign
 Where the key is kept depends on how you signed in:
 
 - **"Keep me signed in on this device" off** (the default): the key stays in that browser tab only. Closing the tab removes it, although a browser's "restore tabs" feature can keep it for longer. A fresh tab asks for your password again; a duplicated tab, or one the app opens, may carry the sign-in over.
-- **"Keep me signed in on this device" on**, or a **self-hosted server**: the key stays in the browser's storage until you log out.
+- **"Keep me signed in on this device" on**, or a **self-hosted server**: the key stays in the browser's storage until you log out. A self-hosted server opened over plain HTTP is the exception (except on `localhost`): the browser cannot encrypt the stored key there, so the key stays in the open tab only and you sign in again after a reload.
 
 Some things to know:
 
@@ -62,6 +63,7 @@ Some things to know:
 - **When a session ends without logging out**, the browser deletes the key, but first keeps your changes that have not synced, encrypted with your account's key, so they can be sent once you sign in again as the same account. They are deleted 30 days later, the next time SilentSuite opens ([When Your Session Ends](./notes.md#when-your-session-ends)).
   - Once every tab signed in to that account has signed out (a closed tab the browser can restore has not), nothing left in the browser can decrypt them; someone who copied your account's key earlier still can.
   - Note text that a tab still signed in stored after another tab ended the session is encrypted with a key this browser keeps instead, so the browser can decrypt it until it is deleted: by **Delete now** on the sign-in page, when another account opens in this browser, or the next time SilentSuite opens here 30 days after it was first stored. If you sign in again as the same account before then, it stays until it is sent or you discard it.
+    - Clearing this site's data also clears the record that the session ended. Note text that a tab still signed in stores after that is not listed on the sign-in page, **Delete now** does not delete it, and it is not deleted after 30 days: the browser can decrypt it until another account opens in this browser, you log out, or you clear the site's data again. Close every SilentSuite tab before you clear the site's data.
     - That key also decrypts the copy of the account's data that tab stored, and stays after the text is deleted: signing in again as the same account uses it, and another account opening in this browser, or Log out, deletes it.
   - The exception: when the sync server no longer accepted the session and the browser could not keep them all, you stay signed in, and the key stays with them, as while the session lasted.
   - If the browser could not read its saved session as the session ended, or could not delete it when only that tab signed out, it leaves that session in place, and with it the key to those changes, until a later session end or Log out in this browser deletes it.

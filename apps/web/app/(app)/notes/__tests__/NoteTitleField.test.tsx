@@ -66,6 +66,16 @@ describe('NoteTitleField', () => {
     expect(field).toHaveFocus()
   })
 
+  it('stays open and keeps focus while the Enter that opened the note is still held', () => {
+    render(<Harness />)
+    const field = titleBox()
+    act(() => field.focus())
+    expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(false)
+    expect(field).toHaveClass('z-30')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(field).not.toHaveClass('z-30')
+  })
+
   it('refits the open title after a resize that changes only the width', () => {
     render(<Harness />)
     const field = titleBox()

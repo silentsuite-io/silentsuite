@@ -58,6 +58,9 @@ open class SuiteWidgetProvider : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
         updateAll(context)
 
+    override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) =
+        WidgetOptions.restore(context, oldIds, newIds)
+
     override fun onDeleted(context: Context, ids: IntArray) {
         if (this is NextWidget) ids.forEach { WidgetRefresh.nextEvent(context, it, null) }
         WidgetOptions.delete(context, ids)

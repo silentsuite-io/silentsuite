@@ -39,9 +39,11 @@ image ID, and the physical volume mounted at `/data` and at
 ## Take a Verified Backup
 
 ```bash
+mkdir -p -m 700 ~/silentsuite-backups
 ./backup.sh backup ~/silentsuite-backups/$(date +%Y%m%d-%H%M%S)
 ```
 
+The parent directory must exist, belong to you and not be writable by anyone else.
 The destination must not already exist. The helper writes into a private
 `.partial` sibling directory and renames it into place only after every check
 passes; on any failure it removes the partial directory, so a failed run never
@@ -96,7 +98,11 @@ a correctly recomputed manifest.
 
 ## Automated Backups
 
+Create the backup directory first. Without it, cron cannot open the log file and
+the backup never starts.
+
 ```bash
+mkdir -p -m 700 /path/to/backups
 crontab -e
 ```
 

@@ -146,10 +146,19 @@ async function hasLegacyMarker(manager: Etebase.CollectionManager, root: Etebase
   }
 }
 
-/** A root whose own content cannot be decrypted fails the read; any other unrecognized root is skipped. */
+/**
+ * A root whose own content cannot be decrypted fails the read if this account is its admin, since it can then
+ * be this account's own: a creator starts as admin. Any other unrecognized root is skipped.
+ */
 async function rootKind(account: Etebase.Account, manager: Etebase.CollectionManager, root: Etebase.Collection): Promise<RootKind> {
   if (root.isDeleted || root.getCollectionType() !== COLLECTION_TYPE) return 'other';
-  const content = await root.getContent();
+  let content: Uint8Array;
+  try {
+    content = await root.getContent();
+  } catch (error) {
+    if (root.accessLevel !== Etebase.CollectionAccessLevel.Admin) return 'other';
+    throw error;
+  }
   if (content.length > MAX_ROOT_MARKER_BYTES) return 'other';
   if (content[0] === ROOT_STAMP_VERSION) {
     const fingerprint = keyFingerprint(account, root);

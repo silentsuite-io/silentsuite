@@ -2,10 +2,12 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import ssl
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -80,6 +82,44 @@ def test_relay_presents_client_identity_and_verifies_upstream(tmp_path):
         assert request(unknown_server)[0] == 502
     finally:
         for listener in reversed(listeners):
+            listener.shutdown()
+            listener.server_close()
+
+
+def test_relay_drops_silent_connections_but_waits_for_accepted_requests(monkeypatch):
+    class SyncServer(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    monkeypatch.setattr(etebase_transport, "_RELAY_IDLE_TIMEOUT", 1)
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), SyncServer)
+    relay, (relay_url, _) = etebase_transport._bind_relay(("127.0.0.1", upstream.server_port, ""), None)
+    for listener in (upstream, relay):
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+    address = urlsplit(relay_url)
+    try:
+        with socket.create_connection((address.hostname, address.port), timeout=30) as silent:
+            assert silent.recv(1) == b""
+
+        connection = http.client.HTTPConnection(address.hostname, address.port, timeout=30)
+        try:
+            connection.putrequest("POST", address.path + "api/v1/collection/list_multi/")
+            connection.putheader("Content-Length", "7")
+            connection.endheaders()
+            time.sleep(3)  # Well past the limit for silent connections.
+            connection.send(b"fixture")
+            response = connection.getresponse()
+            assert (response.status, response.read()) == (200, b"fixture")
+        finally:
+            connection.close()
+    finally:
+        for listener in (relay, upstream):
             listener.shutdown()
             listener.server_close()
 

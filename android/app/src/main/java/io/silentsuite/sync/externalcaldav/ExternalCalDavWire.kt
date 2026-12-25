@@ -163,7 +163,10 @@ internal object ExternalCalDavWire {
             if (match == null) {
                 wireRequire(stack.isNotEmpty() && ':' in line && !markerPrefix.containsMatchIn(line))
                 if (createUid != null && stack.size == 1) {
-                    val name = parameter.split(line, limit = 2).first().uppercase(Locale.ROOT)
+                    val rawName = parameter.split(line, limit = 2).first()
+                    // Uppercasing maps some non-ASCII letters to ASCII ones.
+                    wireRequire(rawName.all { it.code < 0x80 })
+                    val name = rawName.uppercase(Locale.ROOT)
                     wireRequire(name != "RECURRENCE-ID")
                     if (name in createKeys) {
                         wireRequire(createFields.add(name) && !line.endsWith(':'))

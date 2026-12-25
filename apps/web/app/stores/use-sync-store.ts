@@ -47,7 +47,16 @@ async function dropKeptCopy(keptId: string): Promise<void> {
 }
 
 let reconnectEpoch: number | null = null
-let activeManualSync: { epoch: number; foreground: boolean } | null = null
+type SyncCycleSource = 'background-recovery' | 'foreground'
+let activeManualSync: {
+  epoch: number
+  foreground: boolean
+  /**
+   * A full refresh asked for during a foreground cycle, which only reads changes, or by a reconnect
+   * during a full one, which may have listed the collections already. Runs once after it.
+   */
+  next?: { source?: SyncCycleSource; afterReplay: boolean }
+} | null = null
 
 /** A full refresh already owns connected calendar discovery as well as the poll. */
 export function isFullRefreshPending(epoch: number) {
@@ -255,8 +264,9 @@ interface SyncActions {
    * Trigger a real sync cycle via the SyncEngine.
    * Falls back to a brief visual indicator if no SyncEngine is available.
    * Returns false when skipped because the browser is offline or a cycle is already running.
+   * A full refresh asked for during a foreground cycle, or by a reconnect, runs after it.
    */
-  simulateSyncCycle: (source?: 'background-recovery' | 'foreground', current?: () => boolean) => boolean
+  simulateSyncCycle: (source?: SyncCycleSource, current?: () => boolean) => boolean
   /** Replay queued offline mutations. Resolves to how many were confirmed remotely. */
   replayOfflineQueue: () => Promise<number>
 }
@@ -481,8 +491,14 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     const accountEpoch = getAccountEpoch()
     const afterReplay = replayJustEnded
     const { isOnline, syncStatus: previousStatus } = get()
-    if (!isOnline || activeManualSync?.epoch === accountEpoch) return false
     const foreground = source === 'foreground'
+    if (!isOnline) return false
+    if (activeManualSync?.epoch === accountEpoch) {
+      if (foreground || (!activeManualSync.foreground && reconnectEpoch !== accountEpoch)) return false
+      // A recovery also sends the queue, so a later manual refresh does not replace it.
+      activeManualSync.next = { source: activeManualSync.next?.source ?? source, afterReplay }
+      return true
+    }
     activeManualSync = { epoch: accountEpoch, foreground }
 
     if (!foreground) set({ syncStatus: 'syncing' })
@@ -690,7 +706,12 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         showErrorToast(isOnline ? 'Sync failed. Check your connection.' : 'Sync failed. Retrying...')
       }
     }).finally(() => {
-      if (activeManualSync?.epoch === accountEpoch) activeManualSync = null
+      if (activeManualSync?.epoch !== accountEpoch) return
+      const { next } = activeManualSync
+      activeManualSync = null
+      if (!next || !isCurrentAccountEpoch(accountEpoch)) return
+      if (next.afterReplay) markReplayEnded()
+      get().simulateSyncCycle(next.source)
     })
     return true
   },

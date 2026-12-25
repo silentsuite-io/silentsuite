@@ -172,7 +172,10 @@ function calendarEnvelope(bytes: Uint8Array, createUid?: string) {
     if (!marker || marker[0] !== line) {
       requireWire(stack.length > 0 && line.includes(':') && !/^(?:BEGIN|END)[:;]/i.test(line));
       if (createUid !== undefined && stack.length === 1) {
-        const name = line.split(/[;:]/, 1)[0].toUpperCase();
+        const rawName = line.split(/[;:]/, 1)[0];
+        // Uppercasing maps some non-ASCII letters to ASCII ones.
+        requireWire(/^[\x00-\x7f]*$/.test(rawName));
+        const name = rawName.toUpperCase();
         requireWire(name !== 'RECURRENCE-ID');
         if (oneOf(name, ['UID', 'DTSTART', 'DTSTAMP'])) {
           requireWire(!createFields.has(name) && !line.endsWith(':'));

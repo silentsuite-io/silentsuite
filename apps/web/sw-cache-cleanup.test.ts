@@ -59,9 +59,13 @@ type FetchEvent = { request: Request; waitUntil: (p: Promise<unknown>) => void; 
 function load(caches: unknown, { windows = [], fetch = () => new Promise(() => {}), indexedDB = new IDBFactory(), serviceWorker }: { windows?: string[]; fetch?: Fetch; indexedDB?: unknown; serviceWorker?: { state: string } } = {}) {
   const listeners: Record<string, (event: never) => void> = {}
   const clients = { matchAll: async () => windows.map(url => ({ url })) }
-  const self = { clients, location: new URL(`${ORIGIN}/sw.js`), serviceWorker, addEventListener: (type: string, fn: (event: never) => void) => { listeners[type] = fn } }
+  const posted: unknown[] = []
+  const registration = { active: { postMessage: (data: unknown) => { posted.push(data) } } }
+  const self = { clients, registration, location: new URL(`${ORIGIN}/sw.js`), serviceWorker, addEventListener: (type: string, fn: (event: never) => void) => { listeners[type] = fn } }
   runInNewContext(source, { self, caches, fetch, indexedDB, URL, AbortController, setTimeout, clearTimeout })
   return {
+    /** What the worker posted to itself. */
+    posted,
     /** Fires activate and waits only for what activation waits for. */
     async activate() {
       let pending: Promise<unknown> = Promise.resolve()
@@ -384,7 +388,46 @@ describe('a change of language fetches the kept pages again', () => {
 })
 
 describe('service worker activation renews the app pages', () => {
+  afterEach(() => { vi.useRealTimers() })
   const shell = [`${ORIGIN}/`, `${ORIGIN}/notes`, `${ORIGIN}/settings/security`]
+
+  it('keeps the worker running until the pages are stored, through a message to itself', async () => {
+    const { caches, contents } = fakeCaches({ 'app-shell': [`${ORIGIN}/notes`] })
+    let answer: (value: unknown) => void = () => {}
+    const worker = load(caches, { fetch: () => new Promise((resolve) => { answer = resolve }) })
+    await worker.activate()
+    expect(worker.posted).toHaveLength(1)
+    let done = false
+    const waiting = worker.message(worker.posted[0])!.then(() => { done = true })
+    await settle()
+    expect(done).toBe(false)
+    answer(page())
+    await waiting
+    expect(contents()['app-shell']).toEqual({ [`${ORIGIN}/notes`]: { build: 'new' } })
+  })
+
+  it('stops waiting for the pages after 10 seconds, and still stores one that comes later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { caches, contents } = fakeCaches({ 'app-shell': [`${ORIGIN}/notes`] })
+    let answer: (value: unknown) => void = () => {}
+    const worker = load(caches, { fetch: () => new Promise((resolve) => { answer = resolve }) })
+    await worker.activate()
+    let done = false
+    const waiting = worker.message(worker.posted[0])!.then(() => { done = true })
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await waiting
+    answer(page())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(contents()['app-shell']).toEqual({ [`${ORIGIN}/notes`]: { build: 'new' } })
+  })
+
+  it('posts nothing to itself when there is no page to renew', async () => {
+    const worker = load(fakeCaches({}).caches)
+    await worker.activate()
+    expect(worker.posted).toEqual([])
+  })
 
   it('drops the earlier build\'s pages before activation ends, without waiting for the network', async () => {
     const { caches, contents } = fakeCaches({ 'app-shell': shell })

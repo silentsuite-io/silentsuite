@@ -1,0 +1,16 @@
+.month-cell {
+  border-top: 1px solid @borders;
+  border-right: 1px solid @borders;
+  padding: 4px;
+}
+
+.month-day {
+  padding: 1px 7px;
+}
+
+.month-day.today {
+  background: @accent_bg_color;
+  border-radius: 99px;
+  color: @accent_fg_color;
+  font-weight: bold;
+}

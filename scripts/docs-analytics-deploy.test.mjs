@@ -40,6 +40,11 @@ test('production wrangler topology binds the relay Worker and ASSETS fallback', 
   assert.match(config, /"observability"\s*:\s*\{[\s\S]*"enabled"\s*:\s*false/)
 })
 
+test('an unknown docs URL serves the built 404 page instead of an empty response', async () => {
+  const config = await readFile('apps/docs/wrangler.jsonc', 'utf8')
+  assert.match(config, /"assets"\s*:\s*\{[^}]*"not_found_handling"\s*:\s*"404-page"/)
+})
+
 test('production Worker source is the sole upstream boundary', async () => {
   const source = await readFile('apps/docs/worker/index.mts', 'utf8')
   assert.equal((source.match(/plausible\.silentsuite\.io/g) ?? []).length, 1)

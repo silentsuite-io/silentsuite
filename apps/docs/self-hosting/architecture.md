@@ -1,6 +1,6 @@
 # Architecture
 
-SilentSuite self-hosting runs two containers on a single Docker network. You provide your own reverse proxy for HTTPS.
+SilentSuite self-hosting runs two containers on a single Docker network, plus an optional third for the web app. You provide your own reverse proxy for HTTPS.
 
 ## Overview
 
@@ -28,6 +28,7 @@ SilentSuite self-hosting runs two containers on a single Docker network. You pro
 | Service | Image | Role |
 |---|---|---|
 | **SilentSuite Server** | The `imageRepository` in `server-image.json` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. |
+| **Web app** (optional) | `silentsuite-web-selfhost`, pinned per release by digest | Serves the web app at your own domain. It stores no data and cannot reach the database. |
 | **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database. Stores encrypted sync data and user accounts. Existing installations keep their installed digest. Only accessible within the Docker network. |
 
 The Compose file references no mutable image tag. The repository Compose file pins PostgreSQL 16.16-alpine to
@@ -39,20 +40,22 @@ cannot change what your instance runs.
 
 ## Network and Security
 
-- Both services run on an internal Docker bridge network (`silentsuite`).
+- The server and PostgreSQL run on an internal Docker bridge network (`silentsuite`).
 - PostgreSQL is not exposed to the host -- only the server container can reach it.
 - The SilentSuite server binds to `127.0.0.1:3735` -- not directly accessible from the network.
 - You bring your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) for TLS termination, security headers and certificates. Examples for each proxy, with the recommended security headers, are in [SELF-HOSTING.md](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md#reverse-proxy-examples).
 - Your devices encrypt sync data before upload. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
-## Why No Web App Container?
+## Do You Need the Web App Container?
 
-Self-hosters only need the sync server. Users access SilentSuite through:
+No. The sync server is enough. Users can access SilentSuite through:
 
 - **[app.silentsuite.io](https://app.silentsuite.io)** -- the hosted web app (works with any SilentSuite server)
 - **SilentSuite mobile apps** -- available for Android. iOS is not supported yet; a native app is planned.
 
-Both support entering a custom server URL in Advanced Settings during signup or login. This keeps the self-hosted stack minimal (2 containers) while giving users the full SilentSuite experience.
+Both support entering a custom server URL in Advanced Settings during signup or login. This keeps your server small (2 containers).
+
+If you would rather not depend on app.silentsuite.io, answer yes when the installer asks about the web app. It then runs on your server at your own domain. See [Host the web app too](./quick-start.md#host-the-web-app-too).
 
 ## Data Volumes
 

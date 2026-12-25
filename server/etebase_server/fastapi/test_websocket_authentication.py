@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import importlib.util
+import sys
 import time
+import types
 import typing as t
 
 import pytest
@@ -626,6 +629,122 @@ class TestWebsocketHints:
                 pytest.fail("Unexpected handshake after revocation")
         assert closed.value.code == status.WS_1008_POLICY_VIOLATION
         assert fake_redis.subscriptions == []
+
+
+class FakeDirectory:
+    """The python-ldap calls made by `myauth/ldap.py`, answered from a set of usernames."""
+
+    class LDAPError(Exception):
+        # Like python-ldap, the details are only in `args`.
+        pass
+
+    class NO_RESULTS_RETURNED(LDAPError):  # noqa: N801
+        pass
+
+    def __init__(self):
+        self.users: t.Set[str] = set()
+        self.available = True
+        self.connections = 0
+
+    def initialize(self, _server):
+        self.connections += 1
+        return self
+
+    def simple_bind_s(self, _who, _password):
+        if not self.available:
+            raise self.LDAPError({"desc": "Can't contact LDAP server"})
+
+    def search_s(self, _base, _scope, filterstr):
+        return [filterstr] if filterstr in self.users else []
+
+
+@pytest.fixture
+def directory(monkeypatch, settings):
+    """Configure the real LDAP read permission on top of a fake python-ldap, which CI does not install."""
+    from etebase_server.django import app_settings
+
+    fake = FakeDirectory()
+    ldap = types.ModuleType("ldap")
+    ldap.filter = types.ModuleType("ldap.filter")
+    ldap.filter.escape_filter_chars = lambda value: value
+    ldap.initialize = fake.initialize
+    ldap.LDAPError = fake.LDAPError
+    ldap.NO_RESULTS_RETURNED = fake.NO_RESULTS_RETURNED
+    ldap.SCOPE_SUBTREE = 2
+    monkeypatch.setitem(sys.modules, "ldap", ldap)
+    monkeypatch.setitem(sys.modules, "ldap.filter", ldap.filter)
+    settings.LDAP_FILTER = "%s"
+    settings.LDAP_CACHE_TTL = 1
+
+    # Load a private copy, so no module bound to the fake outlives the test.
+    spec = importlib.util.find_spec("etebase_server.myauth.ldap")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.has_user = module.LDAPConnection.get_instance().has_user
+    fake.forget_cached_users = module.LDAPConnection._LDAPConnection__user_cache.clear
+    monkeypatch.setattr(app_settings, "API_PERMISSIONS_READ", [module.is_user_in_ldap])
+    return fake
+
+
+@pytest.mark.django_db(transaction=True)
+class TestWebsocketDirectoryPermission:
+    @pytest.mark.parametrize("hints", [False, True])
+    @pytest.mark.parametrize("change", ["removed", "unavailable"])
+    def test_live_delivery_follows_the_directory(self, ws_client, fake_redis, membership, directory, change, hints):
+        directory.users.add(membership.user.username)
+        ticket = _issue_ticket(ws_client, membership)
+        channel = f"col.{membership.collection_uid}"
+        socket = _hint_socket(ws_client, ticket) if hints else ws_client.websocket_connect(f"{WS_PREFIX}/{ticket}/")
+
+        def deliver():
+            fake_redis.deliver(channel, b"live")
+            assert (ws.receive_text() == "changed") if hints else (ws.receive_bytes() == b"live")
+
+        with socket as ws:
+            if not hints:
+                assert _frame_item_uids(ws.receive_bytes()) == [membership.item_uid]
+            deliver()
+            if change == "removed":
+                directory.users.clear()
+            else:
+                directory.available = False
+            # A cached answer keeps working and causes no traffic to the directory.
+            deliver()
+            assert directory.connections == 1
+
+            directory.forget_cached_users()
+            fake_redis.deliver(channel, b"must-not-be-forwarded")
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_bytes()
+            # Clients may ask for a new ticket after an outage, but not after a refusal.
+            assert closed.value.code == (
+                status.WS_1008_POLICY_VIOLATION if change == "removed" else status.WS_1012_SERVICE_RESTART
+            )
+        assert directory.connections == 2
+        assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
+
+    def test_user_missing_from_the_directory_gets_no_catch_up(self, ws_client, fake_redis, membership, directory):
+        ticket = _issue_ticket(ws_client, membership)
+
+        assert _connect(ws_client, ticket) == (status.WS_1008_POLICY_VIOLATION, None)
+
+    def test_unavailable_directory_is_not_a_missing_user(self, directory):
+        directory.available = False
+        with pytest.raises(directory.LDAPError):
+            directory.has_user("test_user_ws")
+
+    def test_other_configured_permissions_are_left_to_http_routes(
+        self, ws_client, fake_redis, membership, monkeypatch
+    ):
+        from etebase_server.django import app_settings
+
+        def needs_a_request(request):
+            pytest.fail("Only permissions marked for it can run without a request")
+
+        monkeypatch.setattr(app_settings, "API_PERMISSIONS_READ", [needs_a_request])
+        code, frame = _connect(ws_client, _issue_ticket(ws_client, membership))
+        assert code is None
+        assert frame is not None
 
 
 @pytest.mark.django_db(transaction=True)
