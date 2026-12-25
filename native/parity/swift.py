@@ -75,7 +75,9 @@ def icons():
         for shape in icon['nodes']:
             sizes = ' '.join(f"{key}='{value}'" for key, value in shape.items() if key != 'tag')
             shapes.append(f"<{shape['tag']} {sizes}/>")
-        lines.append(f"    case {name(icon['file'])} = \"{''.join(shapes)}\"")
+        word = name(icon['file'])
+        word = f'`{word}`' if word == 'repeat' else word
+        lines.append(f"    case {word} = \"{''.join(shapes)}\"")
     return '\n'.join([*lines, '}', ''])
 
 
