@@ -167,9 +167,9 @@ class RandomSyncRuntimeTest {
         val calm = List(3) { round() }
         val brokenThenEdited = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2)), round(Op(Do.P_EDIT, 1, 3)),
             round(Op(Do.S_EDIT, 1, 4))) + calm
-        val editedWhileListed = listOf(round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+        val editedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
             round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_EDIT, 1, 2)))))) + calm
-        val deletedWhileListed = listOf(round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+        val deletedWhileListed = listOf(round(), round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
             round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_DELETE, 1, 2)))))) + calm
         val oneBroken = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2), Op(Do.S_NEW, 2, 3), Op(Do.P_NEW, 3, 4))) + calm +
             round(Op(Do.S_EDIT, 1, 5)) + calm
@@ -1161,10 +1161,11 @@ class RandomSyncRuntimeTest {
             val name = title.substringBefore(' ')
         }
 
-        private fun rows(): List<Row> = checkNotNull(provider.client.query(list.tasksSyncUri(),
-            // By name: the first "every column" of a fresh store may come back without its names.
-            arrayOf(Tasks._ID, Tasks.TITLE, Tasks.STATUS, Tasks._DELETED, Tasks._DIRTY, LocalTask.COLUMN_UPLOAD, Tasks._SYNC_ID,
-                LocalTask.COLUMN_ETAG, Tasks.PRIORITY, Tasks.LAST_MODIFIED), "${Tasks.LIST_ID}=?",
+        private var reads = 0
+
+        private fun rows(): List<Row> = checkNotNull(provider.client.query(list.tasksSyncUri(), null,
+            // The in-memory store adds columns as they come, and a repeated "every column" would keep the old names.
+            "${Tasks.LIST_ID}=? AND ${reads}=${reads++}",
             arrayOf(list.id.toString()), Tasks._ID)).use {
             val rows = ArrayList<Row>()
             while (it.moveToNext()) rows += Row(it)
