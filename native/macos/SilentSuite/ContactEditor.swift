@@ -67,6 +67,7 @@ struct ContactEditor: View {
         }
     }
 
+    /// The rows of phones, emails and addresses have no labels, so their fields say what they are for.
     private func fields(_ form: Binding<ContactForm>) -> some View {
         Form {
             Section {
@@ -91,24 +92,25 @@ struct ContactEditor: View {
             }
             Section {
                 rows(form.phones, RowKind.phone) { row in
-                    TextField("Phone", text: row.value).accessibilityIdentifier("phone")
+                    TextField("Phone", text: row.value, prompt: Text("Phone")).accessibilityIdentifier("phone")
                 }
                 Button("Add Phone") { form.wrappedValue.addPhone() }
             }
             Section {
                 rows(form.emails, RowKind.place) { row in
-                    TextField("Email", text: row.value).accessibilityIdentifier("email")
+                    TextField("Email", text: row.value, prompt: Text("Email")).accessibilityIdentifier("email")
                 }
                 Button("Add Email") { form.wrappedValue.addEmail() }
             }
             Section {
                 rows(form.addresses, RowKind.place) { row in
                     VStack {
-                        TextField("Street", text: row.street, axis: .vertical)
-                        TextField("Postal Code", text: row.postalCode)
-                        TextField("City", text: row.city)
-                        TextField("State", text: row.region)
-                        TextField("Country", text: row.country)
+                        TextField("Street", text: row.street, prompt: Text("Street"), axis: .vertical)
+                        TextField("Postal Code", text: row.postalCode, prompt: Text("Postal Code"))
+                        TextField("City", text: row.city, prompt: Text("City"))
+                            .accessibilityIdentifier("city")
+                        TextField("State", text: row.region, prompt: Text("State"))
+                        TextField("Country", text: row.country, prompt: Text("Country"))
                     }
                 }
                 Button("Add Address") { form.wrappedValue.addAddress() }
@@ -260,6 +262,7 @@ private struct BirthdayFields: View {
                     }
                 }
                 Toggle("Birthday", isOn: $form.isSet)
+                    .accessibilityIdentifier("birthday")
                     .toggleStyle(.switch)
                     .controlSize(.mini)
             }
@@ -268,6 +271,7 @@ private struct BirthdayFields: View {
         if form.isSet && form.words == nil {
             Toggle("No Year", isOn: Binding(get: { !form.hasYear }, set: { form.hasYear = !$0 }))
                 .controlSize(.mini)
+                .accessibilityIdentifier("no-year")
         }
     }
 

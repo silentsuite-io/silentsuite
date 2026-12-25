@@ -88,8 +88,15 @@ final class ContactTests: AppTestCase {
 
         edit("Emmy Noether", in: app)
         replaceTitle("Amalie", in: app)
+        app.buttons["Add Address"].click()
+        type("Erlangen", into: app.textFields["city"])
+        app.descendants(matching: .any)["birthday"].firstMatch.click()
+        app.descendants(matching: .any)["no-year"].firstMatch.click()
+        screenshot(app, "contact-address-and-birthday")
         save(in: app)
-        XCTAssertTrue(text("Amalie Noether", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        select("Amalie Noether", in: app)
+        XCTAssertTrue(text("Erlangen", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("Birthday", in: app).exists, app.debugDescription)
 
         edit("Amalie Noether", in: app)
         app.buttons["Delete"].firstMatch.click()
