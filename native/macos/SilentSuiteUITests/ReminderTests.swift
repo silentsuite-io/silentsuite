@@ -116,7 +116,7 @@ final class ReminderTests: AppTestCase {
         let app = launchDemo()
         turnRemindersOn(app)
         let tryAgain = app.buttons["Try Again"]
-        for (title, shows) in [("locked later", tryAgain), ("ended later", app.secureTextFields["password"])] {
+        for (title, shows) in [("locked later", tryAgain), ("ended later", app.buttons["Sign In"])] {
             create(title, in: app)
             save(in: app)
             hideWindow(app)
