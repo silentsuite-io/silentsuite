@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # v0.12.1+v0.32.2 of the C# generator, which belongs to the uniffi version in Cargo.toml.
+  BINDGEN_REVISION: b9c7a749336545753068aff0e454cefe392ae22d
+
 # A newer push to the same pull request cancels its superseded run. Every other
 # event gets a group of its own run, so main pushes are never cancelled.
 concurrency:
@@ -66,8 +70,9 @@ jobs:
         run: scripts/prepare-etebase.sh
       - name: Test
         run: cargo test --locked
+      # The bindings are checked even if a test fails.
       - name: Build and generate the Swift bindings
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         run: |
           cargo build --locked
           cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
@@ -76,11 +81,34 @@ jobs:
           cd "$RUNNER_TEMP/bindings"
           # The generated code must compile, not only be written.
           xcrun swiftc -typecheck -parse-as-library -I . SilentSuiteCore.swift
+      - name: Reuse the C# bindings generator
+        if: runner.os == 'Windows' && !cancelled()
+        id: bindgen
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bindgen
+          key: uniffi-bindgen-cs-${{ runner.os }}-${{ env.BINDGEN_REVISION }}
+      - name: Build the C# bindings generator
+        if: runner.os == 'Windows' && !cancelled() && steps.bindgen.outputs.cache-hit != 'true'
+        run: >-
+          cargo install uniffi-bindgen-cs --locked
+          --git https://github.com/NordSecurity/uniffi-bindgen-cs
+          --rev "$BINDGEN_REVISION" --root "$RUNNER_TEMP/bindgen"
+      # C# does not allow some names that Rust and Swift do, for example a field called like its type.
+      - name: Build and generate the C# bindings
+        if: runner.os == 'Windows' && !cancelled()
+        run: |
+          cargo build --locked --lib
+          "$RUNNER_TEMP/bindgen/bin/uniffi-bindgen-cs" --library --no-format \
+            --out-dir "$RUNNER_TEMP/bindings" target/debug/silentsuite_core.dll
+          cp tests/Bindings.csproj "$RUNNER_TEMP/bindings"
+          dotnet build "$RUNNER_TEMP/bindings"
       - name: Lint
         if: runner.os == 'Linux' && !cancelled()
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo fmt --check
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check the format
+        if: runner.os == 'Linux' && !cancelled()
+        run: cargo fmt --check
 
   round-trip:
     name: Round trip (${{ matrix.os }})
