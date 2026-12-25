@@ -848,10 +848,22 @@ class ContactTests(AppTestCase):
         self.see('Ada Lovelace')
 
     def select(self, name, detail):
-        """`detail` is something that only the card says."""
-        self.focus(lambda: self.controls(name) + self.controls(f'{name},'), name)
-        key('Return')
-        self.see(detail)
+        """`detail` is something that only the card says. The arrow keys go through the list, and
+        the Tab key goes on to the card."""
+        def rows():
+            return self.controls(name) + self.controls(f'{name},')
+        names = ['Beispiel', 'Old Card', 'Choir', 'Front Desk', 'Dr. Grace', 'Ada', 'Augusta', 'Zoë']
+        self.focus(lambda: [row for start in names for row in self.nodes(start)
+                            if has(row, Atspi.StateType.FOCUSABLE)], 'the list')
+        key('Home')
+        for _ in range(12):
+            if any(has(row, Atspi.StateType.FOCUSED) for row in rows()):
+                break
+            key('Down')
+            time.sleep(0.1)
+        self.wait(lambda: any(has(row, Atspi.StateType.FOCUSED) for row in rows()), f'{name} is not selected', 0)
+        if detail:
+            self.see(detail)
 
     def edit(self, name, detail, given):
         self.select(name, detail)
@@ -882,8 +894,7 @@ class ContactTests(AppTestCase):
 
         # Neither a group nor a card of a read-only address book can be edited.
         for name in ['Choir', 'Front Desk']:
-            self.focus(lambda name=name: self.controls(name) + self.controls(f'{name},'), name)
-            key('Return')
+            self.select(name, None)
             self.see_no('Edit')
 
         self.press('Team')

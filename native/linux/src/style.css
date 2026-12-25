@@ -72,6 +72,15 @@
   background-color: transparent;
 }
 
+.areas {
+  margin: 6px;
+}
+
+.areas button {
+  font-weight: normal;
+  padding: 8px 10px;
+}
+
 .closed-task {
   text-decoration: line-through;
 }

@@ -348,7 +348,9 @@ impl TaskEditor {
         let client = self.frame.client.clone();
         let replaces = self.frame.kept();
         let details = self.details.borrow().clone();
-        let is_unchanged = details.as_ref().is_some_and(|details| details.draft == draft);
+        let is_unchanged = details
+            .as_ref()
+            .is_some_and(|details| details.draft == draft);
         if is_unchanged {
             return self.frame.close_unchanged().await;
         }

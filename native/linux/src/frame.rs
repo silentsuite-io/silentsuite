@@ -212,8 +212,7 @@ impl Frame {
     /// Whether closing it now loses what was typed, or the result of a save.
     pub fn has_changes(&self) -> bool {
         let fields = self.fields.borrow().clone();
-        self.is_filled.get()
-            && (self.busy.get() || fields.is_some_and(|fields| fields.has_typed()))
+        self.is_filled.get() && (self.busy.get() || fields.is_some_and(|fields| fields.has_typed()))
     }
 
     /// The core has news about the session or the changes that wait.

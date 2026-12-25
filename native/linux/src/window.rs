@@ -7,8 +7,8 @@ use std::time::UNIX_EPOCH;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    AccountAccess, CivilDate, CoreClient, CoreError, ItemList, SaveResult, SessionState,
-    SyncPhase, SyncStatus, WaitingChange, WaitingContent, WaitingState,
+    AccountAccess, CivilDate, CoreClient, CoreError, ItemList, SaveResult, SessionState, SyncPhase,
+    SyncStatus, WaitingChange, WaitingContent, WaitingState,
 };
 
 use crate::agenda::AgendaView;
@@ -110,7 +110,6 @@ pub struct MainWindow {
     /// Made anew for each time the user is signed out, so nothing typed stays behind.
     sign_in: RefCell<Option<Rc<SignIn>>>,
     title: gtk::Label,
-    areas: gtk::ListBox,
     /// The calendars, task lists or address books.
     sidebar: gtk::Box,
     account_menu: gio::Menu,
@@ -131,6 +130,7 @@ pub struct MainWindow {
     calendar_buttons: [gtk::Box; 2],
     view: gio::SimpleAction,
     area: Cell<Area>,
+    area_action: gio::SimpleAction,
     mode: Cell<Mode>,
     date: Cell<CivilDate>,
     today: Cell<CivilDate>,
@@ -166,9 +166,6 @@ impl MainWindow {
             pages: gtk::Stack::new(),
             sign_in: RefCell::default(),
             title: gtk::Label::builder().css_classes(["title"]).build(),
-            areas: gtk::ListBox::builder()
-                .css_classes(["navigation-sidebar"])
-                .build(),
             sidebar: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .css_classes(["calendars"])
@@ -190,6 +187,11 @@ impl MainWindow {
             calendar_buttons: std::array::from_fn(|_| gtk::Box::builder().spacing(6).build()),
             view: gio::SimpleAction::new_stateful("view", Some(text), &"month".to_variant()),
             area: Cell::new(Area::Calendar),
+            area_action: gio::SimpleAction::new_stateful(
+                "area",
+                Some(text),
+                &Area::Calendar.name().to_variant(),
+            ),
             mode: Cell::new(Mode::Month),
             date: Cell::new(today),
             today: Cell::new(today),
@@ -343,7 +345,7 @@ impl MainWindow {
                 }
             });
         }
-        self.on(&action("area", Some(text)), |main, value| {
+        self.on(&self.area_action, |main, value| {
             let name: String = value.and_then(|value| value.get()).unwrap_or_default();
             if let Some(area) = Area::ALL.iter().find(|area| area.name() == name) {
                 main.show_area(*area);
@@ -434,28 +436,26 @@ impl MainWindow {
             .vexpand(true)
             .child(&self.sidebar)
             .build();
+        // Buttons, because a list would open each area that the Tab key only passes.
+        let areas = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["areas"])
+            .build();
         for area in Area::ALL {
             let line = gtk::Box::builder().spacing(12).build();
             line.append(&gtk::Image::from_icon_name(area.icon()));
             line.append(&gtk::Label::new(Some(area.title())));
-            let row = gtk::ListBoxRow::builder().child(&line).build();
-            row.update_property(&[accessible::Property::Label(area.title())]);
-            self.areas.append(&row);
+            let button = gtk::ToggleButton::builder()
+                .child(&line)
+                .css_classes(["flat"])
+                .action_name("win.area")
+                .action_target(&area.name().to_variant())
+                .build();
+            button.update_property(&[accessible::Property::Label(area.title())]);
+            areas.append(&button);
         }
-        self.areas
-            .select_row(self.areas.row_at_index(0).as_ref());
-        self.areas.connect_row_selected(glib::clone!(
-            #[weak(rename_to = main)]
-            self,
-            move |_, row| {
-                let index = row.and_then(|row| usize::try_from(row.index()).ok());
-                if let Some(area) = index.and_then(|index| Area::ALL.get(index)) {
-                    main.show_area(*area);
-                }
-            }
-        ));
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        content.append(&self.areas);
+        content.append(&areas);
         content.append(&calendars);
         let side = adw::ToolbarView::builder().content(&content).build();
         side.add_top_bar(&side_header);
@@ -466,10 +466,8 @@ impl MainWindow {
         self.views.add_named(&self.tasks.root, Some("tasks"));
         self.views.add_named(&self.contacts.root, Some("contacts"));
         self.connect_views();
-        self.views.add_named(
-            &problem_page("Could Not Load Your Data"),
-            Some("problem"),
-        );
+        self.views
+            .add_named(&problem_page("Could Not Load Your Data"), Some("problem"));
         let again = gtk::Button::builder()
             .label("Try Again")
             .action_name("win.sync")
@@ -617,9 +615,7 @@ impl MainWindow {
         if self.area.replace(area) == area {
             return;
         }
-        let index = Area::ALL.iter().position(|one| *one == area);
-        let row = self.areas.row_at_index(index.unwrap_or(0) as i32);
-        self.areas.select_row(row.as_ref());
+        self.area_action.set_state(&area.name().to_variant());
         self.draw();
     }
 

@@ -158,8 +158,7 @@ impl DayRow {
 
     pub fn set(&self, day: Option<CivilDate>) {
         self.words.take();
-        self.moment
-            .set(utc(day.unwrap_or_else(today)).to_unix());
+        self.moment.set(utc(day.unwrap_or_else(today)).to_unix());
         self.switch.set_active(day.is_some());
         self.show();
     }
@@ -184,8 +183,7 @@ impl DayRow {
     }
 
     pub fn day(&self) -> Option<CivilDate> {
-        self.is_set()
-            .then(|| clock(self.moment.value.get()).date)
+        self.is_set().then(|| clock(self.moment.value.get()).date)
     }
 
     fn show(&self) {

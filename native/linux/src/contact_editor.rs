@@ -490,9 +490,9 @@ impl ContactEditor {
                 self.show();
                 self.frame.changed();
             }
-            None => self.frame.set_problem(Problem::Other(
-                "This picture cannot be used.".to_owned(),
-            )),
+            None => self
+                .frame
+                .set_problem(Problem::Other("This picture cannot be used.".to_owned())),
         }
     }
 
@@ -686,7 +686,9 @@ impl ContactEditor {
         let draft = self.draft();
         let photo = self.photo.borrow().clone();
         let details = self.details.borrow().clone();
-        let is_unchanged = details.as_ref().is_some_and(|details| details.draft == draft);
+        let is_unchanged = details
+            .as_ref()
+            .is_some_and(|details| details.draft == draft);
         if is_unchanged && photo == PhotoEdit::Keep {
             return self.frame.close_unchanged().await;
         }
@@ -808,8 +810,7 @@ fn shown_name(source: Option<&ContactDraft>, given: &str, family: &str, company:
         return String::new();
     };
     let is_same_name = given == source.given && family == source.family;
-    let is_company =
-        given.is_empty() && family.is_empty() && source.shown_name == source.company;
+    let is_company = given.is_empty() && family.is_empty() && source.shown_name == source.company;
     if !is_same_name || is_company && company != source.company {
         return String::new();
     }

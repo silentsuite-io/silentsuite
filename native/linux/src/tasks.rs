@@ -141,7 +141,12 @@ impl TasksView {
         self.search.tell();
     }
 
-    fn row(self: &Rc<Self>, task: &TaskEntry, lists: &[ItemList], today: CivilDate) -> gtk::ListBoxRow {
+    fn row(
+        self: &Rc<Self>,
+        task: &TaskEntry,
+        lists: &[ItemList],
+        today: CivilDate,
+    ) -> gtk::ListBoxRow {
         let title = if task.title.is_empty() {
             "Untitled"
         } else {

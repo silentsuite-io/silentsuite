@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{accessible, gdk, gio, glib, pango};
-use silentsuite_core::{
-    Birthday, CivilDate, ContactDraft, ContactEntry, CoreClient, CoreError,
-};
+use silentsuite_core::{Birthday, CivilDate, ContactDraft, ContactEntry, CoreClient, CoreError};
 
 use crate::dates::text;
 use crate::event::{dot, title_label};
@@ -64,6 +62,28 @@ impl ContactsView {
         view.root
             .append(&gtk::Separator::new(gtk::Orientation::Vertical));
         view.root.append(&view.card);
+        // The Tab key would go through all contacts, and select each, before it reached the card.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak]
+            view,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                let has_moved = match key {
+                    gdk::Key::Tab => view.card.child_focus(gtk::DirectionType::TabForward),
+                    gdk::Key::ISO_Left_Tab => view.search.entry.grab_focus(),
+                    _ => false,
+                };
+                if has_moved {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        view.list.add_controller(keys);
         view.list.connect_row_selected(glib::clone!(
             #[weak]
             view,
@@ -79,11 +99,7 @@ impl ContactsView {
     /// `contacts` is without those of an address book that is hidden.
     pub fn draw(self: &Rc<Self>, contacts: Vec<ContactEntry>) {
         self.search.draw_empty();
-        let page = if contacts.is_empty() {
-            "empty"
-        } else {
-            "list"
-        };
+        let page = if contacts.is_empty() { "empty" } else { "list" };
         self.pages.set_visible_child_name(page);
         if contacts == *self.shown.borrow() {
             return;
@@ -217,7 +233,11 @@ impl ContactsView {
         row
     }
 
-    fn card_of(self: &Rc<Self>, contact: &ContactEntry, draft: &ContactDraft) -> gtk::ScrolledWindow {
+    fn card_of(
+        self: &Rc<Self>,
+        contact: &ContactEntry,
+        draft: &ContactDraft,
+    ) -> gtk::ScrolledWindow {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(18)
@@ -230,7 +250,7 @@ impl ContactsView {
 
         for (rows, launch) in [
             (&draft.phones, ("tel", "call-start-symbolic", "Call")),
-            (&draft.emails, ("mailto", "mail-send-symbolic", "Write")),
+            (&draft.emails, ("mailto", "mail-unread-symbolic", "Write")),
         ] {
             let lines = rows.iter().map(|row| {
                 let line = property(&kind_name(&row.kind), &row.value);
@@ -250,7 +270,10 @@ impl ContactsView {
         let labels = (!draft.labels.is_empty()).then(|| draft.labels.join(", "));
         let notes = (!draft.notes.is_empty()).then(|| draft.notes.clone());
         for (title, text) in [("Birthday", born), ("Notes", notes), ("Labels", labels)] {
-            append_group(&content, text.map(|text| property(title, &text)).into_iter());
+            append_group(
+                &content,
+                text.map(|text| property(title, &text)).into_iter(),
+            );
         }
         let clamp = adw::Clamp::builder()
             .maximum_size(560)
@@ -363,7 +386,10 @@ fn launch_button((scheme, icon, title): (&'static str, &str, &str), value: &str)
         .build();
     button.update_property(&[accessible::Property::Label(&name)]);
     let address: String = if scheme == "tel" {
-        value.chars().filter(|c| "+*#0123456789".contains(*c)).collect()
+        value
+            .chars()
+            .filter(|c| "+*#0123456789".contains(*c))
+            .collect()
     } else {
         value.to_owned()
     };
@@ -391,7 +417,11 @@ fn birthday_text(born: &Birthday) -> String {
                 month: *month,
                 day: *day,
             };
-            let format = if year.is_some() { "%-d %B %Y" } else { "%-d %B" };
+            let format = if year.is_some() {
+                "%-d %B %Y"
+            } else {
+                "%-d %B"
+            };
             text(date, format)
         }
     }
