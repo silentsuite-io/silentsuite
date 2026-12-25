@@ -648,6 +648,35 @@ fn an_app_that_runs_for_seven_days_without_a_connection_closes_the_account() {
 }
 
 #[test]
+fn a_pause_of_billing_does_not_make_the_seven_days_longer() {
+    let device = Device::new(true);
+    device.other.add(&device.calendar, &event("Lunch"));
+    let mut account = device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let check = |account: &mut RealAccount, pause: Option<NextCheck>| {
+        let open = account.open.as_mut().unwrap();
+        open.billing_wait.set(pause);
+        open.next_check = Some(NextCheck::now());
+        let asked = device.server.asked.borrow().len();
+        account.step();
+        account.show_state();
+        device.server.asked.borrow().len() - asked
+    };
+    let kept = account.open.as_ref().unwrap().kept.clone();
+    kept.signed_in.borrow_mut().admitted_at = Some(now() - 8 * DAY);
+    let pause = NextCheck {
+        is_fixed: true,
+        ..NextCheck::after(Duration::from_secs(90))
+    };
+    assert_eq!(check(&mut account, Some(pause)), 0);
+    assert_eq!(copy_state(&account), OfflineCopy::Locked);
+    assert_eq!(titles(&account), nothing());
+    assert!(check(&mut account, None) > 0);
+    assert_eq!(copy_state(&account), OfflineCopy::Kept);
+    assert_eq!(titles(&account), ["Lunch"]);
+}
+
+#[test]
 fn an_account_that_billing_never_admitted_stays_readable_while_the_app_runs() {
     let device = Device::new(true);
     device.other.add(&device.calendar, &event("Lunch"));
