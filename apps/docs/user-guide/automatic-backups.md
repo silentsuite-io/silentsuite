@@ -60,7 +60,7 @@ You can back up daily, weekly or monthly and keep 7, 14, 30 or 60 copies. If not
 Try this once soon after you set up backups, so you know it works.
 
 1. Open SilentSuite in a browser on a computer. The Android and desktop apps don't have the restore tool. Under **Settings → Experimental → Automatic backups**, select **Download restore tool**.
-2. Keep the downloaded `silentsuite-restore.html` next to your backups. It works offline, without a SilentSuite account or server.
+2. Keep the downloaded `silentsuite-restore.html` on your computer or a drive you control. It works offline, without a SilentSuite account or server. Don't put it in the cloud folder. Someone who can change files there could replace it with a page that steals your password.
 3. Download a backup from your cloud. The name starts with `silentsuite-backup-`, followed by the date and time in UTC.
 4. Open `silentsuite-restore.html` in your browser. Choose the backup file, enter your SilentSuite password and select **Open**.
 5. Check the number of events, tasks, contacts and notes, then select **Save .zip**.
@@ -91,19 +91,23 @@ If the message ends with "We'll keep trying", the server tries again by itself. 
 | --- | --- |
 | Your cloud refused the login. | The link or app password may have been deleted, changed or expired. Create a new one and choose **Reconnect**. |
 | Your cloud doesn't allow saving there. | Allow upload and editing for the folder link. |
-| Check the address and user name. | Use one of the address forms above, not the address of a page inside Nextcloud. |
-| Old copies can't be deleted in this folder. | Allow deleting for the link, then turn backups off and connect again. Delete the copies made before that yourself. |
+| Check the address.<br>Check the address and user name. | Use one of the address forms above, not the address of a page inside Nextcloud. |
+| Old copies can't be deleted in this folder. | Allow deleting for the link, then choose **Back up now**. |
 | Your data is too large for automatic backups. | The limit is 256 MiB unless your server's operator changed it. Your cloud may also have its own limit for one file. Use **Settings → Export** instead. |
 | Parts of some items could not be backed up. | The file holds everything else, and your complete backups are kept. Backups continue on schedule. If the message stays, tell your server's operator. |
 
 ## Stop backups and remove access
 
 1. Turn off **Automatic backups** and confirm with **Switch off**. The server deletes the login and stops.
-2. In your cloud, delete the folder link or the app password. The server can't do this for you. Until you do it, the login still works for anyone who has it.
+2. In your cloud, delete the folder link or the app password. If you used your normal password for a WebDAV server, change it there. The server can't do this for you. Until you do it, the login still works for anyone who has it.
 
 Backups already in your cloud stay there. SilentSuite no longer deletes old ones, so remove them yourself when you don't need them. The same applies to the old folder if you connect a different one.
 
-**Delete my account** in the web app also switches backups off. Delete the link or app password in your cloud yourself.
+### Before you delete your SilentSuite account
+
+Turn backups off yourself first, then delete the link or app password in your cloud. **Delete my account** also tries to switch backups off, but it needs a working sync session for that. If your session has ended, it deletes the account, leaves backups on and doesn't tell you.
+
+If the account is already gone, delete the link or app password in your cloud. The next backup then fails and the server stops trying. Email info@silentsuite.io if you want the stored login deleted too.
 
 ## Who can see what
 

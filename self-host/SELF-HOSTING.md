@@ -521,6 +521,14 @@ codes. Before changing hosts, have users verify their codes and remove old
 keys. They must register again on the new host. Clearing the setting disables
 key sign-in and management while keeping codes and registered keys intact.
 
+## Automatic backups to a user's own cloud (experimental)
+
+Users can have the server save encrypted copies of their account to their own Nextcloud or WebDAV server. This is off by default and needs a second container. [Operating automatic backups](https://github.com/silentsuite-io/silentsuite/blob/main/server/cloud-backups.md) has the steps.
+
+If you use it, run `docker compose stop cloud-backup` before every upgrade. `backup.sh` does not save the key of this feature, so keep a copy of it yourself.
+
+These backups are for single accounts. You still need to [back up the server](#backup-and-recovery).
+
 ## Closing Open Signups
 
 The server ships with `ETEBASE_DISABLE_SIGNUP=false` so your first account can be created from the SilentSuite app. The installer also generates `ETEBASE_BOOTSTRAP_ADMIN_TOKEN` in `.env`; while the server has zero users, the first signup must include that token in the server URL query string:
