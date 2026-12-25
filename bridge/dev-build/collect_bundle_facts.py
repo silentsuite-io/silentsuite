@@ -32,7 +32,8 @@ Sources of each observation:
 - platform label (``platform``): ``linux-x86_64`` / ``windows-x86_64`` / ``macos-arm64``;
 - macOS: the ``.app`` that ships, not PyInstaller's intermediate folder. PyInstaller
   splits it into Contents/Frameworks and Contents/Resources, joined by links, and
-  thins and re-signs each binary, so its owner comes from the build source path.
+  thins and re-signs each binary, so its owner comes from the build source path. A
+  link belongs to the distribution that owns the file it reaches.
   An interpreter file also records the SHA256 of that source (``source_sha256``);
 - per-file origin (``file_origins``): the build source path from the same TOC,
   classified by location: wheel, the bundle's own bootloader executable,
@@ -433,7 +434,9 @@ def collect(bundle_root, modules, search_path=None, build=None) -> dict:
     resolved_root = bundle_root.resolve()  # the root _bundle_files made every entry path relative to
     for entry, link_source in pending_links:
         if APP_CONTENTS.match(entry["path"]):
-            file_origins[entry["path"]] = _app_link_origin(entry, file_origins, resolved_root)
+            origin = file_origins[entry["path"]] = _app_link_origin(entry, file_origins, resolved_root)
+            if origin.get("target") in file_origins and origin["target"] not in unmapped_files:
+                unmapped_files.remove(entry["path"])  # the distribution that owns the file covers its link
         else:
             file_origins[entry["path"]] = _link_origin(entry, link_source, entries_by_path, file_origins,
                                                        resolved_root)

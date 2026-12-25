@@ -2688,6 +2688,80 @@
       "version": "3.12.16"
     }
   ],
+  "macos-arm64": [
+    {
+      "bytes": 304571,
+      "file": "radicale-3.9.2.tar.gz",
+      "kind": "source",
+      "name": "Radicale",
+      "note": "publisher sdist, digest verified",
+      "sha256": "d0ac4d537d0d357507eab9792183aee8861bfe8330fa4787574a276a4b091695",
+      "url": "https://files.pythonhosted.org/packages/d1/cc/369803acc91a1c4250ea1e3b5e7f949d9c67932c827d55ff7ec6d207bd97/radicale-3.9.2.tar.gz",
+      "version": "3.9.2"
+    },
+    {
+      "bytes": 1230289,
+      "file": "setuptools-84.2.1.tar.gz",
+      "kind": "source",
+      "name": "setuptools",
+      "sha256": "3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc",
+      "url": "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz",
+      "version": "84.2.1"
+    },
+    {
+      "bytes": 17085,
+      "file": "trove_classifiers-2026.9.21.13.tar.gz",
+      "kind": "source",
+      "name": "trove-classifiers",
+      "sha256": "0a9ebc8d4e2f3e8a22848c5258033035bec17a3012ac3fea16dbaa764489eb71",
+      "url": "https://files.pythonhosted.org/packages/bf/93/af436dfaa845cab5d96f0adbc1e4f3730532d37fa249e4eb796fb1d7fc82/trove_classifiers-2026.9.21.13.tar.gz",
+      "version": "2026.9.21.13"
+    },
+    {
+      "bytes": 20520960,
+      "file": "Python-3.12.10.tar.xz",
+      "kind": "source",
+      "name": "cpython",
+      "sha256": "07ab697474595e06f06647417d3c7fa97ded07afc1a7e4454c5639919b46eaea",
+      "sigstore": {
+        "bundle_url": "https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz.sigstore",
+        "identity": "thomas@python.org",
+        "issuer": "https://accounts.google.com"
+      },
+      "url": "https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz",
+      "version": "3.12.10"
+    },
+    {
+      "bytes": 15487961,
+      "file": "openssl-3.0.16.tar.gz",
+      "kind": "source",
+      "name": "openssl",
+      "note": "same files as the OpenSSL release archive (SHA256 57e03c50feab5d31b152af2b764f10379aecd8ee92f16c985983ce4a99f7ef86) that Mac/BuildScript/build-installer.py in Python-3.12.10.tar.xz names; compared file by file",
+      "sha256": "6bb739ecddbd2cfb6d255eb5898437a9b5739277dee931338d3275bac5d96ba2",
+      "url": "https://github.com/python/cpython-source-deps/archive/refs/tags/openssl-3.0.16.tar.gz",
+      "version": "3.0.16"
+    },
+    {
+      "bytes": 3226385,
+      "file": "sqlite-autoconf-3490100.tar.gz",
+      "kind": "source",
+      "name": "sqlite",
+      "note": "Mac/BuildScript/build-installer.py in Python-3.12.10.tar.xz names this archive and its digest",
+      "sha256": "106642d8ccb36c5f7323b64e4152e9b719f7c0215acf5bfeac3d5e7f97b59254",
+      "url": "https://sqlite.org/2025/sqlite-autoconf-3490100.tar.gz",
+      "version": "3.49.1"
+    },
+    {
+      "bytes": 1490665,
+      "file": "xz-5.2.3.tar.gz",
+      "kind": "source",
+      "name": "xz",
+      "note": "Mac/BuildScript/build-installer.py in Python-3.12.10.tar.xz names this archive and its digest (MD5 ef68674fb47a8b8e741b34e429d86e9d)",
+      "sha256": "71928b357d0a09a12a4b4c5fafca8c31c19b0e7d3b8ebb19622e96f26dbf28cb",
+      "url": "https://tukaani.org/xz/xz-5.2.3.tar.gz",
+      "version": "5.2.3"
+    }
+  ],
   "shared": [
     {
       "bytes": 443394020,

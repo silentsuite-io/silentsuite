@@ -6,6 +6,7 @@
   "admitted": true,
   "platforms": {
     "linux-x86_64": "notices/policy-linux-x86_64.json",
+    "macos-arm64": "notices/policy-macos-arm64.json",
     "windows-x86_64": "notices/policy-windows-x86_64.json"
   },
   "schema_version": 1
