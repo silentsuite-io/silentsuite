@@ -116,7 +116,7 @@ def test_root_failing_integrity_check_is_unavailable_not_missing(sdk, deleted):
 
 @pytest.mark.parametrize("shared", [False, True])
 def test_inventory_with_a_wrapped_key_stored_for_two_collections_is_unavailable(sdk, shared):
-    # Byte-identical wrapped keys in etebase 0.6.1's cache_save shape (see test_collection_list_sync).
+    # Byte-identical wrapped keys in etebase 0.6.5's cache_save shape (see test_collection_list_sync).
     def envelope(wrapped):
         fields = [["item"], 0, wrapped, b"collection-type", None]
         return msgpack.packb([1, list(msgpack.packb(fields, use_bin_type=True))], use_bin_type=True)

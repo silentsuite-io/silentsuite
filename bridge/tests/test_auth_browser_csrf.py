@@ -254,7 +254,7 @@ def test_auth_post_shows_server_problem_instead_of_credentials_error(probe):
     assert "server.example.invalid" not in payload["error"]
 
 
-# Texts as etebase 0.32 (libetebase 0.6.1, reqwest 0.11) and the SilentSuite
+# Texts as etebase 0.32.1 (etebase-rs 0.6.5, reqwest 0.12) and the SilentSuite
 # server produce them for a login attempt.
 @pytest.mark.parametrize(
     ("sdk_text", "expected"),
@@ -264,27 +264,34 @@ def test_auth_post_shows_server_problem_instead_of_credentials_error(probe):
         ("Unauthorized", auth_browser.WRONG_CREDENTIALS_MESSAGE),
         (
             "error sending request for url "
-            "(https://server.example.invalid/api/v1/authentication/login_challenge/): "
-            "error trying to connect: dns error: failed to lookup address information",
+            "(https://server.example.invalid/api/v1/authentication/login_challenge/)",
             auth_browser.UNREACHABLE_MESSAGE,
         ),
+        ("request or response body error", auth_browser.UNREACHABLE_MESSAGE),
+        ("error decoding response body", auth_browser.UNREACHABLE_MESSAGE),
         (
-            "error sending request for url (https://127.0.0.1:1/api/v1/authentication/login_challenge/): "
-            "error trying to connect: tcp connect error: Connection refused (os error 111)",
+            'Failed to decode error response (HTTP 502): "<html>Bad Gateway</html>"',
             auth_browser.UNREACHABLE_MESSAGE,
         ),
-        ("request or response body error: operation timed out", auth_browser.UNREACHABLE_MESSAGE),
+        ('Failed to decode error response (HTTP 500): "Internal"', auth_browser.UNREACHABLE_MESSAGE),
+        ('Failed to decode error response (HTTP 401): "<html>"', auth_browser.WRONG_CREDENTIALS_MESSAGE),
+        ('Failed to decode error response (HTTP 404): "<html>"', auth_browser.NOT_SILENTSUITE_MESSAGE),
+        (
+            'HTTP error 405! Failed to decode error response (HTTP 405): "<html>"...',
+            auth_browser.NOT_SILENTSUITE_MESSAGE,
+        ),
         ("Temporary server error", auth_browser.UNREACHABLE_MESSAGE),
         ("Server error", auth_browser.UNREACHABLE_MESSAGE),
         ("NotFound", auth_browser.NOT_SILENTSUITE_MESSAGE),
         ("Got a redirect - should never happen", auth_browser.NOT_SILENTSUITE_MESSAGE),
-        ("HTTP error 405! Code: 'null'. Detail: 'null'", auth_browser.NOT_SILENTSUITE_MESSAGE),
+        ("HTTP error 405! No details provided.", auth_browser.NOT_SILENTSUITE_MESSAGE),
         ("invalid type: integer `60`, expected struct LoginChallange", auth_browser.NOT_SILENTSUITE_MESSAGE),
         ("missing field `challenge`", auth_browser.NOT_SILENTSUITE_MESSAGE),
         # Details the SilentSuite server itself can send, and other unknown
         # failures, get the neutral text.
         ("Login challenge has expired", auth_browser.SIGN_IN_FAILED_MESSAGE),
         ("User not properly init", auth_browser.SIGN_IN_FAILED_MESSAGE),
+        ("HTTP error 400! Code: 'code'. Something is off", auth_browser.SIGN_IN_FAILED_MESSAGE),
         ("relative URL without a base", auth_browser.SIGN_IN_FAILED_MESSAGE),
     ],
 )
