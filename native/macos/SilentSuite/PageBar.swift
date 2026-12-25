@@ -167,8 +167,7 @@ private struct SyncState: View {
         case .failed: String(localized: "Sync failed")
         case .idle, nil: nil
         }
-        let parts = sync?.phase == .syncing ? [state].compactMap(\.self) : [state, last].compactMap(\.self)
-        let parts = [state, last].compactMap(\.self)
+        let parts = [state, sync?.phase == .syncing ? nil : last].compactMap(\.self)
         return parts.isEmpty ? String(localized: "Not synced yet") : parts.joined(separator: " · ")
     }
 }
