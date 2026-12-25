@@ -14,6 +14,10 @@ use crate::Result;
 
 pub(crate) type SharedView = Arc<Mutex<View>>;
 
+/// Whether changes can be made after a start without a connection. They wait on this device. The web
+/// app only shows its offline copy until the server has answered.
+const EDIT_BEFORE_THE_SERVER_ANSWERS: bool = true;
+
 /// For calendars without a color, as in the web app.
 const COLORS: [&str; 8] = [
     "#10B981", "#3B82F6", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4", "#F97316",
@@ -28,6 +32,11 @@ pub(crate) struct View {
     pub(crate) calendars: BTreeMap<String, CalendarView>,
     /// Calendars with changes that are not here yet. `None` before the first list of calendars.
     pub(crate) behind: Option<BTreeSet<String>>,
+    /// Too much time has passed since the hosted service has confirmed the account. Nothing of it is
+    /// shown until it does.
+    pub(crate) is_locked: bool,
+    /// The app was started, and the server has not answered yet. All this is from the disk.
+    pub(crate) is_from_disk: bool,
 }
 
 #[derive(Default)]
@@ -59,6 +68,8 @@ impl Default for View {
             waiting: Vec::new(),
             calendars: BTreeMap::new(),
             behind: None,
+            is_locked: false,
+            is_from_disk: false,
         }
     }
 }
@@ -81,6 +92,11 @@ impl View {
             SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
             SessionState::SignedIn { access, .. } => match access {
+                _ if self.is_locked
+                    || (self.is_from_disk && !EDIT_BEFORE_THE_SERVER_ANSWERS) =>
+                {
+                    Err(CoreError::AccessUnconfirmed)
+                }
                 AccountAccess::ReadWrite => Ok(()),
                 AccountAccess::ReadOnly => Err(CoreError::ReadOnly),
                 AccountAccess::Unconfirmed => Err(CoreError::AccessUnconfirmed),
@@ -112,6 +128,9 @@ impl View {
     /// By name.
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
         self.require_account()?;
+        if self.is_locked {
+            return Ok(Vec::new());
+        }
         let colors: BTreeMap<&String, Option<String>> = self
             .calendars
             .iter()
@@ -160,7 +179,7 @@ impl View {
         let range = wall_time_to_instant(&zone, from)..wall_time_to_instant(&zone, to);
 
         let mut shown = Vec::new();
-        for (calendar_id, calendar) in &self.calendars {
+        for (calendar_id, calendar) in self.calendars.iter().filter(|_| !self.is_locked) {
             for (item, stored) in &calendar.events {
                 for occurrence in stored.event.shown_in(&range, &zone) {
                     shown.push(Occurrence {
@@ -184,6 +203,10 @@ impl View {
     pub(crate) fn waiting_changes(&self) -> Vec<WaitingChange> {
         let mut waiting = self.waiting.clone();
         for change in &mut waiting {
+            if self.is_locked {
+                change.title.clear();
+                change.content = WaitingContent::Unknown;
+            }
             if let WaitingContent::ForEvent {
                 occurrence_id: Some(id),
                 scope: EditScope::ThisOccurrence,
@@ -205,6 +228,11 @@ impl View {
         device: &TimeZone,
     ) -> Result<EventDetails> {
         self.require_account()?;
+        if self.is_locked {
+            return Err(CoreError::ServerUnreachable {
+                detail: "the account was not confirmed for too long".to_owned(),
+            });
+        }
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         let absent = || self.absent(calendar_id);
         let calendar = self.calendars.get(calendar_id).ok_or_else(absent)?;

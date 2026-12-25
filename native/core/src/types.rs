@@ -186,7 +186,7 @@ pub enum AccountAccess {
     /// The account can be read but not changed, for example after a hosted trial ended.
     ReadOnly,
     /// The hosted service has not confirmed the account, and no earlier answer counts any more. No
-    /// changes until then. Each start of the app still begins like this for a moment.
+    /// changes until then.
     Unconfirmed,
 }
 

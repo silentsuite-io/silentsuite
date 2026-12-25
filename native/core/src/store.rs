@@ -17,6 +17,7 @@ use std::time::Duration;
 use rusqlite::types::FromSql;
 use rusqlite::{params, Connection, Error, ErrorCode, OpenFlags, OptionalExtension, Transaction};
 
+pub(crate) const EXTENSION: &str = "db";
 const VERSION: i64 = 1;
 const TABLES: &str = "
     BEGIN IMMEDIATE;
@@ -204,6 +205,13 @@ impl Store {
         work(&writer)?;
         writer.0.commit()?;
         Ok(())
+    }
+
+    /// From now on there is no more space than what is in use.
+    #[cfg(test)]
+    pub(crate) fn fill_disk(&self) {
+        // SQLite does not go below that.
+        self.db.pragma_update(None, "max_page_count", 1).unwrap();
     }
 
     /// Deletes what came from the server, so that nothing of it can be read in the file. The changes
@@ -507,8 +515,7 @@ mod tests {
         let folder = Folder::new("store-full");
         let (mut store, _) = Store::open(&folder.db()).unwrap();
         fill(&mut store);
-        // SQLite does not go below the pages in use.
-        store.db.pragma_update(None, "max_page_count", 1).unwrap();
+        store.fill_disk();
         let put = |store: &mut Store| {
             store.write(|copy| copy.put_change(8, &record("change-eight").repeat(10)))
         };

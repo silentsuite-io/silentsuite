@@ -22,6 +22,7 @@ enum Left {
 }
 
 /// All markers of one data folder.
+#[derive(Clone)]
 pub(crate) struct Wipes {
     /// With a folder for each server, and in it the store files.
     folder: PathBuf,
@@ -64,31 +65,56 @@ impl Wipes {
                 let _ = files::replace(&marker, FILES_ONLY);
                 left = Left::FilesOnly;
             }
-            let deleted = store::delete(&marker.with_extension("db"));
+            let deleted = store::delete(&marker.with_extension(store::EXTENSION));
             if deleted.is_ok() && left == Left::FilesOnly {
                 let _ = fs::remove_file(marker);
             }
         }
+        // Only those that are empty.
+        for server in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            let _ = fs::remove_dir(server.path());
+        }
+        let _ = fs::remove_dir(&self.folder);
+    }
+
+    /// Every store file that is not to be deleted anyway, of whatever account.
+    pub(crate) fn store_files(&self) -> Vec<PathBuf> {
+        let mut files = self.files_with(store::EXTENSION);
+        files.retain(|file| !Self::is_marked(file));
+        files
+    }
+
+    /// Deletes a store file, now or at a later start. The session has nothing to do with it.
+    pub(crate) fn delete(store_file: &Path) {
+        let marker = marker_of(store_file);
+        let _ = files::replace(&marker, FILES_ONLY);
+        if store::delete(store_file).is_ok() {
+            let _ = fs::remove_file(marker);
+        }
     }
 
     fn left(&self) -> Vec<(PathBuf, Left)> {
-        let mut left = Vec::new();
-        for server in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
-            for file in fs::read_dir(server.path()).into_iter().flatten().flatten() {
-                let file = file.path();
-                if file.extension().is_some_and(|end| end == EXTENSION) {
-                    // One that cannot be read may be the first stage.
-                    let is_later = fs::read_to_string(&file).is_ok_and(|text| text == FILES_ONLY);
-                    let stage = if is_later {
-                        Left::FilesOnly
-                    } else {
-                        Left::SecretAndFiles
-                    };
-                    left.push((file, stage));
-                }
-            }
-        }
-        left
+        let stage = |file: PathBuf| {
+            // One that cannot be read may be the first stage.
+            let is_later = fs::read_to_string(&file).is_ok_and(|text| text == FILES_ONLY);
+            let left = if is_later {
+                Left::FilesOnly
+            } else {
+                Left::SecretAndFiles
+            };
+            (file, left)
+        };
+        let markers = self.files_with(EXTENSION);
+        markers.into_iter().map(stage).collect()
+    }
+
+    fn files_with(&self, extension: &str) -> Vec<PathBuf> {
+        let servers = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        servers
+            .flat_map(|server| fs::read_dir(server.path()).into_iter().flatten().flatten())
+            .map(|file| file.path())
+            .filter(|file| file.extension().is_some_and(|end| end == extension))
+            .collect()
     }
 }
 
@@ -163,5 +189,18 @@ mod tests {
         assert!(wipes.wants_secret_deleted());
         Wipes::cancel(&file);
         assert!(!Wipes::is_marked(&file) && file.exists());
+    }
+
+    #[test]
+    fn files_go_without_the_session() {
+        let folder = Folder::new("wipe-files");
+        let wipes = Wipes::new(folder.0.clone());
+        let (first, other) = (add(&folder, "first.db"), add_undeletable(&folder, "other.db"));
+        assert_eq!(wipes.store_files().len(), 2);
+        wipes.store_files().iter().for_each(|file| Wipes::delete(file));
+        assert!(!first.exists() && !Wipes::is_marked(&first));
+        // It is tried again later.
+        assert!(Wipes::is_marked(&other) && !wipes.wants_secret_deleted());
+        assert_eq!(wipes.store_files(), [] as [PathBuf; 0]);
     }
 }

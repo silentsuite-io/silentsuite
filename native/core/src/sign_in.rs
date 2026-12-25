@@ -42,6 +42,8 @@ pub(crate) struct SignedIn {
     pub(crate) tokens: Tokens,
     /// `None` for a self-hosted server, and until Billing has admitted the account.
     pub(crate) admission: Option<Admission>,
+    /// When that was, in milliseconds since 1970.
+    pub(crate) admitted_at: Option<i64>,
 }
 
 /// A [`SignedIn`] in the app's secret store.
@@ -54,6 +56,9 @@ struct Secret {
     access: String,
     grant: Option<String>,
     admission: Option<Admission>,
+    /// Missing in what an older app has stored.
+    #[serde(default)]
+    admitted_at: Option<i64>,
 }
 
 const SECRET_VERSION: u8 = 1;
@@ -68,6 +73,7 @@ impl SignedIn {
             access: self.tokens.access.clone(),
             grant: self.tokens.grant.clone(),
             admission: self.admission,
+            admitted_at: self.admitted_at,
         })
         .expect("strings can be encoded")
     }
@@ -86,6 +92,7 @@ impl SignedIn {
                 grant: secret.grant,
             },
             admission: secret.admission,
+            admitted_at: secret.admitted_at,
         })
     }
 
@@ -355,6 +362,7 @@ impl Exchange {
             account,
             tokens,
             admission: None,
+            admitted_at: None,
         })
     }
 

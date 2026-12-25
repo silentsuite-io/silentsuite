@@ -718,6 +718,20 @@ fn a_session_outlives_the_app_if_the_user_wants() {
         other_client(RETURNER, &["expire"], "");
     }
 
+    // Without a connection the app shows what it has read before.
+    let lost = Lost::everything();
+    let client = reopen(&store);
+    assert_eq!(week(&client), here);
+    wait_until("the failed sync", || phase(&client) == SyncPhase::Offline);
+    assert_eq!(week(&client), here);
+    let status = block_on(client.sync_status()).unwrap();
+    assert_eq!(status.copy_state, OfflineCopy::Kept);
+    assert!(status.last_synced.is_some());
+    drop(lost);
+    block_on(client.sync_now()).unwrap();
+    wait_until("the sync", || shows_it(&client));
+    drop(client);
+
     // Neither is the session deleted, nor can the server be asked to end it.
     let client = reopen(&store);
     wait_until("the event", || shows_it(&client));
@@ -733,10 +747,7 @@ fn a_session_outlives_the_app_if_the_user_wants() {
     drop(client);
     assert!(store.content().is_some());
     let client = reopen(&store);
-    wait_until("the end of the session", || {
-        let state = block_on(client.session_state());
-        matches!(state, Ok(SessionState::Ended { .. }))
-    });
+    assert_eq!(remembered(&client), None);
 
     // The store does not take the new session.
     let signed_in = sign_in_with(&client, RETURNER, password(), true);
@@ -753,6 +764,8 @@ fn a_session_outlives_the_app_if_the_user_wants() {
     block_on(client.sign_out(false)).unwrap();
     drop(client);
     assert_eq!(remembered(&reopen(&store)), None);
+    let pins = only_file(&data_folder(RETURNER));
+    assert!(pins.starts_with(data_folder(RETURNER).join("collection-keys")));
 }
 
 /// What the hosted service's Billing says from now on.

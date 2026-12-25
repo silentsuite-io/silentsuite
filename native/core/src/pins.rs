@@ -42,7 +42,6 @@ impl Pins {
     }
 
     /// Whether each of these keys is the one known for its collection. Learns none.
-    #[allow(dead_code)] // Not used by the account yet.
     pub(crate) fn know(&self, batch: &[(String, String)]) -> bool {
         let pins = self.read().unwrap_or_default();
         batch

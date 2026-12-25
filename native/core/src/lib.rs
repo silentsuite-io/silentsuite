@@ -5,6 +5,7 @@
 
 mod account;
 mod admission;
+mod copy;
 mod days;
 mod event;
 mod fake;
@@ -16,12 +17,11 @@ mod pins;
 mod recurrence;
 mod server;
 mod sign_in;
-#[allow(dead_code)] // Not used by the account yet.
+#[allow(dead_code)] // Changes are not stored yet.
 mod store;
 mod transport;
 mod types;
 mod view;
-#[allow(dead_code)] // Not used by the account yet.
 mod wipe;
 mod zones;
 
@@ -737,7 +737,7 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if let Account::Real(account) = &self.account {
-                account.show_remembered();
+                account.show_state();
             }
         }
     }
@@ -819,5 +819,8 @@ pub fn device_zone() -> String {
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 
+#[cfg(test)]
+#[allow(dead_code)] // Some is for changes that wait, which come next.
+mod test_server;
 #[cfg(test)]
 mod tests;
