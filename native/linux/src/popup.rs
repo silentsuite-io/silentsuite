@@ -113,6 +113,7 @@ impl Menu {
 
     /// `opener` has the focus again afterwards, and `place` is what the menu opens under.
     pub fn open(self, place: &impl IsA<gtk::Widget>, opener: &gtk::Button) {
+        let place = place.upcast_ref::<gtk::Widget>();
         self.popover.set_parent(place);
         opener.update_state(&[accessible::State::Expanded(Some(true))]);
         place.add_css_class("has-menu");

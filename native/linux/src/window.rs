@@ -15,9 +15,7 @@ use crate::agenda::AgendaView;
 use crate::app::{self, NAME};
 use crate::contact_editor::ContactEditor;
 use crate::contacts::ContactsView;
-use crate::dates::{
-    add_months, first_of_month, first_weekday, six_weeks, today, Mode,
-};
+use crate::dates::{add_months, first_of_month, first_weekday, six_weeks, today, Mode};
 use crate::editor::Editor;
 use crate::event::{arrange, color_styles};
 use crate::frame::{Frame, Problem, Target};
@@ -606,7 +604,9 @@ impl MainWindow {
             );
             preferences::open(&main.reminders, &main.window, chosen);
         });
-        self.on(&action("account", None), |main, _| main.show_area(Area::Settings));
+        self.on(&action("account", None), |main, _| {
+            main.show_area(Area::Settings)
+        });
         self.on(&action("not-yet", None), |main, _| {
             let main = main.clone();
             glib::spawn_future_local(async move { main.say(NOT_YET[0], NOT_YET[1]).await });
@@ -680,8 +680,7 @@ impl MainWindow {
         );
         self.pages.add_named(&adw::Bin::new(), Some("sign-in"));
         self.add_shell();
-        self.pages
-            .add_named(&self.shell.root, Some("calendar"));
+        self.pages.add_named(&self.shell.root, Some("calendar"));
 
         let menu = gtk::MenuButton::builder()
             .icon_name("lucide-menu-symbolic")
@@ -690,9 +689,7 @@ impl MainWindow {
             .primary(true)
             .build();
         name_menu_button(&menu, "Main Menu");
-        let frame = adw::HeaderBar::builder()
-            .css_classes(["frame-bar"])
-            .build();
+        let frame = adw::HeaderBar::builder().css_classes(["frame-bar"]).build();
         frame.pack_start(&menu);
         let content = adw::ToolbarView::builder().content(&self.pages).build();
         content.add_top_bar(&frame);
@@ -1291,9 +1288,10 @@ impl MainWindow {
         };
         let client = self.model.client.clone();
         let editor = match area {
-            Area::Calendar => Editor::open(client, self.model.calendars(), target, &self.window),
             Area::Tasks => TaskEditor::open(client, self.lists(area), target, &self.window),
             Area::Contacts => ContactEditor::open(client, self.lists(area), target, &self.window),
+            // Nothing in the other areas has an editor yet.
+            _ => Editor::open(client, self.model.calendars(), target, &self.window),
         };
         // What was saved was drawn anew behind the dialog, so the focus has no place to go back to.
         editor.dialog.connect_closed(glib::clone!(

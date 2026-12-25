@@ -240,10 +240,7 @@ mod tests {
     fn a_week_is_named_like_in_the_web_app() {
         let title = |date| Mode::Week.title(date, 1);
         assert_eq!(title(day(2026, 12, 24)), "December 21–27, 2026");
-        assert_eq!(
-            title(day(2026, 12, 1)),
-            "November 30 – December 6, 2026"
-        );
+        assert_eq!(title(day(2026, 12, 1)), "November 30 – December 6, 2026");
         assert_eq!(
             title(day(2026, 12, 31)),
             "December 28, 2026 – January 3, 2027"

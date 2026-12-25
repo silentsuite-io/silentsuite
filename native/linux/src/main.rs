@@ -45,7 +45,10 @@ const SERVICE: &str = "--gapplication-service";
 fn main() -> glib::ExitCode {
     // A made-up account in memory, for the UI tests.
     let is_demo = is_given("--demo");
-    if let Some(time) = std::env::var("SILENTSUITE_DEMO_NOW").ok().filter(|_| is_demo) {
+    if let Some(time) = std::env::var("SILENTSUITE_DEMO_NOW")
+        .ok()
+        .filter(|_| is_demo)
+    {
         dates::stop_the_clock(&time);
     }
     let in_background = is_given(reminders::BACKGROUND);
