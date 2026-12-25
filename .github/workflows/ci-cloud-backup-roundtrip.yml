@@ -61,9 +61,8 @@ jobs:
 
     env:
       # Shared by the server and the script that writes the backup files.
-      DJANGO_SETTINGS_MODULE: etebase_server.postgres_test_settings
-      ETEBASE_TEST_POSTGRES_PASSWORD: ci-test-only
-      DJANGO_MEDIA_ROOT: ${{ github.workspace }}/roundtrip/media
+      DJANGO_SETTINGS_MODULE: etebase_server.settings
+      ETEBASE_EASY_CONFIG_PATH: ${{ github.workspace }}/roundtrip/etebase-server.ini
       # The 100 MiB item goes up in one request, above the default limit of 64 MiB.
       ETEBASE_MAX_REQUEST_BYTES: "268435456"
       ROUNDTRIP_SERVER: http://127.0.0.1:3735
@@ -98,7 +97,19 @@ jobs:
         working-directory: server
         run: |
           # The server mounts its static folder at start; nothing here needs what is in it.
-          mkdir -p static "$DJANGO_MEDIA_ROOT" "$ROUNDTRIP_OUT"
+          mkdir -p static "$ROUNDTRIP_OUT"
+          cat > "$ETEBASE_EASY_CONFIG_PATH" <<EOF
+          [global]
+          media_root = $GITHUB_WORKSPACE/roundtrip/media
+          [allowed_hosts]
+          allowed_host1 = 127.0.0.1
+          [database]
+          engine = django.db.backends.postgresql
+          name = etebase_test
+          user = postgres
+          password = ci-test-only
+          host = 127.0.0.1
+          EOF
           python manage.py migrate --verbosity 0
           uvicorn etebase_server.asgi:application --host 127.0.0.1 --port 3735 --no-access-log > ../roundtrip/server.log 2>&1 &
           curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused "$ROUNDTRIP_SERVER/api/v1/authentication/is_etebase/"
