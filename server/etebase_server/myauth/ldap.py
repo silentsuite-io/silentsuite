@@ -32,18 +32,18 @@ class LDAPConnection:
     def get_instance():
         """To get a Singleton"""
         if not LDAPConnection.__instance__:
-            return LDAPConnection()
-        else:
-            return LDAPConnection.__instance__
+            LDAPConnection.__instance__ = LDAPConnection()
+        return LDAPConnection.__instance__
 
     def __init__(self):
         # Cache some settings
         self.__LDAP_FILTER = ldap_setting("FILTER", "")
         self.__LDAP_SEARCH_BASE = ldap_setting("SEARCH_BASE", "")
 
-        # The time a cache entry is valid (in hours)
+        # The time a cache entry is valid (in hours). Empty when it is not configured.
+        cache_ttl = ldap_setting("CACHE_TTL", "")
         try:
-            self.__LDAP_CACHE_TTL = int(ldap_setting("CACHE_TTL", ""))
+            self.__LDAP_CACHE_TTL = 1 if cache_ttl == "" else int(cache_ttl)
         except ValueError:
             logging.error("Invalid value for cache_ttl. Defaulting to 1 hour")
             self.__LDAP_CACHE_TTL = 1
