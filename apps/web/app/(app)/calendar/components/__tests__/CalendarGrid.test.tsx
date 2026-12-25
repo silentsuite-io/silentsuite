@@ -614,6 +614,29 @@ describe('CalendarGrid timed-event integration', () => {
       expect(mocks.calendarState.updateEvent.mock.calls.map(([id]) => id)).toEqual(['grabbed'])
     })
 
+    it.each([
+      ['grabbed near its start', utc(15), utc(17), utc(15, 6), 60, utc(16), utc(18)],
+      ['grabbed in the middle', utc(15), utc(17), utc(16), 60, utc(16), utc(18)],
+      ['grabbed near its end', utc(12), utc(16), utc(15, 42), -90, utc(10, 30), utc(14, 30)],
+      ['starting at a quarter past', utc(15, 15), utc(16), utc(15, 30), 60, utc(16, 15), utc(17)],
+      ['no further than the end of the day', utc(20), utc(22), utc(21), 110, utc(21), utc(23)],
+    ])('moves by the distance dragged: %s', (_name, start, end, from, minutes, newStart, newEnd) => {
+      const { target, y } = grab(start, end, utc(8), utc(9))
+      const to = y(new Date(from.getTime() + minutes * 60_000))
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(from) })
+      fireEvent.mouseMove(target, { clientX: 20, clientY: to })
+      fireEvent.mouseUp(target, { clientX: 20, clientY: to })
+      expect(mocks.calendarState.updateEvent.mock.calls).toEqual([['grabbed', { startDate: newStart, endDate: newEnd }]])
+    })
+
+    it('does not change when dropped where it was grabbed', () => {
+      const { target, y } = grab(utc(15), utc(17), utc(8), utc(9))
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(16)) })
+      fireEvent.mouseMove(target, { clientX: 28, clientY: y(utc(16)) })
+      fireEvent.mouseUp(target, { clientX: 28, clientY: y(utc(16)) })
+      expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    })
+
     it('by touch, too', () => {
       vi.useFakeTimers()
       try {
