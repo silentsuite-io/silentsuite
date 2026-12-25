@@ -83,6 +83,8 @@ pub(crate) struct TestServer {
     pub(crate) forgotten: Cell<u32>,
     /// Status and code for everything that is to be saved.
     pub(crate) refuses: Cell<Option<(u16, &'static str)>>,
+    /// Single items come in a form that nobody can read.
+    pub(crate) is_broken: Cell<bool>,
 }
 
 fn missing() -> Reply {
@@ -101,6 +103,7 @@ impl TestServer {
             page: Cell::new(usize::MAX),
             forgotten: Cell::new(0),
             refuses: Cell::new(None),
+            is_broken: Cell::new(false),
         })
     }
 
@@ -338,6 +341,7 @@ impl Http for TestServer {
             ["collection", "list_multi"] => self.list_collections(&query, request.body),
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
+            ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
             ["collection", calendar, "item", item] => self.item(calendar, item),
             ["collection", calendar, "item", item, "revision"] => {
                 self.revisions(calendar, item, &query)
@@ -356,20 +360,49 @@ pub(crate) enum Loses {
     Requests,
     /// It is saved, but the app gets no answer.
     Answers,
+    /// What is to be saved arrives only just before the next one.
+    Time,
 }
 
 /// The app's connection. Other clients have their own.
 pub(crate) struct Line {
     pub(crate) server: Rc<TestServer>,
     pub(crate) loses: Cell<Loses>,
+    late: RefCell<Option<(String, Vec<u8>)>>,
+    /// Happens before the next one is saved, and after a late one.
+    pub(crate) before_save: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Line {
+    pub(crate) fn new(server: Rc<TestServer>) -> Self {
+        Self {
+            server,
+            loses: Cell::new(Loses::Nothing),
+            late: RefCell::default(),
+            before_save: RefCell::default(),
+        }
+    }
 }
 
 impl Http for Line {
     fn send(&self, request: &Request) -> Reply {
         let is_save = request.url.path().ends_with("/transaction/");
+        if is_save && self.loses.get() == Loses::Nothing {
+            if let Some((calendar, body)) = self.late.take() {
+                assert!(self.server.save(&calendar, &body).is_ok());
+            }
+            if let Some(work) = self.before_save.take() {
+                work();
+            }
+        }
         match self.loses.get() {
             Loses::Everything => Err(NoAnswer::NotSent),
             Loses::Requests if is_save => Err(NoAnswer::Unanswered),
+            Loses::Time if is_save => {
+                let calendar = request.url.path().split('/').nth(4).unwrap();
+                *self.late.borrow_mut() = Some((calendar.to_owned(), request.body.to_vec()));
+                Err(NoAnswer::Unanswered)
+            }
             Loses::Answers if is_save => {
                 let _ = self.server.send(request);
                 Err(NoAnswer::Unanswered)

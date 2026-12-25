@@ -20,7 +20,7 @@ const require = createRequire(new URL('../../../packages/core/package.json', imp
 const Etebase = require('etebase')
 const { decode, encode } = require('@msgpack/msgpack')
 const CALENDAR = 'etebase.vevent'
-const { SS_FIXTURE_SERVER: server, SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
+const { SS_FIXTURE_DIRECT: server, SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
 const [command, uid] = process.argv.slice(2)
 // The server limits how often one user signs in, so the session is kept between the commands.
 const session = path.join(work, `${user}.session`)

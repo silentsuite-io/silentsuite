@@ -17,26 +17,22 @@ const BERLIN: &str = "Europe/Berlin";
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// What outlives the app: a server with a calendar, and this device with a stored session.
-struct Device {
-    server: Rc<TestServer>,
-    line: Rc<Line>,
-    other: Other,
-    secrets: Arc<Secrets>,
-    calendar: String,
+pub(super) struct Device {
+    pub(super) server: Rc<TestServer>,
+    pub(super) line: Rc<Line>,
+    pub(super) other: Other,
+    pub(super) secrets: Arc<Secrets>,
+    pub(super) calendar: String,
 }
 
 impl Device {
-    fn new(is_hosted: bool) -> Self {
+    pub(super) fn new(is_hosted: bool) -> Self {
         etebase::init().unwrap();
         let server = TestServer::new();
         let other = Other::new(&server);
-        let line = Line {
-            server: server.clone(),
-            loses: Cell::new(Loses::Nothing),
-        };
         let device = Self {
             calendar: other.add_calendar("Home"),
-            line: Rc::new(line),
+            line: Rc::new(Line::new(server.clone())),
             secrets: Arc::default(),
             server,
             other,
@@ -49,7 +45,7 @@ impl Device {
         device
     }
 
-    fn set_admitted_at(&self, at: i64) {
+    pub(super) fn set_admitted_at(&self, at: i64) {
         let mut secret = lock(&self.secrets.secret);
         let mut signed_in =
             SignedIn::from_secret(secret.as_ref().unwrap(), &Hosted::default()).unwrap();
@@ -64,7 +60,7 @@ impl Device {
         signed_in.unwrap().admitted_at
     }
 
-    fn start(&self) -> RealAccount {
+    pub(super) fn start(&self) -> RealAccount {
         let (changes, _) = mpsc::channel();
         let folder = self.folder().to_owned();
         let (hosted, view) = (Hosted::default(), SharedView::default());
@@ -75,22 +71,22 @@ impl Device {
         account
     }
 
-    fn start_offline(&self) -> RealAccount {
+    pub(super) fn start_offline(&self) -> RealAccount {
         self.line.loses.set(Loses::Everything);
         self.start()
     }
 
     /// Starts, reads everything and stops.
-    fn sync_once(&self) {
+    pub(super) fn sync_once(&self) {
         self.line.loses.set(Loses::Nothing);
         assert_eq!(sync(&mut self.start()), SyncPhase::Idle);
     }
 
-    fn folder(&self) -> &std::path::Path {
+    pub(super) fn folder(&self) -> &std::path::Path {
         &self.secrets.folder.0
     }
 
-    fn store_file(&self) -> PathBuf {
+    pub(super) fn store_file(&self) -> PathBuf {
         only_file(&self.folder().join("offline")).with_extension("db")
     }
 }
@@ -108,7 +104,7 @@ fn only_file(folder: &std::path::Path) -> PathBuf {
 }
 
 /// Until the sync ends in some way.
-fn sync(account: &mut RealAccount) -> SyncPhase {
+pub(super) fn sync(account: &mut RealAccount) -> SyncPhase {
     account.sync_now().unwrap();
     for _ in 0..100 {
         account.step();
@@ -121,7 +117,7 @@ fn sync(account: &mut RealAccount) -> SyncPhase {
     panic!("the sync does not end");
 }
 
-fn event(title: &str) -> String {
+pub(super) fn event(title: &str) -> String {
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{title}\r\nSUMMARY:{title}\r\n\
          DTSTART;TZID=Europe/Berlin:20260602T100000\r\n\
@@ -130,7 +126,7 @@ fn event(title: &str) -> String {
 }
 
 /// Of the events of a week.
-fn titles(account: &RealAccount) -> Vec<String> {
+pub(super) fn titles(account: &RealAccount) -> Vec<String> {
     let first = CivilDate {
         year: 2026,
         month: 6,
@@ -143,27 +139,27 @@ fn titles(account: &RealAccount) -> Vec<String> {
     titles
 }
 
-fn nothing() -> [String; 0] {
+pub(super) fn nothing() -> [String; 0] {
     []
 }
 
-fn calendars(account: &RealAccount) -> Vec<String> {
+pub(super) fn calendars(account: &RealAccount) -> Vec<String> {
     let calendars = lock(&account.view).calendars().unwrap();
     calendars.into_iter().map(|one| one.name).collect()
 }
 
-fn copy_state(account: &RealAccount) -> OfflineCopy {
+pub(super) fn copy_state(account: &RealAccount) -> OfflineCopy {
     lock(&account.view).sync.copy_state
 }
 
-fn access(account: &RealAccount) -> Option<AccountAccess> {
+pub(super) fn access(account: &RealAccount) -> Option<AccountAccess> {
     match lock(&account.view).session {
         SessionState::SignedIn { access, .. } => Some(access),
         _ => None,
     }
 }
 
-fn is_signed_out(account: &RealAccount) -> bool {
+pub(super) fn is_signed_out(account: &RealAccount) -> bool {
     lock(&account.view).session == SessionState::SignedOut
 }
 
@@ -174,7 +170,7 @@ fn error_for(account: &RealAccount, calendar: &str) -> CoreError {
     details.unwrap_err()
 }
 
-fn sign_in(account: &mut RealAccount, remember: bool) -> Result<SignInStep> {
+pub(super) fn sign_in(account: &mut RealAccount, remember: bool) -> Result<SignInStep> {
     let server = ServerChoice::SelfHosted {
         url: "https://sync.example.com".to_owned(),
     };

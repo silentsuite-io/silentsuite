@@ -20,6 +20,8 @@ const WRITER: &str = "writer@example.test";
 const UNLUCKY: &str = "unlucky@example.test";
 const RETURNER: &str = "returner@example.test";
 const SUBSCRIBER: &str = "subscriber@example.test";
+const TRAVELLER: &str = "traveller@example.test";
+const COLLEAGUE: &str = "colleague@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -258,8 +260,17 @@ impl Writer {
         block_on(self.client.update_event(id, revision, draft, scope, None)).unwrap()
     }
 
-    fn retry(&self, change_id: &str) -> SaveResult {
-        block_on(self.client.retry_change(change_id.to_owned())).unwrap()
+    /// The next sync does the same by itself, so it can be done already.
+    fn retry(&self, change_id: &str) {
+        let retried = block_on(self.client.retry_change(change_id.to_owned()));
+        let is_done = matches!(retried, Ok(SaveResult::Saved) | Err(CoreError::NotFound));
+        assert!(is_done, "{retried:?}");
+    }
+
+    /// A whole sync. After a lost answer the app only sends again once the server has answered.
+    fn sync(&self) {
+        block_on(self.client.sync_now()).unwrap();
+        wait_until("the sync", || phase(&self.client) == SyncPhase::Idle);
     }
 
     fn waiting(&self) -> Vec<String> {
@@ -482,54 +493,53 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     // Saved, but the app does not know. It finds the event and does not save it twice.
     let lost = Lost::answers();
     let save = change_id(app.create("Two", 2));
-    assert_eq!(app.waiting(), ["Two"]);
-    assert_eq!(
-        block_on(app.client.sign_out(false)),
-        Err(CoreError::WaitingChanges { count: 1 })
-    );
-    assert_eq!(app.retry(&save), SaveResult::Saved);
+    app.retry(&save);
     assert!(app.waiting().is_empty());
     // Without the user, the next sync finds it.
     change_id(app.create("Three", 3));
-    assert_eq!(app.waiting(), ["Three"]);
-    drop(lost);
     app.sync_until("the end of the doubt", || app.waiting().is_empty());
-    let three = [(1, "Renewed"), (2, "Two"), (3, "Three")];
-    wait_until("all events", || app.shows(&three));
+    drop(lost);
+    app.sync();
+    assert!(app.shows(&[(1, "Renewed"), (2, "Two"), (3, "Three")]));
     assert_eq!(stored().len(), 3);
 
     // Not saved.
     let lost = Lost::requests();
     let save = change_id(app.rename(&app.open("Two", 2), "Second", ALL));
-    assert_eq!(
-        app.retry(&save),
-        SaveResult::Waiting {
-            change_id: save.clone()
-        }
-    );
+    let retried = block_on(app.client.retry_change(save.clone())).unwrap();
+    assert_eq!(change_id(retried), save);
     assert_eq!(app.waiting(), ["Second"]);
+    // The user sees it all the same.
+    assert!(app.occurrence("Second", 2).waiting);
+    assert_eq!(
+        block_on(app.client.sign_out(false)),
+        Err(CoreError::WaitingChanges { count: 1 })
+    );
     drop(lost);
-    assert_eq!(app.retry(&save), SaveResult::Saved);
+    app.retry(&save);
     stored_with("SUMMARY:Second");
+    app.sync();
 
     // Not saved, and then someone else changed the event.
     let lost = Lost::requests();
     let opened = app.open("Three", 3);
     let save = change_id(app.rename(&opened, "Third", ALL));
-    drop(lost);
     let uid = stored_with("SUMMARY:Three")["uid"]
         .as_str()
         .unwrap()
         .to_owned();
     other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
-    assert_eq!(app.retry(&save), SaveResult::Conflict);
+    drop(lost);
+    app.sync();
     // What the user typed stays until the user no longer needs it.
     let kept = block_on(app.client.waiting_changes()).unwrap();
     assert_eq!(kept[0].state, WaitingState::Conflict);
     let WaitingContent::ForEvent {
         occurrence_id: Some(id),
+        revision: Some(revision),
         scope: ALL,
         draft: Some(typed),
+        schedule_replaced,
     } = kept[0].content.clone()
     else {
         panic!("{kept:?}");
@@ -538,8 +548,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
         (typed.title.as_str(), &id),
         ("Third", &opened.occurrence_id)
     );
-    let left = [(1, "Renewed"), (2, "Second"), (2, "Theirs")];
-    app.sync_until("the other version", || app.shows(&left));
+    // The other client moved it, and the user did not.
+    assert_eq!(typed.span, app.open("Theirs", 2).draft.span);
+    assert!(!schedule_replaced);
+    assert!(app.shows(&[(1, "Renewed"), (2, "Second"), (2, "Theirs")]));
 
     // As long as the event is there, the kept text cannot become a second one.
     let replaces = Some(save.clone());
@@ -552,9 +564,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     assert_eq!(block_on(old), Ok(SaveResult::Conflict));
     assert_eq!(app.waiting(), ["Third"]);
     let now = block_on(app.client.event_details(id.clone())).unwrap();
+    assert_eq!(now.revision, revision);
     let saved = app
         .client
-        .update_event(id, now.revision, now.draft, ALL, replaces);
+        .update_event(id, revision, now.draft, ALL, replaces);
     assert_eq!(block_on(saved), Ok(SaveResult::Saved));
     assert!(app.waiting().is_empty());
     let gone = app.client.discard_change(save);
@@ -578,16 +591,18 @@ fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
     app.sync_until("the series", || has_daily(4));
     let lost = Lost::requests();
     let save = change_id(app.rename(&app.open("Daily", 3), "Once", ONE));
-    drop(lost);
     other_client(WRITER, &["edit", &uid], &series(4));
-    assert_eq!(app.retry(&save), SaveResult::Conflict);
-    app.sync_until("the longer series", || has_daily(5));
+    drop(lost);
+    app.sync();
+    assert!(has_daily(5));
 
     let kept = block_on(app.client.waiting_changes()).unwrap();
     let WaitingContent::ForEvent {
         occurrence_id: Some(id),
+        revision: Some(revision),
         scope: ONE,
         draft: Some(typed),
+        ..
     } = kept[0].content.clone()
     else {
         panic!("{kept:?}");
@@ -602,7 +617,7 @@ fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
     };
     let saved = app
         .client
-        .update_event(id, now.revision, typed, ONE, Some(save));
+        .update_event(id, revision, typed, ONE, Some(save));
     assert_eq!(block_on(saved), Ok(SaveResult::Saved));
     assert!(app.waiting().is_empty());
     stored_with("SUMMARY:Once");
@@ -618,15 +633,16 @@ fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
 
 /// A change without an answer outlives the end of the session.
 fn two_factor_ends_the_session(app: &Writer, password: String) {
+    app.sync();
     let lost = Lost::requests();
-    let save = change_id(app.create("Waiting", 5));
-    drop(lost);
+    change_id(app.create("Waiting", 5));
     let codes = other_client(WRITER, &["two-factor"], "");
+    drop(lost);
     let session = || block_on(app.client.session_state()).unwrap();
     app.sync_until("the end of the session", || {
         matches!(session(), SessionState::Ended { .. })
     });
-    assert!(app.shows(&[(1, "Renewed")]));
+    assert!(app.shows(&[(1, "Renewed"), (5, "Waiting")]));
     let refused = app.client.create_event(draft(&app.calendar, "No", 1), None);
     assert_eq!(block_on(refused), Err(CoreError::SessionEnded));
 
@@ -643,9 +659,103 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     let code = codes.lines().next().unwrap();
     assert_eq!(confirm(TwoFactorMethod::RecoveryCode, code), Ok(()));
     wait_until("the sync", || phase(&app.client) == SyncPhase::Idle);
-    assert_eq!(app.waiting(), ["Waiting"]);
-    assert_eq!(app.retry(&save), SaveResult::Saved);
+    assert!(app.waiting().is_empty());
     stored_with("SUMMARY:Waiting");
+}
+
+/// Titles of what the server has of this user.
+fn titles_of(user: &str) -> Vec<String> {
+    let events: Vec<Value> = serde_json::from_str(&other_client(user, &["show"], "")).unwrap();
+    let title = |event: &Value| {
+        let mut lines = event["content"].as_str().unwrap().split("\r\n");
+        let title = lines.find_map(|line| line.strip_prefix("SUMMARY:"));
+        title.unwrap().to_owned()
+    };
+    let mut titles: Vec<String> = events.iter().map(title).collect();
+    titles.sort();
+    titles
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn changes_made_on_the_way_are_sent_at_home() {
+    const ALL: EditScope = EditScope::AllOccurrences;
+    let password = || setting("SS_FIXTURE_PASSWORD");
+    for user in [TRAVELLER, COLLEAGUE] {
+        other_client(user, &["signup"], "");
+    }
+    let uid = other_client(TRAVELLER, &["add"], &event("Here", ""));
+    let store = Arc::<Store>::default();
+    let start = |store: &Arc<Store>| {
+        let client = open(&data_folder(TRAVELLER), store);
+        let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+        wait_until("the account", || !is_opening());
+        let calendars = block_on(client.calendars()).unwrap_or_default();
+        let calendar = calendars.first().map(|one| one.id.clone());
+        Writer {
+            calendar: calendar.unwrap_or_default(),
+            client,
+        }
+    };
+    let app = start(&store);
+    let signed_in = sign_in_with(&app.client, TRAVELLER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    app.sync();
+    drop(app);
+
+    // Without a connection, and after another start.
+    let lost = Lost::everything();
+    let app = start(&store);
+    assert!(app.shows(&[(2, "Here")]));
+    let first = change_id(app.create("New", 3));
+    let second = change_id(app.rename(&app.open("Here", 2), "There", ALL));
+    let same = change_id(app.rename(&app.open("There", 2), "Away", ALL));
+    assert!(first != second && second == same);
+    drop(app);
+    let app = start(&store);
+    let changes = block_on(app.client.waiting_changes()).unwrap();
+    assert!(changes.iter().all(|change| change.stored));
+    assert_eq!(app.waiting(), ["New", "Away"]);
+    assert!(app.shows(&[(2, "Away"), (3, "New")]));
+    drop(app);
+
+    // Someone else signs in on this device. The changes are not theirs.
+    let other = start(&Arc::default());
+    drop(lost);
+    let refused = sign_in(&other.client, COLLEAGUE, password());
+    assert_eq!(refused, Err(CoreError::WaitingChanges { count: 2 }));
+    drop(other);
+
+    let app = start(&store);
+    app.sync();
+    assert!(app.waiting().is_empty());
+    assert_eq!(titles_of(TRAVELLER), ["Away", "New"]);
+
+    // A lost request and an edit after it, a restart, and someone else was faster.
+    let lost = Lost::requests();
+    let first = change_id(app.rename(&app.open("Away", 2), "Mine", ALL));
+    let second = change_id(app.rename(&app.open("Mine", 2), "Mine too", ALL));
+    drop(app);
+    other_client(TRAVELLER, &["edit", &uid], &event("Theirs", ""));
+    drop(lost);
+    let app = start(&store);
+    app.sync();
+    let changes = block_on(app.client.waiting_changes()).unwrap();
+    let kept: Vec<_> = changes
+        .iter()
+        .map(|change| (change.change_id.as_str(), change.state))
+        .collect();
+    let conflict = WaitingState::Conflict;
+    assert_eq!(kept, [(&*first, conflict), (&*second, conflict)]);
+    assert!(app.shows(&[(2, "Theirs"), (3, "New")]));
+
+    // Only the known keys stay on the device.
+    assert_eq!(block_on(app.client.sign_out(true)), Ok(()));
+    assert_eq!(store.content(), None);
+    let left = fs::read_dir(data_folder(TRAVELLER)).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["collection-keys"]);
+    assert_eq!(titles_of(TRAVELLER), ["New", "Theirs"]);
 }
 
 #[test]
