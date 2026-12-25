@@ -7,19 +7,26 @@ on:
     paths:
       - native/packaging/**
       - .github/workflows/native-packages.yml
+  push:
+    branches: ['feature/native-**']
+    paths:
+      - native/packaging/**
+      - .github/workflows/native-packages.yml
 
 permissions:
   contents: read
 
+# One run for each branch and for each pull request from it: a newer push cancels the older run, and a
+# push to a branch with an open pull request does not run twice.
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
   cancel-in-progress: true
 
 env:
   # The apps are not on one branch yet. Once they are, this commit has them all.
   LINUX: 989fecfe04baf4d149081c3924567683450789cc
   MACOS: c5699b1d864e9082dd83acbe3b7124ea309350c3
-  WINDOWS: d9cc2cf23c0dd10b5b9a71b12d8415913dff65a2
+  WINDOWS: 3907de4718c9b847e0d1ff8f7aa799c8601519c4
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   # The revision native/windows/make-core.ps1 names.

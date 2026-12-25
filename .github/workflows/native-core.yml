@@ -18,7 +18,7 @@ on:
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
   push:
-    branches: [main]
+    branches: [main, 'feature/native-**']
     paths:
       - native/core/**
       - desktop/test/fixtures/**
@@ -42,11 +42,11 @@ env:
   # v0.12.1+v0.32.2 of the C# generator, which belongs to the uniffi version in Cargo.toml.
   BINDGEN_REVISION: b9c7a749336545753068aff0e454cefe392ae22d
 
-# A newer push to the same pull request cancels its superseded run. Every other
-# event gets a group of its own run, so main pushes are never cancelled.
+# One run for each branch and for each pull request from it: a newer push cancels the older run, and a
+# push to a branch with an open pull request does not run twice. Pushes to main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   core:
