@@ -24,7 +24,7 @@ final class TaskTests: AppTestCase {
     func testList() {
         let app = launchTasks()
         for heading in ["Overdue", "Today", "Next 7 Days", "Later", "No Date", "Completed", "Cancelled"] {
-            XCTAssertTrue(text(heading, in: app).exists, heading + app.debugDescription)
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), heading + app.debugDescription)
         }
         screenshot(app, "tasks-light")
 
@@ -59,7 +59,7 @@ final class TaskTests: AppTestCase {
     func testCreateChangeAndDelete() {
         let app = launchTasks()
         create("Paint the fence", in: app)
-        app.switches["Due"].click()
+        app.descendants(matching: .any)["due"].firstMatch.click()
         pick("High", from: "priority", in: app)
         type("Garden", into: app.textFields["label"])
         screenshot(app, "task-new")

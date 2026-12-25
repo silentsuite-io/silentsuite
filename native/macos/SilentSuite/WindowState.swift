@@ -16,12 +16,13 @@ enum CalendarMode: CaseIterable {
 
 /// What the window is about, as the sidebar offers it.
 enum WindowArea: CaseIterable {
-    case calendar, tasks
+    case calendar, tasks, contacts
 
     var title: LocalizedStringResource {
         switch self {
         case .calendar: "Calendar"
         case .tasks: "Tasks"
+        case .contacts: "Contacts"
         }
     }
 
@@ -29,6 +30,7 @@ enum WindowArea: CaseIterable {
         switch self {
         case .calendar: "calendar"
         case .tasks: "checklist"
+        case .contacts: "person.2"
         }
     }
 
@@ -36,6 +38,7 @@ enum WindowArea: CaseIterable {
         switch self {
         case .calendar: "New Event"
         case .tasks: "New Task"
+        case .contacts: "New Contact"
         }
     }
 }
@@ -52,6 +55,8 @@ enum EditorTarget: Hashable, Identifiable {
     case existing(occurrenceID: String)
     case newTask
     case task(id: String)
+    case newContact
+    case contact(id: String)
     /// A change that the core keeps because it was not saved, and why.
     case kept(WaitingChange, SaveProblem)
 
@@ -122,6 +127,7 @@ final class WindowState {
         editor = switch area {
         case .calendar: .new(dayForNewEvent)
         case .tasks: .newTask
+        case .contacts: .newContact
         }
     }
 
@@ -129,6 +135,7 @@ final class WindowState {
         switch area {
         case .calendar: model.canCreate
         case .tasks: model.taskLists.contains(where: \.canWrite)
+        case .contacts: model.addressBooks.contains(where: \.canWrite)
         }
     }
 
@@ -196,6 +203,7 @@ final class WindowState {
             canEdit = model.taskLists.contains(where: \.canWrite)
         case .forContact:
             alert.messageText = String(localized: "“\(change.title)” was not saved")
+            canEdit = model.addressBooks.contains(where: \.canWrite)
         }
         switch problem {
         case .conflict: alert.informativeText = String(localized: "It was changed elsewhere.")
@@ -226,6 +234,7 @@ final class WindowState {
         do {
             try await client.signOut(discardWaitingChanges: discardingChanges)
             hidden = []
+            search = ""
             date = .now
         } catch CoreError.WaitingChanges(let count) {
             changesLostBySignOut = count

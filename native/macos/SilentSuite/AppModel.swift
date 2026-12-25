@@ -19,10 +19,15 @@ final class AppModel {
     private(set) var taskLists: [ItemList] = []
     private(set) var tasks: [TaskEntry] = []
     private(set) var tasksFailed = false
+    private(set) var addressBooks: [ItemList] = []
+    /// Those the search finds, which are all without one.
+    private(set) var contacts: [ContactEntry] = []
+    private(set) var contactsFailed = false
 
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
     @ObservationIgnored private var latestRequest = 0
+    @ObservationIgnored private var contactSearch = ""
 
     init() throws {
         // A made-up account in memory, for the UI tests.
@@ -72,7 +77,7 @@ final class AppModel {
             case .calendars, .events: await readCalendar()
             case .sync: await readSync()
             case .tasks: await readTasks()
-            case .contacts: break
+            case .contacts: await readContacts()
             }
         }
     }
@@ -94,6 +99,7 @@ final class AppModel {
         }
         await readCalendar()
         await readTasks()
+        await readContacts()
     }
 
     private func readSync() async {
@@ -115,6 +121,32 @@ final class AppModel {
             tasksFailed = false
         } catch {
             tasksFailed = true
+        }
+    }
+
+    func findContacts(_ search: String) async {
+        contactSearch = search
+        await readContacts()
+    }
+
+    private func readContacts() async {
+        guard username != nil else {
+            addressBooks = []
+            contacts = []
+            contactsFailed = false
+            return
+        }
+        let search = contactSearch
+        do {
+            let books = try await client.addressBooks()
+            let found = try await client.contacts(search: search)
+            // The user may have typed on meanwhile.
+            guard search == contactSearch else { return }
+            addressBooks = books
+            contacts = found
+            contactsFailed = false
+        } catch {
+            if search == contactSearch { contactsFailed = true }
         }
     }
 

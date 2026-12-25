@@ -38,7 +38,7 @@ struct TaskEditor: View {
                 await editor.load { show(try await client.taskDetails(taskId: id)) }
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
-            case .newTask, .new, .existing:
+            default:
                 guard let list = lists.first else { return editor.close() }
                 fill(TaskForm(listID: list.id))
                 isTitleFocused = true
@@ -54,8 +54,8 @@ struct TaskEditor: View {
                     .accessibilityIdentifier("title")
             }
             Section {
-                day("Start", form.start)
-                day("Due", form.due)
+                day("Start", form.start, "start")
+                day("Due", form.due, "due")
                 if details?.repeats == true {
                     Label("Repeats", systemImage: "repeat").foregroundStyle(.secondary)
                 }
@@ -70,8 +70,9 @@ struct TaskEditor: View {
                 }
                 .accessibilityIdentifier("status")
                 if form.wrappedValue.progress != .completed {
-                    Stepper(value: form.percent, in: 0...99, step: 10) {
-                        LabeledContent("Progress", value: Double(form.wrappedValue.percent) / 100, format: .percent)
+                    LabeledContent("Progress") {
+                        Text(Double(form.wrappedValue.percent) / 100, format: .percent)
+                        Stepper("Progress", value: form.percent, in: 0...99, step: 10).labelsHidden()
                     }
                 }
             }
@@ -109,7 +110,7 @@ struct TaskEditor: View {
         .environment(\.calendar, .pickerInGMT)
     }
 
-    private func day(_ title: LocalizedStringKey, _ day: Binding<TaskForm.Day>) -> some View {
+    private func day(_ title: LocalizedStringKey, _ day: Binding<TaskForm.Day>, _ id: String) -> some View {
         LabeledContent(title) {
             HStack {
                 if day.wrappedValue.isSet {
@@ -123,6 +124,7 @@ struct TaskEditor: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
+                    .accessibilityIdentifier(id)
             }
         }
     }

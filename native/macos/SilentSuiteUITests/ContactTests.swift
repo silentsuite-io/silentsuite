@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+/// The contacts of the core's made-up account.
+final class ContactTests: AppTestCase {
+    private func launchContacts() -> XCUIApplication {
+        let app = launchDemo()
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        return app
+    }
+
+    /// The card is there when its name is: the list does not have this identifier.
+    private func select(_ name: String, in app: XCUIApplication) {
+        text(name, in: app).click()
+        let card = app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'card' AND (value == %@ OR label == %@)", name, name))
+        XCTAssertTrue(card.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func edit(_ name: String, in app: XCUIApplication) {
+        select(name, in: app)
+        app.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func save(in app: XCUIApplication) {
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testListAndCard() {
+        let app = launchContacts()
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "contacts-light")
+
+        // A label the user wrote in another app, and a birthday without a year.
+        select("Zoë Müller", in: app)
+        XCTAssertTrue(text("Boat", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "contact-no-year")
+
+        // Neither a group nor a card of a read-only address book can be edited.
+        for name in ["Choir", "Front Desk"] {
+            select(name, in: app)
+            XCTAssertFalse(app.buttons["Edit"].exists, name + app.debugDescription)
+        }
+
+        app.checkBoxes["Team"].click()
+        XCTAssertTrue(text("Front Desk", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+
+        app.searchFields.firstMatch.click()
+        app.typeText("hopper")
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).exists, app.debugDescription)
+    }
+
+    func testDark() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = launchContacts()
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "contacts-dark")
+    }
+
+    func testFavorite() {
+        let app = launchContacts()
+        select("Zoë Müller", in: app)
+        app.buttons["Add to Favorites"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Remove from Favorites"].firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+    }
+
+    func testCreateChangeAndDelete() {
+        let app = launchContacts()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        // It needs a name.
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        type("Emmy", into: titleField(app))
+        type("Noether", into: app.textFields["familyName"])
+        type("+49 30 23125 106", into: app.textFields["phone"])
+        screenshot(app, "contact-new")
+        save(in: app)
+        select("Emmy Noether", in: app)
+        XCTAssertTrue(app.links["+49 30 23125 106"].waitForExistence(timeout: 5), app.debugDescription)
+
+        edit("Emmy Noether", in: app)
+        replaceTitle("Amalie", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Amalie Noether", in: app).waitForExistence(timeout: 5), app.debugDescription)
+
+        edit("Amalie Noether", in: app)
+        app.buttons["Delete"].firstMatch.click()
+        choose("Delete Contact", in: app)
+        XCTAssertTrue(text("Amalie Noether", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// What the card says and the editor does not show stays as it is.
+    func testEditorKeepsTheRest() {
+        let app = launchContacts()
+        edit("Dr. Grace Hopper", in: app)
+        XCTAssertTrue(text("in winter", in: app).exists, app.debugDescription)
+        app.buttons["Add Email"].click()
+        type("grace@example.org", into: app.textFields["email"])
+        save(in: app)
+        // Also its name, which has a title in front.
+        select("Dr. Grace Hopper", in: app)
+        XCTAssertTrue(app.links["grace@example.org"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("in winter", in: app).exists, app.debugDescription)
+
+        edit("Ada Lovelace", in: app)
+        screenshot(app, "contact-editor")
+    }
+
+    func testConflict() {
+        let app = launchContacts()
+        edit("Ada Lovelace", in: app)
+        replaceTitle("conflict", in: app)
+        type("", into: app.textFields["familyName"])
+        app.textFields["familyName"].typeKey(.delete, modifierFlags: [])
+        app.buttons["Save"].click()
+        waitForProblem(containing: "changed elsewhere", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "conflict")
+        app.buttons["Discard and Reload"].click()
+        XCTAssertTrue(problem(app).waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "Ada")
+    }
+
+    func testUnsavedChangeIsEditedAgain() {
+        let app = launchContacts()
+        create("unconfirmed refused", in: app)
+        saveWithoutAnswer(in: app)
+        app.buttons["Check Again"].click()
+        let edit = app.windows.sheets.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        edit.click()
+        waitForProblem(containing: "refused", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed refused")
+        replaceTitle("Rescued", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+}

@@ -59,7 +59,7 @@ struct EventEditor: View {
                 await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
-            case .newTask, .task:
+            default:
                 break
             }
         }

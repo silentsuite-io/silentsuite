@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-/// What the editors of events and tasks have in common. An editor closes when the core has the
+/// What the editors of events, tasks and contacts have in common. An editor closes when the core has the
 /// change, saved or waiting for the server, or when the user closes it; until then the fields keep
 /// what was typed.
 @MainActor @Observable
@@ -103,6 +103,7 @@ final class EditorState {
 struct EditorFrame<Fields: View>: View {
     let editor: EditorState
     let isFilled: Bool
+    var canSave = true
     let hasTyped: Bool
     /// Whether it is about something that is stored, and not about something new.
     let isStored: Bool
@@ -170,7 +171,7 @@ struct EditorFrame<Fields: View>: View {
                     .disabled(editor.isBusy || isCovered)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!isFilled || !canSend)
+                    .disabled(!isFilled || !canSave || !canSend)
             } else {
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)

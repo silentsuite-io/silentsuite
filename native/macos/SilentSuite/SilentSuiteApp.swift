@@ -79,6 +79,7 @@ private struct MenuCommands: Commands {
             Group {
                 areaItem(.calendar, "1")
                 areaItem(.tasks, "2")
+                areaItem(.contacts, "3")
                 Divider()
             }
             .disabled(isOff)

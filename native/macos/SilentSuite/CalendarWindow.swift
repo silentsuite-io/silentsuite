@@ -20,6 +20,8 @@ struct CalendarWindow: View {
                         ForEach(model.calendars, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
                     case .tasks:
                         ForEach(model.taskLists, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
+                    case .contacts:
+                        ForEach(model.addressBooks, id: \.id) { listToggle($0.id, $0.name, $0.color, $0.canWrite) }
                     }
                 }
             }
@@ -39,6 +41,9 @@ struct CalendarWindow: View {
                 case .tasks:
                     TasksView(model: model, state: state)
                         .navigationTitle(Text(WindowArea.tasks.title))
+                case .contacts:
+                    ContactsView(model: model, state: state)
+                        .navigationTitle(Text(WindowArea.contacts.title))
                 }
             }
             .overlay {
@@ -50,9 +55,11 @@ struct CalendarWindow: View {
                     } actions: {
                         Button("Try Again") { Task { try? await model.client.syncNow() } }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background()
                 } else if hasFailed {
                     ContentUnavailableView("Could Not Load Your Data", systemImage: "exclamationmark.triangle")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background()
                 }
             }
@@ -88,6 +95,7 @@ struct CalendarWindow: View {
         switch state.area {
         case .calendar: model.failed
         case .tasks: model.tasksFailed
+        case .contacts: model.contactsFailed
         }
     }
 
@@ -95,11 +103,12 @@ struct CalendarWindow: View {
         switch target {
         case .new, .existing: EventEditor(model: model, state: state, target: target)
         case .newTask, .task: TaskEditor(model: model, state: state, target: target)
+        case .newContact, .contact: ContactEditor(model: model, state: state, target: target)
         case .kept(let change, _):
-            if case .forTask = change.content {
-                TaskEditor(model: model, state: state, target: target)
-            } else {
-                EventEditor(model: model, state: state, target: target)
+            switch change.content {
+            case .forTask: TaskEditor(model: model, state: state, target: target)
+            case .forContact: ContactEditor(model: model, state: state, target: target)
+            case .forEvent, .unknown: EventEditor(model: model, state: state, target: target)
             }
         }
     }
