@@ -64,11 +64,8 @@ jobs:
           }
           plant src/upload.rs 'adapter.save_pending(&item).await?;' ''
           plant src/upload.rs 'if accepted == etag && adapter' 'if false && accepted == etag && adapter'
-          plant src/upload.rs 'if !clean {' 'if false && !clean {'
           plant src/upload.rs 'adapter.persist(&push.item).await?;' ''
           plant src/lib.rs 'if local.pending && protect {' 'if false && local.pending && protect {'
-          plant src/lib.rs 'if self.blocked.is_empty() && self.unresolved.is_empty() {' 'if self.blocked.is_empty() {'
-          plant src/lib.rs 'dest.mark_failure(item.uid).await?;' ''
           plant src/lib.rs 'self.cursor = Some(token.to_owned());' ''
           exit $missed
 

@@ -549,6 +549,7 @@ impl Destination for World {
     }
 
     async fn apply(&mut self, item: &Item<'_>, action: Action) -> Outcomes<Applied<&'static str>> {
+        let waited = self.by_uid(item.uid).is_some_and(Row::waits);
         self.writing = true;
         let step = self.step(false);
         self.writing = false;
@@ -573,6 +574,7 @@ impl Destination for World {
         }
         if waits && self.replaying {
             // A change since the question above, of an item the server deleted. The app has the same gap.
+            assert!(!waited, "item {} loses a waiting change to a deletion", copy.item);
             let item = copy.item;
             self.tracks[item].raced.push(None);
         }
