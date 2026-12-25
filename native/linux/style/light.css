@@ -158,6 +158,10 @@ button.compact {
   padding: 5px 11px;
 }
 
+*:disabled {
+  -gtk-icon-filter: none;
+}
+
 button.link {
   color: #047857;
 }
@@ -273,9 +277,34 @@ combobox > box > button {
 }
 
 dropdown arrow,
-combobox arrow {
+combobox arrow,
+menubutton arrow {
   color: #475569;
   -gtk-icon-source: -gtk-icontheme("lucide-chevron-down-symbolic");
+}
+
+row .dropdown-arrow {
+  color: #475569;
+}
+
+row.entry .edit-icon {
+  opacity: 0;
+}
+
+row.spin spinbutton,
+row.spin spinbutton:focus-within {
+  background: none;
+  border: none;
+  min-height: 0;
+  outline: none;
+  padding: 0;
+}
+
+row.spin spinbutton > button {
+  border-radius: 6px;
+  margin: 10px 0;
+  min-height: 24px;
+  min-width: 24px;
 }
 
 popover {
@@ -479,6 +508,30 @@ dialog headerbar,
   background: #fcfdff;
   border: none;
   box-shadow: none;
+}
+
+dialog windowcontrols > button {
+  background: none;
+  border: none;
+  color: #475569;
+  min-height: 16px;
+  min-width: 16px;
+  padding: 6px;
+}
+
+dialog windowcontrols > button:hover {
+  background: #f3f5f9;
+  color: #111b27;
+}
+
+dialog windowcontrols > button > image {
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
 }
 
 .question {
@@ -1009,13 +1062,23 @@ popover.nav-hint > contents {
 }
 
 popover.sync-hint > contents {
-  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -2px rgba(0,0,0,0.1);
-  padding: 6px 10px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0 12px 12px;
 }
 
-popover.sync-hint > arrow {
-  background: #c8d2de;
-  border: none;
+popover.sync-hint label {
+  background: #fcfdff;
+  border: 1px solid #c8d2de;
+  border-radius: 6px;
+  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -2px rgba(0,0,0,0.1);
+  padding: 5px 9px;
+}
+
+.hint-arrow {
+  background: linear-gradient(to bottom right, transparent 50%, #c8d2de 50%) 0 0 / 4px 4px no-repeat,
+    linear-gradient(to bottom left, transparent 50%, #c8d2de 50%) 4px 0 / 4px 4px no-repeat;
   min-height: 4px;
   min-width: 8px;
 }

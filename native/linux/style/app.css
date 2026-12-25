@@ -165,6 +165,11 @@ button.compact {
   padding: 5px 11px;
 }
 
+/* What is off is paler as a whole, and its icon not twice. */
+*:disabled {
+  -gtk-icon-filter: none;
+}
+
 button.link {
   color: $primary-text;
 }
@@ -281,9 +286,35 @@ combobox > box > button {
 }
 
 dropdown arrow,
-combobox arrow {
+combobox arrow,
+menubutton arrow {
   color: $muted;
   -gtk-icon-source: -gtk-icontheme("lucide-chevron-down-symbolic");
+}
+
+row .dropdown-arrow {
+  color: $muted;
+}
+
+/* The fields of the web have no pencil. */
+row.entry .edit-icon {
+  opacity: 0;
+}
+
+row.spin spinbutton,
+row.spin spinbutton:focus-within {
+  background: none;
+  border: none;
+  min-height: 0;
+  outline: none;
+  padding: 0;
+}
+
+row.spin spinbutton > button {
+  border-radius: $radius-md;
+  margin: 10px 0;
+  min-height: 24px;
+  min-width: 24px;
 }
 
 popover {
@@ -490,6 +521,30 @@ dialog headerbar,
   background: $background;
   border: none;
   box-shadow: none;
+}
+
+dialog windowcontrols > button {
+  background: none;
+  border: none;
+  color: $muted;
+  min-height: 16px;
+  min-width: 16px;
+  padding: 6px;
+}
+
+dialog windowcontrols > button:hover {
+  background: $surface;
+  color: $foreground;
+}
+
+dialog windowcontrols > button > image {
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
 }
 
 .question {
@@ -1026,14 +1081,25 @@ popover.nav-hint > contents {
   padding: 4px 8px;
 }
 
+/* The space is for the shadow. */
 popover.sync-hint > contents {
-  box-shadow: $shadow-md;
-  padding: 6px 10px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0 12px 12px;
 }
 
-popover.sync-hint > arrow {
-  background: $border;
-  border: none;
+popover.sync-hint label {
+  background: $background;
+  border: 1px solid $border;
+  border-radius: $radius-md;
+  box-shadow: $shadow-md;
+  padding: 5px 9px;
+}
+
+.hint-arrow {
+  background: linear-gradient(to bottom right, transparent 50%, $border 50%) 0 0 / 4px 4px no-repeat,
+    linear-gradient(to bottom left, transparent 50%, $border 50%) 4px 0 / 4px 4px no-repeat;
   min-height: 4px;
   min-width: 8px;
 }

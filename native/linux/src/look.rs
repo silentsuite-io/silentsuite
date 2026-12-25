@@ -196,7 +196,10 @@ pub fn fill(color: &str) -> String {
     let class = format!("fill-{}", color.trim_start_matches('#').to_lowercase());
     FILLS.with(|(provider, rules)| {
         let mut rules = rules.borrow_mut();
-        let rule = format!(".{class} {{ background-color: {color}; border-color: {color}; }}\n");
+        let rule = format!(
+            ".{class} {{ background-color: {color}; border-color: {color}; }}\n\
+             .{class}.is-hidden {{ background-color: transparent; }}\n"
+        );
         if !rules.contains(&rule) {
             rules.push_str(&rule);
             provider.load_from_string(&rules);
@@ -225,6 +228,25 @@ pub fn with_tile(page: adw::StatusPage) -> adw::StatusPage {
         widget = now.first_child();
     }
     page
+}
+
+/// Gives rows and dialogs the icons of the web app where libadwaita sets its own.
+pub fn use_icons(widget: &impl IsA<gtk::Widget>) {
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        if let Some(image) = widget.downcast_ref::<gtk::Image>() {
+            let name = match image.icon_name().as_deref() {
+                Some("pan-down-symbolic") => Some("lucide-chevron-down-symbolic"),
+                Some("window-close-symbolic") => Some("lucide-x-symbolic"),
+                _ => None,
+            };
+            if name.is_some() {
+                image.set_icon_name(name);
+            }
+        }
+        use_icons(&widget);
+        child = widget.next_sibling();
+    }
 }
 
 /// Dialogs appear and go at once, as in the web app. Other things still move.
