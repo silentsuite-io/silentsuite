@@ -1437,6 +1437,23 @@ class ReminderTests(AppTestCase):
         self.press('Quit')
         self.assertEqual(self.app.wait(10), 0)
 
+    def test_window_comes_back(self):
+        """Without an account no reminder comes, and nothing else would say so."""
+        self.launch_demo(is_installed=True)
+        self.turn_reminders_on()
+        for title, shows in [('locked later', 'No Connection'), ('ended later', 'Sign In')]:
+            self.create(title)
+            self.press('Save')
+            self.editor_closes()
+            key('ctrl+w')
+            self.window_goes()
+            self.wait(self.has_window, 'the window does not come back', 20)
+            self.see(shows)
+            if title == 'locked later':
+                self.press('Try Again')
+                self.see('Stand-up,')
+        self.assertTrue(self.field('Password'))
+
     def test_start_without_a_window(self):
         self.launch_demo(is_installed=True)
         self.turn_reminders_on()
