@@ -103,11 +103,9 @@ public sealed partial class TaskSection : Section
         var box = (CheckBox)sender;
         if (box.DataContext is not TaskLine line) return;
         var isDone = box.IsChecked == true;
+        if (await Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone))) return;
         // The box may show another task by the time the answer is here.
-        if (!await Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone)) && box.DataContext == line)
-        {
-            box.IsChecked = line.IsDone;
-        }
+        if (ReferenceEquals(box.DataContext, line)) box.IsChecked = line.IsDone;
     }
 
     private void OnToggleGroup(object sender, RoutedEventArgs e) => (((Button)sender).Tag as TaskHeading)?.Toggle();
