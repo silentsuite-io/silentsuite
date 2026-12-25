@@ -25,9 +25,6 @@ struct SilentSuiteApp: App {
             .frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 1100, height: 720)
-        // Otherwise macOS starts the app without its window if that was hidden at the end.
-        .defaultLaunchBehavior(.presented)
-        .restorationBehavior(.disabled)
         .commands {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)
@@ -68,8 +65,10 @@ private struct MenuCommands: Commands {
     let model: AppModel
     @Bindable var state: WindowState
     let delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        let _ = delegate.openWindow = { openWindow(id: "main") }
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
         let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain
 

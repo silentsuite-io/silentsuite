@@ -10,7 +10,8 @@
       </BuildActionEntry>
     </BuildActionEntries>
   </BuildAction>
-  <TestAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES">
+  <!-- While Xcode records a video of the tests, macOS shows no notifications. -->
+  <TestAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" preferredScreenCaptureFormat="screenshots">
     <Testables>
       <TestableReference skipped="NO" parallelizable="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000003" BuildableName="SilentSuiteUITests.xctest" BlueprintName="SilentSuiteUITests" ReferencedContainer="container:SilentSuite.xcodeproj"/>

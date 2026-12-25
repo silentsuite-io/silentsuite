@@ -19,11 +19,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var guardian: CloseGuard?
     private weak var window: NSWindow?
     private var mayQuit = false
+    var openWindow: () -> Void = {}
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         Self.current = self
         // Later, the click on a notification that started the app would be lost.
         UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// If the window was hidden at the end, macOS starts the app without one.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if NSApp.windows.isEmpty { openWindow() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
