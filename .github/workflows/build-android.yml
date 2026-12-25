@@ -43,6 +43,35 @@ jobs:
           cargo test --release --manifest-path android/sync-core/Cargo.toml -- --nocapture 2>&1 | tail -c 200000 | tee core.txt | grep -v '^thread\|^note' | tail -300
           grep -q 'test result: ok' core.txt && ! grep -q 'test result: FAILED' core.txt
 
+      - name: Planted bugs must be found
+        env:
+          RANDOM_CASES: 50000
+        run: |
+          cd android/sync-core
+          missed=0
+          plant() {
+            git checkout -q -- src/lib.rs src/upload.rs
+            python3 - "$1" "$2" "$3" <<'EOF'
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, (path, old, text.count(old))
+          open(path, "w").write(text.replace(old, new))
+          EOF
+            if cargo test --release random_orders > planted.txt 2>&1; then echo "MISSED: $2"; missed=1
+            elif grep -q 'error: could not compile\|error\[E' planted.txt; then echo "DID NOT COMPILE: $2"; tail -20 planted.txt; missed=1
+            else echo "found: $2 -> $(grep -m1 -E '^(item|it never|assertion|phone)' planted.txt | cut -c1-120)"; fi
+          }
+          plant src/upload.rs 'adapter.save_pending(&item).await?;' ''
+          plant src/upload.rs 'if accepted == etag && adapter' 'if false && accepted == etag && adapter'
+          plant src/upload.rs 'if !clean {' 'if false && !clean {'
+          plant src/upload.rs 'adapter.persist(&push.item).await?;' ''
+          plant src/lib.rs 'if local.pending && protect {' 'if false && local.pending && protect {'
+          plant src/lib.rs 'if self.blocked.is_empty() && self.unresolved.is_empty() {' 'if self.blocked.is_empty() {'
+          plant src/lib.rs 'dest.mark_failure(item.uid).await?;' ''
+          plant src/lib.rs 'self.cursor = Some(token.to_owned());' ''
+          exit $missed
+
   apks:
     name: Build the test APKs
     if: inputs.core_only != 'true'

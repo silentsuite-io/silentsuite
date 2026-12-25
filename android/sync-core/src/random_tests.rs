@@ -142,6 +142,9 @@ struct World {
     tracks: Vec<Track>,
     versions: u32,
     raced_losses: usize,
+    /// Those of this run. An item that this run uploads must keep a later change.
+    raced: Vec<(usize, Vec<Shown>)>,
+    sent: HashSet<usize>,
     stuck: usize,
     log: Vec<String>,
 }
@@ -184,6 +187,8 @@ impl World {
             tracks: Vec::new(),
             versions: 0,
             raced_losses: 0,
+            raced: Vec::new(),
+            sent: HashSet::new(),
             stuck: 0,
             log: Vec::new(),
         }
@@ -262,10 +267,9 @@ impl World {
             let track = &mut self.tracks[item];
             if listing {
                 // The app applies what an ordinary listing returns over a change made meanwhile.
-                track.raced.extend([track.base, track.phone.flatten(), track.server.flatten()]);
-                if let Some(copy) = copy {
-                    track.raced.push((!copy.deleted).then_some(copy.version));
-                }
+                let mut raced = vec![track.base, track.phone.flatten(), track.server.flatten()];
+                raced.extend(copy.map(|copy| (!copy.deleted).then_some(copy.version)));
+                self.raced.push((item, raced));
             }
             track.phone = Some(shown);
         } else {
@@ -348,6 +352,7 @@ impl World {
         self.steps = 0;
         self.uploads = 0;
         self.writes = 0;
+        self.sent.clear();
         let plan = Plan {
             target: self.target,
             writable: true,
@@ -359,6 +364,11 @@ impl World {
         let result = sync(plan, self).now().map(|report| report.outcome);
         self.listing = false;
         self.log.push(format!("sync {result:?}"));
+        for (item, raced) in std::mem::take(&mut self.raced) {
+            if !self.sent.contains(&item) {
+                self.tracks[item].raced.extend(raced);
+            }
+        }
         self.agree();
         result
     }
@@ -763,6 +773,7 @@ impl upload::Adapter for World {
         self.uploads += chunk.len();
         for push in chunk.iter_mut() {
             push.item.etag = self.put(push.item.clone());
+            self.sent.insert(push.item.item);
         }
         // A change while the answer is on its way.
         self.step(false)?;
