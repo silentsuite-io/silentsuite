@@ -3,6 +3,8 @@ import type { Task, TaskICalDate } from '@silentsuite/core'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+const isoDay = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+
 /** The HH:mm of a task's start or due date in this device's zone, or '' when it is a plain date. */
 export function taskTime(date: Date | null | undefined, source?: TaskICalDate): string {
   if (!date || source?.kind === 'date') return ''
@@ -45,7 +47,8 @@ export function taskDatesPatch(next: TaskDays, was: TaskDays, task?: Task): Part
   const startTime = taskTime(task?.start_date, task?.start_ical)
   const dueChanged = next.due !== was.due || (next.due !== '' && next.dueTime !== was.dueTime)
   // iCalendar wants start and due in the same form. The start has no time field of its own, so it
-  // begins at midnight once the due date has a time and is a plain date again without one.
+  // begins at midnight once the due date has a time and is a plain date again without one. A real
+  // start time set in another app is never dropped, even when the due date has none.
   let nextStartTime = startTime
   if (next.due && !isRepeatingTask(task) && (dueChanged || next.start !== was.start)) {
     if (next.dueTime) nextStartTime = startTime || '00:00'
@@ -53,7 +56,9 @@ export function taskDatesPatch(next: TaskDays, was: TaskDays, task?: Task): Part
   }
   const patch: Partial<Task> = {}
   if (next.start !== was.start || (next.start && nextStartTime !== startTime)) {
-    const start = taskDate(next.start, nextStartTime, task?.start_ical ?? task?.due_ical)
+    // Only its form changes unless a day was picked: a day synced meanwhile stays.
+    const day = next.start === was.start && task?.start_date ? isoDay(task.start_date) : next.start
+    const start = taskDate(day, nextStartTime, task?.start_ical ?? task?.due_ical)
     patch.start_date = start.date
     patch.start_ical = start.ical
   }

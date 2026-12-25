@@ -579,9 +579,12 @@ describe('EventDialog edit calendar selection', () => {
       expect(screen.getByLabelText('Reminder 1 time')).toHaveValue('09:00')
       fireEvent.click(allDay)
       expect(screen.getByLabelText('Reminder 1')).toHaveValue('15')
+      // A reminder chosen after switching back counts, not the one shown before.
+      fireEvent.change(screen.getByLabelText('Reminder 1'), { target: { value: '1440' } })
       fireEvent.click(allDay)
+      expect(screen.getByLabelText('Reminder 1')).toHaveValue('1')
       await done()
-      expect(trigger()).toEqual(['PT9H'])
+      expect(trigger()).toEqual(['-PT15H'])
     })
   })
 

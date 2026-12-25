@@ -564,8 +564,9 @@ function TaskDialog({
   // An ISO day, '' for none, or null while the typed date is not valid (Save waits for a valid one).
   const [startDate, setStartDate] = useState<string | null>(dateInputValue(task?.start_date))
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
-  const datesValid = startDate !== null && dueDate !== null
-  const [dueTime, setDueTime] = useState(taskTime(task?.due_date, task?.due_ical))
+  // Null while the typed time cannot be read, like the dates.
+  const [dueTime, setDueTime] = useState<string | null>(taskTime(task?.due_date, task?.due_ical))
+  const datesValid = startDate !== null && dueDate !== null && (!dueDate || dueTime !== null)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
   const repeating = isRepeatingTask(task)
@@ -593,6 +594,8 @@ function TaskDialog({
   const showLists = mode === 'create'
     || (canWrite && moveLists.length > 1 && moveLists.some((list) => list.id === currentListId))
   const linked = useTaskStore((s) => task !== undefined && hasTaskRelation(task, s.tasks))
+  // `task` is what the dialog opened with; this one follows changes synced meanwhile.
+  const current = useTaskStore((s) => s.tasks.find((t) => t.id === task?.id)) ?? task
   // After a copy whose upload was not answered, another try could add a second one.
   const [copyUnknown, setCopyUnknown] = useState(false)
   const keepsList = mode === 'edit' && (linked || copyUnknown)
@@ -651,13 +654,14 @@ function TaskDialog({
 
   const handleSave = useCallback(async () => {
     const trimmed = title.trim()
-    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null) return
+    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || (dueDate && dueTime === null)) return
 
     const was = opened.current
-    const time = dueDate ? dueTime : ''
-    const dates = taskDatesPatch({ start: startDate, due: dueDate, dueTime: time }, was, mode === 'edit' ? task : undefined)
-    // A reminder follows the due time, so it goes when the time is removed.
-    const nextReminder = time || !was.dueTime || reminder === null ? reminder : ''
+    const time = dueDate ? dueTime ?? '' : ''
+    const dates = taskDatesPatch({ start: startDate, due: dueDate, dueTime: time }, was, mode === 'edit' ? current : undefined)
+    // A reminder follows the due time, so it goes when the time is removed. A task that had no time
+    // keeps what it was opened with: one chosen for a time that was cleared again is not saved.
+    const nextReminder = time ? reminder : was.dueTime && reminder !== null ? '' : was.reminder
     const progress = normalizeTaskProgress(status, percentComplete)
 
     if (mode === 'create') {
@@ -694,7 +698,7 @@ function TaskDialog({
         ...(trimmed !== was.title.trim() ? { title: trimmed } : {}),
         ...(description !== was.description ? { description } : {}),
         ...dates,
-        ...(nextReminder !== null && nextReminder !== was.reminder ? { unknownComponents: withTaskReminder(task, nextReminder) } : {}),
+        ...(nextReminder !== null && nextReminder !== was.reminder ? { unknownComponents: withTaskReminder(current, nextReminder) } : {}),
         ...(priority !== was.priority ? { priority } : {}),
         // Status, completion and progress are sent together, and only when one of them changed.
         ...(status !== was.status || percentComplete !== was.percentComplete ? { status, ...progress } : {}),
@@ -744,7 +748,7 @@ function TaskDialog({
       }
     }
     onClose()
-  }, [title, saving, canWrite, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, createTask, updateTask, moveTask, onClose, tp])
+  }, [title, saving, canWrite, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
   if (typeof document === 'undefined') return null
 
@@ -846,7 +850,7 @@ function TaskDialog({
                       required={repeating}
                       placeholder={tp('time')}
                       aria-label={tp('dueTime')}
-                      className={`${timeFormat === '24h' ? 'w-16' : 'w-24'} shrink-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500`}
+                      className={`${timeFormat === '24h' ? 'w-16' : 'w-24'} shrink-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 aria-[invalid]:border-red-500`}
                     />
                   )}
                 </div>
@@ -874,7 +878,8 @@ function TaskDialog({
                           : option === '0' ? tp('atDueTime')
                             : option === '60' ? tr('hourBefore')
                               : option === '1440' ? tr('dayBefore')
-                                : tr('minutesBefore', { count: Number(option) })}
+                                : Number(option) % 1440 === 0 ? tr('daysBefore', { count: Number(option) / 1440 })
+                                  : tr('minutesBefore', { count: Number(option) })}
                       </option>
                     ))}
                   </select>

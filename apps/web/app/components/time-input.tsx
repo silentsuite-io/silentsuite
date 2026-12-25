@@ -6,8 +6,9 @@ import { formatEventTimeInput, parseEventTimeInput } from '@/app/lib/date'
 
 /**
  * A time typed as text in the user's 12- or 24-hour format. `value` is HH:mm, or '' for no time.
- * Every valid entry is reported while typing. Leaving the field shows the last valid time again,
- * and a `required` field cannot be emptied.
+ * Every valid entry is reported while typing. Text that cannot be read is reported as null and stays
+ * marked, so it is not lost unnoticed. A `required` field has no empty or null state: leaving it shows
+ * the last valid time again.
  */
 export function TimeInput({
   value,
@@ -15,8 +16,8 @@ export function TimeInput({
   required = false,
   ...inputProps
 }: {
-  value: string
-  onChange: (time: string) => void
+  value: string | null
+  onChange: (time: string | null) => void
   required?: boolean
   readOnly?: boolean
   placeholder?: string
@@ -24,7 +25,7 @@ export function TimeInput({
   'aria-label': string
 }) {
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
-  const [text, setText] = useState(() => formatEventTimeInput(value, timeFormat))
+  const [text, setText] = useState(() => formatEventTimeInput(value ?? '', timeFormat))
   // The field's own reports coming back as `value` never reformat the text being typed.
   const reported = useRef(value)
   const shownFormat = useRef(timeFormat)
@@ -33,7 +34,7 @@ export function TimeInput({
     if (value === reported.current && timeFormat === shownFormat.current) return
     reported.current = value
     shownFormat.current = timeFormat
-    setText(formatEventTimeInput(value, timeFormat))
+    if (value !== null) setText(formatEventTimeInput(value, timeFormat))
   }, [value, timeFormat])
 
   return (
@@ -44,11 +45,12 @@ export function TimeInput({
       onChange={(e) => {
         setText(e.target.value)
         const time = e.target.value.trim() === '' && !required ? '' : parseEventTimeInput(e.target.value, timeFormat)
-        if (time === null) return
+        if (time === null && required) return
         reported.current = time
         onChange(time)
       }}
-      onBlur={() => setText(formatEventTimeInput(value, timeFormat))}
+      onBlur={() => { if (value !== null) setText(formatEventTimeInput(value, timeFormat)) }}
+      aria-invalid={value === null || undefined}
       {...inputProps}
     />
   )

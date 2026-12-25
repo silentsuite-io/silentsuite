@@ -1813,7 +1813,7 @@ export function EventDialog({
                     const { days, time } = allDayReminder(alarm)
                     const change = (nextDays: number, nextTime: string) => {
                       const value = allDayMinutes(nextDays, nextTime)
-                      setAlarms((prev) => prev.map((current, j) => (j === i ? { ...current, value } : current)))
+                      setAlarms((prev) => prev.map((current, j) => (j === i ? { ...current, value, switched: undefined } : current)))
                     }
                     const dayOptions = ALL_DAY_REMINDER_DAYS.includes(days) ? ALL_DAY_REMINDER_DAYS : [...ALL_DAY_REMINDER_DAYS, days]
                     return (
@@ -1833,7 +1833,7 @@ export function EventDialog({
                         </select>
                         <TimeInput
                           value={time}
-                          onChange={(next) => change(days, next)}
+                          onChange={(next) => { if (next) change(days, next) }}
                           required
                           readOnly={!canWrite || isConnected}
                           aria-label={tr('reminderTime', { number: i + 1 })}
@@ -1850,7 +1850,7 @@ export function EventDialog({
                       value={isCustomAlarm ? 'custom' : alarm}
                       onChange={(e) => {
                         const next = [...alarms]
-                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value }
+                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value, switched: undefined }
                         setAlarms(next)
                       }}
                       disabled={!canWrite || isConnected}
@@ -1875,7 +1875,7 @@ export function EventDialog({
                           value={alarm}
                           onChange={(e) => {
                             const next = [...alarms]
-                            next[i] = { ...next[i]!, value: e.target.value }
+                            next[i] = { ...next[i]!, value: e.target.value, switched: undefined }
                             setAlarms(next)
                           }}
                           onBlur={(e) => {

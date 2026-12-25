@@ -433,6 +433,43 @@ describe('Task due time and reminder', () => {
     expect(content).not.toContain('VALARM')
   })
 
+  it.each([['0', []], ['60', []], ['60', ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:PT0S', 'END:VALARM']]])(
+    'saves no reminder chosen (%s) for a time that was cleared again, and keeps an earlier one', async (choice, before) => {
+      const original = seedTask(['DUE;VALUE=DATE:20260601', ...before])
+      renderWithIntl(<TasksPage />)
+      const dialog = openEditor()
+      type(dialog, '18:00')
+      fireEvent.change(within(dialog).getByLabelText('Reminder'), { target: { value: choice } })
+      type(dialog, '')
+      fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-06-05' } })
+      const { lines, saved } = await saveAndReadContent(dialog, updateItem)
+      expect(lines).toContain('DUE;VALUE=DATE:20260605')
+      expect(saved.unknownComponents).toEqual(original.unknownComponents)
+    })
+
+  it('waits with Save while the typed time cannot be read', () => {
+    usePreferencesStore.setState({ timeFormat: '12h' })
+    seedTask(['DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    type(dialog, '6:30')
+    fireEvent.blur(within(dialog).getByLabelText('Due time'))
+    expect(within(dialog).getByLabelText('Due time')).toHaveValue('6:30')
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+    type(dialog, '6:30 pm')
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('keeps a start day synced while the editor is open', async () => {
+    const task = seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, start_date: new Date(2026, 4, 28), start_ical: { kind: 'date', value: '20260528' } }]))
+    type(dialog, '18:00')
+    const { lines } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain(`DTSTART:${utc(2026, 5, 28)}`)
+  })
+
   it('removes the time, its reminder and the midnight start', async () => {
     seedTask([`DTSTART:${utc(2026, 5, 30)}`, `DUE:${utc(2026, 6, 1, 18)}`, ...alarm('TRIGGER;RELATED=END:-PT15M')])
     renderWithIntl(<TasksPage />)
