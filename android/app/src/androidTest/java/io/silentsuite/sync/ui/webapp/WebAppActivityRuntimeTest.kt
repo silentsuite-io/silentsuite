@@ -2097,9 +2097,8 @@ class WebAppActivityRuntimeTest {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("channel-schema")
         val sibling = addHostedAccount("channel-sibling")
-        // Only the sibling: once the first row stores a mode, its deliberately unsyncable fixture adapter is refused.
-        assertEquals(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy(context)
-            .setMode(sibling, identity(sibling).creationId, SystemSyncPolicy.Type.CALENDAR, SystemSyncPolicy.Mode.BOTH))
+        for (row in listOf(account, sibling)) assertEquals(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy(context)
+            .setMode(row, identity(row).creationId, SystemSyncPolicy.Type.CALENDAR, SystemSyncPolicy.Mode.BOTH))
         launch(account).use { scenario ->
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
@@ -2318,8 +2317,11 @@ class WebAppActivityRuntimeTest {
             return awaitSettingsReply(scenario, id)
         }
 
-        assertEquals("androidOnly", calendar().getString("mode"))
+        assertEquals("both", calendar().getString("mode"))
         assertEquals("cancelled", set("webOnly", confirm = false).getString("error"))
+        assertEquals("both", calendar().getString("mode"))
+        // Any stored mode checks the adapter, which the fixture keeps unsyncable. Without one, the held run may start.
+        assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, null))
         assertEquals("androidOnly", calendar().getString("mode"))
         val policy = SystemSyncPolicy(context)
         val entered = CountDownLatch(1)
