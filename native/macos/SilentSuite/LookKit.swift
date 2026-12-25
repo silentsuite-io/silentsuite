@@ -95,7 +95,10 @@ extension View {
 
     /// One line, which is as high as in the web app.
     func line(_ size: TextSize, _ weight: Inter.Weight = .normal) -> some View {
-        inter(size, weight).lineLimit(1).frame(height: size.height)
+        // The odd pixel is under the text there, and not over it.
+        inter(size, weight).lineLimit(1)
+            .padding(.top, ((size.height - (size.points * 1.21).rounded(.up)) / 2).rounded(.down))
+            .frame(height: size.height, alignment: .top)
     }
 
     /// Text over several lines.
