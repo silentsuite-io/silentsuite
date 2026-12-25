@@ -43,7 +43,7 @@ function showResult(found: RestoreCounts, damaged: number) {
   ].map((text) => Object.assign(document.createElement('li'), { textContent: text })))
   leftOut.textContent = [
     found.unreadable > 0 ? `${plural(found.unreadable, 'item')} could not be read.` : '',
-    damaged > 0 ? `${plural(damaged, 'item')} ${damaged === 1 ? 'was' : 'were'} already damaged on the server.` : '',
+    damaged > 0 ? 'Parts of some items were already missing on the server.' : '',
     found.other > 0 ? `${plural(found.other, 'app data item')} not included.` : '',
   ].filter(Boolean).join(' ')
   result.hidden = false

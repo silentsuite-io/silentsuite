@@ -15,8 +15,8 @@ it('shows what could not be read and what the server had already lost', async ()
 
   for (const [damaged, text] of [
     [0, '3 items could not be read.'],
-    [1, '3 items could not be read. 1 item was already damaged on the server.'],
-    [2, '3 items could not be read. 2 items were already damaged on the server.'],
+    [1, '3 items could not be read. Parts of some items were already missing on the server.'],
+    [2, '3 items could not be read. Parts of some items were already missing on the server.'],
   ] as const) {
     core.openBackup.mockResolvedValue({ damaged })
     document.getElementById('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
