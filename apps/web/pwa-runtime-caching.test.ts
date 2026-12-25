@@ -492,6 +492,7 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     '/confirm-login-email',
     '/admin',
     '/oauth/google-callback.html?code=synthetic',
+    '/google-drive-callback?code=synthetic',
     '/notesx',
   ])('sends the page load of %s to the network only', (pathname) => {
     expect(routeFor(`https://app.silentsuite.io${pathname}`, 'navigate')).toBe(others)

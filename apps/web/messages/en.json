@@ -1744,6 +1744,13 @@
     "checkStuck": "This is taking longer than it should. We’ll keep trying.",
     "needsHttps": "Open SilentSuite over HTTPS to connect a cloud.",
     "deletionBlocked": "Automatic backups couldn’t be switched off, so your account wasn’t deleted. Try again or email info@silentsuite.io.",
+    "accessGoogle": "Our server can only create, read and delete its own encrypted backups in your Google Drive, and keeps this access until you switch this off.",
+    "continueGoogle": "Continue to Google",
+    "googleBlocked": "Your browser blocked the Google window. Allow pop-ups and try again.",
+    "googleClosed": "The Google window was closed too early. Try again.",
+    "googleDenied": "Google Drive access wasn’t allowed.",
+    "googleReconnect": "To reconnect, open SilentSuite in your browser.",
+    "closeWindow": "You can close this window.",
     "errors": {
       "unauthorized": "Your cloud refused the login.",
       "not_found": "The folder wasn’t found.",
@@ -1758,7 +1765,8 @@
       "unreachable": "Your cloud can’t be reached. We’ll keep trying.",
       "timeout": "The backup took too long. We’ll keep trying.",
       "internal": "The backup failed. We’ll keep trying.",
-      "plan": "Backups are paused. Press “Back up now” to resume."
+      "plan": "Backups are paused. Press “Back up now” to resume.",
+      "expired": "The connection to Google took too long. Connect again."
     }
   }
 }

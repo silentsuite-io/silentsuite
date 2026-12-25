@@ -12,6 +12,7 @@ import {
   changeCloudBackup, CloudBackupError, connectCloudBackup, readCloudBackup, removeCloudBackup, runCloudBackup,
   type BackupSchedule, type CloudBackupConfig, type CloudBackupStatus,
 } from '@/app/lib/cloud-backup/client'
+import { GoogleGrantError, requestGoogleGrant, type GoogleClient, type GoogleGrant } from '@/app/lib/cloud-backup/google'
 import { writeBackupMarker } from '@/app/lib/cloud-backup/notice'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { formatTimeAgo } from '@/app/lib/format-time-ago'
@@ -30,7 +31,7 @@ const POLL_MS = 5000
 const CHECK_LIMIT_MS = 10 * 60_000
 const ERRORS = [
   'unauthorized', 'not_found', 'forbidden', 'redirect', 'invalid', 'tls', 'private_address', 'full', 'too_large',
-  'plan', 'damaged', 'unreachable', 'timeout', 'internal',
+  'plan', 'expired', 'damaged', 'unreachable', 'timeout', 'internal',
 ] as const
 
 const button = 'inline-flex items-center rounded-md px-3 py-1.5 text-sm max-md:min-h-[44px] disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]'
@@ -49,19 +50,24 @@ function useErrorText() {
   }
 }
 
-/** Why connecting or changing failed. `needsLogin` is false for a folder link, which has no user name to check. */
-function useFailureText(needsLogin = false) {
+/** Why connecting or changing failed. `invalid` names the text for a refused destination: what to check differs. */
+function useFailureText(invalid: 'errors.invalid' | 'invalidLogin' | 'failed' = 'errors.invalid') {
   const t = useTranslations('CloudBackup')
-  const errorText = useErrorText()
   const mfaText = useMfaErrorText()
   return (failure: unknown) => {
+    if (failure instanceof GoogleGrantError) return t(failure.reason)
     if (!(failure instanceof CloudBackupError)) return t('failed')
     if (failure.mfa) return mfaText(failure.mfa) ?? t('failed')
     if (failure.status === 429) return t('tooMany')
     if (failure.code === 'plan') return t('premium')
-    if (failure.code !== 'invalid') return t('failed')
-    return needsLogin ? t('invalidLogin') : errorText('invalid')
+    return t(failure.code === 'invalid' ? invalid : 'failed')
   }
+}
+
+/** Google's client, where its window can come back to this page: not in the app bundles or on another address. */
+function usableGoogle({ kinds, google }: CloudBackupStatus): GoogleClient | null {
+  if (isAndroidBundle || isDesktopBundle || !kinds.includes('gdrive')) return null
+  return google?.redirectUri.startsWith(window.location.origin + '/') ? google : null
 }
 
 /** Backups our server makes. On exactly while a connection exists there, so every device shows the same. */
@@ -136,6 +142,8 @@ export function CloudBackupSetting() {
         <ConnectForm
           account={account}
           schedule={config ?? DEFAULTS}
+          google={usableGoogle(status)}
+          kind={config?.kind}
           onCancel={config ? () => setForm(false) : undefined}
           onConnected={async () => {
             if (fingerprint) writeBackupMarker(fingerprint, '')
@@ -198,6 +206,8 @@ function Connected({ config, pending, busy, allowed, onSchedule, onRun, onReconn
   const errorText = useErrorText()
   const { state, error, lastSuccessAt, lastSize, nextRunAt } = config
   const failed = state === 'error' && !pending
+  const drive = config.kind === 'gdrive'
+  const canReconnect = failed && error !== 'damaged' && error !== 'plan'
   const stuck = state === 'checking' && !!nextRunAt && Date.now() - Date.parse(nextRunAt) > CHECK_LIMIT_MS
   const when = lastSuccessAt && formatTimeAgo(new Date(lastSuccessAt), ago)
   const large = (lastSize ?? 0) >= 1e6
@@ -208,7 +218,7 @@ function Connected({ config, pending, busy, allowed, onSchedule, onRun, onReconn
   return (
     <>
       <div className="space-y-1 text-sm text-[rgb(var(--muted))]">
-        <p className="break-words text-[rgb(var(--foreground))]"><bdi>{config.host}</bdi></p>
+        <p className="break-words text-[rgb(var(--foreground))]"><bdi>{drive ? 'Google Drive' : config.host}</bdi></p>
         {stuck
           ? <p role="alert" className="text-[rgb(var(--danger-text))]">{t('checkStuck')}</p>
           : pending && <p role="status">{t(state === 'checking' ? 'checking' : 'running')}</p>}
@@ -220,8 +230,9 @@ function Connected({ config, pending, busy, allowed, onSchedule, onRun, onReconn
         <>
           <ScheduleFields schedule={config} disabled={busy} canDelete={config.canDelete} onChange={onSchedule} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {failed && error !== 'damaged' && error !== 'plan' && (
-              <button type="button" className={primary} disabled={busy} onClick={onReconnect}>{t('reconnect')}</button>
+            {canReconnect && (drive && (isAndroidBundle || isDesktopBundle)
+              ? <p className="text-sm text-[rgb(var(--muted))]">{t('googleReconnect')}</p>
+              : <button type="button" className={primary} disabled={busy} onClick={onReconnect}>{t('reconnect')}</button>
             )}
             <button type="button" className={secondary} disabled={busy || pending} onClick={onRun}>{t('run')}</button>
           </div>
@@ -262,16 +273,25 @@ function ScheduleFields({ schedule: { intervalDays, keep }, disabled, canDelete 
 /** A Nextcloud folder link, which has a password but no user name. The server tells them apart the same way. */
 const isFolderLink = (address: string) => /\/s\/[A-Za-z0-9-]+\/*$/.test(address.trim())
 
-function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
+function ConnectForm({ account, schedule: initial, google, kind, onConnected, onCancel }: {
   account: Account
   schedule: BackupSchedule
+  /** Null where Google Drive is not offered. */
+  google: GoogleClient | null
+  /** What is connected now, if anything. */
+  kind?: string
   onConnected: () => Promise<void>
   /** Back to the connection there is. Without one, the switch closes the form. */
   onCancel?: () => void
 }) {
   const t = useTranslations('CloudBackup')
   const mfaText = useMfaErrorText()
-  const [nextcloud, setNextcloud] = useState(true)
+  const [cloud, setCloud] = useState(google && kind === 'gdrive' ? 'gdrive' : 'nextcloud')
+  const nextcloud = cloud === 'nextcloud'
+  const drive = cloud === 'gdrive' ? google : null
+  /** Google's answer, kept in memory only until it is sent. */
+  const [grant, setGrant] = useState<GoogleGrant | null>(null)
+  const googleWindow = useRef<AbortController | null>(null)
   const [address, setAddress] = useState('')
   const [schedule, setSchedule] = useState<BackupSchedule>({ intervalDays: initial.intervalDays, keep: initial.keep })
   const [mfa, setMfa] = useState<Pick<MfaStatus, 'enabled' | 'recoveryCodesRemaining'> | null>(null)
@@ -280,7 +300,7 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const folderLink = isFolderLink(address)
-  const failureText = useFailureText(!folderLink)
+  const failureText = useFailureText(drive ? 'failed' : folderLink ? 'errors.invalid' : 'invalidLogin')
 
   useEffect(() => {
     let current = true
@@ -288,17 +308,28 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
     return () => { current = false }
   }, [account])
 
+  // Closing the form or leaving the page closes Google's window too.
+  useEffect(() => () => googleWindow.current?.abort(), [])
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busy) return
     // User name and password stay in their inputs until sent; they are never kept in state or storage.
     const login = new FormData(event.currentTarget)
-    const factor = mfa?.enabled ? mfaFactor(method, code) : undefined
+    // Google's page comes first, or the 2FA code would run out on the way.
+    const factor = mfa?.enabled && (!drive || grant) ? mfaFactor(method, code) : undefined
     if (factor === null) { setError(mfaText({ kind: 'required' }) ?? ''); return }
     setBusy(true)
     setError('')
     try {
-      await connectCloudBackup(account, {
+      let answer = grant
+      if (drive && !answer) {
+        googleWindow.current = new AbortController()
+        answer = await requestGoogleGrant(drive, googleWindow.current.signal)
+        setGrant(answer)
+        if (mfa?.enabled) return
+      }
+      await connectCloudBackup(account, drive && answer ? { kind: 'gdrive', ...answer } : {
         kind: 'webdav',
         url: address.trim(),
         username: folderLink ? '' : String(login.get('username')),
@@ -308,6 +339,8 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
       await onConnected()
     } catch (failure) {
       setCode('')
+      // Only a refused 2FA code can be corrected with the same answer from Google.
+      if (!(failure instanceof CloudBackupError && failure.mfa)) setGrant(null)
       // The status could not be read, or 2FA was turned on since: ask for the code now.
       if (failure instanceof CloudBackupError && failure.mfa && !mfa?.enabled) setMfa({ enabled: true, recoveryCodesRemaining: 1 })
       setError(failureText(failure))
@@ -320,44 +353,48 @@ function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
     <form className="space-y-3" autoComplete="off" onSubmit={submit}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <label className={label}>{t('cloud')}
-          <select className={field} value={nextcloud ? 'nextcloud' : 'webdav'}
-            onChange={(e) => setNextcloud(e.target.value === 'nextcloud')}>
+          <select className={field} value={cloud} onChange={(e) => { setCloud(e.target.value); setGrant(null) }}>
             <option value="nextcloud">Nextcloud</option>
+            {google && <option value="gdrive">Google Drive</option>}
             <option value="webdav">{t('otherCloud')}</option>
           </select>
         </label>
-        <label className={label}>{t(nextcloud ? 'address' : 'folderAddress')}
-          <input className={field} type="url" required maxLength={2000} autoComplete="off"
-            placeholder={nextcloud ? 'https://cloud.example.com' : 'https://dav.example.com/backups/'}
-            value={address} onChange={(e) => setAddress(e.target.value)} />
-        </label>
-        {!folderLink && (
-          <div>
-            <label className={label}>{t('username')}
-              <input className={field} name="username" required maxLength={1024} autoComplete="off" autoCapitalize="none" spellCheck={false}
-                aria-describedby={nextcloud ? 'cloud-backup-username-hint' : undefined} />
+        {!drive && (
+          <>
+            <label className={label}>{t(nextcloud ? 'address' : 'folderAddress')}
+              <input className={field} type="url" required maxLength={2000} autoComplete="off"
+                placeholder={nextcloud ? 'https://cloud.example.com' : 'https://dav.example.com/backups/'}
+                value={address} onChange={(e) => setAddress(e.target.value)} />
             </label>
-            {nextcloud && <p id="cloud-backup-username-hint" className="mt-1 text-xs text-[rgb(var(--muted))]">{t('usernameHint')}</p>}
-          </div>
+            {!folderLink && (
+              <div>
+                <label className={label}>{t('username')}
+                  <input className={field} name="username" required maxLength={1024} autoComplete="off" autoCapitalize="none" spellCheck={false}
+                    aria-describedby={nextcloud ? 'cloud-backup-username-hint' : undefined} />
+                </label>
+                {nextcloud && <p id="cloud-backup-username-hint" className="mt-1 text-xs text-[rgb(var(--muted))]">{t('usernameHint')}</p>}
+              </div>
+            )}
+            <label className={label}>{t(nextcloud && !folderLink ? 'appPassword' : 'password')}
+              {/* new-password: browsers must not fill in the SilentSuite password here. */}
+              <input className={field} name="password" type="password" required maxLength={1024} autoComplete="new-password" />
+            </label>
+          </>
         )}
-        <label className={label}>{t(nextcloud && !folderLink ? 'appPassword' : 'password')}
-          {/* new-password: browsers must not fill in the SilentSuite password here. */}
-          <input className={field} name="password" type="password" required maxLength={1024} autoComplete="new-password" />
-        </label>
         <ScheduleFields schedule={schedule} onChange={setSchedule} />
-        {mfa?.enabled && (
+        {mfa?.enabled && (!drive || grant) && (
           <MfaCodeField id="cloud-backup-mfa-code" compact method={method} value={code} onChange={setCode} onMethodChange={setMethod}
-            recoveryAvailable={mfa.recoveryCodesRemaining > 0} />
+            recoveryAvailable={mfa.recoveryCodesRemaining > 0} autoFocus={!!drive} />
         )}
       </fieldset>
       <p className="text-sm text-[rgb(var(--muted))]">
-        {t(folderLink ? 'accessFolder' : nextcloud ? 'accessAccount' : 'accessWebdav')}
+        {t(drive ? 'accessGoogle' : folderLink ? 'accessFolder' : nextcloud ? 'accessAccount' : 'accessWebdav')}
         {/* The iOS app opens no web pages. */}
         {!isIOSStore && <>{' '}<a href={DOCS_URL} target="_blank" rel="noreferrer" className={link}>{t('learnMore')}</a></>}
       </p>
       {error && <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={primary} disabled={busy}>{t(busy ? 'connecting' : 'connect')}</button>
+        <button type="submit" className={primary} disabled={busy}>{t(busy ? 'connecting' : drive && !grant ? 'continueGoogle' : 'connect')}</button>
         {onCancel && <button type="button" className={secondary} disabled={busy} onClick={onCancel}>{t('cancel')}</button>}
       </div>
     </form>

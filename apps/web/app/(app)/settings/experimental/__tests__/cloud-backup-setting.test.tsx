@@ -29,7 +29,7 @@ const active = {
 type Config = Omit<typeof active, 'lastSuccessAt' | 'nextRunAt'> & { lastSuccessAt: string | null; nextRunAt: string | null }
 
 /** A stand-in for the server: `answer` replaces the reply to one method and path. */
-let server: { allowed: boolean; config: Config | null; mfa: boolean; missing: boolean; answer: Record<string, [number, object]> }
+let server: { allowed: boolean; config: Config | null; mfa: boolean; missing: boolean; google: object | null; answer: Record<string, [number, object]> }
 let sent: { method: string; path: string; body: any }[]
 
 function reply(status: number, body: object) {
@@ -39,7 +39,7 @@ function reply(status: number, body: object) {
 beforeEach(() => {
   Object.assign(env, { android: false, desktop: false, path: '/calendar' })
   env.sign.mockReset().mockResolvedValue({ response: Uint8Array.of(1), signature: Uint8Array.of(2) })
-  server = { allowed: true, config: null, mfa: false, missing: false, answer: {} }
+  server = { allowed: true, config: null, mfa: false, missing: false, google: null, answer: {} }
   sent = []
   localStorage.clear()
   sessionStorage.clear()
@@ -59,7 +59,7 @@ beforeEach(() => {
     if (method === 'PUT') server.config = { ...active, state: 'checking', lastSuccessAt: null }
     if (method === 'DELETE') server.config = null
     if (method === 'PATCH') Object.assign(server.config!, sent.at(-1)!.body)
-    return method === 'GET' ? reply(200, { allowed: server.allowed, allowPrivate: false, kinds: ['webdav'], google: null, config: server.config }) : new Response(null, { status: 204 })
+    return method === 'GET' ? reply(200, { allowed: server.allowed, allowPrivate: false, kinds: server.google ? ['webdav', 'gdrive'] : ['webdav'], google: server.google, config: server.config }) : new Response(null, { status: 204 })
   }))
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -189,6 +189,172 @@ describe('connecting', () => {
     expect(screen.getByLabelText('Password')).toHaveValue(SECRET)
     expect(localStorage.getItem(MARKER)).toBeNull()
     expect(!!screen.queryByLabelText('2FA code')).toBe(code === 'mfa_required')
+  })
+})
+
+describe('Google Drive', () => {
+  const CODE = 'synthetic/code'
+  let popup: { closed: boolean; close: () => void; location: { replace: ReturnType<typeof vi.fn> } }
+  const google = () => ({ clientId: 'client-a', redirectUri: `${location.origin}/google-drive-callback` })
+
+  beforeEach(() => {
+    popup = { closed: false, close: vi.fn(() => { popup.closed = true }), location: { replace: vi.fn() } }
+    vi.spyOn(window, 'open').mockReturnValue(popup as never)
+    server.google = google()
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const choose = async () => {
+    await openForm()
+    fireEvent.change(screen.getByLabelText('Cloud'), { target: { value: 'gdrive' } })
+  }
+  /** Presses the button and returns the address Google's window was sent to. */
+  const toGoogle = async () => {
+    press('Continue to Google')
+    await waitFor(() => expect(popup.location.replace).toHaveBeenCalled())
+    return new URL(popup.location.replace.mock.lastCall![0] as string)
+  }
+  const answer = (data: object, from: object = {}) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: location.origin, source: popup as never, data: { type: 'silentsuite-backup-google', code: null, error: null, ...data }, ...from,
+    }))
+  })
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+
+  it.each<[string, () => void]>([
+    ['the server has no Google client', () => { server.google = null }],
+    ['the answer would go to another address', () => { server.google = { ...google(), redirectUri: 'https://app.example.test/google-drive-callback' } }],
+    ['in the Android bundle', () => { env.android = true }],
+    ['in the desktop and iOS bundles', () => { env.desktop = true }],
+  ])('is not offered when %s', async (_case, change) => {
+    change()
+    await openForm()
+    expect(within(screen.getByLabelText('Cloud')).getAllByRole('option').map((option) => option.textContent)).toEqual(['Nextcloud', 'Other WebDAV server'])
+    expect(document.body).not.toHaveTextContent('Google')
+  })
+
+  it('says what our server may do, asks Google, then signs exactly what it sends', async () => {
+    await choose()
+    expect(screen.getByText(/only create, read and delete its own encrypted backups in your Google Drive, and keeps this access until you switch this off/)).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const url = await toGoogle()
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
+    const { state, code_challenge: challenge, ...rest } = Object.fromEntries(url.searchParams)
+    expect(rest).toEqual({
+      client_id: 'client-a', redirect_uri: google().redirectUri, response_type: 'code', response_mode: 'fragment',
+      scope: 'https://www.googleapis.com/auth/drive.file', access_type: 'offline', prompt: 'consent',
+      include_granted_scopes: 'false', code_challenge_method: 'S256',
+    })
+    expect(state).toMatch(/^[\w-]{43}$/)
+    expect(sent).toEqual([])
+
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) => vi.spyOn(console, name))
+    await answer({ state, code: CODE })
+    expect(await screen.findByText('Checking the connection…')).toBeVisible()
+    const target = sent[0]!.body.target
+    expect(sent).toHaveLength(1)
+    expect(target).toEqual({ kind: 'gdrive', code: CODE, codeVerifier: expect.stringMatching(/^[\w-]{43}$/) })
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(target.codeVerifier)))
+    expect(Buffer.from(digest).toString('base64url')).toBe(challenge)
+    expect(env.sign).toHaveBeenCalledWith(expect.anything(), await cloudBackupTargetDigest(target), undefined)
+    expect(popup.closed).toBe(true)
+
+    const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, logs.map((log) => log.mock.calls)]) + document.body.innerHTML + location.href
+    for (const value of [CODE, target.codeVerifier, state!]) expect(kept).not.toContain(value)
+  })
+
+  it.each([['a wrong', { state: 'other' }], ['a missing', { state: null }]])('sends nothing after %s state', async (_case, data) => {
+    await choose()
+    await toGoogle()
+    await answer({ code: CODE, ...data })
+    expect(await screen.findByRole('alert')).toHaveTextContent('That didn’t work. Try again.')
+    expect(sent).toEqual([])
+    expect(env.sign).not.toHaveBeenCalled()
+  })
+
+  it('ignores messages from another origin or window', async () => {
+    await choose()
+    const state = (await toGoogle()).searchParams.get('state')
+    await answer({ state, code: CODE }, { origin: 'https://evil.example.test' })
+    await answer({ state, code: CODE }, { source: window })
+    await settle()
+    expect(sent).toEqual([])
+    expect(screen.getByRole('button', { name: 'Connecting…' })).toBeDisabled()
+  })
+
+  it('says so when the window is blocked, closed or access is denied', async () => {
+    await choose()
+    vi.mocked(window.open).mockReturnValueOnce(null)
+    press('Continue to Google')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your browser blocked the Google window.')
+
+    await toGoogle()
+    popup.closed = true
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('closed too early'), { timeout: 3000 })
+
+    popup.closed = false
+    popup.location.replace.mockClear()
+    const state = (await toGoogle()).searchParams.get('state')
+    await answer({ state, error: 'access_denied' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google Drive access wasn’t allowed.')
+    expect(sent).toEqual([])
+  })
+
+  it('closes the Google window with the form and then takes no answer', async () => {
+    await choose()
+    const state = (await toGoogle()).searchParams.get('state')
+    fireEvent.click(await toggle())
+    expect(popup.closed).toBe(true)
+    await answer({ state, code: CODE })
+    await settle()
+    expect(sent).toEqual([])
+  })
+
+  it('asks for the 2FA code after Google, and again when it is refused', async () => {
+    server.mfa = true
+    await choose()
+    await settle()
+    expect(screen.queryByLabelText('2FA code')).toBeNull()
+    await answer({ state: (await toGoogle()).searchParams.get('state'), code: CODE })
+    const field = await screen.findByLabelText('2FA code')
+    expect(sent).toEqual([])
+    server.answer['PUT '] = [401, { code: 'mfa_invalid' }]
+    fireEvent.change(field, { target: { value: '111111' } })
+    press('Connect')
+    expect(await screen.findByRole('alert')).toBeVisible()
+    delete server.answer['PUT ']
+    fireEvent.change(screen.getByLabelText('2FA code'), { target: { value: '123456' } })
+    press('Connect')
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(env.sign.mock.lastCall![2]).toEqual({ method: 'totp', code: '123456' })
+    expect(sent[1]!.body.target).toEqual(sent[0]!.body.target)
+  })
+
+  it('asks Google again after any other refusal', async () => {
+    server.answer['PUT '] = [400, { code: 'invalid' }]
+    await choose()
+    await answer({ state: (await toGoogle()).searchParams.get('state'), code: CODE })
+    expect(await screen.findByRole('alert')).toHaveTextContent('That didn’t work. Try again.')
+    expect(screen.getByRole('button', { name: 'Continue to Google' })).toBeEnabled()
+  })
+
+  it('shows only “Google Drive” and reconnects to it', async () => {
+    server.config = { ...active, kind: 'gdrive', host: 'someone@example.test', state: 'error', error: 'expired', nextRunAt: null }
+    renderWithIntl(<CloudBackupSetting />)
+    expect(await screen.findByText('Google Drive')).toBeVisible()
+    expect(document.body).not.toHaveTextContent('someone@example.test')
+    expect(screen.getByRole('alert')).toHaveTextContent('took too long. Connect again.')
+    press('Reconnect')
+    expect(screen.getByLabelText('Cloud')).toHaveValue('gdrive')
+  })
+
+  it.each(['android', 'desktop'] as const)('sends the user to the browser to reconnect from the %s bundle', async (bundle) => {
+    env[bundle] = true
+    server.config = { ...active, kind: 'gdrive', host: 'Google Drive', state: 'error', error: 'unauthorized', nextRunAt: null }
+    renderWithIntl(<CloudBackupSetting />)
+    expect(await screen.findByText('To reconnect, open SilentSuite in your browser.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   })
 })
 

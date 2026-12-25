@@ -8,6 +8,7 @@ type Account = Awaited<ReturnType<typeof restoreSession>>
 export type BackupSchedule = { intervalDays: number; keep: number }
 
 const configSchema = z.object({
+  kind: z.string(),
   host: z.string(),
   intervalDays: z.number(),
   keep: z.number(),
@@ -19,7 +20,12 @@ const configSchema = z.object({
   lastSize: z.number().nullable(),
   nextRunAt: z.string().nullable(),
 })
-const statusSchema = z.object({ allowed: z.boolean(), config: configSchema.nullable() })
+const statusSchema = z.object({
+  allowed: z.boolean(),
+  kinds: z.array(z.string()),
+  google: z.object({ clientId: z.string(), redirectUri: z.string() }).nullable(),
+  config: configSchema.nullable(),
+})
 export type CloudBackupConfig = z.infer<typeof configSchema>
 export type CloudBackupStatus = z.infer<typeof statusSchema>
 

@@ -1744,6 +1744,13 @@
     "checkStuck": "Ci sta mettendo più del previsto. Continueremo a provare.",
     "needsHttps": "Apri SilentSuite tramite HTTPS per connettere un cloud.",
     "deletionBlocked": "Non è stato possibile disattivare i backup automatici, quindi il tuo account non è stato eliminato. Riprova o scrivi a info@silentsuite.io.",
+    "accessGoogle": "Il nostro server può creare, leggere ed eliminare solo i propri backup cifrati nel tuo Google Drive e mantiene questo accesso finché non disattivi questa opzione.",
+    "continueGoogle": "Continua su Google",
+    "googleBlocked": "Il browser ha bloccato la finestra di Google. Consenti i popup e riprova.",
+    "googleClosed": "La finestra di Google è stata chiusa troppo presto. Riprova.",
+    "googleDenied": "L’accesso a Google Drive non è stato consentito.",
+    "googleReconnect": "Per riconnetterti, apri SilentSuite nel browser.",
+    "closeWindow": "Puoi chiudere questa finestra.",
     "errors": {
       "unauthorized": "Il tuo cloud ha rifiutato l’accesso.",
       "not_found": "Cartella non trovata.",
@@ -1758,7 +1765,8 @@
       "unreachable": "Il tuo cloud non è raggiungibile. Continueremo a provare.",
       "timeout": "Il backup ha richiesto troppo tempo. Continueremo a provare.",
       "internal": "Il backup non è riuscito. Continueremo a provare.",
-      "plan": "I backup sono in pausa. Premi “Esegui ora” per riprendere."
+      "plan": "I backup sono in pausa. Premi “Esegui ora” per riprendere.",
+      "expired": "La connessione a Google ha richiesto troppo tempo. Connettiti di nuovo."
     }
   }
 }
