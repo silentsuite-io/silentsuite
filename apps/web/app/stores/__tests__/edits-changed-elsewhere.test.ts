@@ -245,3 +245,22 @@ it('a task without a UID or timestamps, new ones of which are made at every read
 
   expect(await task.read()).toMatchObject({ title: 'Edited' })
 })
+
+describe('an event edit made offline', () => {
+  it('offers Discard again after a Retry when the event was deleted on another device', async () => {
+    const event = await bothDevicesShow('event')
+    server.offline = true
+    expect(await event.save({ title: 'Typed offline' })).toBe('queued')
+    server.offline = false
+    await event.other.remove()
+    await event.replay()
+    expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed' }])
+    // The refresh after reconnecting takes the deleted event out of memory.
+    useEtebaseStore.setState({ itemCache: new Map() })
+
+    await retryFailed(queueGuard())
+    await event.replay()
+
+    expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed' }])
+  })
+})

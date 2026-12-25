@@ -961,7 +961,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
 
     await useSyncStore.getState().replayOfflineQueue()
 
-    expect(await getAll(queueGuard())).toEqual([original!])
+    // A complete listing without the event cannot take its edit: Retry and Discard are offered.
+    expect(await getAll(queueGuard())).toEqual([{ ...original!, ...(name === 'update item' ? { status: 'failed' } : {}) }])
     expect(coreMock.createItem).not.toHaveBeenCalled()
     expect(coreMock.updateItem).not.toHaveBeenCalled()
     expect(coreMock.deleteItem).not.toHaveBeenCalled()

@@ -6039,12 +6039,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!resumed) publishConfirmedReplayItem(remote, entry.itemUid, collection.uid)
       return remote
     }
+    // An edit whose item changed or is gone can only be retried or discarded in the sync banner.
+    const offersDiscard = (entry.type === 'update' && entry.collectionType === 'calendar') ||
+      (entry.type === 'sealed-update' && entry.collectionType === 'tasks' && !!entry.expectedEtag)
     const requireItem = async () => {
       const item = await findItem()
       if (!item) {
         // Only a complete owner listing proves absence. A failed read
         // throws above and leaves this edit pending for the next reconnect.
-        if (entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag) {
+        if (offersDiscard) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
@@ -6063,8 +6066,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (result.kind === 'conflict') {
         // Retrying the same revision cannot resolve a competing edit.
         // Leave the encrypted edit available for Retry or Discard in the sync banner.
-        if ((entry.type === 'update' && entry.collectionType === 'calendar') ||
-            (entry.type === 'sealed-update' && entry.collectionType === 'tasks' && entry.expectedEtag)) {
+        if (offersDiscard) {
           assertOfflineQueueAccountGuard(guard, get())
           await checkpoint({ status: 'failed' })
         }
