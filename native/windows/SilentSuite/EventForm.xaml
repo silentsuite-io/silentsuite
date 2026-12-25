@@ -1,0 +1,65 @@
+<local:EditorForm
+    x:Class="SilentSuite.EventForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
+  <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
+    <TextBox x:Name="TitleBox" Width="560" Header="Title" />
+    <ComboBox x:Name="CalendarBox" Width="280" Header="Calendar">
+      <ComboBox.ItemTemplate>
+        <DataTemplate x:DataType="local:CalendarItem">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
+            <TextBlock Text="{x:Bind Name}" />
+          </StackPanel>
+        </DataTemplate>
+      </ComboBox.ItemTemplate>
+    </ComboBox>
+    <CheckBox x:Name="AllDayBox" Content="All day" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <CalendarDatePicker x:Name="StartDate" Width="160" Header="Start" />
+      <TimePicker x:Name="StartTime" VerticalAlignment="Bottom" AutomationProperties.Name="Start time" />
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <CalendarDatePicker x:Name="EndDate" Width="160" Header="End" />
+      <TimePicker x:Name="EndTime" VerticalAlignment="Bottom" AutomationProperties.Name="End time" />
+    </StackPanel>
+    <TextBlock x:Name="ZoneText" Style="{ThemeResource CaptionTextBlockStyle}" Visibility="Collapsed" />
+    <ComboBox x:Name="RepeatBox" Width="280" Header="Repeat" />
+    <StackPanel x:Name="RepeatFields" Spacing="12" Visibility="Collapsed">
+      <NumberBox
+          x:Name="IntervalBox"
+          Width="160"
+          HorizontalAlignment="Left"
+          Maximum="999"
+          Minimum="1"
+          SpinButtonPlacementMode="Inline" />
+      <StackPanel x:Name="WeekdayButtons" Orientation="Horizontal" Spacing="4" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <ComboBox x:Name="EndsBox" Width="160" Header="Ends" />
+        <NumberBox
+            x:Name="CountBox"
+            Width="160"
+            VerticalAlignment="Bottom"
+            AutomationProperties.Name="Number of times"
+            Minimum="1"
+            SpinButtonPlacementMode="Inline"
+            Visibility="Collapsed" />
+        <CalendarDatePicker
+            x:Name="UntilDate"
+            Width="160"
+            VerticalAlignment="Bottom"
+            AutomationProperties.Name="Last day"
+            Visibility="Collapsed" />
+      </StackPanel>
+    </StackPanel>
+    <TextBox x:Name="LocationBox" Width="560" Header="Location" />
+    <TextBox
+        x:Name="DescriptionBox"
+        Width="560"
+        MinHeight="96"
+        AcceptsReturn="True"
+        Header="Notes"
+        TextWrapping="Wrap" />
+  </StackPanel>
+</local:EditorForm>

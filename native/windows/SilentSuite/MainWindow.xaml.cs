@@ -74,14 +74,14 @@ public sealed partial class MainWindow : Window
         // After a session ended, someone else may sign in.
         if (calendar is null || now != account) calendar = new CalendarPage(core, SignInAgain);
         account = now;
-        calendar.SetSession(session, isStored: stored?.IsNotStored != true);
+        calendar.SetSession(session, isNowStored: stored?.IsNotStored != true);
         Body.Content = calendar;
     }
 
     private void SignInAgain() => Body.Content = new SignInView(
         core, session as SessionState.Ended, () => Body.Content = calendar, () => calendar?.HasUnsavedText == true);
 
-    // The core forgets changes without an answer when it ends, and an editor what was typed.
+    // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (mayClose || calendar?.WhatIsLost() is not { } lost) return;

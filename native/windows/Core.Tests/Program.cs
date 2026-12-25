@@ -60,13 +60,16 @@ await Check("errors keep their type and fields", async () =>
 await Check("each save result arrives", async () =>
 {
     using var core = CoreClient.Fake(today);
-    True(await core.CreateEvent(Draft("plain")) is SaveResult.Saved, "saved");
-    True(await core.CreateEvent(Draft("conflict")) is SaveResult.Conflict, "conflict");
-    True(await core.CreateEvent(Draft("refused")) is SaveResult.Refused { Detail.Length: > 0 }, "refused");
-    var result = await core.CreateEvent(Draft("unconfirmed"));
-    True(result is SaveResult.Unconfirmed, "unconfirmed");
-    Equal("unconfirmed", (await core.UnconfirmedSaves()).Single().Title);
-    True(await core.RetrySave(((SaveResult.Unconfirmed)result).SaveId) is SaveResult.Saved, "retried");
+    True(await core.CreateEvent(Draft("plain"), null) is SaveResult.Saved, "saved");
+    True(await core.CreateEvent(Draft("conflict"), null) is SaveResult.Conflict, "conflict");
+    True(await core.CreateEvent(Draft("refused"), null) is SaveResult.Refused { Detail.Length: > 0 }, "refused");
+    var result = await core.CreateEvent(Draft("unconfirmed"), null);
+    True(result is SaveResult.Waiting, "waiting");
+    var kept = (await core.WaitingChanges()).Single();
+    Equal(((SaveResult.Waiting)result).ChangeId, kept.ChangeId);
+    True(kept is { State: WaitingState.Waiting, Stored: true, Title: "unconfirmed" }, "the entry");
+    True(kept.Content is WaitingContent.ForEvent { OccurrenceId: null, Draft.Title: "unconfirmed" }, "the draft");
+    True(await core.RetryChange(kept.ChangeId) is SaveResult.Saved, "retried");
 });
 
 await Check("a callback runs on another thread and can call the core", async () =>
@@ -80,7 +83,7 @@ await Check("a callback runs on another thread and can call the core", async () 
         // Waiting here is on purpose: the core must be able to answer during a callback.
         heard.TrySetResult((Environment.CurrentManagedThreadId, core.Calendars().Result.Length));
     }));
-    await core.CreateEvent(Draft("heard"));
+    await core.CreateEvent(Draft("heard"), null);
     var (thread, calendars) = await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
     True(thread != caller, "another thread");
     Equal(4, calendars);
@@ -107,11 +110,11 @@ await Check("a listener that throws does not end the callbacks", async () =>
         threw.TrySetResult(true);
         throw new InvalidOperationException("synthetic");
     }));
-    await core.CreateEvent(Draft("throws"));
+    await core.CreateEvent(Draft("throws"), null);
     await threw.Task.WaitAsync(TimeSpan.FromSeconds(10));
     var heard = Signal<bool>();
     core.SetListener(new Listener(_ => heard.TrySetResult(true)));
-    await core.CreateEvent(Draft("heard"));
+    await core.CreateEvent(Draft("heard"), null);
     await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
 });
 
@@ -273,7 +276,7 @@ EventDraft Draft(string title) => new(
 async Task<string> SaveAndRead(CoreClient core, string title)
 {
     var before = (await core.Days(today, 1, "Europe/Berlin"))[0].Occurrences.Select(o => o.Id).ToHashSet();
-    True(await core.CreateEvent(Draft(title)) is SaveResult.Saved, "saved");
+    True(await core.CreateEvent(Draft(title), null) is SaveResult.Saved, "saved");
     var after = (await core.Days(today, 1, "Europe/Berlin"))[0].Occurrences;
     return after.Single(o => !before.Contains(o.Id)).Title;
 }

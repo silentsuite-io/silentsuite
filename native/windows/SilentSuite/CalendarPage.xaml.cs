@@ -18,9 +18,11 @@ public sealed partial class CalendarPage : UserControl
     private DayEvents[] days = [];
     private DateOnly shownFrom; // The first of `days`.
     private DateOnly day = Dates.Today; // The day the period on screen is around.
-    private UnconfirmedSave? unconfirmed; // The one the note is about.
-    private int unconfirmedCount;
-    private readonly HashSet<string> notSaved = []; // Of those, what was checked and is not saved.
+    private WaitingChange[] waiting = [];
+    private bool isOffline;
+    private SessionState session = new SessionState.Opening();
+    private bool isStored = true;
+    private OfflineCopy copyState = OfflineCopy.Kept;
     // Each start is without access until the hosted service has answered. Only a long wait is shown.
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
@@ -36,17 +38,21 @@ public sealed partial class CalendarPage : UserControl
         Week.NewRequested += NewEvent;
         Views.SelectedItem = MonthItem;
         Views.SelectionChanged += (_, _) => GoTo(day);
+        Waiting.OpenRequested += OpenWaiting;
+        Waiting.DiscardRequested += Discard;
+        Waiting.Retry = Retry;
         accessWait.Tick += (_, _) =>
         {
             accessWait.Stop();
-            isAccessLate = AccountNote.IsOpen = true;
+            isAccessLate = true;
+            ShowAccount();
         };
         LoadCalendars();
         LoadSync();
         GoTo(day);
     }
 
-    private EventEditor? Editor => EditorArea.Content as EventEditor;
+    private ItemEditor? Editor => EditorArea.Content as ItemEditor;
     private bool IsEditing => Editor is not null;
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
@@ -54,8 +60,7 @@ public sealed partial class CalendarPage : UserControl
     // What would be lost if the app ended now. Null if nothing.
     internal string? WhatIsLost()
     {
-        // The core's word on the editor's own change may still be on its way.
-        var count = Math.Max(unconfirmedCount, Editor?.IsUnconfirmed == true ? 1 : 0);
+        var count = waiting.Count(change => !change.Stored);
         var lost = new[]
         {
             Editor?.IsSaving == true ? "A change is still being saved."
@@ -68,7 +73,14 @@ public sealed partial class CalendarPage : UserControl
     private static string NotConfirmed(int count) =>
         $"{(count == 1 ? "1 change is" : $"{count} changes are")} not confirmed by the server.";
 
-    internal void SetSession(SessionState session, bool isStored)
+    internal void SetSession(SessionState newSession, bool isNowStored)
+    {
+        (session, isStored) = (newSession, isNowStored);
+        ShowAccount();
+        if (session is SessionState.SignedIn) Editor?.OnSignedIn();
+    }
+
+    private void ShowAccount()
     {
         var (name, note) = session switch
         {
@@ -77,6 +89,8 @@ public sealed partial class CalendarPage : UserControl
                 (s.Username, "Access is not confirmed yet. Changes are off."),
             SessionState.SignedIn s when !isStored =>
                 (s.Username, "Windows could not store your session. Sign in again at the next start."),
+            SessionState.SignedIn s when copyState == OfflineCopy.Failed =>
+                (s.Username, "Windows could not store your data. New changes are not kept on this device."),
             SessionState.SignedIn s => (s.Username, null),
             SessionState.Ended s => (s.Username, "Your session ended. Sign in to sync and make changes."),
             _ => ("", (string?)null),
@@ -96,9 +110,14 @@ public sealed partial class CalendarPage : UserControl
         {
             accessWait.Start();
         }
-        AccountNote.IsOpen = note is not null && (!isWaiting || isAccessLate);
+        // While locked, the text in the middle says it already.
+        var isLocked = copyState == OfflineCopy.Locked;
+        AccountNote.IsOpen = note is not null && (!isWaiting || (isAccessLate && !isLocked));
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
-        if (session is SessionState.SignedIn) Editor?.OnSignedIn();
+
+        // The lists are empty then, and an empty calendar would look like lost data.
+        LockedText.Visibility = VisibleIf(isLocked);
+        ViewArea.Visibility = VisibleIf(!isLocked);
     }
 
     internal void OnCoreChanged(CoreChange change)
@@ -107,11 +126,7 @@ public sealed partial class CalendarPage : UserControl
         if (change == CoreChange.Events) LoadDays();
         // After signing in again, an open event is only there again once it was read.
         if (change is CoreChange.Calendars or CoreChange.Events) Editor?.OnAccessChanged();
-        if (change == CoreChange.Sync)
-        {
-            LoadSync();
-            Editor?.OnSync();
-        }
+        if (change == CoreChange.Sync) LoadSync();
     }
 
     private void LoadCalendars() => Try(async () =>
@@ -159,23 +174,19 @@ public sealed partial class CalendarPage : UserControl
         AutomationProperties.SetName(SyncButton, text);
         ToolTipService.SetToolTip(SyncButton, $"{text} (F5)");
 
-        // One at a time. The next one shows when this one is settled.
-        var waiting = await core.UnconfirmedSaves();
-        (unconfirmed, unconfirmedCount) = (waiting.FirstOrDefault(), waiting.Length);
-        ShowUnconfirmed();
+        if (status.CopyState != copyState)
+        {
+            copyState = status.CopyState;
+            ShowAccount();
+        }
+        waiting = await core.WaitingChanges();
+        // Each try to sync without a connection begins as if there was one.
+        if (!syncing) isOffline = status.Phase == SyncPhase.Offline;
+        // Without a connection it is no news that changes wait. While locked, nothing can be done.
+        Waiting.Show(copyState == OfflineCopy.Locked ? []
+            : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting)]);
+        Editor?.OnWaiting(waiting);
     });
-
-    private void ShowUnconfirmed()
-    {
-        var failed = unconfirmed is not null && notSaved.Contains(unconfirmed.SaveId);
-        UnconfirmedNote.Message = !failed ? $"{Quoted(unconfirmed)} is not confirmed by the server."
-            : unconfirmed!.Draft is null ? $"{Quoted(unconfirmed)} was not deleted."
-            : $"{Quoted(unconfirmed)} was not saved.";
-        UnconfirmedNote.IsClosable = failed;
-        UnconfirmedButton.Content = failed ? "Open" : "Check again";
-        UnconfirmedButton.Visibility = VisibleIf(!failed || unconfirmed!.Draft is not null);
-        UnconfirmedNote.IsOpen = unconfirmed is not null;
-    }
 
     private void GoTo(DateOnly newDay)
     {
@@ -223,7 +234,7 @@ public sealed partial class CalendarPage : UserControl
         var details = await core.EventDetails(item.Id);
         if (IsEditing) return;
         lastOpened = (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
-        Edit(details, details.Draft);
+        Edit(new EventForm(core, calendars, details, details.Draft));
     });
 
     private void NewEvent(DateTime start)
@@ -231,20 +242,20 @@ public sealed partial class CalendarPage : UserControl
         var calendar = calendars.FirstOrDefault(c => c.CanWrite && c.IsShown)
             ?? calendars.FirstOrDefault(c => c.CanWrite);
         if (calendar is null || IsEditing) return;
-        Edit(null, new EventDraft(
+        Edit(new EventForm(core, calendars, null, new EventDraft(
             CalendarId: calendar.Id, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
                 start.ToCivilTime(), start.AddHours(1).ToCivilTime(), SilentsuiteCoreMethods.DeviceZone()),
-            Repeat: new RepeatRule.Never()));
+            Repeat: new RepeatRule.Never())));
     }
 
-    private void Edit(EventDetails? details, EventDraft draft, string? replaces = null)
+    private void Edit(EditorForm form, string? replaces = null)
     {
         Problem.IsOpen = false;
-        var editor = new EventEditor(core, calendars, details, draft, replaces);
+        var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
-        editor.Reopened += current => Unless(Editor != editor, () => Edit(current, current.Draft));
+        editor.Reopened += stored => Unless(Editor != editor, () => Edit(stored));
         editor.SignInRequested += signInAgain;
         EditorArea.Content = editor;
         ShowPane(false);
@@ -286,7 +297,9 @@ public sealed partial class CalendarPage : UserControl
     });
 
     // Runs work the user or the core started, and shows what went wrong.
-    private async void Try(Func<Task> work)
+    private async void Try(Func<Task> work) => await Run(work);
+
+    private async Task Run(Func<Task> work)
     {
         try
         {
@@ -310,77 +323,62 @@ public sealed partial class CalendarPage : UserControl
 
     private void OnToday(object sender, RoutedEventArgs e) => Unless(IsEditing, () => GoTo(Dates.Today));
 
-    private void OnUnconfirmed(object sender, RoutedEventArgs e)
+    // Shows what was typed on top of what is there now.
+    private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
-        if (unconfirmed is not { } save) return;
-        if (notSaved.Contains(save.SaveId)) OpenNotSaved(save);
-        else CheckSave(save);
-    }
-
-    // Shows what was typed on top of what is stored now.
-    private void OpenNotSaved(UnconfirmedSave save) => Try(async () =>
-    {
-        if (save.Draft is not { } draft) return;
+        if (IsEditing) return;
+        // The note may be older than the last sync.
+        waiting = await core.WaitingChanges();
+        var entry = waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId);
+        if (entry?.Content is not WaitingContent.ForEvent kept) return;
         EventDetails? details = null;
         try
         {
-            if (save.OccurrenceId is { } id) details = await core.EventDetails(id);
+            if (kept.OccurrenceId is { } id) details = await core.EventDetails(id);
+        }
+        catch (CoreException.NotFound) when (kept.Draft is not null)
+        {
+            // It is gone, so this becomes a new event.
+        }
+        // If its calendar became read-only, it can be saved in another one as something new.
+        if (kept.Draft is not null && details is { CanWrite: false } && calendars.Any(c => c.CanWrite)
+            && calendars.FirstOrDefault(c => c.Id == details.Draft.CalendarId)?.CanWrite != true) details = null;
+        var draft = kept.Draft ?? details!.Draft;
+        // The draft of a single occurrence has the rule of its series, which must not start again.
+        if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
+        if (!IsEditing) Edit(new EventForm(core, calendars, details, draft), change.ChangeId);
+    });
+
+    private Task Retry(WaitingChange change) => Run(async () =>
+    {
+        Problem.IsOpen = false;
+        try
+        {
+            if (await core.RetryChange(change.ChangeId) is not SaveResult.Waiting) return;
+            Problem.Message = "The server did not answer.";
+            Problem.IsOpen = true;
         }
         catch (CoreException.NotFound)
         {
-            // It was deleted, so this becomes a new event. The draft of a single occurrence has the
-            // rule of its series, which must not start again.
-            if (save.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
+            // It is settled already.
         }
-        if (!IsEditing) Edit(details, draft, save.SaveId);
     });
 
-    private void CheckSave(UnconfirmedSave save) => Try(async () =>
+    private void Discard(WaitingChange change) => Try(async () =>
     {
-        UnconfirmedButton.IsEnabled = false;
+        // This is the only place that still has what was typed.
+        var hasText = change.Content is WaitingContent.ForEvent { Draft: not null }
+            or WaitingContent.ForTask { Draft: not null } or WaitingContent.ForContact { Draft: not null };
+        if (hasText && !await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard")) return;
         try
         {
-            Problem.IsOpen = false;
-            switch (await core.CheckSave(save.SaveId))
-            {
-                case SaveResult.Unconfirmed:
-                    Problem.Message = "The server did not answer.";
-                    Problem.IsOpen = true;
-                    break;
-                case SaveResult.Conflict or SaveResult.Refused:
-                    notSaved.Add(save.SaveId);
-                    ShowUnconfirmed();
-                    break;
-            }
+            await core.DiscardChange(change.ChangeId);
         }
-        finally
+        catch (CoreException.NotFound)
         {
-            UnconfirmedButton.IsEnabled = true;
+            // It is settled already.
         }
     });
-
-    private void OnDismissSave(InfoBar sender, InfoBarClosingEventArgs e)
-    {
-        if (e.Reason != InfoBarCloseReason.CloseButton || unconfirmed is not { } save) return;
-        e.Cancel = true; // The note goes when the core has forgotten the change.
-        Try(async () =>
-        {
-            // This is the only place that still has what was typed.
-            if (save.Draft is not null
-                && !await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard")) return;
-            try
-            {
-                await core.DismissSave(save.SaveId);
-            }
-            catch (CoreException.NotFound)
-            {
-                // A sync has found it on the server meanwhile.
-            }
-        });
-    }
-
-    private static string Quoted(UnconfirmedSave? save) =>
-        string.IsNullOrWhiteSpace(save?.Title) ? "A change" : $"“{save.Title}”";
 
     private void OnSync(object sender, RoutedEventArgs e) => Try(core.SyncNow);
 

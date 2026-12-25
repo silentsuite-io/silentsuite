@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
@@ -24,8 +25,8 @@ const lose = path.join(work, 'lose')
 
 // Stands between the app and the server, as in native/core/tests/round-trip.mjs. While the file
 // `lose` is there, the app gets no list of events. With `answers` the server gets a change but the
-// app no answer, with `changes` the server does not get it, and with `everything` nothing at all
-// comes through.
+// app no answer, with `hold` the answer waits until the file is gone, with `changes` the server does
+// not get it, and with `everything` nothing at all comes through.
 const proxy = createServer({
   cert: readFileSync(path.join(ca, 'leaf.pem')), key: readFileSync(path.join(ca, 'leaf.key')),
 }, async (incoming, answer) => {
@@ -36,7 +37,7 @@ const proxy = createServer({
     const { pathname } = new URL(incoming.url, proxied)
     const isChange = pathname.endsWith('/item/transaction/')
     if (what === 'everything') return drop()
-    if (what && (pathname.endsWith('/item/') || (isChange && what === 'changes'))) return drop()
+    if (what && what !== 'hold' && (pathname.endsWith('/item/') || (isChange && what === 'changes'))) return drop()
     const passed = request({
       // The server closes a connection that waits, which can cross with the next request.
       agent: false, host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),
@@ -46,6 +47,7 @@ const proxy = createServer({
     const [result] = await once(passed, 'response')
     const content = Buffer.concat(await Array.fromAsync(result))
     if (isChange && what === 'answers') return drop()
+    while (isChange && what === 'hold' && existsSync(lose)) await setTimeout(100)
     const { 'transfer-encoding': _, ...headers } = result.headers
     answer.writeHead(result.statusCode, { ...headers, 'content-length': content.length }).end(content)
   } catch {

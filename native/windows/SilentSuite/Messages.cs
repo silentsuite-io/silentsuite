@@ -28,12 +28,25 @@ internal static class Messages
         CoreException.InvalidServer => "Check the address. It starts with https://.",
         CoreException.ServerUnreachable => "The server cannot be reached.",
         CoreException.NoHostedAccess => "This account has no access.",
-        CoreException.ReadOnly => "This calendar is read-only.",
+        CoreException.ReadOnly => "This is read-only.",
         CoreException.AccessUnconfirmed => "Access is not confirmed yet. Try again later.",
-        CoreException.NotFound => "This event no longer exists.",
+        CoreException.NotFound => "This no longer exists.",
         CoreException.Unsupported => "This is not supported yet.",
         _ => "Something went wrong.",
     };
+
+    public static string NotSaved(string what, RefusalReason reason, bool isDeletion = false)
+    {
+        var why = reason switch
+        {
+            RefusalReason.RepeatDaysFixed => " Change the repeat days to move all events, or save only this event.",
+            RefusalReason.NotWritable => " It is read-only now.",
+            RefusalReason.PlanLimit => " Your plan does not allow it.",
+            RefusalReason.NotStored => " It could be neither sent nor kept on this device.",
+            _ => "",
+        };
+        return $"{what} was not {(isDeletion ? "deleted" : "saved")}.{why}";
+    }
 
     // True if the user chose `action`. Enter and Escape both choose the safe answer.
     public static async Task<bool> Confirm(

@@ -41,8 +41,18 @@ internal sealed class EventButtons(
             Fill = calendar.Brush,
             HorizontalAlignment = HorizontalAlignment.Left,
         });
-        content.Margin = new Thickness(8, 0, 4, 0);
+        content.Margin = new Thickness(8, 0, item.Waiting ? 18 : 4, 0);
         grid.Children.Add(content);
+        if (item.Waiting)
+        {
+            grid.Children.Add(new FontIcon
+            {
+                FontSize = 10,
+                Glyph = "\uE823",
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 0, 4, 0),
+            });
+        }
 
         // The same event can be on several days, so the day is part of what identifies a button.
         var key = (item.Id, day);
@@ -57,7 +67,7 @@ internal sealed class EventButtons(
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
-        var name = $"{TitleOf(item)}, {TimesOn(item, day)}, {calendar.Name}";
+        var name = $"{TitleOf(item)}, {TimesOn(item, day)}, {calendar.Name}{(item.Waiting ? ", not confirmed" : "")}";
         AutomationProperties.SetName(button, name);
         ToolTipService.SetToolTip(button, name);
         button.Click += (_, _) => open(item);

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using SilentSuite.Core;
+
+namespace SilentSuite;
+
+// Edits one thing. It stays open with what the user typed until the core has saved or kept it.
+public sealed partial class ItemEditor : UserControl
+{
+    private readonly CoreClient core;
+    private readonly EditorForm form;
+    private string? replaces;
+    private bool sessionEnded;
+    private bool isBusy;
+    private bool isReloading;
+    private bool isLookingAgain;
+
+    // After a save, or when the user leaves.
+    internal event Action? Closed;
+
+    // The user gives up the edit for what is stored now.
+    internal event Action<EditorForm>? Reopened;
+
+    // The session ended. The editor stays as it is meanwhile.
+    internal event Action? SignInRequested;
+
+    // `replaces` is the waiting change that `form` was filled from. The core keeps it until this
+    // editor has saved or the user discards it.
+    internal ItemEditor(CoreClient core, EditorForm form, string? replaces = null)
+    {
+        this.core = core;
+        this.form = form;
+        this.replaces = replaces;
+        InitializeComponent();
+        Fields.Content = form;
+        Heading.Text = form.Heading;
+        SaveButton.Visibility = VisibleIf(form.CanWrite);
+        DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
+        // Nothing to say about a deletion: its editor shows what is stored.
+        if (!form.IsNew && form.HasChanges(isKept: false))
+        {
+            Tell(InfoBarSeverity.Warning, "Your changes are not saved.", "Discard and reload", () => Reload(afterConflict: false));
+        }
+        var first = form.CanWrite ? form.FirstField : CloseButton;
+        first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
+    }
+
+    // Fetching another version loses nothing that the user has not given up.
+    internal bool IsSaving => isBusy && !isReloading;
+
+    internal bool HasUnsavedText => form.CanWrite && form.HasChanges(isKept: replaces is not null);
+
+    private void OnSave(object sender, RoutedEventArgs e)
+    {
+        if (!form.CanWrite || !SaveButton.IsEnabled) return;
+        if (form.Mistake is { } mistake) Tell(InfoBarSeverity.Error, mistake);
+        else form.Save(SaveButton, Submit);
+    }
+
+    private void OnDelete(object sender, RoutedEventArgs e) => form.Delete(DeleteButton, Submit);
+
+    private async void Submit(Func<string?, Task<SaveResult>> call)
+    {
+        if (isBusy) return;
+        SetBusy(true);
+        try
+        {
+            switch (await call(replaces))
+            {
+                case SaveResult.Saved or SaveResult.Waiting:
+                    Closed?.Invoke();
+                    return;
+                case SaveResult.Conflict when !form.IsNew:
+                    TellConflict("This was changed elsewhere. Your changes are not saved.");
+                    break;
+                case SaveResult.Refused refused:
+                    Tell(InfoBarSeverity.Error, Messages.NotSaved("The change", refused.Reason));
+                    break;
+                default:
+                    Tell(InfoBarSeverity.Error, "The change was not saved.");
+                    break;
+            }
+        }
+        catch (CoreException.SessionEnded)
+        {
+            sessionEnded = true;
+            Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to save.", "Sign in",
+                () => SignInRequested?.Invoke());
+        }
+        catch (CoreException error)
+        {
+            Tell(InfoBarSeverity.Error, error is CoreException.InvalidInput ? form.InvalidText : Messages.For(error));
+        }
+        SetBusy(false);
+    }
+
+    // Nothing is left to do for an entry that is gone. Text typed since then stays.
+    internal void OnWaiting(IEnumerable<WaitingChange> waiting)
+    {
+        if (isBusy || replaces is null || waiting.Any(change => change.ChangeId == replaces)) return;
+        if (HasUnsavedText) replaces = null;
+        else Closed?.Invoke();
+    }
+
+    // Something opened before the hosted service has answered, or after the session ended, is
+    // read-only, so nothing was typed yet.
+    internal async void OnAccessChanged()
+    {
+        if (form.CanWrite || replaces is not null || isLookingAgain) return;
+        isLookingAgain = true;
+        try
+        {
+            var stored = await form.ReadStored();
+            if (stored.CanWrite) Reopened?.Invoke(stored.Open());
+        }
+        catch (CoreException)
+        {
+            // It stays as it is.
+        }
+        isLookingAgain = false;
+    }
+
+    internal void OnSignedIn()
+    {
+        if (!sessionEnded) return;
+        sessionEnded = false;
+        Result.IsOpen = false;
+    }
+
+    private async void Reload(bool afterConflict)
+    {
+        if (isBusy) return;
+        SetBusy(isReloading = true);
+        try
+        {
+            var stored = await form.ReadStored();
+            // The core fetches the other version only after it has reported the conflict. With the old
+            // one the next save would conflict again.
+            if (afterConflict && stored.Revision == form.Revision) await core.SyncNow();
+            for (var wait = 0; afterConflict && stored.Revision == form.Revision && wait < 100; wait++)
+            {
+                await Task.Delay(100);
+                stored = await form.ReadStored();
+            }
+            if (!afterConflict || stored.Revision != form.Revision)
+            {
+                await DiscardReplaced();
+                Reopened?.Invoke(stored.Open());
+                return;
+            }
+            TellConflict("The other version is not here yet. Try again.");
+        }
+        catch (CoreException.NotFound error)
+        {
+            Tell(InfoBarSeverity.Error, Messages.For(error));
+        }
+        catch (CoreException error)
+        {
+            TellConflict(Messages.For(error));
+        }
+        SetBusy(isReloading = false);
+    }
+
+    private void TellConflict(string text) =>
+        Tell(InfoBarSeverity.Warning, text, "Discard and reload", () => Reload(afterConflict: true));
+
+    private async Task DiscardReplaced()
+    {
+        if (replaces is null) return;
+        try
+        {
+            await core.DiscardChange(replaces);
+        }
+        catch (CoreException.NotFound)
+        {
+            // It is settled already.
+        }
+    }
+
+    private void Tell(InfoBarSeverity severity, string text, string? action = null, Action? run = null)
+    {
+        Result.Severity = severity;
+        Result.Message = text;
+        Result.ActionButton = null;
+        if (action is not null)
+        {
+            var button = new Button { Content = action };
+            button.Click += (_, _) => run?.Invoke();
+            Result.ActionButton = button;
+        }
+        Result.IsOpen = true;
+    }
+
+    private void SetBusy(bool busy)
+    {
+        isBusy = busy;
+        Fields.IsEnabled = SaveButton.IsEnabled = DeleteButton.IsEnabled = CloseButton.IsEnabled = !busy;
+        if (Result.ActionButton is { } button) button.IsEnabled = !busy;
+    }
+
+    private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Close();
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
+
+    private async void Close()
+    {
+        if (isBusy) return;
+        if (!HasUnsavedText || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing"))
+        {
+            Closed?.Invoke();
+        }
+    }
+
+    private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+}

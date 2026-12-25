@@ -142,10 +142,17 @@ Check 'a real account from sign-in to sign-out' {
     Invoke-Element (Wait-Id 'SyncButton')
     Open-Event 'Disputed'
     New-Text 'Theirs' | node $otherClient edit $uid | Out-Null
+    Set-Content $lose 'lists' # So the app cannot fetch their version.
     Save-As 'Mine'
     $reload = Wait-Name 'Discard and reload' $types::Button
     Assert ((Get-Text 'TitleBox') -eq 'Mine') 'the typed title'
     Assert (-not (Get-Stored 'SUMMARY:Mine')) 'their version on the server'
+    Invoke-Element $reload
+    $reload = Wait-For 'the end of the wait' {
+        if (Find-Name 'The other version is not here yet. Try again.') { Find-Name 'Discard and reload' $types::Button }
+    }
+    Assert ((Get-Text 'TitleBox') -eq 'Mine') 'the typed title without their version'
+    Remove-Item $lose
     Invoke-Element $reload
     Wait-For 'their title' { (Get-Text 'TitleBox') -eq 'Theirs' } | Out-Null
 
@@ -223,14 +230,29 @@ Check 'the renewed session is stored too' {
 Check 'a save whose answer was lost settles by itself' {
     Set-Content $lose 'answers'
     New-Event 'Lost answer'
+    Wait-Closed
     Wait-Name 'Check again' $types::Button | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'the event on the server'
     Remove-Item $lose
     # Without a word from the user: the core looks every 30 seconds.
-    Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } 70 | Out-Null
+    Wait-For 'the note to go' { -not (Find-Id 'WaitingButton') } 70 | Out-Null
     Wait-Event 'Lost answer' | Out-Null
-    Assert (-not (Find-Id 'UnconfirmedButton')) 'no note'
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'one event'
+}
+
+Check 'closing the window while a change is being saved' {
+    Open-Event 'Kept'
+    Set-Text 'LocationBox' 'Room 6'
+    Set-Content $lose 'hold'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Send '%{F4}'
+    Wait-Name 'A change is still being saved.' | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
+    Assert ((Get-Text 'LocationBox') -eq 'Room 6') 'the editor while it waits'
+    Remove-Item $lose
+    Wait-Closed
+    Assert (@(Get-Stored 'LOCATION:Room 6').Count -eq 1) 'the change on the server'
 }
 
 $other = "friend-$env:SS_FIXTURE_USER"
@@ -243,13 +265,11 @@ Check 'a change that was not saved survives signing in again and makes no second
     Open-Event 'Overtaken'
     Set-Content $lose 'changes'
     Save-As 'Typed'
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
     New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
     Remove-Item $lose
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
-    $note = "$([char]0x201C)Typed$([char]0x201D) was not saved."
+    Invoke-Element (Wait-Id 'WaitingButton')
+    $note = "$([char]0x201C)Typed$([char]0x201D) was changed elsewhere. Your changes are not saved."
     Wait-Name $note | Out-Null
 
     node "$PSScriptRoot/end-sessions.mjs"
@@ -269,13 +289,13 @@ Check 'a change that was not saved survives signing in again and makes no second
     Send-RecoveryCode $script:codes[2]
     Wait-Name $note | Out-Null
     Assert (-not (Get-Events 'Theirs again')) 'no events yet'
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Invoke-Element (Wait-Id 'WaitingButton')
     Wait-Name 'The server cannot be reached.' | Out-Null
     Assert (-not (Find-Id 'TitleBox')) 'no editor for a new event'
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-For 'the events' { Get-Events 'Theirs again' } 70 | Out-Null
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Invoke-Element (Wait-Id 'WaitingButton')
     Wait-Name 'Your changes are not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'Typed') 'the typed title'
     Invoke-Element (Wait-Id 'SaveButton')

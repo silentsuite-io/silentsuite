@@ -18,6 +18,31 @@ function Open-Agenda {
     Wait-For 'the agenda' { Get-Events 'Stand-up' | Where-Object { $_.Current.BoundingRectangle.Height -gt 30 } } | Out-Null
 }
 
+# As the notes name an event.
+function Quoted([string] $Title) { "$([char]0x201C)$Title$([char]0x201D)" }
+
+# The button of an event says that the server has not confirmed it.
+function Wait-Marked([string] $Title) {
+    Wait-For "the sign on '$Title'" { Get-Events $Title | Where-Object { $_.Current.Name.EndsWith(', not confirmed') } } | Out-Null
+}
+
+function Wait-Unmarked([string] $Title) {
+    Wait-For "'$Title' without a sign" { Get-Events $Title | Where-Object { -not $_.Current.Name.EndsWith(', not confirmed') } } | Out-Null
+}
+
+function Send-Name([string] $Name) {
+    Set-Text 'NameField' $Name
+    (Wait-Id 'PasswordField').SetFocus()
+    Send '^asynthetic{ENTER}'
+}
+
+function Switch-Account([string] $Name) {
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Send-Name $Name
+}
+
 function Set-Theme([bool] $Light) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
     if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
@@ -147,7 +172,7 @@ Check 'a series cannot end before it starts' {
     (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Wait-For 'a start after the last day' { (& $day 'StartDate') -gt $last } | Out-Null
     Invoke-Element (Wait-Id 'SaveButton')
-    Wait-Name 'The last day is before the start.' | Out-Null
+    Wait-Name 'With this last day, the event never takes place.' | Out-Null
     Save-Screenshot 'editor-last-day'
     Close-Losing 'The open event is not saved.'
 }
@@ -170,13 +195,7 @@ Check 'closing the window asks before something is lost' {
     Start-Sleep -Milliseconds 500
     Assert (-not (Find-Name 'Discard changes?')) 'no second question'
     Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title after Escape'
-    Set-Text 'TitleBox' 'unconfirmed'
-    Invoke-Element (Wait-Id 'SaveButton')
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
-    Wait-Closed
-    Wait-Id 'UnconfirmedButton' | Out-Null
-    Close-Losing '1 change is not confirmed by the server.'
+    Close-Losing 'The open event is not saved.'
 }
 
 Check 'a series on several weekdays does not move to another day' {
@@ -194,7 +213,7 @@ Check 'a series on several weekdays does not move to another day' {
     Wait-For 'the next day' { (Get-Text 'StartDate') -ne $day } | Out-Null
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::MenuItem)
-    Wait-Name 'Change the repeat days to move all events, or save only this event.' | Out-Null
+    Wait-Name 'The change was not saved. Change the repeat days to move all events, or save only this event.' | Out-Null
     Assert ((Get-Text 'StartDate') -ne $day) 'the chosen day after the refusal'
     Save-Screenshot 'editor-repeat-days'
     Invoke-Element (Wait-Id 'SaveButton')
@@ -222,6 +241,9 @@ Check 'a save that fails keeps what was typed' {
     New-Event 'refused'
     Wait-Name 'The change was not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'refused') 'the title after a refusal'
+    Set-Text 'TitleBox' 'plan limit'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'The change was not saved. Your plan does not allow it.' | Out-Null
     Set-Text 'TitleBox' 'conflict'
     Set-Text 'LocationBox' 'Room 5'
     Invoke-Element (Wait-Id 'SaveButton')
@@ -251,61 +273,33 @@ Check 'a conflict offers the stored event' {
     Wait-Event 'Dentist' | Out-Null
 }
 
-Check 'without the other version the typed text stays' {
-    Open-Agenda
-    Open-Event 'Zahnarzt Müller'
-    Set-Text 'TitleBox' 'unconfirmed conflict'
-    Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'Check again' $types::Button)
-    # Here no other version ever comes. The one the editor has would conflict again.
-    Invoke-Element (Wait-Name 'Discard and reload' $types::Button)
-    Wait-Name 'The other version is not here yet. Try again.' | Out-Null
-    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
-    Close-Losing 'The open event is not saved.'
-}
-
-Check 'an unconfirmed save is checked, not repeated' {
+Check 'a change without an answer is checked, not repeated' {
     Open-Agenda
     New-Event 'unconfirmed'
-    $again = Wait-Name 'Check again' $types::Button
-    Assert (-not (Wait-Id 'SaveButton').Current.IsEnabled) 'no second save'
-    Save-Screenshot 'editor-unconfirmed'
-    Invoke-Element $again
     Wait-Closed
-    Wait-Event 'unconfirmed' | Out-Null
-    Assert (@(Get-Events 'unconfirmed').Count -eq 1) 'one event'
-}
-
-Check 'an unconfirmed save can be checked after its editor is closed' {
-    Open-Agenda
-    New-Event 'unconfirmed'
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
-    Wait-Closed
-    Wait-Name "$([char]0x201C)unconfirmed$([char]0x201D) is not confirmed by the server." | Out-Null
-    Assert (-not (Get-Events 'unconfirmed')) 'no event yet'
+    Wait-Name "$(Quoted 'unconfirmed') is not confirmed by the server." | Out-Null
+    Wait-Marked 'unconfirmed'
     Save-Screenshot 'agenda-unconfirmed'
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
-    Wait-Event 'unconfirmed' | Out-Null
-    Wait-For 'the note to go' { -not (Find-Id 'UnconfirmedButton') } | Out-Null
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Unmarked 'unconfirmed'
+    Assert (@(Get-Events 'unconfirmed').Count -eq 1) 'one event'
+    Wait-For 'the note to go' { -not (Find-Id 'WaitingButton') } | Out-Null
+    # The core keeps a change that still waits, so closing does not ask.
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Id 'WaitingButton' | Out-Null
 }
 
-Check 'an unconfirmed save that turns out as not saved' {
+Check 'a change that turns out as not saved' {
     Open-Agenda
     New-Event 'unconfirmed conflict'
-    Invoke-Element (Wait-Name 'Check again' $types::Button)
-    Wait-Name 'The change was not saved.' | Out-Null
-    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
-    Invoke-Element (Wait-Id 'SaveButton')
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
-    $note = "$([char]0x201C)unconfirmed conflict$([char]0x201D) was not saved."
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    $note = "$(Quoted 'unconfirmed conflict') was not saved."
     Wait-Name $note | Out-Null
     Save-Screenshot 'agenda-not-saved'
     Invoke-Element (Wait-Name 'Open' $types::Button)
-    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title in a new editor'
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
     Send '{ESC}'
     Wait-Closed
     Wait-Name $note | Out-Null
@@ -317,25 +311,28 @@ Check 'an unconfirmed save that turns out as not saved' {
     Assert ([bool](Find-Name $note)) 'the note after Cancel'
     Invoke-Element (Wait-Id 'CloseButton')
     Invoke-Element (Wait-Name 'Discard' $types::Button)
-    Wait-For 'no other note' { -not (Find-Name $note) -and -not (Find-Id 'UnconfirmedButton') } | Out-Null
+    Wait-For 'no other note' { -not (Find-Id 'WaitingButton') } | Out-Null
 }
 
-Check 'a kept text that fails again is still not dropped silently' {
+Check 'a kept text that fails again stays kept' {
     Open-Agenda
     New-Event 'unconfirmed conflict'
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
-    Invoke-Element (Wait-Name 'Open' $types::Button)
-    Wait-Id 'TitleBox' | Out-Null
-    Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Set-Text 'TitleBox' 'refused'
+    Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'The change was not saved.' | Out-Null
-    # Only the editor has it now.
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Closed
+    # Without an answer once more. The new entry takes the place of the old one.
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the text that was kept'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Name "$(Quoted 'unconfirmed conflict') is not confirmed by the server." | Out-Null
+    Assert (-not (Find-Name 'Open' $types::Button)) 'one entry'
 }
 
 Check 'a change that was not saved goes back to its own event' {
@@ -343,10 +340,10 @@ Check 'a change that was not saved goes back to its own event' {
     Open-Event 'Zahnarzt Müller'
     Set-Text 'TitleBox' 'unconfirmed conflict'
     Invoke-Element (Wait-Id 'SaveButton')
-    Wait-Name 'Check again' $types::Button | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
-    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Name "$(Quoted 'unconfirmed conflict') was changed elsewhere. Your changes are not saved." | Out-Null
+    Start-Sleep -Seconds 3 # Until the other version is there.
     Invoke-Element (Wait-Name 'Open' $types::Button)
     Wait-Name 'Your changes are not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
@@ -357,7 +354,68 @@ Check 'a change that was not saved goes back to its own event' {
     Wait-Event 'Dentist' | Out-Null
     Assert (@(Get-Events 'Dentist').Count -eq 1) 'one event'
     Assert (-not (Get-Events 'Zahnarzt Müller')) 'no second event'
-    Wait-For 'the note to go' { -not (Find-Id 'UnconfirmedButton') } | Out-Null
+    Wait-For 'the note to go' { -not (Find-Id 'WaitingButton') } | Out-Null
+}
+
+Check 'a late answer opens nothing over an open editor' {
+    Open-Agenda
+    New-Event 'unconfirmed conflict late'
+    Wait-Closed
+    Invoke-Element (Wait-Name 'Check again' $types::Button) # The answer takes four seconds.
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^n'
+    Set-Text 'TitleBox' 'Half written'
+    Start-Sleep -Seconds 6
+    Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
+    Assert (-not (Find-Name 'Discard changes?')) 'no question'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    Wait-Name "$(Quoted 'unconfirmed conflict late') was not saved." | Out-Null
+}
+
+Check 'changes made without a connection wait for one' {
+    Switch-Account 'offline'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Agenda
+    New-Event 'Made offline'
+    Wait-Closed
+    Wait-Marked 'Made offline'
+    Assert ((Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed') 'the state of the sync'
+    Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
+    Save-Screenshot 'agenda-offline'
+    New-Event 'online' # Brings the connection back.
+    Wait-Closed
+    Wait-Unmarked 'Made offline'
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } | Out-Null
+}
+
+Check 'data that is locked until there is a connection' {
+    Switch-Account 'locked'
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Assert (-not (Find-Id 'WaitingButton')) 'nothing to do for a change that waits'
+    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events'
+    Save-Screenshot 'locked'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Event 'Stand-up' | Out-Null
+    Wait-Name "$(Quoted 'Dinner with the neighbours') is not confirmed by the server." | Out-Null
+
+    # It can also happen while the user types.
+    New-Event 'locked'
+    Wait-Name 'Access is not confirmed yet. Try again later.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'locked') 'the typed title'
+    Close-Losing 'The open event is not saved.'
+}
+
+Check 'a change that could not be stored asks before the window closes' {
+    Switch-Account 'full-disk'
+    Wait-Name 'Windows could not store your data. New changes are not kept on this device.' | Out-Null
+    Wait-Name 'Changes on this device could not be read.' | Out-Null
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Save-Screenshot 'full-disk'
+    Close-Losing '1 change is not confirmed by the server.'
 }
 
 Check 'a read-only calendar cannot be changed' {
@@ -392,8 +450,6 @@ Check 'leaving with changes asks first' {
 
 Check 'signing out and in again' {
     New-Event 'unconfirmed'
-    Wait-Name 'Check again' | Out-Null
-    Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
 
     $account = Wait-Id 'AccountButton'
@@ -450,18 +506,6 @@ function Assert-Reachable([string[]] $Ids) {
 }
 
 Check 'hosted accounts that may not do everything' {
-    function Switch-Account([string] $Name) {
-        (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-        Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-        Invoke-Element (Wait-Name 'Sign out' $types::Button)
-        Send-Name $Name
-    }
-    function Send-Name([string] $Name) {
-        Set-Text 'NameField' $Name
-        (Wait-Id 'PasswordField').SetFocus()
-        Send '^asynthetic{ENTER}'
-    }
-
     Switch-Account 'no-access'
     Wait-Name 'This account has no access.' | Out-Null
     Assert (-not (Find-Id 'NewButton')) 'no calendar'

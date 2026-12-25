@@ -161,19 +161,22 @@
               <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
             </InfoBar.ActionButton>
           </InfoBar>
-          <InfoBar x:Name="UnconfirmedNote" Closing="OnDismissSave" IsClosable="False" Severity="Warning">
-            <InfoBar.ActionButton>
-              <Button x:Name="UnconfirmedButton" Click="OnUnconfirmed" />
-            </InfoBar.ActionButton>
-          </InfoBar>
+          <local:WaitingNotes x:Name="Waiting" />
           <InfoBar x:Name="Problem" Severity="Error" />
         </StackPanel>
 
-        <Grid Grid.Row="2">
+        <Grid x:Name="ViewArea" Grid.Row="2">
           <local:MonthView x:Name="Month" />
           <local:WeekView x:Name="Week" Visibility="Collapsed" />
           <local:AgendaView x:Name="Agenda" Visibility="Collapsed" />
         </Grid>
+        <TextBlock
+            x:Name="LockedText"
+            Grid.Row="2"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Text="Connect to the internet to see your data."
+            Visibility="Collapsed" />
       </Grid>
 
       <!-- The event editor covers the calendar while it is open. -->
