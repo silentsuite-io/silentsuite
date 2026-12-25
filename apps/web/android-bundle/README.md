@@ -52,10 +52,11 @@ that variable the hosted and self-hosted builds are unchanged.
   to use German or Italian when Android uses that language for SilentSuite.
   Other languages fall back to English.
 - The packaged app routes are `/login/` and the exact paths in
-  `app/lib/android-pages.json`. Settings includes Account, Security, Sharing,
-  Experimental and Android settings. The Android controls need the native
-  channel defined in `app/lib/android-settings-channel.ts`.
-- The Notes tab opens the Experimental Notes row while the editor is unavailable.
+  `app/lib/android-pages.json`. Settings is one list. Its phone topics (Sync, Notes, Help and
+  others) share `/settings/android/` and are told apart by the fragment, because
+  Android admits import, export and sync repairs only on that path. They need the
+  native channel defined in `app/lib/android-settings-channel.ts`.
+- The Notes tab opens Settings → Notes while the editor is unavailable.
   Opening the bundled Notes page directly shows the existing disabled screen.
   Signup, checkout, admin, file transfer and hosted account deletion are outside
   the bundled settings.
