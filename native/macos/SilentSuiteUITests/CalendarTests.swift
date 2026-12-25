@@ -129,31 +129,24 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "conflict")
         screenshot(app, "save-conflict")
 
+        // The core has the change now, so the editor is not needed any more.
         replaceTitle("unconfirmed", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        XCTAssertEqual(titleField(app).value as? String, "unconfirmed")
-        // Saving again could make a second event.
-        XCTAssertFalse(app.buttons["Save"].isEnabled)
-        XCTAssertFalse(titleField(app).isEnabled)
-        screenshot(app, "save-unconfirmed")
-        // The bar behind the editor has the same button.
-        app.sheets.buttons["Check Again"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-        XCTAssertTrue(event("unconfirmed", in: app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(buttons("unconfirmed", in: app).count, 1)
-
-        // The same after the editor is closed.
-        create("unconfirmed", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
-        screenshot(app, "unconfirmed-bar")
+        saveWithoutAnswer(in: app)
+        let shown = event("unconfirmed", in: app)
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(shown.label.contains("Not synced yet"), shown.label)
+        screenshot(app, "waiting")
         app.buttons["Check Again"].click()
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
-        XCTAssertEqual(buttons("unconfirmed", in: app).count, 2)
+        XCTAssertEqual(buttons("unconfirmed", in: app).count, 1)
+        XCTAssertFalse(shown.label.contains("Not synced yet"), shown.label)
+    }
+
+    /// The editor closes, and the bar has the change.
+    private func saveWithoutAnswer(in app: XCUIApplication) {
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// The core keeps a change without an answer until the user says what to do with it.
@@ -161,14 +154,7 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         let checkAgain = app.buttons["Check Again"]
         create("unconfirmed conflict", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.sheets.buttons["Check Again"].click()
-        waitForProblem(containing: "changed elsewhere", in: app)
-        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
-        app.sheets.buttons["Cancel"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-
+        saveWithoutAnswer(in: app)
         checkAgain.click()
         let discard = app.windows.buttons["Discard"].firstMatch
         XCTAssertTrue(discard.waitForExistence(timeout: 5), app.debugDescription)
@@ -214,7 +200,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
-    /// Changes an event and closes the editor before it is known that this is not saved.
+    /// Changes an event, which somebody else has changed meanwhile, and leaves it unsaved.
     private func failToSave(_ title: String, scope: String? = nil, in app: XCUIApplication) {
         event(title, in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
@@ -225,9 +211,14 @@ final class CalendarTests: AppTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
             button.click()
         }
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        app.buttons["Check Again"].click()
+        let discard = app.windows.buttons["Discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), app.debugDescription)
+        // The other version comes two seconds after the conflict, and changes nothing the month shows.
+        Thread.sleep(forTimeInterval: 3)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     private func editAgain(_ app: XCUIApplication) {
@@ -263,20 +254,109 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    /// A sync finds the change on the server while the editor still says that there was no answer.
-    func testChangeFoundBySyncClosesTheEditor() {
+    /// A sync finds out that the change was saved after all.
+    func testChangeFoundBySync() {
         let app = launchDemo()
         create("unconfirmed found", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 15), app.debugDescription)
+        saveWithoutAnswer(in: app)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(buttons("unconfirmed found", in: app).count, 1)
-        XCTAssertFalse(app.buttons["Check Again"].exists, app.debugDescription)
+    }
+
+    /// The answer to Check Again comes while the user is in an editor.
+    func testLateAnswerOpensNothingOverTheEditor() {
+        let app = launchDemo()
+        create("unconfirmed conflict late", in: app)
+        saveWithoutAnswer(in: app)
+        app.buttons["Check Again"].click()
+        create("Picnic", in: app)
+        // It takes four seconds.
+        XCTAssertFalse(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "Picnic")
+        app.buttons["Save"].click()
+        XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        // The change is still there.
+        app.buttons["Check Again"].click()
+        XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Nothing is lost while the changes are stored on this Mac.
+    func testQuittingWithStoredChanges() {
+        let app = launchDemo()
+        create("unconfirmed", in: app)
+        saveWithoutAnswer(in: app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    func testOffline() {
+        let app = launchDemo()
+        changeAccount(to: "offline", in: app)
+        create("Picnic", in: app)
+        saveWithoutAnswer(in: app)
+        XCTAssertTrue(event("Picnic", in: app).label.contains("Not synced yet"), app.debugDescription)
+        screenshot(app, "offline")
+        // This one brings the connection.
+        create("online", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(event("Picnic", in: app).label.contains("Not synced yet"), app.debugDescription)
+    }
+
+    /// The account was not checked for a week.
+    func testLocked() {
+        let app = launchDemo()
+        changeAccount(to: "locked", shows: nil, in: app)
+        let tryAgain = app.buttons["Try Again"]
+        XCTAssertTrue(tryAgain.waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "locked")
+        tryAgain.click()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(tryAgain.exists)
+    }
+
+    /// An account with a change of each kind that was not saved, and one that cannot be read.
+    func testKeptChanges() {
+        let app = launchDemo()
+        changeAccount(to: "kept", in: app)
+        app.buttons["Check Again"].click()
+        let discard = app.windows.buttons["Discard"].firstMatch
+        let unreadable = text("Changes on this Mac could not be read", in: app)
+        // Cancel goes on to the next one, and this is the last.
+        for _ in 0..<8 where !unreadable.exists {
+            XCTAssertTrue(discard.waitForExistence(timeout: 5), app.debugDescription)
+            if !unreadable.waitForExistence(timeout: 1) { app.typeKey(.escape, modifierFlags: []) }
+        }
+        XCTAssertTrue(unreadable.waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "unreadable")
+        discard.click()
+        XCTAssertTrue(unreadable.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].exists, app.debugDescription)
+    }
+
+    private func changeAccount(to username: String, remember: Bool = true, shows title: String? = "Stand-up",
+                               in app: XCUIApplication) {
+        signOut(app)
+        let field = app.textFields["username"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        type(username, into: field)
+        type("made-up", into: app.secureTextFields["password"])
+        if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
+        app.buttons["Sign In"].click()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
+        if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
+    }
+
+    private func text(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
     }
 
     func testQuittingAsksFirst() {
         let app = launchDemo()
-        let question = quitQuestion(app)
+        // Nothing is stored for this one.
+        changeAccount(to: "somebody", remember: false, in: app)
+        let question = text("Quit and delete changes?", in: app)
         create("Picnic", in: app)
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
@@ -287,10 +367,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "Picnic")
 
         replaceTitle("unconfirmed", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        saveWithoutAnswer(in: app)
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
@@ -302,39 +379,6 @@ final class CalendarTests: AppTestCase {
         screenshot(app, "quit-warning")
         app.windows.buttons["Quit"].firstMatch.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
-    }
-
-    /// A sync finds the change on the server while the question is on top of the editor.
-    func testChangeSettledUnderTheQuitQuestion() {
-        let app = launchDemo()
-        create("unconfirmed found", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.typeKey("q", modifierFlags: .command)
-        XCTAssertTrue(quitQuestion(app).waitForExistence(timeout: 5), app.debugDescription)
-        // The sync comes five seconds after the save.
-        _ = quitQuestion(app).waitForNonExistence(timeout: 8)
-        screenshot(app, "settled-under-question")
-        if quitQuestion(app).exists { app.typeKey(.escape, modifierFlags: []) }
-        XCTAssertTrue(quitQuestion(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(buttons("unconfirmed found", in: app).count, 1)
-
-        // The next editor can be left, and quitting asks again.
-        event("Zahnarzt Müller", in: app).click()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-        replaceTitle("Later", in: app)
-        app.typeKey("q", modifierFlags: .command)
-        XCTAssertTrue(quitQuestion(app).waitForExistence(timeout: 5), app.debugDescription)
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(quitQuestion(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        app.sheets.buttons["Cancel"].firstMatch.click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func quitQuestion(_ app: XCUIApplication) -> XCUIElement {
-        let text = "Quit and delete changes?"
-        return app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
     }
 
     /// With nothing to lose there is no question.
@@ -361,10 +405,7 @@ final class CalendarTests: AppTestCase {
     func testOtherAccountWhileChangesWait() {
         let app = launchDemo()
         create("unconfirmed", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        saveWithoutAnswer(in: app)
         endSession(whileEditing: "Zahnarzt Müller", in: app)
         signInAgain(as: "somebody else", in: app)
         waitForProblem(containing: "Sign out first", in: app)
@@ -442,10 +483,7 @@ final class CalendarTests: AppTestCase {
     func testSignOutAndIn() {
         let app = launchDemo()
         create("unconfirmed", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        saveWithoutAnswer(in: app)
 
         signOut(app)
         let warning = app.windows.buttons["Sign Out"].firstMatch

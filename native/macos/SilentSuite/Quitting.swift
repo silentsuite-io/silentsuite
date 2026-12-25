@@ -2,8 +2,8 @@
 import AppKit
 import SwiftUI
 
-/// Asks before quitting loses changes: the core keeps those without an answer only until the app
-/// ends. Closing the only window quits as well.
+/// Asks before quitting loses changes: text in the editor, and changes that wait for the server but
+/// could not be stored on this Mac. Closing the only window quits as well.
 ///
 /// The Quit command comes to `quit()`. While a sheet such as the editor is open, macOS itself refuses
 /// to quit when the Dock or a logout asks for it, so nothing is lost then either. The editor must not
@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func quit() {
         guard let model, let state, hasChanges else { return quitNow() }
         if !state.isAskingToQuit {
-            Task { await askToQuit(waiting: model.unconfirmed.count, state) }
+            Task { await askToQuit(waiting: model.lostByQuitting, state) }
         }
     }
 
@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasChanges: Bool {
-        state?.editorHasChanges == true || model?.unconfirmed.isEmpty == false
+        state?.editorHasChanges == true || (model?.lostByQuitting ?? 0) > 0
     }
 
     /// The window and what is open over it, from the bottom to the top.

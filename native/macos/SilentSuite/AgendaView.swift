@@ -70,7 +70,7 @@ struct AgendaView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .frame(width: 72, alignment: .trailing)
-            Circle().fill(event.color).frame(width: 8, height: 8)
+            EventDot(event: event, size: 8)
             Text(event.title)
             Text(event.occurrence.location).foregroundStyle(.secondary)
             Spacer()

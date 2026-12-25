@@ -103,7 +103,10 @@ struct WeekView: View {
     private func button(_ block: WeekBlock, day: Date) -> some View {
         Button { state.editor = .existing(occurrenceID: block.id) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(block.event.title).fontWeight(.medium)
+                HStack(spacing: 4) {
+                    if block.event.occurrence.waiting { EventDot(event: block.event, size: 7) }
+                    Text(block.event.title).fontWeight(.medium)
+                }
                 if let time = block.event.startText, block.end - block.start >= 45 {
                     Text(time).foregroundStyle(.secondary)
                 }

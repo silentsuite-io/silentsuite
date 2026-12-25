@@ -37,7 +37,16 @@ struct CalendarWindow: View {
                 }
             }
             .overlay {
-                if model.failed {
+                if model.isLocked {
+                    ContentUnavailableView {
+                        Label("No Connection", systemImage: "wifi.slash")
+                    } description: {
+                        Text("Connect to the internet to see your data.")
+                    } actions: {
+                        Button("Try Again") { Task { try? await model.client.syncNow() } }
+                    }
+                    .background()
+                } else if model.failed {
                     ContentUnavailableView("Could Not Load the Calendar", systemImage: "exclamationmark.triangle")
                         .background()
                 }
@@ -54,7 +63,9 @@ struct CalendarWindow: View {
             EventEditor(model: model, state: state, target: target)
         }
         .sheet(isPresented: $state.isSigningInAgain) {
-            SignInView(client: model.client, session: model.session) { state.isSigningInAgain = false }
+            SignInView(client: model.client, session: model.session, isCovered: state.isAskingToQuit) {
+                state.isSigningInAgain = false
+            }
         }
         .alert(
             "Sign out and delete changes?",
@@ -136,7 +147,7 @@ private struct SyncButton: View {
     }
 }
 
-/// Why the whole account cannot be changed, if it cannot, and changes that got no answer.
+/// Why the whole account cannot be changed, if it cannot, and changes that wait.
 private struct AccessBar: View {
     let model: AppModel
     let state: WindowState
@@ -144,10 +155,17 @@ private struct AccessBar: View {
     var body: some View {
         VStack(spacing: 0) {
             access
-            if !model.unconfirmed.isEmpty {
+            if !model.waiting.isEmpty && !model.isLocked {
                 bar {
-                    Text("Not confirmed by the server: \(model.unconfirmed.map(\.title).formatted())")
-                        .lineLimit(1)
+                    let titles = model.waiting.map(\.title).filter { !$0.isEmpty }
+                    Group {
+                        if titles.isEmpty {
+                            Text("Changes not confirmed by the server: \(model.waiting.count)")
+                        } else {
+                            Text("Not confirmed by the server: \(titles.formatted())")
+                        }
+                    }
+                    .lineLimit(1)
                     Button("Check Again") { Task { await state.checkAgain(model) } }
                         .disabled(state.isChecking)
                 }
@@ -161,7 +179,8 @@ private struct AccessBar: View {
             bar { Text("This account is read-only.") }
         // Every start begins like this. The core asks the hosted service before it syncs, so the
         // answer is there when it is done.
-        case .signedIn(_, _, _, .unconfirmed, _) where model.sync.map({ $0.phase != .syncing }) ?? false:
+        case .signedIn(_, _, _, .unconfirmed, _)
+            where !model.isLocked && model.sync.map({ $0.phase != .syncing }) ?? false:
             bar { Text("This account is not confirmed yet. Changes are off.") }
         case .ended:
             bar {

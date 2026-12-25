@@ -13,10 +13,8 @@ final class AppModel {
     private(set) var calendars: [Calendar] = []
     private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
     private(set) var sync: SyncStatus?
-    /// Changes the server did not answer. Only the user can have them sent again.
-    private(set) var unconfirmed: [UnconfirmedSave] = []
-    /// Counts the times the two above were read, for those who have to look closer.
-    private(set) var syncReads = 0
+    /// Changes the server has not confirmed, or has not taken.
+    private(set) var waiting: [WaitingChange] = []
     private(set) var failed = false
 
     @ObservationIgnored let client: CoreClient
@@ -52,6 +50,12 @@ final class AppModel {
         if case .ended = session { true } else { false }
     }
 
+    /// There is data on this Mac, but it cannot be shown before the account is checked again.
+    var isLocked: Bool { sync?.copyState == .locked }
+
+    /// How many changes are only in memory.
+    var lostByQuitting: Int { waiting.count(where: { !$0.stored }) }
+
     var canCreate: Bool { calendars.contains(where: \.canWrite) }
 
     /// Runs as long as the window does.
@@ -64,6 +68,7 @@ final class AppModel {
             case .session: await readSession()
             case .calendars, .events: await readCalendar()
             case .sync: await readSync()
+            case .tasks, .contacts: break
             }
         }
     }
@@ -88,8 +93,7 @@ final class AppModel {
 
     private func readSync() async {
         sync = try? await client.syncStatus()
-        unconfirmed = (try? await client.unconfirmedSaves()) ?? []
-        syncReads += 1
+        waiting = (try? await client.waitingChanges()) ?? []
     }
 
     private func readCalendar() async {
@@ -131,6 +135,17 @@ private final class Listener: ChangeListener {
     }
 }
 
+func message(for reason: RefusalReason) -> String {
+    switch reason {
+    case .server: String(localized: "The server refused this change. It is not saved.")
+    case .repeatDaysFixed:
+        String(localized: "These events cannot all move to another day. Move only this one, or change the days.")
+    case .notWritable: String(localized: "This is read-only now. The change is not saved.")
+    case .planLimit: String(localized: "Your plan does not allow this change. It is not saved.")
+    case .notStored: String(localized: "This change could be neither sent nor stored.")
+    }
+}
+
 /// What the user is told. The core's own `detail` is English text for a bug report.
 func message(for error: any Error) -> String {
     guard let error = error as? CoreError else { return String(localized: "Something went wrong.") }
@@ -142,10 +157,10 @@ func message(for error: any Error) -> String {
     case .ServerUnreachable: String(localized: "The server cannot be reached.")
     case .NoHostedAccess: String(localized: "This account has no access to the app.")
     case .NotSignedIn, .SessionEnded: String(localized: "Your session has ended. Sign in again.")
-    case .ReadOnly: String(localized: "This calendar is read-only.")
+    case .ReadOnly: String(localized: "This is read-only.")
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
     case .Unsupported: String(localized: "This is not possible yet.")
-    case .NotFound: String(localized: "This event no longer exists.")
+    case .NotFound: String(localized: "This no longer exists.")
     // Only signing in as somebody else comes here, signOut has a question of its own.
     case .WaitingChanges: String(localized: "Another account has unsaved changes. Sign out first.")
     case .TooManyAttempts(let seconds?):

@@ -33,7 +33,20 @@ struct DayEvent: Identifiable {
     }
 
     var spokenText: String {
-        [title, startText, calendar?.name].compactMap(\.self).joined(separator: ", ")
+        let waiting = occurrence.waiting ? String(localized: "Not synced yet") : nil
+        return [title, startText, calendar?.name, waiting].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// The colour of the calendar. A ring if the server has not confirmed the event yet.
+struct EventDot: View {
+    let event: DayEvent
+    let size: CGFloat
+
+    var body: some View {
+        Circle()
+            .strokeBorder(event.color, lineWidth: event.occurrence.waiting ? 1.5 : size / 2)
+            .frame(width: size, height: size)
     }
 }
 
@@ -71,7 +84,7 @@ struct EventLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 4) {
-                Circle().fill(event.color).frame(width: 7, height: 7)
+                EventDot(event: event, size: 7)
                 // The time shows only where the whole title fits beside it.
                 ViewThatFits(in: .horizontal) {
                     if let time = event.startText {

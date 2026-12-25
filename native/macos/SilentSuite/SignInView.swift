@@ -5,6 +5,8 @@ struct SignInView: View {
     let client: CoreClient
     /// Set when it is shown over the calendar, to sign in again after a session ended.
     var close: (() -> Void)?
+    /// While something is on top of it, Escape and Return must not reach its buttons.
+    var isCovered = false
 
     @State private var isOwnServer = false
     @State private var server = ""
@@ -20,8 +22,9 @@ struct SignInView: View {
 
     private enum Field { case username, password, code }
 
-    init(client: CoreClient, session: SessionState? = nil, close: (() -> Void)? = nil) {
+    init(client: CoreClient, session: SessionState? = nil, isCovered: Bool = false, close: (() -> Void)? = nil) {
         self.client = client
+        self.isCovered = isCovered
         self.close = close
         if case .ended(let username, let server, let hosted) = session {
             _isOwnServer = State(initialValue: !hosted)
@@ -64,7 +67,7 @@ struct SignInView: View {
                     .disabled(!isComplete)
                     .accessibilityIdentifier("submit")
             }
-            .disabled(isBusy)
+            .disabled(isBusy || isCovered)
         }
         .frame(width: 340)
         .padding(24)

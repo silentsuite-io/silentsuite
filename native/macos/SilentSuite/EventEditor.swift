@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-/// Creates, changes or deletes an event. It closes only when the change is saved or the user
-/// closes it; until then the fields keep what was typed.
+/// Creates, changes or deletes an event. It closes when the core has the change, saved or waiting for
+/// the server, or when the user closes it; until then the fields keep what was typed.
 struct EventEditor: View {
     let model: AppModel
     let state: WindowState
@@ -20,9 +20,9 @@ struct EventEditor: View {
     @State private var outdated: String?
     @State private var isBusy = false
     @State private var problem: SaveProblem?
-    /// The change the core keeps for this editor. It is kept until the user has saved something
-    /// else instead, so closing the editor loses nothing.
-    @State private var keptSaveID: String?
+    /// The change this editor was opened for. The core keeps it until this editor has saved, so
+    /// closing the editor loses nothing.
+    @State private var keptID: String?
     @State private var isAskingToSave = false
     @State private var isAskingToDelete = false
     @State private var isSigningIn = false
@@ -53,13 +53,13 @@ struct EventEditor: View {
         }
         .frame(width: 460, height: 540)
         .sheet(isPresented: $isSigningIn) {
-            SignInView(client: model.client, session: model.session) { isSigningIn = false }
+            SignInView(client: model.client, session: model.session, isCovered: state.isAskingToQuit) {
+                isSigningIn = false
+            }
         }
         .onChange(of: hasChanges, initial: true) { _, hasChanges in state.editorHasChanges = hasChanges }
         .onDisappear { state.editorHasChanges = false }
-        .task(id: SettledCheck(saveID: unconfirmedID, syncReads: model.syncReads, isBusy: isBusy)) {
-            await closeIfSettled()
-        }
+        .onChange(of: isSettled) { _, isSettled in if isSettled { dismiss() } }
         .task {
             calendars = model.calendars.filter(\.canWrite)
             switch target {
@@ -69,7 +69,7 @@ struct EventEditor: View {
                 isTitleFocused = true
             case .existing(let id):
                 await load(id)
-            case .unsaved(let change, let problem):
+            case .kept(let change, let problem):
                 await reopen(change, problem)
             }
         }
@@ -83,13 +83,13 @@ struct EventEditor: View {
 
     private var canWrite: Bool { details?.canWrite ?? true }
 
-    private var unconfirmedID: String? {
-        if case .unconfirmed(let saveID) = problem { saveID } else { nil }
+    /// Nothing is left to do for the kept change.
+    private var isSettled: Bool {
+        guard let keptID, !isBusy else { return false }
+        return !model.waiting.contains { $0.changeId == keptID }
     }
 
-    private var isUnconfirmed: Bool { unconfirmedID != nil }
-
-    private var canEdit: Bool { canWrite && !isBusy && !isUnconfirmed }
+    private var canEdit: Bool { canWrite && !isBusy }
 
     private var canSend: Bool { canEdit && !model.hasEnded && !isCovered }
 
@@ -118,7 +118,7 @@ struct EventEditor: View {
             Spacer()
             if isBusy { ProgressView().controlSize(.small) }
             if canWrite {
-                Button(isUnconfirmed ? "Close" : "Cancel") { dismiss() }
+                Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(isBusy || isCovered)
                 Button("Save") { askOrSave() }
@@ -135,6 +135,7 @@ struct EventEditor: View {
             } else {
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(isCovered)
             }
         }
         .padding(12)
@@ -146,27 +147,17 @@ struct EventEditor: View {
             Group {
                 switch problem {
                 case .conflict: Text("This event was changed elsewhere. Your change is not saved.")
-                case .refused(.server): Text("The server refused this change. It is not saved.")
-                case .refused(.repeatDaysFixed):
-                    Text("These events cannot all move to another day. Move only this one, or change the days.")
-                case .unconfirmed: Text("The server did not answer. This change may be saved.")
+                case .refused(let reason): Text(message(for: reason))
                 case .other(let text): Text(text)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("problem")
             Spacer()
-            switch problem {
-            case .conflict:
-                if let details {
-                    Button("Discard and Reload") { Task { await reload(details.occurrenceId) } }
-                        // The event could not be changed then.
-                        .disabled(model.hasEnded)
-                }
-            case .unconfirmed(let saveID):
-                Button("Check Again") { checkAgain(saveID) }
-            case .refused, .other:
-                EmptyView()
+            if problem == .conflict, let details {
+                Button("Discard and Reload") { Task { await reload(details.occurrenceId) } }
+                    // The event could not be changed then.
+                    .disabled(model.hasEnded)
             }
         }
         .disabled(isBusy)
@@ -211,28 +202,21 @@ struct EventEditor: View {
         }
     }
 
-    /// A sync can find the change on the server. Then the core no longer keeps it, and it is saved.
-    private func closeIfSettled() async {
-        guard !isBusy, let saveID = unconfirmedID,
-              let waiting = try? await model.client.unconfirmedSaves(),
-              !waiting.contains(where: { $0.saveId == saveID }), !isBusy, unconfirmedID == saveID
-        else { return }
-        await keep(nil)
-        dismiss()
-    }
-
     /// Shows what the user typed over the event as it is now.
-    private func reopen(_ change: UnconfirmedSave, _ problem: SaveProblem) async {
-        guard var draft = change.draft else { return dismiss() }
-        keptSaveID = change.saveId
+    private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async {
+        guard case .forEvent(let occurrenceID, let scope, var draft?) = change.content else { return dismiss() }
+        keptID = change.changeId
         isBusy = true
         defer { isBusy = false }
         do {
-            guard let id = change.occurrenceId else { throw CoreError.NotFound }
-            details = try await model.client.eventDetails(occurrenceId: id)
+            guard let occurrenceID else { throw CoreError.NotFound }
+            let now = try await model.client.eventDetails(occurrenceId: occurrenceID)
+            // In a calendar that became read-only it is as good as gone.
+            guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
+            details = now
         } catch CoreError.NotFound {
             // It becomes a new event. The draft of one occurrence has the rule of its series.
-            if change.scope == .thisOccurrence { draft.repeat = .never }
+            if scope == .thisOccurrence { draft.repeat = .never }
             if !calendars.contains(where: { $0.id == draft.calendarId }), let calendar = calendars.first {
                 draft.calendarId = calendar.id
             }
@@ -251,7 +235,7 @@ struct EventEditor: View {
     private func askOrSave() {
         if let details, details.draft == form?.draft {
             Task {
-                await keep(nil)
+                if let keptID { try? await model.client.discardChange(changeId: keptID) }
                 dismiss()
             }
         } else if form?.endsTooEarly(old: details?.draft.repeat) == true {
@@ -268,9 +252,10 @@ struct EventEditor: View {
         run {
             if let details {
                 try await model.client.updateEvent(
-                    occurrenceId: details.occurrenceId, revision: details.revision, draft: draft, scope: scope)
+                    occurrenceId: details.occurrenceId, revision: details.revision, draft: draft, scope: scope,
+                    replaces: keptID)
             } else {
-                try await model.client.createEvent(draft: draft)
+                try await model.client.createEvent(draft: draft, replaces: keptID)
             }
         }
     }
@@ -279,66 +264,31 @@ struct EventEditor: View {
         guard let details else { return }
         run {
             try await model.client.deleteEvent(
-                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope)
+                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope, replaces: keptID)
         }
     }
 
-    private func checkAgain(_ saveID: String) {
-        // If this cannot be answered either, the change is still unconfirmed.
-        run(ifThrown: .unconfirmed(saveID: saveID)) {
-            do {
-                return try await model.client.retrySave(saveId: saveID)
-            } catch CoreError.NotFound {
-                // A sync has found it on the server meanwhile, so the core no longer keeps it.
-                return .saved
-            }
-        }
-    }
-
-    private func run(ifThrown: SaveProblem? = nil, _ change: @escaping @MainActor () async throws -> SaveResult) {
+    private func run(_ change: @escaping @MainActor () async throws -> SaveResult) {
         guard !isBusy else { return }
         isBusy = true
-        problem = ifThrown
+        problem = nil
         Task {
             defer { isBusy = false }
             do {
                 switch try await change() {
-                case .saved:
-                    await keep(nil)
-                    dismiss()
+                case .saved, .waiting: dismiss()
                 case .conflict:
                     outdated = details?.revision
                     problem = .conflict
                 case .refused(let reason, _): problem = .refused(reason)
-                case .unconfirmed(let saveID):
-                    await keep(saveID)
-                    problem = .unconfirmed(saveID: saveID)
                 }
             } catch CoreError.SessionEnded {
                 // Another bar says so, with a way to sign in.
-                problem = ifThrown
             } catch {
-                problem = ifThrown ?? .other(message(for: error))
+                problem = .other(message(for: error))
             }
         }
     }
-
-    /// Has the core forget the change it kept until now, if there was one.
-    private func keep(_ saveID: String?) async {
-        let old = keptSaveID
-        keptSaveID = saveID
-        if let old, old != saveID {
-            // It fails if this was the change that is now saved: the core has forgotten that one.
-            try? await model.client.dismissSave(saveId: old)
-        }
-    }
-}
-
-/// When to look whether a change without an answer was found on the server.
-private struct SettledCheck: Equatable {
-    let saveID: String?
-    let syncReads: Int
-    let isBusy: Bool
 }
 
 private struct EventFields: View {

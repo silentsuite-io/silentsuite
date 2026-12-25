@@ -14,20 +14,18 @@ enum CalendarMode: CaseIterable {
     }
 }
 
-/// Why a change is not saved, or not known to be.
+/// Why a change is not saved.
 enum SaveProblem: Hashable {
     case conflict
     case refused(RefusalReason)
-    /// The change may have been saved, so it must not be sent again as a new one.
-    case unconfirmed(saveID: String)
     case other(String)
 }
 
 enum EditorTarget: Hashable, Identifiable {
     case new(Date)
     case existing(occurrenceID: String)
-    /// A change that was not saved, and why.
-    case unsaved(UnconfirmedSave, SaveProblem)
+    /// A change that the core keeps because it was not saved, and why.
+    case kept(WaitingChange, SaveProblem)
 
     var id: Self { self }
 }
@@ -46,7 +44,7 @@ final class WindowState {
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
-    /// While changes without an answer are looked for on the server.
+    /// While the changes that wait are sent again.
     private(set) var isChecking = false
 
     private var calendar: SystemCalendar { .current }
@@ -91,22 +89,26 @@ final class WindowState {
     func checkAgain(_ model: AppModel) async {
         isChecking = true
         defer { isChecking = false }
-        for save in model.unconfirmed {
+        for change in model.waiting {
+            if change.state == .unreadable {
+                if await isEdited(change, nil, model) { return }
+                continue
+            }
             do {
-                let result = try await model.client.retrySave(saveId: save.saveId)
+                let result = try await model.client.retryChange(changeId: change.changeId)
                 // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
                 if result != .saved && editor != nil { return }
                 switch result {
                 case .saved: break
                 case .conflict:
-                    if await isEdited(save, .conflict, model) { return }
+                    if await isEdited(change, .conflict, model) { return }
                 case .refused(let reason, _):
-                    if await isEdited(save, .refused(reason), model) { return }
+                    if await isEdited(change, .refused(reason), model) { return }
                 // It stays in the list, and after an error as well.
-                case .unconfirmed: return await NSAlert.say(String(localized: "The server did not answer."))
+                case .waiting: return await NSAlert.say(String(localized: "The server did not answer."))
                 }
             } catch CoreError.NotFound {
-                // A sync has found it on the server meanwhile.
+                // Nothing is left to do for it, for example because a sync has sent it.
             } catch {
                 if editor == nil { await NSAlert.say(message(for: error)) }
                 return
@@ -115,14 +117,28 @@ final class WindowState {
     }
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
-    /// then saves it, the core keeps it.
-    private func isEdited(_ save: UnconfirmedSave, _ problem: SaveProblem, _ model: AppModel) async -> Bool {
+    /// then saves it, the core keeps it. Without a problem it is one that cannot be read.
+    private func isEdited(_ change: WaitingChange, _ problem: SaveProblem?, _ model: AppModel) async -> Bool {
+        guard editor == nil else { return true }
         let alert = NSAlert()
-        alert.messageText = save.draft == nil
-            ? String(localized: "“\(save.title)” was not deleted")
-            : String(localized: "“\(save.title)” was not saved")
-        alert.informativeText = String(localized: "The server refused the change, or the event was changed elsewhere.")
-        let edit = save.draft != nil && model.canCreate ? alert.addButton(withTitle: String(localized: "Edit")) : nil
+        var canEdit = false
+        switch change.content {
+        case .forEvent(_, _, let draft):
+            alert.messageText = draft == nil
+                ? String(localized: "“\(change.title)” was not deleted")
+                : String(localized: "“\(change.title)” was not saved")
+            canEdit = draft != nil && model.canCreate
+        case .unknown:
+            alert.messageText = String(localized: "Changes on this Mac could not be read")
+        case .forTask, .forContact:
+            alert.messageText = String(localized: "“\(change.title)” was not saved")
+        }
+        switch problem {
+        case .conflict: alert.informativeText = String(localized: "It was changed elsewhere.")
+        case .refused(let reason): alert.informativeText = message(for: reason)
+        case .other, nil: break
+        }
+        let edit = canEdit ? alert.addButton(withTitle: String(localized: "Edit")) : nil
         // Esc is the shortcut of a button with this name only in English.
         alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
         let discard = alert.addButton(withTitle: String(localized: "Discard"))
@@ -130,10 +146,13 @@ final class WindowState {
 
         let chosen = await alert.ask()
         if chosen == discard {
-            // It fails only if a sync has found the change on the server meanwhile.
-            try? await model.client.dismissSave(saveId: save.saveId)
-        } else if let edit, chosen == edit, editor == nil {
-            editor = .unsaved(save, problem)
+            // It fails only if nothing is left to do for the change.
+            try? await model.client.discardChange(changeId: change.changeId)
+        } else if let edit, chosen == edit, let problem, editor == nil {
+            // Read again: the core fits the draft to what is on the server now.
+            let waiting = try? await model.client.waitingChanges()
+            guard let now = waiting?.first(where: { $0.changeId == change.changeId }), editor == nil else { return false }
+            editor = .kept(now, problem)
             return true
         }
         return false
