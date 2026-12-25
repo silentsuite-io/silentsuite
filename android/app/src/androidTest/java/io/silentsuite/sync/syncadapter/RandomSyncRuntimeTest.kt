@@ -504,7 +504,6 @@ class RandomSyncRuntimeTest {
         if (kotlin.cancelled) loose = true
         if (different.isEmpty() && sides.all { it.quiet() }) loose = false
         if (different.isNotEmpty() && loose) {
-            loose = false
             // Rust looks for a cancellation at more places, so either may have got further. Both must catch up.
             counts.apart++
             repeat(3) {
