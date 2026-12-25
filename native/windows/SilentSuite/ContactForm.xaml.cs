@@ -41,7 +41,7 @@ public sealed partial class ContactForm : EditorForm
     // `draft` and `photo` are not what is stored if they come from a change that was not saved.
     internal ContactForm(
         CoreClient core, Collection[] books, ContactDetails? opened, ContactDraft draft, PhotoEdit photo,
-        byte[]? storedPhoto = null)
+        byte[]? storedPhoto = null, bool isPhotoLost = false)
     {
         this.core = core;
         this.books = books;
@@ -86,6 +86,7 @@ public sealed partial class ContactForm : EditorForm
             PhotoEdit.Remove => null,
             _ => storedPhoto,
         });
+        PhotoProblem.Visibility = VisibleIf(isPhotoLost);
     }
 
     internal override string Kind => "contact";

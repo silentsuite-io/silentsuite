@@ -77,14 +77,14 @@ public abstract partial class Section : UserControl
 
     private protected bool IsChanging(string id, string revision) => changing.ContainsKey((id, revision));
 
-    // The list was read. If it shows a changed version again, the change was taken back, and the line
-    // can be changed once more.
-    private protected void OnRead()
+    // For a list that is about to be read. If it still shows one of these, the change was taken back,
+    // and the line can be changed once more.
+    private protected (string, string)[] SavedChanges() =>
+        [.. changing.Where(change => change.Value).Select(change => change.Key)];
+
+    private protected void OnRead((string, string)[] savedBefore)
     {
-        foreach (var (version, isSaved) in changing)
-        {
-            if (isSaved) changing.Remove(version);
-        }
+        foreach (var version in savedBefore) changing.Remove(version);
     }
 
     // A kept draft for a collection that became read-only can be saved in another one as something new.

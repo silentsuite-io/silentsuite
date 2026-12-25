@@ -31,11 +31,11 @@ public sealed partial class ContactSection : Section
 
     private protected override async Task LoadItems()
     {
-        var (request, typed) = (++latestRequest, SearchBox.Text);
+        var (request, typed, saved) = (++latestRequest, SearchBox.Text, SavedChanges());
         var answer = await Core.Contacts(typed);
         if (request != latestRequest) return;
         contacts = answer;
-        OnRead();
+        OnRead(saved);
         // Another search starts at the top.
         if (typed != search) List.ItemsSource = lines = [];
         search = typed;
@@ -78,13 +78,12 @@ public sealed partial class ContactSection : Section
                 Emails = [.. draft.Emails.Select(row => row with { StoredRow = null })],
                 Addresses = [.. draft.Addresses.Select(row => row with { StoredRow = null })],
             };
-            var photo = kept.Photo;
-            if (photo is PhotoEdit.Keep && details is not null
-                && await Photos.Copy(await Core.ContactPhoto(details.ContactId)) is { } jpeg)
-            {
-                photo = new PhotoEdit.Replace(jpeg);
-            }
-            return new ContactForm(Core, Collections, null, draft, photo);
+            var stored = kept.Photo is PhotoEdit.Keep && details is not null
+                ? await Core.ContactPhoto(details.ContactId) : null;
+            var copy = await Photos.Copy(stored);
+            return new ContactForm(
+                Core, Collections, null, draft, copy is null ? kept.Photo : new PhotoEdit.Replace(copy),
+                isPhotoLost: stored is not null && copy is null);
         }
         // The rows of the draft fit this version. Without one the next save is a conflict.
         if (kept.Draft is not null) details = details! with { Revision = kept.Revision ?? "" };

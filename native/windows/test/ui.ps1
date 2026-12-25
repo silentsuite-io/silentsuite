@@ -18,9 +18,6 @@ function Open-Agenda {
     Wait-For 'the agenda' { Get-Events 'Stand-up' | Where-Object { $_.Current.BoundingRectangle.Height -gt 30 } } | Out-Null
 }
 
-# As the notes name an event.
-function Quoted([string] $Title) { "$([char]0x201C)$Title$([char]0x201D)" }
-
 # The button of an event says that the server has not confirmed it.
 function Wait-Marked([string] $Title) {
     Wait-For "the sign on '$Title'" { Get-Events $Title | Where-Object { $_.Current.Name.EndsWith(', not confirmed') } } | Out-Null
@@ -43,45 +40,12 @@ function Switch-Account([string] $Name) {
     Send-Name $Name
 }
 
-function Open-Section([string] $Name) {
-    (Get-Pattern (Wait-Name $Name $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-    Wait-For "the list '$Name'" { Find-Name $Name $types::List } | Out-Null
-}
-
-# The tasks or contacts whose name begins with this.
-function Get-Lines([string] $Name) {
-    Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::ListItem)) |
-        Where-Object { $_.Current.Name -eq $Name -or $_.Current.Name.StartsWith("$Name, ") }
-}
-
-function Wait-Line([string] $Name) { Wait-For "the line '$Name'" { Get-Lines $Name | Select-Object -First 1 } }
-function Wait-NoLine([string] $Name) { Wait-For "'$Name' to go" { -not (Get-Lines $Name) } | Out-Null }
-
-# With the keyboard. `$Field` is one that the editor has.
-function Open-Line([string] $Name, [string] $Field) {
-    (Wait-Line $Name).SetFocus()
-    Send '{ENTER}'
-    Wait-Id $Field | Out-Null
-}
-
 # Lines outside the screen do not exist for UI Automation.
 function Show-End {
     Start-Sleep -Milliseconds 300
     $scroll = Get-Pattern (Wait-Id 'List') ([Windows.Automation.ScrollPattern]::Pattern)
     if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1, 100) }
 }
-
-# What the closed box shows.
-function Get-Choice([string] $Name) {
-    (Get-Pattern (Wait-Name $Name $types::ComboBox) ([Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()[0].Current.Name
-}
-
-function Save-Editor {
-    Invoke-Element (Wait-Id 'SaveButton')
-    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
-}
-
-function Toggle-Element($Element) { (Get-Pattern $Element ([Windows.Automation.TogglePattern]::Pattern)).Toggle() }
 
 function Set-Theme([bool] $Light) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -486,6 +450,9 @@ Check 'searching tasks' {
     Send '^abake' # Also what is completed.
     Wait-Line 'Bake bread' | Out-Null
     Save-Screenshot 'tasks-search'
+    Send '^ablue folder' # The notes.
+    Wait-NoLine 'Bake bread'
+    Wait-Line 'Tax return' | Out-Null
     Send '^anothing like it'
     Wait-Name 'No tasks' | Out-Null
     Send '^a{DEL}'
@@ -708,19 +675,6 @@ Check 'a new contact with a photo' {
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete contact' $types::MenuItem)
     Wait-NoLine 'Lighthouse Ltd'
-}
-
-function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
-    $bar = Wait-For "the note '$Note'" {
-        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Note)) | Select-Object -First 1
-    }
-    # The button stands in the same bar as the text.
-    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    $isButton = [Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, $Id),
-        [Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name))
-    while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isButton))) { $bar = $walker.GetParent($bar) }
-    $button
 }
 
 function Open-Kept([string] $Note) { Invoke-Element (Get-NoteButton $Note 'WaitingButton' 'Open') }

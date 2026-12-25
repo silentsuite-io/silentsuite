@@ -157,3 +157,52 @@ function New-Event([string] $Title) {
 }
 
 function Wait-Closed { Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } | Out-Null }
+
+function Open-Section([string] $Name) {
+    (Get-Pattern (Wait-Name $Name $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Wait-For "the list '$Name'" { Find-Name $Name $types::List } | Out-Null
+}
+
+# As the notes name an event.
+function Quoted([string] $Title) { "$([char]0x201C)$Title$([char]0x201D)" }
+
+# The tasks or contacts whose name begins with this.
+function Get-Lines([string] $Name) {
+    Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::ListItem)) |
+        Where-Object { $_.Current.Name -eq $Name -or $_.Current.Name.StartsWith("$Name, ") }
+}
+
+function Wait-Line([string] $Name) { Wait-For "the line '$Name'" { Get-Lines $Name | Select-Object -First 1 } }
+function Wait-NoLine([string] $Name) { Wait-For "'$Name' to go" { -not (Get-Lines $Name) } | Out-Null }
+
+# With the keyboard. `$Field` is one that the editor has.
+function Open-Line([string] $Name, [string] $Field) {
+    (Wait-Line $Name).SetFocus()
+    Send '{ENTER}'
+    Wait-Id $Field | Out-Null
+}
+
+# What the closed box shows.
+function Get-Choice([string] $Name) {
+    (Get-Pattern (Wait-Name $Name $types::ComboBox) ([Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()[0].Current.Name
+}
+
+function Save-Editor {
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+}
+
+function Toggle-Element($Element) { (Get-Pattern $Element ([Windows.Automation.TogglePattern]::Pattern)).Toggle() }
+
+# The button with this ID and name in the same bar as the text.
+function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
+    $bar = Wait-For "the note '$Note'" {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Note)) | Select-Object -First 1
+    }
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $isButton = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, $Id),
+        [Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name))
+    while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isButton))) { $bar = $walker.GetParent($bar) }
+    $button
+}

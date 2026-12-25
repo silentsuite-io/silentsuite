@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
-using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -14,6 +13,7 @@ public sealed partial class TaskSection : Section
 {
     private readonly ObservableCollection<TaskHeading> headings = [];
     private TaskEntry[]? tasks;
+    private string search = ""; // What `tasks` was found with.
     private string? lastOpened;
     private int latestRequest;
 
@@ -32,11 +32,11 @@ public sealed partial class TaskSection : Section
 
     private protected override async Task LoadItems()
     {
-        var request = ++latestRequest;
-        var answer = await Core.Tasks(Dates.Today.ToCivil(), SilentsuiteCoreMethods.DeviceZone());
+        var (request, typed, saved) = (++latestRequest, SearchBox.Text, SavedChanges());
+        var answer = await Core.Tasks(typed, Dates.Today.ToCivil(), SilentsuiteCoreMethods.DeviceZone());
         if (request != latestRequest) return;
-        tasks = answer;
-        OnRead();
+        (tasks, search) = (answer, typed);
+        OnRead(saved);
         ShowItems();
     }
 
@@ -45,11 +45,9 @@ public sealed partial class TaskSection : Section
         if (tasks is null) return;
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
-        var search = SearchBox.Text.Trim();
-        var showsCompleted = CompletedButton.IsChecked == true || search.Length > 0;
+        var showsCompleted = CompletedButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
         var now = tasks
             .Where(task => shown.ContainsKey(task.ListId))
-            .Where(task => search.Length == 0 || task.Labels.Append(task.Title).Any(text => Contains(text, search)))
             .Where(task => showsCompleted || task.Group is not (TaskGroup.Completed or TaskGroup.Cancelled))
             .ToLookup(task => task.Group);
         Lines.KeepFocus(List, () =>
@@ -87,6 +85,8 @@ public sealed partial class TaskSection : Section
             // It is gone, so this becomes a new task.
         }
         if (kept.Draft is not null && details is not null && MustMove(details.Draft.ListId, details.CanWrite)) details = null;
+        // The draft fits this version. Without one the next save is a conflict.
+        if (kept.Draft is not null && details is not null) details = details with { Revision = kept.Revision ?? "" };
         return new TaskForm(Core, Collections, details, kept.Draft ?? details!.Draft);
     }
 
@@ -126,11 +126,7 @@ public sealed partial class TaskSection : Section
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
         SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
 
-    // As in the contacts, but these are all here already.
-    private static bool Contains(string text, string search) => CultureInfo.CurrentCulture.CompareInfo.IndexOf(
-        text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
-
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e) => ShowItems();
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e) => Page.Try(LoadItems);
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {

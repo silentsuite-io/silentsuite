@@ -73,6 +73,20 @@ await Check("each save result arrives", async () =>
     True(await core.RetryChange(kept.ChangeId) is SaveResult.Saved, "retried");
 });
 
+await Check("a task is found by its notes and kept with its version", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var found = (await core.Tasks("BLUE folder", today, "Europe/Berlin")).Single();
+    Equal("Tax return", found.Title);
+    var opened = await core.TaskDetails(found.Id);
+    var result = await core.UpdateTask(found.Id, opened.Revision, opened.Draft with { Title = "unconfirmed" }, null);
+    True(result is SaveResult.Waiting, "waiting");
+    var kept = (await core.WaitingChanges()).Single().Content as WaitingContent.ForTask;
+    Equal(found.Id, kept?.TaskId);
+    Equal((await core.TaskDetails(found.Id)).Revision, kept?.Revision);
+    Equal("unconfirmed", kept?.Draft?.Title);
+});
+
 await Check("a callback runs on another thread and can call the core", async () =>
 {
     using var core = CoreClient.Fake(today);

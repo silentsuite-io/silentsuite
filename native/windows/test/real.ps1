@@ -22,15 +22,43 @@ function New-Text([string] $Title, [DateTime] $Day = [DateTime]::Today, [string[
     ($lines | Where-Object { $null -ne $_ }) -join "`r`n"
 }
 
-# The events the other client finds on the server that contain this text.
-function Get-Stored([string] $Text) {
-    node $otherClient show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.content.Contains($Text) }
+# The events the other client finds on the server that contain this text. With 'tasks' or 'contacts'
+# those instead.
+function Get-Stored([string] $Text, [string] $List) {
+    node $otherClient @($List | Where-Object { $_ }) show | ConvertFrom-Json | ForEach-Object { $_ } |
+        Where-Object { $_.content.Contains($Text) }
 }
 
 # A change goes to the server a little later if the app was not connected yet.
-function Wait-Stored([string] $Text) {
-    Wait-For "'$Text' on the server" { Get-Stored $Text } 70 | Out-Null
-    Assert (@(Get-Stored $Text).Count -eq 1) "'$Text' only once on the server"
+function Wait-Stored([string] $Text, [string] $List) {
+    Wait-For "'$Text' on the server" { Get-Stored $Text $List } 70 | Out-Null
+    Assert (@(Get-Stored $Text $List).Count -eq 1) "'$Text' only once on the server"
+}
+
+# What this app has no field for, as other apps write it.
+$unknown = 'X-OTHER;X-A=1:kept'
+
+function New-TaskText([string] $Title) {
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', "UID:$([guid]::NewGuid())", "SUMMARY:$Title", $unknown,
+        'END:VTODO', 'END:VCALENDAR', '' -join "`r`n"
+}
+
+$photo = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path "$PSScriptRoot/../../core/src/fake/photo.jpg")))
+function New-ContactText([string] $Given, [string] $Family) {
+    'BEGIN:VCARD', 'VERSION:3.0', "UID:$([guid]::NewGuid())", "FN:$Given $Family", "N:${Family};${Given};;;",
+        'item1.TEL:+49 30 1', 'item1.X-ABLabel:Boat', "PHOTO;ENCODING=b;TYPE=JPEG:$photo", $unknown,
+        'END:VCARD', '' -join "`r`n"
+}
+
+$whole = 'FN:Ada Lovelace', 'N:Lovelace;Ada;;;', 'item1.TEL:+49 30 1', 'item1.X-ABLabel:Boat',
+    "PHOTO;ENCODING=b;TYPE=JPEG:$photo"
+
+# The one that the other client made still is the same item and has all that this app does not show.
+function Assert-Whole([string] $List, [string] $Uid, [string[]] $Lines) {
+    $stored = @(Get-Stored $unknown $List | Where-Object { $_.uid -eq $Uid })
+    Assert ($stored.Count -eq 1) 'the same item with the unknown line'
+    Assert $stored[0].meta.other.kept 'the unknown entry beside it'
+    foreach ($line in $Lines) { Assert (($stored[0].content -split "`r`n") -contains $line) "the line '$line'" }
 }
 
 # Nothing waits any more.
@@ -87,7 +115,7 @@ function Assert-Disk([string[]] $More) {
         } | Sort-Object -Unique)
     $expected = @(@('lock') + $More | Where-Object { $_ } | Sort-Object)
     Assert (($names -join ' ') -eq ($expected -join ' ')) "$expected on the disk, not $names"
-    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_DIRECT,
+    $secrets = 'Kept', 'Fixture calendar', 'Fixture tasks', 'Fixture contacts', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_DIRECT,
         $env:SS_FIXTURE_SERVER
     foreach ($file in $files) {
         if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
@@ -342,6 +370,209 @@ Check 'a new event that the server has after all is not made twice' {
     Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
     Wait-Closed
     Wait-Synced
+}
+Remove-Item $lose -ErrorAction Ignore
+
+$ready = { Wait-Synced }
+$uids = @{} # Of what the other client made.
+Check 'tasks with a real account, which the other client reads whole' {
+    Open-Section 'Tasks'
+    Wait-Name 'No tasks' | Out-Null
+    node $otherClient tasks make
+    $uids.Milk = New-TaskText 'Milk' | node $otherClient tasks add
+    New-TaskText 'Old errand' | node $otherClient tasks add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Name 'Fixture tasks' $types::CheckBox | Out-Null
+    Wait-Line 'Old errand' | Out-Null
+
+    # Done and not done.
+    Wait-Line 'Milk' | Out-Null
+    Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
+    Wait-NoLine 'Milk'
+    Wait-Stored 'STATUS:COMPLETED' 'tasks'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    Wait-Line 'Milk' | Out-Null
+    Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
+    Wait-Stored 'STATUS:NEEDS-ACTION' 'tasks'
+    Wait-Synced
+
+    Open-Line 'Milk' 'NotesBox'
+    Set-Text 'NotesBox' 'Two bottles'
+    Select-Item 'PriorityBox' 'High'
+    Save-Editor
+    Wait-Stored 'DESCRIPTION:Two bottles' 'tasks'
+    Assert-Whole 'tasks' $uids.Milk 'SUMMARY:Milk', 'PRIORITY:2'
+
+    # New here, found by its notes, and deleted.
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Made here'
+    Set-Text 'NotesBox' 'Only here'
+    Save-Editor
+    Wait-Line 'Made here' | Out-Null
+    Wait-Stored 'SUMMARY:Made here' 'tasks'
+    Save-Screenshot 'real-tasks'
+    Send '^f'
+    Send 'ONLY here'
+    Wait-NoLine 'Milk'
+    Open-Line 'Made here' 'NotesBox'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete task' $types::MenuItem)
+    Wait-NoLine 'Made here'
+    Assert (-not (Get-Stored 'SUMMARY:Made here' 'tasks')) 'no deleted task on the server'
+    Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'the two others'
+}
+
+Check 'contacts with a real account, which the other client reads whole' {
+    Open-Section 'Contacts'
+    Wait-Name 'No contacts' | Out-Null
+    node $otherClient contacts make
+    $uids.Ada = New-ContactText 'Ada' 'Lovelace' | node $otherClient contacts add
+    New-ContactText 'Old' 'Card' | node $otherClient contacts add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Name 'Fixture contacts' $types::CheckBox | Out-Null
+    Wait-Line 'Old Card' | Out-Null
+
+    Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
+    Wait-Name 'Remove Ada Lovelace from favorites' $types::Button | Out-Null
+    Wait-Stored 'X-SILENTSUITE-FAVORITE:1' 'contacts'
+    Wait-Synced
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Choice 'Kind of phone') -eq 'Boat') 'the kind on the card'
+    Wait-Name 'Change photo' $types::Button | Out-Null
+    Set-Text 'CompanyBox' 'Engine Ltd'
+    Invoke-Element (Wait-Id 'AddEmailButton')
+    Wait-For 'the new address to have the focus' { $auto::FocusedElement.Current.Name -eq 'Email address' } | Out-Null
+    Send 'ada@example.test'
+    Save-Editor
+    Wait-Stored 'ada@example.test' 'contacts'
+    Assert-Whole 'contacts' $uids.Ada ($whole + 'ORG:Engine Ltd')
+
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'GivenBox' 'Grace'
+    Set-Text 'FamilyBox' 'Hopper'
+    Save-Editor
+    Wait-Line 'Grace Hopper' | Out-Null
+    Wait-Stored 'N:Hopper;Grace' 'contacts'
+    Save-Screenshot 'real-contacts'
+    Open-Line 'Grace Hopper' 'GivenBox'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete contact' $types::MenuItem)
+    Wait-NoLine 'Grace Hopper'
+    Assert (-not (Get-Stored 'N:Hopper;Grace' 'contacts')) 'no deleted contact on the server'
+    Assert (@(Get-Stored 'BEGIN:VCARD' 'contacts').Count -eq 2) 'the two others'
+}
+
+Set-Content $lose 'everything'
+$ready = { Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name.StartsWith('Offline') } | Out-Null }
+Check 'tasks and contacts without a connection' {
+    Open-Section 'Tasks'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    # Done, not done, done. Each click counts.
+    foreach ($state in 'On', 'Off', 'On') {
+        Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
+        Start-Sleep -Seconds 1
+        $box = Get-Pattern (Wait-Name 'Milk' $types::CheckBox) ([Windows.Automation.TogglePattern]::Pattern)
+        Assert ($box.Current.ToggleState -eq $state) "the box $state"
+    }
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Made offline'
+    Save-Editor
+    Wait-For 'the sign on the new task' { (Get-Lines 'Made offline').Current.Name.EndsWith(', not confirmed') } | Out-Null
+    Open-Line 'Old errand' 'TitleBox'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete task' $types::MenuItem)
+    Wait-NoLine 'Old errand'
+
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Set-Text 'JobBox' 'Countess'
+    Save-Editor
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'GivenBox' 'Joan'
+    Set-Text 'FamilyBox' 'Offline'
+    Save-Editor
+    Wait-Line 'Joan Offline' | Out-Null
+    Open-Line 'Old Card' 'GivenBox'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete contact' $types::MenuItem)
+    Wait-NoLine 'Old Card'
+    Wait-For 'the count' { (Find-Id 'SyncButton').Current.Name -match '^Offline, \d+ not confirmed$' } | Out-Null
+    Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
+    Assert-Disk 'copy', 'session'
+    # All of it is stored, so the window closes without a question.
+}
+
+Check 'tasks and contacts that wait outlast a restart and are sent once' {
+    Open-Section 'Tasks'
+    Wait-Line 'Made offline' | Out-Null
+    Assert (-not (Get-Lines 'Milk')) 'the task that was done is done'
+    Assert (-not (Get-Lines 'Old errand')) 'the deleted task is still gone'
+    Open-Section 'Contacts'
+    Wait-Line 'Joan Offline' | Out-Null
+    Assert (-not (Get-Lines 'Old Card')) 'the deleted contact is still gone'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Text 'JobBox') -eq 'Countess') 'the change from before'
+    Send '{ESC}'
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+    Assert (-not (Get-Stored 'SUMMARY:Made offline' 'tasks') -and -not (Get-Stored 'Countess' 'contacts')) 'nothing on the server yet'
+
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Wait-Stored 'SUMMARY:Made offline' 'tasks'
+    Assert-Whole 'tasks' $uids.Milk 'STATUS:COMPLETED', 'DESCRIPTION:Two bottles'
+    Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'two tasks on the server'
+    Wait-Stored 'N:Offline;Joan' 'contacts'
+    Assert-Whole 'contacts' $uids.Ada ($whole + 'TITLE:Countess', 'ORG:Engine Ltd')
+    Assert (@(Get-Stored 'BEGIN:VCARD' 'contacts').Count -eq 2) 'two contacts on the server'
+    Assert (-not (Find-Id 'WaitingButton')) 'no note'
+}
+Remove-Item $lose -ErrorAction Ignore # If the check before has failed.
+
+# The other client puts one more line before the end of a stored item.
+function Add-Line([string] $List, [string] $Uid, [string] $Line, [string] $End) {
+    $content = (Get-Stored $unknown $List | Where-Object { $_.uid -eq $Uid }).content
+    $content.Replace($End, "$Line`r`n$End") | node $otherClient $List edit $Uid | Out-Null
+}
+
+$ready = { Wait-Synced }
+Check 'a task and a contact that another client changed at the same time keep both changes' {
+    Open-Section 'Tasks'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    Set-Content $lose 'changes'
+    Open-Line 'Milk' 'TitleBox'
+    Set-Text 'TitleBox' 'Oat milk'
+    Save-Editor
+    Add-Line 'tasks' $uids.Milk 'LOCATION:Market' 'END:VTODO'
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Set-Text 'NotesBox' 'Mine'
+    Save-Editor
+    Add-Line 'contacts' $uids.Ada 'TEL;TYPE=work:+49 30 2' 'END:VCARD'
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SyncButton')
+    $task = "$(Quoted 'Oat milk') was changed elsewhere. Your changes are not saved."
+    $contact = "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
+    Wait-For 'both notes' { (Find-Name $task) -and (Find-Name $contact) } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } 70 | Out-Null
+
+    Invoke-Element (Get-NoteButton $task 'WaitingButton' 'Open')
+    Wait-Id 'PlaceBox' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Oat milk') 'the typed title'
+    Assert ((Get-Text 'PlaceBox') -eq 'Market') 'their place'
+    Save-Screenshot 'real-task-kept'
+    Save-Editor
+    Wait-Stored 'SUMMARY:Oat milk' 'tasks'
+    Assert-Whole 'tasks' $uids.Milk 'LOCATION:Market', 'STATUS:COMPLETED'
+
+    Invoke-Element (Get-NoteButton $contact 'WaitingButton' 'Open')
+    Wait-Id 'GivenBox' | Out-Null
+    Assert ((Get-Text 'NotesBox') -eq 'Mine') 'the typed notes'
+    Save-Editor
+    Wait-Stored 'NOTE:Mine' 'contacts'
+    Assert-Whole 'contacts' $uids.Ada ($whole + 'TEL;TYPE=work:+49 30 2', 'TITLE:Countess')
+    Wait-Synced
+    Assert (-not (Find-Id 'WaitingButton')) 'no note'
 }
 Remove-Item $lose -ErrorAction Ignore
 
