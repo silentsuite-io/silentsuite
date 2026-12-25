@@ -68,6 +68,12 @@ def _read_chunks(item: models.CollectionItem) -> t.List[t.Tuple[str, t.Optional[
     return chunks
 
 
+def _plain_key(item: models.CollectionItem):
+    # psycopg2 returns a memoryview, which the serializer's bytes field refuses.
+    if item.encryptionKey is not None:
+        item.encryptionKey = bytes(item.encryptionKey)
+
+
 def write_backup(user: UserType, stream: t.BinaryIO) -> t.Tuple[int, str, t.Dict[str, int]]:
     """Write the backup and return the file's size, its hex SHA-256 and the counts of its end record.
 
@@ -112,6 +118,7 @@ def write_backup(user: UserType, stream: t.BinaryIO) -> t.Tuple[int, str, t.Dict
             .order_by("uid")
         )
         for collection in collections.iterator(chunk_size=PAGE_SIZE):
+            _plain_key(collection.main_item)
             fields = CollectionOut.from_orm_context(collection, context).model_dump(exclude={"stoken"})
             with_chunks(fields["item"], collection.main_item)
             out.add({"t": "col", **fields})
@@ -125,6 +132,7 @@ def write_backup(user: UserType, stream: t.BinaryIO) -> t.Tuple[int, str, t.Dict
                 .order_by("uid")
             )
             for item in items.iterator(chunk_size=PAGE_SIZE):
+                _plain_key(item)
                 fields = CollectionItemOut.from_orm_context(item, context).model_dump()
                 out.add({"t": "item", "col": collection.uid, **with_chunks(fields, item)})
                 counts["items"] += 1

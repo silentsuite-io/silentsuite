@@ -307,9 +307,11 @@ def test_memory_follows_the_largest_item_not_the_account(alice):
 def test_writes_during_the_backup_are_not_in_it(alice):
     kept, removed = _add_collection(alice), _add_collection(alice)
     edited = add_item(kept, b"before")
-    models.CollectionItem.objects.filter(pk=edited.pk).update(encryptionKey=b"item key")
+    models.CollectionItem.objects.filter(pk__in=[edited.pk, kept.main_item_id]).update(encryptionKey=b"item key")
     add_item(removed, b"still here")
     before, _ = raw_backup(alice)
+    [collection, _], [item, _] = backup(alice)
+    assert collection["item"]["encryptionKey"] == item["encryptionKey"] == b"item key"
 
     def change():
         try:
