@@ -222,10 +222,10 @@ internal class WebSettingsActions(
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
                 Operation.saveSetupModes -> {
-                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                    val modes = SystemSyncPolicy.setupModes(SystemSyncPolicy.Type.entries.associateWith { type ->
                         if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
                         else SystemSyncPolicy.Mode.WEB_ONLY
-                    }
+                    }, taskApp = TaskProviderHandling.wantedForSyncPolicy(activity) != null)
                     if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
                         done()
                         activity.endSetup(WebAppActivity.SetupOutcome.SAVED)

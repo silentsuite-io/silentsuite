@@ -10,7 +10,7 @@ type Type = keyof Modes
 type Step = 'welcome' | Type | 'notes' | 'using'
 type Progress = { step: number; custom: boolean; modes: Modes }
 
-// Tasks too: without a task app, Android keeps showing them in SilentSuite.
+// Tasks too: on a phone without a task app, Android stores them as webOnly.
 const recommended: Modes = { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'androidOnly' }
 const icons: Record<Exclude<Step, 'welcome'>, LucideIcon> = {
   contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, using: Smartphone,
