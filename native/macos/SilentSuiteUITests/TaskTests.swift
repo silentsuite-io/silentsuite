@@ -39,6 +39,16 @@ final class TaskTests: AppTestCase {
         app.disclosureTriangles.firstMatch.click()
         XCTAssertTrue(plants.waitForExistence(timeout: 5), app.debugDescription)
 
+        // The list may keep the selection when the task is out of sight. Space does not take it back.
+        let tax = text("Tax return", in: app)
+        tax.click()
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(tax.waitForNonExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertFalse(tax.waitForExistence(timeout: 2), app.debugDescription)
+        app.disclosureTriangles.firstMatch.click()
+        app.checkBoxes["Tax return"].click()
+
         XCTAssertFalse(app.checkBoxes["Order coffee"].isEnabled)
         app.checkBoxes["Shared"].click()
         XCTAssertTrue(text("Order coffee", in: app).waitForNonExistence(timeout: 5), app.debugDescription)

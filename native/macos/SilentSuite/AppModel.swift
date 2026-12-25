@@ -129,7 +129,7 @@ final class AppModel {
         await readContacts()
     }
 
-    private func readContacts() async {
+    func readContacts() async {
         guard username != nil else {
             addressBooks = []
             contacts = []
@@ -197,6 +197,15 @@ func message(for reason: RefusalReason) -> String {
     case .notWritable: String(localized: "This is read-only now. The change is not saved.")
     case .planLimit: String(localized: "Your plan does not allow this change. It is not saved.")
     case .notStored: String(localized: "This change could be neither sent nor stored.")
+    }
+}
+
+/// Why a kept change could not be discarded. Nothing if there was nothing left to discard.
+func discardProblem(_ error: any Error) -> String? {
+    switch error {
+    case CoreError.NotFound: nil
+    case CoreError.WaitingChanges: String(localized: "Other waiting changes are based on this one.")
+    default: message(for: error)
     }
 }
 

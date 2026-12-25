@@ -12,12 +12,15 @@ struct ContactEditor: View {
     /// What the fields were filled with.
     @State private var filled: ContactDraft?
     @State private var photo = PhotoEdit.keep
+    /// The one of a kept change is not typed.
+    @State private var filledPhoto = PhotoEdit.keep
     /// The one that is stored.
     @State private var storedPhoto: Data?
     /// Those a new contact can be in. See `EventEditor.calendars`.
     @State private var books: [ItemList] = []
     @State private var isAskingToDelete = false
     @State private var isChoosingPhoto = false
+    @State private var isPhotoUnusable = false
     @FocusState private var isNameFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
@@ -29,8 +32,9 @@ struct ContactEditor: View {
 
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.hasName == true,
-                    hasTyped: form.map { $0.draft != filled || photo != .keep } ?? false,
-                    isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload) {
+                    hasTyped: form.map { $0.draft != filled || photo != filledPhoto } ?? false,
+                    isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
+                    adopt: findSaved) {
             if let form = Binding($form) { fields(form) }
         }
         .confirmationDialog("Delete this contact?", isPresented: $isAskingToDelete) {
@@ -41,9 +45,10 @@ struct ContactEditor: View {
             if let jpeg = contactPhoto(from: file) {
                 photo = .replace(jpeg: jpeg)
             } else {
-                editor.problem = .other(String(localized: "This picture cannot be used."))
+                isPhotoUnusable = true
             }
         }
+        .alert("This picture cannot be used.", isPresented: $isPhotoUnusable) {}
         .task {
             books = editor.model.addressBooks.filter(\.canWrite)
             switch target {
@@ -91,19 +96,19 @@ struct ContactEditor: View {
                 TextField("Suffix", text: form.suffix)
             }
             Section {
-                rows(form.phones, RowKind.phone) { row in
+                rows(form.phones, RowKind.phone, "removePhone") { row in
                     TextField("Phone", text: row.value, prompt: Text("Phone")).accessibilityIdentifier("phone")
                 }
                 Button("Add Phone") { form.wrappedValue.addPhone() }
             }
             Section {
-                rows(form.emails, RowKind.place) { row in
+                rows(form.emails, RowKind.place, "removeEmail") { row in
                     TextField("Email", text: row.value, prompt: Text("Email")).accessibilityIdentifier("email")
                 }
                 Button("Add Email") { form.wrappedValue.addEmail() }
             }
             Section {
-                rows(form.addresses, RowKind.place) { row in
+                rows(form.addresses, RowKind.place, "removeAddress") { row in
                     VStack {
                         TextField("Street", text: row.street, prompt: Text("Street"), axis: .vertical)
                         TextField("Postal Code", text: row.postalCode, prompt: Text("Postal Code"))
@@ -141,7 +146,7 @@ struct ContactEditor: View {
         .formStyle(.grouped)
     }
 
-    private func rows<Value>(_ rows: Binding<[ContactForm.Row<Value>]>, _ kinds: [String],
+    private func rows<Value>(_ rows: Binding<[ContactForm.Row<Value>]>, _ kinds: [String], _ remove: String,
                              @ViewBuilder field: @escaping (Binding<Value>) -> some View) -> some View {
         ForEach(rows) { row in
             HStack(alignment: .firstTextBaseline) {
@@ -158,6 +163,7 @@ struct ContactEditor: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier(remove)
             }
             .labelsHidden()
         }
@@ -179,6 +185,7 @@ struct ContactEditor: View {
     private func fill(_ form: ContactForm) {
         self.form = form
         filled = form.draft
+        filledPhoto = photo
     }
 
     private func reload() {
@@ -208,15 +215,27 @@ struct ContactEditor: View {
             if !books.contains(where: { $0.id == draft.bookId }), let book = books.first {
                 draft.bookId = book.id
             }
-            // They name rows of a card that is gone.
-            for row in draft.phones.indices { draft.phones[row].storedRow = nil }
-            for row in draft.emails.indices { draft.emails[row].storedRow = nil }
-            for row in draft.addresses.indices { draft.addresses[row].storedRow = nil }
+            draft.makeNew()
         }
         self.photo = photo
         fill(ContactForm(draft))
         editor.problem = problem
         isNameFocused = true
+    }
+
+    /// See `EditorFrame.adopt`. It is the contact that says what the kept change said.
+    private func findSaved() async {
+        guard let saved = filled else { return }
+        let contacts = try? await client.contacts(search: "")
+        for contact in contacts ?? [] where contact.bookId == saved.bookId {
+            guard let now = try? await client.contactDetails(contactId: contact.id), now.canWrite,
+                  now.draft.isSaved(from: saved) else { continue }
+            await use(now)
+            // The core cannot move it to the one the user may have chosen.
+            form?.bookID = saved.bookId
+            editor.keptID = nil
+            return
+        }
     }
 
     private func save() {

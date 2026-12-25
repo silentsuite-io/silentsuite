@@ -81,6 +81,10 @@ final class WindowState {
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
+    /// Goes up when the user asks for the search field.
+    var searchRequests = 0
+    /// The tasks and contacts that are being changed without an editor.
+    private(set) var changing: Set<String> = []
     /// While the changes that wait are sent again.
     private(set) var isChecking = false
 
@@ -139,49 +143,65 @@ final class WindowState {
         }
     }
 
-    /// For a change that is made without an editor. Only what went wrong is shown.
-    func change(_ title: String, _ change: @MainActor () async throws -> SaveResult) async {
-        let reason: String
+    /// For a change to the task or contact `id` that is made without an editor. Only what went wrong is
+    /// shown. Until `read` has the new version, another click would change one that is not there any more.
+    func change(_ id: String, _ title: String, read: @MainActor () async -> Void,
+                _ change: @MainActor () async throws -> SaveResult) async {
+        guard changing.insert(id).inserted else { return }
+        var reason: String?
         do {
             switch try await change() {
-            case .saved, .waiting: return
+            case .saved, .waiting: break
             case .conflict: reason = String(localized: "It was changed elsewhere.")
             case .refused(let why, _): reason = message(for: why)
             }
         } catch {
             reason = message(for: error)
         }
-        await NSAlert.say(String(localized: "“\(title)” was not saved"), reason)
+        await read()
+        changing.remove(id)
+        if let reason { await NSAlert.say(String(localized: "“\(title)” was not saved"), reason) }
     }
 
     func checkAgain(_ model: AppModel) async {
         isChecking = true
-        defer { isChecking = false }
+        let unanswered = await checkAll(model)
+        isChecking = false
+        if let unanswered, editor == nil { await NSAlert.say(unanswered) }
+    }
+
+    /// Gives why there was no answer for some. What was not saved can be edited or discarded without a
+    /// connection as well.
+    private func checkAll(_ model: AppModel) async -> String? {
+        var unanswered: String?
         for change in model.waiting {
-            if change.state == .unreadable {
-                if await isEdited(change, nil, model) { return }
-                continue
+            var problem: SaveProblem? = switch change.state {
+            case .conflict: .conflict
+            case .refused(let reason): .refused(reason)
+            case .waiting, .unreadable: nil
             }
-            do {
-                let result = try await model.client.retryChange(changeId: change.changeId)
-                // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
-                if result != .saved && editor != nil { return }
-                switch result {
-                case .saved: break
-                case .conflict:
-                    if await isEdited(change, .conflict, model) { return }
-                case .refused(let reason, _):
-                    if await isEdited(change, .refused(reason), model) { return }
-                // It stays in the list, and after an error as well.
-                case .waiting: return await NSAlert.say(String(localized: "The server did not answer."))
+            // Without an answer for one there is none for the others.
+            if change.state != .unreadable && unanswered == nil {
+                do {
+                    switch try await model.client.retryChange(changeId: change.changeId) {
+                    case .saved: continue
+                    case .conflict: problem = .conflict
+                    case .refused(let reason, _): problem = .refused(reason)
+                    case .waiting: unanswered = String(localized: "The server did not answer.")
+                    }
+                } catch CoreError.NotFound {
+                    // Nothing is left to do for it, for example because a sync has sent it.
+                    continue
+                } catch {
+                    unanswered = message(for: error)
                 }
-            } catch CoreError.NotFound {
-                // Nothing is left to do for it, for example because a sync has sent it.
-            } catch {
-                if editor == nil { await NSAlert.say(message(for: error)) }
-                return
             }
+            // While the account is locked the core does not say what they are about.
+            if change.state != .unreadable && (problem == nil || change.content == .unknown) { continue }
+            // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
+            if await isEdited(change, problem, model) { return nil }
         }
+        return unanswered
     }
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
@@ -218,8 +238,11 @@ final class WindowState {
 
         let chosen = await alert.ask()
         if chosen == discard {
-            // It fails only if nothing is left to do for the change.
-            try? await model.client.discardChange(changeId: change.changeId)
+            do {
+                try await model.client.discardChange(changeId: change.changeId)
+            } catch {
+                if let why = discardProblem(error), editor == nil { await NSAlert.say(why) }
+            }
         } else if let edit, chosen == edit, let problem, editor == nil {
             // Read again: the core fits the draft to what is on the server now.
             let waiting = try? await model.client.waitingChanges()

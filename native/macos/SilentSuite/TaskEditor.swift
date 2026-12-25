@@ -25,7 +25,8 @@ struct TaskEditor: View {
 
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, hasTyped: form.map { $0.draft != filled } ?? false,
-                    isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload) {
+                    isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
+                    adopt: findSaved) {
             if let form = Binding($form) { fields(form) }
         }
         .confirmationDialog("Delete this task?", isPresented: $isAskingToDelete) {
@@ -172,6 +173,21 @@ struct TaskEditor: View {
         fill(TaskForm(draft))
         editor.problem = problem
         isTitleFocused = true
+    }
+
+    /// See `EditorFrame.adopt`. It is the task that says what the kept change said.
+    private func findSaved() async {
+        guard let saved = filled else { return }
+        let tasks = try? await client.tasks(today: CivilDate(.now), displayZone: deviceZone())
+        for task in tasks ?? [] where task.listId == saved.listId && task.title == saved.title {
+            guard let now = try? await client.taskDetails(taskId: task.id), now.canWrite, now.draft == saved
+            else { continue }
+            use(now)
+            // The core cannot move it to the one the user may have chosen.
+            form?.listID = saved.listId
+            editor.keptID = nil
+            return
+        }
     }
 
     private func save() {

@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasChanges: Bool {
-        state?.editorHasChanges == true || (model?.lostByQuitting ?? 0) > 0
+        state?.editorHasChanges == true || state?.changing.isEmpty == false || (model?.lostByQuitting ?? 0) > 0
     }
 
     /// The window and what is open over it, from the bottom to the top.

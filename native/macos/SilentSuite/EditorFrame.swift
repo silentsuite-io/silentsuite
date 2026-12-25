@@ -38,7 +38,14 @@ final class EditorState {
     /// Closes without saving, because the fields say what is stored already.
     func closeUnchanged() {
         Task {
-            if let keptID { try? await model.client.discardChange(changeId: keptID) }
+            do {
+                if let keptID { try await model.client.discardChange(changeId: keptID) }
+            } catch {
+                if let why = discardProblem(error) {
+                    problem = .other(why)
+                    return
+                }
+            }
             close()
         }
     }
@@ -92,6 +99,9 @@ final class EditorState {
                 }
             } catch CoreError.SessionEnded {
                 // Another bar says so, with a way to sign in.
+            } catch CoreError.NotFound where keptID != nil && revision == nil {
+                // The kept change is gone, because the server has the new item after all.
+                problem = .conflict
             } catch {
                 problem = .other(message(for: error))
             }
@@ -110,6 +120,10 @@ struct EditorFrame<Fields: View>: View {
     let save: () -> Void
     let delete: () -> Void
     let reload: () -> Void
+    /// The server has the kept new item after all, and the user has typed more since. Looks for that
+    /// item, so that the next save changes it, and then takes `keptID` away. Until then a save goes on
+    /// naming the kept change, which the core refuses: one that names none would make a second item.
+    let adopt: () async -> Void
     @ViewBuilder let fields: Fields
 
     @Environment(\.dismiss) private var dismiss
@@ -149,7 +163,17 @@ struct EditorFrame<Fields: View>: View {
             editor.window.editorHasChanges = hasChanges
         }
         .onDisappear { editor.window.editorHasChanges = false }
-        .onChange(of: editor.isClosed || editor.isSettled) { _, isOver in if isOver { dismiss() } }
+        .onChange(of: editor.isClosed) { _, isClosed in if isClosed { dismiss() } }
+        .onChange(of: editor.isSettled) { _, isSettled in
+            guard isSettled else { return }
+            if !hasTyped {
+                dismiss()
+            } else if editor.revision != nil {
+                editor.keptID = nil
+            } else {
+                Task { await adopt() }
+            }
+        }
     }
 
     private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }

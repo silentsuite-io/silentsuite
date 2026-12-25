@@ -75,6 +75,11 @@ private struct MenuCommands: Commands {
                 .keyboardShortcut("n")
                 .disabled(isOff || !state.canCreateNew(model))
         }
+        CommandGroup(after: .textEditing) {
+            Button("Find") { state.searchRequests += 1 }
+                .keyboardShortcut("f")
+                .disabled(isOff || state.area == .calendar)
+        }
         CommandGroup(after: .toolbar) {
             Group {
                 areaItem(.calendar, "1")

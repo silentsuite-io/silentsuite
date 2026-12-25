@@ -6,6 +6,7 @@ struct ContactsView: View {
     let model: AppModel
     @Bindable var state: WindowState
     @State private var selection: String?
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         let shown = model.contacts.filter { !state.hidden.contains($0.bookId) }
@@ -41,6 +42,8 @@ struct ContactsView: View {
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
         .searchable(text: $state.search)
+        .searchFocused($isSearchFocused)
+        .onChange(of: state.searchRequests) { isSearchFocused = true }
         .overlay {
             if shown.isEmpty {
                 if state.search.isEmpty {
@@ -59,7 +62,7 @@ struct ContactsView: View {
 
     private func toggleFavorite(_ contact: ContactEntry) {
         Task {
-            await state.change(contact.name) {
+            await state.change(contact.id, contact.name, read: model.readContacts) {
                 try await model.client.setContactFavorite(
                     contactId: contact.id, revision: contact.revision, favorite: !contact.favorite)
             }

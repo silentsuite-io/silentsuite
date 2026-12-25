@@ -28,7 +28,8 @@ struct EventEditor: View {
 
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, hasTyped: form.map { $0.draft != filled } ?? false,
-                    isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload) {
+                    isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
+                    adopt: findSaved) {
             if let form = Binding($form) {
                 EventFields(form: form, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
@@ -124,6 +125,28 @@ struct EventEditor: View {
         isScheduleReset = isReset
         editor.problem = problem
         isTitleFocused = true
+    }
+
+    /// See `EditorFrame.adopt`. It is the event that says what the kept change said.
+    private func findSaved() async {
+        guard let saved = filled else { return }
+        let first = switch saved.span {
+        case .allDay(let firstDay, _): firstDay
+        case .timed(let start, _, _): start.date
+        }
+        // In this Mac's time zone it can be on the day before or after.
+        let before = CivilDate(gmt: first.gmtDate().addingTimeInterval(-24 * 3600))
+        let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: deviceZone())
+        for event in (days ?? []).flatMap(\.occurrences)
+        where event.calendarId == saved.calendarId && event.title == saved.title {
+            guard let now = try? await client.eventDetails(occurrenceId: event.id), now.canWrite,
+                  EventForm(now.draft).draft == saved else { continue }
+            use(now)
+            // The core cannot move it to the one the user may have chosen.
+            form?.calendarID = saved.calendarId
+            editor.keptID = nil
+            return
+        }
     }
 
     /// The core changes the repeat rule only for the whole series.

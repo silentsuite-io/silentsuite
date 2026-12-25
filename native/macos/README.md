@@ -1,7 +1,8 @@
 # SilentSuite for macOS
 
-A SwiftUI app on the shared core in `native/core`. It signs in to a server, shows its calendars and
-changes events. The session is kept in the login keychain. With the argument `--demo` the app shows
+A SwiftUI app on the shared core in `native/core`. It signs in to a server and shows and changes its
+events, tasks and contacts. On a server only events work so far: the core cannot read tasks and
+contacts there yet. The session is kept in the login keychain. With the argument `--demo` the app shows
 a made-up account, where everything works in memory only. `--failing-key-store` and `--no-key-store`
 take the keychain away from the app, for the tests.
 

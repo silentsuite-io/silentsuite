@@ -49,7 +49,7 @@ final class ContactTests: AppTestCase {
         app.checkBoxes["Team"].click()
         XCTAssertTrue(text("Front Desk", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
 
-        app.searchFields.firstMatch.click()
+        app.typeKey("f", modifierFlags: .command)
         app.typeText("hopper")
         XCTAssertTrue(text("Ada Lovelace", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(text("Dr. Grace Hopper", in: app).exists, app.debugDescription)
@@ -119,6 +119,42 @@ final class ContactTests: AppTestCase {
 
         edit("Ada Lovelace", in: app)
         screenshot(app, "contact-editor")
+    }
+
+    func testRowsAreRemoved() {
+        let app = launchContacts()
+        edit("Ada Lovelace", in: app)
+        app.buttons["Add Phone"].click()
+        type("+49 30 23125 103", into: app.textFields.matching(identifier: "phone").element(boundBy: 2))
+        // The last one while the cursor is in it, and then the first one.
+        app.buttons.matching(identifier: "removePhone").element(boundBy: 2).click()
+        app.buttons.matching(identifier: "removePhone").element(boundBy: 0).click()
+        XCTAssertEqual(app.textFields.matching(identifier: "phone").count, 1)
+        save(in: app)
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(app.links["+49 30 23125 102"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.links["+49 30 23125 101"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.links["+49 30 23125 103"].exists)
+    }
+
+    /// Somebody else has put the phones of the contact in another order, and added one.
+    func testKeptContact() {
+        let app = launchDemo()
+        changeAccount(to: "kept", in: app)
+        app.buttons["Check Again"].click()
+        let ada = text("“Ada Lovelace” was not saved", in: app)
+        for _ in 0..<8 where !ada.waitForExistence(timeout: 2) {
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        app.windows.sheets.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "Ada")
+        save(in: app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        select("Ada Lovelace", in: app)
+        for number in [199, 102, 107] {
+            XCTAssertTrue(app.links["+49 30 23125 \(number)"].waitForExistence(timeout: 5), app.debugDescription)
+        }
     }
 
     func testConflict() {

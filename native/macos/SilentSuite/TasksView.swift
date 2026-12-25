@@ -7,6 +7,7 @@ struct TasksView: View {
     @Bindable var state: WindowState
     @State private var selection: String?
     @State private var opened: Set<TaskGroup> = []
+    @FocusState private var isSearchFocused: Bool
 
     private struct Heading: Identifiable {
         let id: TaskGroup
@@ -34,16 +35,18 @@ struct TasksView: View {
             open(ids.first)
         }
         .onKeyPress(.return) {
-            guard selection != nil else { return .ignored }
-            open(selection)
+            guard let task = selected(in: groups) else { return .ignored }
+            open(task.id)
             return .handled
         }
         .onKeyPress(.space) {
-            guard let task = model.tasks.first(where: { $0.id == selection }), task.canWrite else { return .ignored }
+            guard let task = selected(in: groups), task.canWrite else { return .ignored }
             setDone(task, task.progress != .completed)
             return .handled
         }
         .searchable(text: $state.search)
+        .searchFocused($isSearchFocused)
+        .onChange(of: state.searchRequests) { isSearchFocused = true }
         .overlay {
             if groups.isEmpty {
                 if state.search.isEmpty {
@@ -66,6 +69,12 @@ struct TasksView: View {
         return TaskGroup.inOrder.compactMap { id in byGroup[id].map { Heading(id: id, tasks: $0) } }
     }
 
+    /// The list keeps the selection of a task that is no longer on screen.
+    private func selected(in groups: [Heading]) -> TaskEntry? {
+        groups.filter { ($0.id != .completed && $0.id != .cancelled) || opened.contains($0.id) }
+            .flatMap(\.tasks).first { $0.id == selection }
+    }
+
     private func isOpen(_ group: TaskGroup) -> Binding<Bool> {
         Binding(get: { opened.contains(group) },
                 set: { if $0 { opened.insert(group) } else { opened.remove(group) } })
@@ -77,7 +86,7 @@ struct TasksView: View {
 
     private func setDone(_ task: TaskEntry, _ done: Bool) {
         Task {
-            await state.change(task.title) {
+            await state.change(task.id, task.title, read: model.readTasks) {
                 try await model.client.setTaskDone(taskId: task.id, revision: task.revision, done: done)
             }
         }
