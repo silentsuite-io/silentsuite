@@ -720,6 +720,52 @@ def test_force_sync_after_active_generation_queues_successor():
     assert thread.wait_for_sync(timeout=0.01) is False
 
 
+def test_sync_after_commit_joins_a_sync_that_has_not_started():
+    thread = SyncThread("account@example.com")
+    pending = thread.sync_after_commit()
+    assert thread.sync_after_commit() == pending
+    thread._begin_generation()
+    successor = thread.sync_after_commit()
+    assert successor > pending
+    # Later commits share the queued sync instead of adding more.
+    assert thread.sync_after_commit() == successor
+
+
+@patch("silentsuite_bridge.outbound_sharing.run_publisher")
+@patch("silentsuite_bridge.radicale.storage.etesync_for_user")
+@patch("silentsuite_bridge.radicale.storage.update_status")
+@patch("silentsuite_bridge.radicale.storage.log_sync_event")
+def test_shared_change_committed_during_a_sync_is_followed_by_another(
+    mock_log, mock_status, mock_etesync_ctx, mock_publisher
+):
+    published, entered, finish = threading.Event(), threading.Event(), threading.Event()
+    mock_publisher.side_effect = lambda *_: published.set()
+    service = MagicMock()
+    service.list.return_value = []
+
+    def sync():
+        entered.set()
+        assert finish.wait(5)
+
+    service.sync.side_effect = sync
+    mock_etesync_ctx.return_value.__enter__ = MagicMock(return_value=(service, False))
+    mock_etesync_ctx.return_value.__exit__ = MagicMock(return_value=False)
+    thread = SyncThread("account@example.com", daemon=True)
+    thread.interval = 300
+    thread.start()
+    try:
+        assert entered.wait(5) and published.wait(5)
+        on_commit = mock_publisher.call_args.args[2]
+        generation = on_commit()
+        finish.set()
+        assert thread.wait_for_generation(generation, timeout=5)
+        assert service.sync.call_count == 2
+    finally:
+        finish.set()
+        thread.stop()
+        thread.join(5)
+
+
 def test_stop_terminalizes_queued_successor():
     thread = SyncThread("account@example.com")
     generation = thread.force_sync()
