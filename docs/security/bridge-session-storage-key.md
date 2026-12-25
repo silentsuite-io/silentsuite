@@ -140,7 +140,7 @@ entry first and deletes the key second, both under the renewal lock, so a sign-i
 process never picks up a key that is about to go. If the store is locked, Bridge cannot read the
 session, so it signs out on this computer only. A key whose entry is gone is harmless. If deleting the
 key fails, sign-out still succeeds and a warning is logged; the key is removed at the next
-sign-out of that account in that profile. Signing in again reuses the key id.
+sign-out of that account in that profile with the switch on. Signing in again reuses the key id.
 
 ### Backward compatibility
 

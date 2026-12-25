@@ -754,7 +754,8 @@ def test_sign_out_succeeds_when_the_key_cannot_be_deleted(data_dir, creds_path, 
 
     assert result.existed is True
     assert ALICE not in json.loads(creds_path.read_text())["users"]
-    assert "session key" in caplog.text
+    assert "Could not delete the session key" in caplog.text
+    assert "while session key protection is on" in caplog.text
 
 
 def test_sign_out_ends_the_sealed_session_on_the_server(

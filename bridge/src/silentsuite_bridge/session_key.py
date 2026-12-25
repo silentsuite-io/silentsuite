@@ -41,6 +41,9 @@ _UNREADABLE = (
 )
 _STILL_SEALED = "Session key protection is off, but saved sessions stay sealed until the credential store is available"
 
+# With the switch off, signing out an older-format session never asks the credential store.
+_LEFTOVER = "a sign-out of that account removes it while session key protection is on"
+
 _lock = threading.RLock()
 _keys: dict[str, bytes] = {}
 _unavailable = False
@@ -301,7 +304,7 @@ def _delete(kid: str) -> None:
         try:
             _store().delete(kid)
         except SessionKeyError:
-            logger.warning("Could not delete the session key; it is removed at the next sign-out")
+            logger.warning("Could not delete the session key; %s", _LEFTOVER)
 
 
 def _sessions(creds):
