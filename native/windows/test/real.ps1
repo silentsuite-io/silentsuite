@@ -350,6 +350,7 @@ Check 'a new event that the server has after all is not made twice' {
     } 120 | Out-Null
     Invoke-Element (Wait-Name 'Open' $types::Button)
     Set-Text 'TitleBox' 'Unclear and more'
+    Set-Content $lose 'everything'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'The server cannot be reached.' | Out-Null
     Remove-Item $lose
@@ -442,7 +443,7 @@ Check 'contacts with a real account, which the other client reads whole' {
     Set-Text 'CompanyBox' 'Engine Ltd'
     Invoke-Element (Wait-Id 'AddEmailButton')
     Wait-For 'the new address to have the focus' { $auto::FocusedElement.Current.Name -eq 'Email address' } | Out-Null
-    Send 'ada@example.test'
+    (Get-FocusedField).SetValue('ada@example.test')
     Save-Editor
     Wait-Stored 'ada@example.test' 'contacts'
     Assert-Whole 'contacts' $uids.Ada ($whole + 'ORG:Engine Ltd')
@@ -477,7 +478,7 @@ Check 'tasks and contacts without a connection' {
     Invoke-Element (Wait-Id 'NewButton')
     Set-Text 'TitleBox' 'Made offline'
     Save-Editor
-    Wait-For 'the sign on the new task' { (Get-Lines 'Made offline').Current.Name.EndsWith(', not confirmed') } | Out-Null
+    Wait-For 'the sign on the new task' { (Get-Lines 'Made offline').Current.Name -match ', not confirmed$' } | Out-Null
     Open-Line 'Old errand' 'TitleBox'
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete task' $types::MenuItem)

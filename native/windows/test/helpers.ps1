@@ -46,7 +46,7 @@ function Wait-Name([string] $Name, $Type) { Wait-For "'$Name'" { Find-Name $Name
 # The buttons of the events with this title that are on screen or can be scrolled to.
 function Get-Events([string] $Title) {
     Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Button)) |
-        Where-Object { $_.Current.Name.StartsWith("$Title, ") }
+        Where-Object { "$($_.Current.Name)".StartsWith("$Title, ") } # One that is just going has no name.
 }
 
 function Wait-Event([string] $Title) { Wait-For "the event '$Title'" { Get-Events $Title | Select-Object -First 1 } }
@@ -66,6 +66,8 @@ function Send([string] $Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Milliseconds 100
 }
+
+function Get-FocusedField { Get-Pattern $auto::FocusedElement ([Windows.Automation.ValuePattern]::Pattern) }
 
 function Assert([bool] $Value, [string] $What) { if (-not $Value) { throw "Expected: $What" } }
 
@@ -169,7 +171,7 @@ function Quoted([string] $Title) { "$([char]0x201C)$Title$([char]0x201D)" }
 # The tasks or contacts whose name begins with this.
 function Get-Lines([string] $Name) {
     Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::ListItem)) |
-        Where-Object { $_.Current.Name -eq $Name -or $_.Current.Name.StartsWith("$Name, ") }
+        Where-Object { $_.Current.Name -eq $Name -or "$($_.Current.Name)".StartsWith("$Name, ") }
 }
 
 function Wait-Line([string] $Name) { Wait-For "the line '$Name'" { Get-Lines $Name | Select-Object -First 1 } }

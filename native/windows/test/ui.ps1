@@ -614,6 +614,12 @@ Check 'changing a contact' {
     Wait-For 'three numbers' { @(Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Phone number'))).Count -eq 3 } | Out-Null
     # An empty new row is nothing to ask about.
     Invoke-Element (Wait-Id 'AddEmailButton')
+    Wait-For 'the new email to have the focus' { $auto::FocusedElement.Current.Name -eq 'Email address' } | Out-Null
+    Send 'ada@example.test'
+    Start-Sleep -Seconds 1
+    $typed = (Get-FocusedField).Current.Value
+    Assert ($typed -eq 'ada@example.test') "the typed address, not '$typed'"
+    (Get-FocusedField).SetValue('')
     Send '{ESC}'
     Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
 

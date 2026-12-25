@@ -77,6 +77,10 @@ jobs:
       - name: Build
         id: app
         run: dotnet publish SilentSuite -c Release --no-restore -o "$env:RUNNER_TEMP/app"
+      - name: Say how large the app is
+        run: |
+          Compress-Archive "$env:RUNNER_TEMP/app/*" "$env:RUNNER_TEMP/app.zip"
+          "Unpacked: {0:N0} MB, zipped: {1:N0} MB" -f ((Get-ChildItem "$env:RUNNER_TEMP/app" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), ((Get-Item "$env:RUNNER_TEMP/app.zip").Length / 1MB)
       # The same local sync server, certificates and second client as in native-core.yml.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
