@@ -1,41 +1,17 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { LogOut, RefreshCw, Settings, X } from 'lucide-react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
-import { openSyncOverview, useAndroidTabs } from './android-tabs'
-import { isAndroidNavItemActive } from './navigation-items'
+import { StatusDot, systemTone, useNavigationStatus, worseTone, type SyncTone } from './android-sync-status'
+import { openSyncOverview } from './android-tabs'
+import { androidNavItems, isAndroidNavItemActive } from './navigation-items'
 
 const row = 'flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-[rgb(var(--surface))] focus-visible:ring-2 focus-visible:ring-emerald-500'
-
-function useNavigationStatus() {
-  const [data, setData] = useState<AndroidSettingsResult<'readNavigation'> | null>(null)
-  useEffect(() => {
-    const client = connectAndroidSettings()
-    if (!client) return
-    let generation = 0
-    async function refresh() {
-      const current = ++generation
-      const result = await client!.request({ operation: 'readNavigation', args: {} }).catch(() => null)
-      if (current === generation) setData(result)
-    }
-    void refresh()
-    window.addEventListener('systemsyncchange', refresh)
-    window.addEventListener('focus', refresh)
-    return () => {
-      generation++
-      client.close()
-      window.removeEventListener('systemsyncchange', refresh)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [])
-  return data
-}
 
 export function AndroidDrawer({ email, close, signOut }: {
   email?: string
@@ -47,27 +23,27 @@ export function AndroidDrawer({ email, close, signOut }: {
   const router = useRouter()
   const pathname = usePathname()
   const notes = useNotesEnabled()
-  const { items, toggle } = useAndroidTabs(notes)
-  const [editing, setEditing] = useState(false)
   const data = useNavigationStatus()
   const system = useTranslations('SystemSync')
   const status = useSyncStore(s => s.syncStatus)
   const warning = useSyncStore(s => s.partialLoad || s.heldQueueCount > 0 || s.pendingQueueCount > 0)
   const last = useSyncStore(s => s.lastSyncedAt)
-  const appState = status === 'synced'
-    ? warning ? t('attention') : system(last ? 'status.SYNCED' : 'status.NEVER_SYNCED')
-    : status === 'syncing' ? system('status.SYNCING') : t(status === 'offline' ? 'offline' : 'syncFailed')
+  const [appTone, appState]: [SyncTone, string] = status === 'synced'
+    ? warning ? ['attention', t('attention')]
+      : last ? ['synced', system('status.SYNCED')] : ['off', system('status.NEVER_SYNCED')]
+    : status === 'syncing' ? ['busy', system('status.SYNCING')]
+    : status === 'offline' ? ['off', t('offline')] : ['attention', t('syncFailed')]
 
-  function detail(key: string) {
-    if (key === 'notes') return t('webOnly') + ' · ' + (notes ? appState : t('off'))
+  /** The dot, and the same status in words for screen readers. */
+  function detail(key: string): [SyncTone, string] | null {
+    if (key === 'notes') return [notes ? appTone : 'off', t('webOnly') + ' · ' + (notes ? appState : t('off'))]
     if (!data || !(key === 'calendar' || key === 'contacts' || key === 'tasks')) return null
-    const { mode, label } = data[key]
-    if (mode === 'webOnly') return t(mode) + ' · ' + appState
-    const device = system(`status.${label ?? 'CHECKING'}`)
-    if (mode === 'both' && device !== appState) {
-      return <>{t('webOnly')} · {appState}<br />{t('androidOnly')} · {device}</>
-    }
-    return t(mode) + ' · ' + device
+    const { mode, label = 'CHECKING' } = data[key]
+    if (mode === 'webOnly') return [appTone, t(mode) + ' · ' + appState]
+    const device = system(`status.${label}`)
+    if (mode === 'androidOnly') return [systemTone(label), t(mode) + ' · ' + device]
+    return [worseTone(appTone, systemTone(label)), device === appState ? t(mode) + ' · ' + device
+      : `${t('webOnly')} · ${appState}, ${t('androidOnly')} · ${device}`]
   }
   const dialog = useRef<HTMLDialogElement>(null)
   // Rewind the drawer's history entry before navigating, just like Android search.
@@ -91,10 +67,12 @@ export function AndroidDrawer({ email, close, signOut }: {
     window.history.back()
   }
 
+  // The backdrop fades to the page color, not black: Android's system bars lie outside the web
+  // page and keep that color, so a dark backdrop would leave a band above and below it.
   return (
     <dialog ref={dialog} onCancel={close} aria-label={t('mobileNavigation')}
       onClick={event => { if (event.target === event.currentTarget) close() }}
-      className="m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-black/50">
+      className="m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
       <div className="min-h-full px-3 pb-4 pt-1">
         <div className="mb-3 flex items-start justify-between gap-2 pl-3 pt-2">
           <div className="min-w-0">
@@ -109,27 +87,24 @@ export function AndroidDrawer({ email, close, signOut }: {
           </button>
         </div>
         <nav aria-label={t('mobileNavigation')}>
-          {items.filter(tab => editing || tab.visible).map(({ labelKey, icon: Icon, href, visible }) => (
-            <div key={labelKey} className="flex items-center">
-              <a href={href} onClick={navigate} aria-label={t(labelKey)} aria-describedby={`menu-${labelKey}-status`} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
-                className={row + ' min-w-0 aria-[current=page]:bg-[rgb(var(--primary))]/10 aria-[current=page]:text-[rgb(var(--primary-text))]'}>
+          {androidNavItems(notes).filter(item => item.labelKey !== 'settings').map(({ labelKey, icon: Icon, href }) => {
+            const status = detail(labelKey)
+            return (
+              <a key={labelKey} href={href} onClick={navigate} aria-label={t(labelKey)} aria-describedby={`menu-${labelKey}-status`} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
+                className={row + ' aria-[current=page]:bg-[rgb(var(--primary))]/10 aria-[current=page]:text-[rgb(var(--primary-text))]'}>
                 <Icon size={19} className="shrink-0" />
-                <span>{t(labelKey)}<span id={`menu-${labelKey}-status`} className="block text-xs font-normal text-[rgb(var(--muted))]">{detail(labelKey)}</span></span>
+                <span className="min-w-0 flex-1">{t(labelKey)}</span>
+                <span id={`menu-${labelKey}-status`} className="sr-only">{status?.[1]}</span>
+                {status && <StatusDot tone={status[0]} />}
               </a>
-              {editing && <label className="grid h-12 w-12 shrink-0 place-items-center">
-                <input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={visible} aria-label={t(labelKey)} onChange={() => toggle(labelKey)} />
-              </label>}
-            </div>
-          ))}
-          <button type="button" className="min-h-11 px-3 text-sm text-[rgb(var(--primary-text))]" aria-pressed={editing} onClick={() => setEditing(!editing)}>
-            {t(editing ? 'finishMenu' : 'editMenu')}
-          </button>
+            )
+          })}
           <a href="/settings/" onClick={navigate} className={row + ' mt-3'} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}>
             <Settings size={19} />{t('settings')}
           </a>
         </nav>
         <button type="button" className={row} onClick={() => { close(); void openSyncOverview(android('controlUnavailable')) }}>
-          <RefreshCw size={19} className="shrink-0" />{android('openSyncOverview')}
+          <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
         </button>
         <button type="button" className={row} onClick={() => { close(); signOut() }}>
           <LogOut size={19} />{android('signOut')}

@@ -1,6 +1,7 @@
 package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.ui.webapp.webHomePresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -403,6 +404,16 @@ class AccountDashboardStateTest {
             assertEquals(AccountDashboardState.RUNNING, aggregate.state)
             assertTrue(aggregate.secondaryIssues.any { it.state == sibling.state && it.category == sibling.failure && it.blockedBy == sibling.blockedBy })
         } }
+    }
+
+    @Test fun `web home keeps a problem visible while another service syncs`() {
+        val settling = AccountDashboardModel(AccountDashboardState.SETTLING)
+        val permission = AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.PERMISSION)
+        val shown = webHomePresentation(listOf(settling, permission))
+        assertEquals(AccountDashboardLabel.PERMISSION_NEEDED, shown.label)
+        assertEquals(AccountDashboardAction.FIX_PERMISSIONS, shown.action)
+        assertEquals(AccountDashboardLabel.SETTLING, webHomePresentation(listOf(settling)).label)
+        assertEquals(AccountDashboardLabel.CHECKING, webHomePresentation(emptyList()).label)
     }
 
     @Test fun `an optional fourth service only shapes the aggregate while it is supplied`() {

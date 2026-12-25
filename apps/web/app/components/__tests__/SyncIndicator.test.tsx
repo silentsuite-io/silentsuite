@@ -186,6 +186,9 @@ describe('SyncIndicator', () => {
     try {
       renderWithIntl(<><SyncIndicator /><main id="main-content"><PullToRefresh><div>List</div></PullToRefresh></main></>)
       const list = screen.getByText('List')
+      expect(port.postMessage).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(port.postMessage.mock.calls[0]![0]).operation).toBe('readNavigation')
+      port.postMessage.mockClear()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync now' })) })
       expect(port.postMessage).toHaveBeenCalledTimes(1)
       expect(mockSyncState.simulateSyncCycle).toHaveBeenCalledTimes(1)
@@ -197,6 +200,36 @@ describe('SyncIndicator', () => {
       for (const [raw] of port.postMessage.mock.calls) {
         expect(JSON.parse(raw)).toMatchObject({ operation: 'syncAll', args: {} })
       }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('pulses the Android dot once for device and app sync, and says it once', async () => {
+    native.android = true
+    let label = 'SETTLING'
+    const port = Object.assign(new EventTarget(), { postMessage(raw: string) {
+      const { version, id } = JSON.parse(raw)
+      const result = { calendar: { mode: 'webOnly' }, tasks: { mode: 'both', label: 'SYNCED' }, contacts: { mode: 'androidOnly', label } }
+      port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true, result }) }))
+    } })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
+    try {
+      mockSyncState.syncStatus = 'synced'
+      const view = renderWithIntl(<SyncIndicator />)
+      expect(await screen.findByRole('img', { name: 'Sync status: syncing' })).toHaveClass('motion-safe:animate-pulse', 'ring-4')
+      expect(screen.getByRole('status')).toHaveTextContent('Finishing sync…')
+      // A restored session replaces the epoch the header was mounted under.
+      bumpAccountEpoch()
+      label = 'SYNCED'
+      await act(async () => { window.dispatchEvent(new Event('systemsyncchange')) })
+      expect(screen.getByRole('img', { name: 'Sync status: synced' })).not.toHaveClass('ring-4')
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+      view.unmount()
+      mockSyncState.syncStatus = 'syncing'
+      renderWithIntl(<SyncIndicator />)
+      expect(await screen.findByRole('img', { name: 'Sync status: syncing' })).toHaveClass('ring-4')
+      expect(document.querySelector('.animate-spin')).toBeNull()
     } finally {
       vi.unstubAllGlobals()
     }

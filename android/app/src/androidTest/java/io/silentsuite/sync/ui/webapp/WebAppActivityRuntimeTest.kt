@@ -291,6 +291,23 @@ class WebAppActivityRuntimeTest {
                 calendarState(SyncStatusStore.FailureCategory.NETWORK)
                 launchWebHome(account).use { openStatusOverview(it, account, R.string.dashboard_status_network) }
 
+                // The next attempt is ordinary progress, which only the page's header shows.
+                launchWebHome(account).use { scenario ->
+                    awaitHomeButton(scenario, R.string.dashboard_status_network)
+                    model.set(AccountActivity.AccountInfo().apply {
+                        caldav = homeService(CollectionInfo.Type.CALENDAR).apply { refreshing = true }
+                    })
+                    scenario.onActivity { ViewModelProvider(it)[AccountActivity.AccountInfoViewModel::class.java].loadAccount() }
+                    await("sync progress to leave the native bar") {
+                        var hidden = false
+                        scenario.onActivity { activity ->
+                            hidden = listOf(R.string.dashboard_status_network, R.string.dashboard_status_syncing)
+                                .all { homeButton(activity, it) == null }
+                        }
+                        if (hidden) Unit else null
+                    }
+                }
+
                 calendarState(SyncStatusStore.FailureCategory.AUTHENTICATION)
                 launchWebHome(account).use { openStatusOverview(it, account, R.string.dashboard_status_authentication) }
 
@@ -303,10 +320,13 @@ class WebAppActivityRuntimeTest {
                     val permissionButton = awaitHomeButton(scenario, R.string.dashboard_status_permission_needed)
                     assertTrue(permissionRequests.isEmpty())
                     scenario.onActivity { activity ->
-                        assertEquals(activity.getColor(R.color.semantic_system_bar),
+                        // The fixture page is light, whatever Android's own theme is.
+                        val page = activity.pageColors(dark = false)
+                        assertEquals(page.getColor(R.color.semantic_background),
                             (permissionButton.background as ColorDrawable).color)
-                        assertEquals(activity.getColor(R.color.semantic_on_system_bar), permissionButton.currentTextColor)
+                        assertEquals(page.getColor(R.color.semantic_on_surface), permissionButton.currentTextColor)
                         assertTrue(permissionButton.minHeight >= activity.resources.getDimensionPixelSize(R.dimen.touch_target_min))
+                        assertTrue(permissionButton.compoundDrawablesRelative[0] != null)
                         assertTrue(permissionButton.compoundDrawablesRelative[2] != null)
                         assertTrue(permissionButton.performClick())
                         assertEquals(listOf(activity to ContextualPermissionPlan.CALENDAR), permissionRequests.toList())
@@ -1635,7 +1655,7 @@ class WebAppActivityRuntimeTest {
                 val window = activity.window
                 val decor = window.decorView
                 val icons = WindowCompat.getInsetsController(window, decor)
-                val color = if (dark) activity.getColor(R.color.semantic_system_bar) else android.graphics.Color.WHITE
+                val color = activity.pageColors(dark).getColor(R.color.semantic_background)
                 val colorsMatch = if (Build.VERSION.SDK_INT >= 35) {
                     listOf(BaseActivity.STATUS_BAR_SCRIM_TAG, BaseActivity.NAVIGATION_BAR_SCRIM_TAG).all { tag ->
                         BaseActivity.SCRIM_EDGES.all { (_, edge) ->
