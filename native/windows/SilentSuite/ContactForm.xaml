@@ -1,0 +1,69 @@
+<local:EditorForm
+    x:Class="SilentSuite.ContactForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
+  <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <PersonPicture x:Name="Picture" Width="80" Height="80" AutomationProperties.Name="Photo" />
+      <StackPanel VerticalAlignment="Center" Spacing="8">
+        <TextBlock x:Name="NameText" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+        <StackPanel x:Name="PhotoButtons" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="PhotoButton" Click="OnPhoto" />
+          <Button x:Name="RemovePhotoButton" Click="OnRemovePhoto" Content="Remove photo" />
+        </StackPanel>
+        <TextBlock x:Name="PhotoProblem" Text="This picture cannot be read." Visibility="Collapsed" />
+      </StackPanel>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <TextBox x:Name="GivenBox" Width="276" Header="Given name" />
+      <TextBox x:Name="FamilyBox" Width="276" Header="Family name" />
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <TextBox x:Name="PrefixBox" Width="276" Header="Prefix" />
+      <TextBox x:Name="SuffixBox" Width="276" Header="Suffix" />
+    </StackPanel>
+    <StackPanel Spacing="8">
+      <TextBlock Text="Phone" />
+      <StackPanel x:Name="PhoneRows" Spacing="8" />
+      <Button x:Name="AddPhoneButton" Content="Add phone" />
+    </StackPanel>
+    <StackPanel Spacing="8">
+      <TextBlock Text="Email" />
+      <StackPanel x:Name="EmailRows" Spacing="8" />
+      <Button x:Name="AddEmailButton" Content="Add email" />
+    </StackPanel>
+    <StackPanel Spacing="8">
+      <TextBlock Text="Address" />
+      <StackPanel x:Name="AddressRows" Spacing="16" />
+      <Button x:Name="AddAddressButton" Content="Add address" />
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <TextBox x:Name="CompanyBox" Width="276" Header="Organization" />
+      <TextBox x:Name="JobBox" Width="276" Header="Job title" />
+    </StackPanel>
+    <local:CollectionField x:Name="CollectionField" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <DatePicker x:Name="BornPicker" Header="Birthday" />
+      <TextBox x:Name="BornBox" Width="276" Header="Birthday" IsReadOnly="True" Visibility="Collapsed" />
+      <CheckBox x:Name="NoYearBox" MinWidth="0" VerticalAlignment="Bottom" Content="No year" />
+      <Button
+          x:Name="ClearBornButton"
+          VerticalAlignment="Bottom"
+          AutomationProperties.Name="Remove birthday"
+          Click="OnClearBorn"
+          Style="{ThemeResource SubtleButtonStyle}">
+        <FontIcon FontSize="12" Glyph="&#xE711;" />
+      </Button>
+    </StackPanel>
+    <TextBox
+        x:Name="NotesBox"
+        Width="560"
+        MinHeight="96"
+        AcceptsReturn="True"
+        Header="Notes"
+        TextWrapping="Wrap" />
+    <TextBox x:Name="LabelsBox" Width="560" Header="Labels" PlaceholderText="Separated by commas" />
+    <CheckBox x:Name="FavoriteBox" Content="Favorite" />
+  </StackPanel>
+</local:EditorForm>

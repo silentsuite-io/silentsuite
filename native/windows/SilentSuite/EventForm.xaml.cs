@@ -14,7 +14,7 @@ public sealed partial class EventForm : EditorForm
     private const int Custom = 5;
 
     private readonly CoreClient core;
-    private readonly CalendarItem[] calendars;
+    private readonly Collection[] collections;
     private readonly EventDetails? opened; // Null for a new event.
     private readonly EventDraft original; // What is stored. For a new event, what it started with.
     private readonly EventDraft shown; // What the fields started with.
@@ -28,10 +28,10 @@ public sealed partial class EventForm : EditorForm
     private DateTime lastStart;
 
     // `draft` is not what is stored if it comes from a change that was not saved.
-    internal EventForm(CoreClient core, CalendarItem[] calendars, EventDetails? opened, EventDraft draft)
+    internal EventForm(CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft)
     {
         this.core = core;
-        this.calendars = calendars;
+        this.collections = collections;
         this.opened = opened;
         original = opened?.Draft ?? draft;
         shown = draft;
@@ -41,10 +41,7 @@ public sealed partial class EventForm : EditorForm
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
 
-        var choices = calendars.Where(c => opened is null ? c.CanWrite : c.Id == draft.CalendarId).ToArray();
-        CalendarBox.ItemsSource = choices;
-        CalendarBox.SelectedItem = choices.FirstOrDefault(c => c.Id == draft.CalendarId) ?? choices.FirstOrDefault();
-        CalendarBox.IsEnabled = opened is null; // The core cannot move an event to another calendar yet.
+        CollectionField.Fill("Calendar", collections, draft.CalendarId, isNew: opened is null);
 
         string? zone = null;
         if (draft.Span is EventSpan.Timed timed)
@@ -79,7 +76,7 @@ public sealed partial class EventForm : EditorForm
         ShowFields();
     }
 
-    internal override string Heading => opened is null ? "New event" : CanWrite ? "Event" : "Event (read-only)";
+    internal override string Kind => "event";
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => opened?.CanWrite ?? true;
     internal override string? Revision => opened?.Revision;
@@ -87,7 +84,7 @@ public sealed partial class EventForm : EditorForm
 
     private bool IsAllDay => AllDayBox.IsChecked == true;
     private Weekday StartWeekday => start.Value.Date.ToDate().DayOfWeek.ToWeekday();
-    private string CalendarId => (CalendarBox.SelectedItem as CalendarItem)?.Id ?? original.CalendarId;
+    private string CalendarId => CollectionField.Id ?? original.CalendarId;
 
     private Weekday OriginalWeekday => WeekdayOf(original.Span);
 
@@ -157,7 +154,7 @@ public sealed partial class EventForm : EditorForm
         TitleBox.IsReadOnly = LocationBox.IsReadOnly = DescriptionBox.IsReadOnly = true;
         foreach (var control in new Control[]
         {
-            CalendarBox, AllDayBox, StartDate, StartTime, EndDate, EndTime, RepeatBox, IntervalBox, EndsBox,
+            AllDayBox, StartDate, StartTime, EndDate, EndTime, RepeatBox, IntervalBox, EndsBox,
             CountBox, UntilDate,
         })
         {
@@ -285,7 +282,7 @@ public sealed partial class EventForm : EditorForm
     internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
         if (opened!.Repeats) AskScope(at, canBeThis: true, Delete);
-        else ConfirmDelete(at, "Delete event", () => Delete(EditScope.AllOccurrences));
+        else ConfirmDelete(at, () => Delete(EditScope.AllOccurrences));
 
         void Delete(EditScope scope) =>
             submit(replaces => core.DeleteEvent(opened!.OccurrenceId, opened.Revision, scope, replaces));
@@ -295,7 +292,7 @@ public sealed partial class EventForm : EditorForm
     {
         var stored = await core.EventDetails(opened!.OccurrenceId);
         return new StoredItem(
-            stored.Revision, stored.CanWrite, () => new EventForm(core, calendars, stored, stored.Draft));
+            stored.Revision, stored.CanWrite, () => new EventForm(core, collections, stored, stored.Draft));
     }
 
     private static void AskScope(Button at, bool canBeThis, Action<EditScope> then)

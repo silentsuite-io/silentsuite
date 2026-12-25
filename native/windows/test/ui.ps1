@@ -43,6 +43,34 @@ function Switch-Account([string] $Name) {
     Send-Name $Name
 }
 
+function Open-Section([string] $Name) {
+    (Get-Pattern (Wait-Name $Name $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Wait-For "the list '$Name'" { Find-Name $Name $types::List } | Out-Null
+}
+
+# The tasks or contacts whose name begins with this.
+function Get-Lines([string] $Name) {
+    Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::ListItem)) |
+        Where-Object { $_.Current.Name -eq $Name -or $_.Current.Name.StartsWith("$Name, ") }
+}
+
+function Wait-Line([string] $Name) { Wait-For "the line '$Name'" { Get-Lines $Name | Select-Object -First 1 } }
+function Wait-NoLine([string] $Name) { Wait-For "'$Name' to go" { -not (Get-Lines $Name) } | Out-Null }
+
+# With the keyboard. `$Field` is one that the editor has.
+function Open-Line([string] $Name, [string] $Field) {
+    (Wait-Line $Name).SetFocus()
+    Send '{ENTER}'
+    Wait-Id $Field | Out-Null
+}
+
+function Save-Editor {
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+}
+
+function Toggle-Element($Element) { (Get-Pattern $Element ([Windows.Automation.TogglePattern]::Pattern)).Toggle() }
+
 function Set-Theme([bool] $Light) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
     if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
@@ -119,7 +147,7 @@ Check 'changing one and all of a repeating event' {
 Check 'a new repeat rule is for all events only' {
     Open-Agenda
     Open-Event 'Stand-up'
-    Assert (-not (Wait-Id 'CalendarBox').Current.IsEnabled) 'no other calendar for an existing event'
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no other calendar for an existing event'
     Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) '"This event" is off'
@@ -394,7 +422,7 @@ Check 'data that is locked until there is a connection' {
     Switch-Account 'locked'
     Wait-Name 'Connect to the internet to see your data.' | Out-Null
     Assert (-not (Find-Id 'WaitingButton')) 'nothing to do for a change that waits'
-    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events'
+    Assert (-not (Find-Id 'NewButton')) 'no empty calendar'
     Save-Screenshot 'locked'
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Event 'Stand-up' | Out-Null
@@ -418,6 +446,227 @@ Check 'a change that could not be stored asks before the window closes' {
     Close-Losing '1 change is not confirmed by the server.'
 }
 
+Check 'the task list' {
+    Open-Section 'Tasks'
+    foreach ($heading in 'Overdue', 'Today', 'Completed (1)', 'Cancelled (1)') { Wait-Name $heading | Out-Null }
+    Assert ((Wait-Line 'Send the offer').Current.Name -match 'Today .*, Urgent, Work$') 'day, priority and list of a task'
+    Assert (-not (Get-Lines 'Bake bread')) 'completed tasks are folded'
+    Assert (-not (Wait-Name 'Order coffee' $types::CheckBox).Current.IsEnabled) 'no changes in a read-only list'
+    Assert ((Wait-Name 'Shared' $types::CheckBox).Current.HelpText -eq 'Read-only') 'the sign for a read-only list'
+    Save-Screenshot 'tasks'
+    Invoke-Element (Wait-Name 'Completed (1)' $types::Button)
+    Wait-Line 'Bake bread' | Out-Null
+    Toggle-Element (Wait-Name 'Work' $types::CheckBox)
+    Wait-NoLine 'Send the offer'
+}
+
+Check 'ticking a task and taking it back' {
+    Open-Section 'Tasks'
+    Invoke-Element (Wait-Name 'Completed (1)' $types::Button)
+    Wait-Line 'Bake bread' | Out-Null
+    Toggle-Element (Wait-Name 'Tax return' $types::CheckBox)
+    Wait-Name 'Completed (2)' $types::Button | Out-Null
+    Wait-For 'the end of its old heading' { -not (Find-Name 'Overdue') } | Out-Null
+    $done = [Windows.Automation.ToggleState]::On
+    Wait-For 'the tick' {
+        (Get-Pattern (Find-Name 'Tax return' $types::CheckBox) ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq $done
+    } | Out-Null
+    Toggle-Element (Wait-Name 'Tax return' $types::CheckBox)
+    Wait-Name 'Overdue' | Out-Null
+    Wait-Name 'Completed (1)' $types::Button | Out-Null
+}
+
+Check 'a new task with the keyboard only' {
+    Open-Section 'Tasks'
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^n'
+    Wait-For 'the title to have the focus' { $auto::FocusedElement.Current.AutomationId -eq 'TitleBox' } | Out-Null
+    Send 'Paint the door'
+    Select-Item 'PriorityBox' 'High'
+    Set-Text 'LabelsBox' 'House, Spring,, House'
+    Set-Text 'NotesBox' 'Blue'
+    Save-Screenshot 'task-new'
+    Send '^s'
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+    Assert ((Wait-Line 'Paint the door').Current.Name -match ', High, House, Spring, ') 'priority and labels'
+    Open-Line 'Paint the door' 'NotesBox'
+    Assert ((Get-Text 'NotesBox') -eq 'Blue') 'the notes'
+    Send '{ESC}'
+    Wait-For 'the editor to close without a question' { -not (Find-Id 'SaveButton') } | Out-Null
+    # Back on the line, not at the top.
+    Wait-For 'the line to have the focus' { $auto::FocusedElement.Current.Name.StartsWith('Paint the door') } | Out-Null
+    Open-Line 'Paint the door' 'NotesBox'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete task' $types::MenuItem)
+    Wait-NoLine 'Paint the door'
+}
+
+Check 'the dates and the state of a task' {
+    Open-Section 'Tasks'
+    $before = (Wait-Line 'Send the offer').Current.Name
+    Open-Line 'Send the offer' 'TitleBox'
+    Save-Screenshot 'task'
+    Set-Text 'TitleBox' 'Send it'
+    Save-Editor
+    # The time is not one the user can enter. It stays with the day.
+    Wait-Line 'Send it' | Out-Null
+    Assert ((Wait-Line 'Send it').Current.Name -eq $before.Replace('Send the offer', 'Send it')) 'the same day and time'
+    Open-Line 'Send it' 'TitleBox'
+    Invoke-Element (Wait-Name 'Remove due' $types::Button)
+    Select-Item 'StatusBox' 'Completed'
+    Assert ((Get-Number 'PercentBox') -eq 100) '100 percent'
+    Assert (-not (Wait-Id 'PercentBox').Current.IsEnabled) 'no other number for what is completed'
+    Select-Item 'StatusBox' 'In progress'
+    Assert ((Get-Number 'PercentBox') -lt 100) 'less for what is not'
+    Send-Number 'PercentBox' '30'
+    Send '^s'
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+    Wait-Name 'No date' | Out-Null
+    Wait-For 'the task without a date' { (Get-Lines 'Send it').Current.Name -match '^Send it, Urgent' } | Out-Null
+    Open-Line 'Send it' 'TitleBox'
+    Assert ((Get-Number 'PercentBox') -eq 30) 'the typed percentage'
+    Send '{ESC}'
+    Open-Line 'Water the plants' 'TitleBox'
+    Wait-Name 'This task repeats. Completing it ends all repeats.' | Out-Null
+}
+
+Check 'a task that was not saved' {
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Set-Text 'TitleBox' 'conflict'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'This was changed elsewhere. Your changes are not saved.' | Out-Null
+    Close-Losing 'The open task is not saved.'
+}
+
+Check 'the contact list' {
+    Open-Section 'Contacts'
+    foreach ($name in 'Ada Lovelace', 'Zoë Müller', 'Beispiel Sanitär GmbH', 'Choir', 'Front Desk') { Wait-Line $name | Out-Null }
+    Save-Screenshot 'contacts'
+    Send '^f'
+    Send 'lovel'
+    Wait-NoLine 'Choir'
+    Wait-Line 'Ada Lovelace' | Out-Null
+    Send '^a{DEL}'
+    Wait-Line 'Choir' | Out-Null
+    Invoke-Element (Wait-Name 'Remove Ada Lovelace from favorites' $types::Button)
+    Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
+    Wait-Name 'Remove Ada Lovelace from favorites' $types::Button | Out-Null
+    Assert (-not (Wait-Name 'Add Old Card to favorites' $types::Button).Current.IsEnabled) 'no changes to a card that cannot be changed'
+    Open-Line 'Choir' 'GivenBox'
+    Wait-Name 'Contact (read-only)' | Out-Null
+    Assert (-not (Find-Id 'PhotoButton')) 'nothing to change in a group'
+}
+
+Check 'changing a contact' {
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Save-Screenshot 'contact'
+    Invoke-Element (Wait-Id 'AddPhoneButton')
+    Wait-For 'the new number to have the focus' { $auto::FocusedElement.Current.Name -eq 'Phone number' } | Out-Null
+    Send '{+}49 30 1234'
+    Set-Text 'FamilyBox' 'King'
+    Save-Editor
+    # The name in the list follows.
+    Open-Line 'Ada King' 'GivenBox'
+    Wait-For 'three numbers' { @(Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Phone number'))).Count -eq 3 } | Out-Null
+    # An empty new row is nothing to ask about.
+    Invoke-Element (Wait-Id 'AddEmailButton')
+    Send '{ESC}'
+    Wait-For 'the editor to close' { -not (Find-Id 'SaveButton') } | Out-Null
+
+    # A kind of number and a birthday that this app does not know as such stay.
+    Open-Line 'Zoë Müller' 'GivenBox'
+    Wait-Name 'Boat' | Out-Null
+    Assert ((Get-Pattern (Wait-Id 'NoYearBox') ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') 'no year'
+    Set-Text 'JobBox' 'Captain'
+    Save-Editor
+    Open-Line 'Zoë Müller' 'GivenBox'
+    Wait-Name 'Boat' | Out-Null
+    Assert ((Get-Text 'JobBox') -eq 'Captain') 'the new job'
+    Send '{ESC}'
+    Open-Line 'Dr. Grace Hopper' 'GivenBox'
+    Assert ((Get-Text 'BornBox') -eq 'in winter') 'the words on the card'
+    Invoke-Element (Wait-Name 'Remove birthday' $types::Button)
+    Save-Editor
+    Open-Line 'Dr. Grace Hopper' 'GivenBox'
+    Assert (-not (Find-Id 'BornBox')) 'no birthday'
+}
+
+Check 'a new contact with a photo' {
+    Open-Section 'Contacts'
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^n'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Enter a given name, family name, or organization.' | Out-Null
+    Set-Text 'CompanyBox' 'Lighthouse Ltd'
+    $file = Join-Path $env:TEMP 'large-picture.png'
+    $image = [Drawing.Bitmap]::new(2000, 1000)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    $graphics.Clear([Drawing.Color]::SeaGreen)
+    $image.Save($file)
+    $graphics.Dispose(); $image.Dispose()
+    Invoke-Element (Wait-Name 'Add photo' $types::Button)
+    Wait-For 'the dialog for files' { Find-Id '1148' } | Out-Null # The box for the file name.
+    Send "$file{ENTER}"
+    Wait-Name 'Change photo' $types::Button | Out-Null
+    Save-Screenshot 'contact-new'
+    Save-Editor
+    Open-Line 'Lighthouse Ltd' 'CompanyBox'
+    Wait-Name 'Change photo' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'RemovePhotoButton')
+    Wait-Name 'Add photo' $types::Button | Out-Null
+    Save-Editor
+    Open-Line 'Lighthouse Ltd' 'CompanyBox'
+    Wait-Name 'Add photo' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete contact' $types::MenuItem)
+    Wait-NoLine 'Lighthouse Ltd'
+}
+
+function Open-Kept([string] $Note) {
+    $bar = Wait-For "the note '$Note'" {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Note)) | Select-Object -First 1
+    }
+    # The button stands in the same bar as the text.
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $isOpen = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'WaitingButton'),
+        [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Open'))
+    while ($bar -and -not ($button = $bar.FindFirst($scope::Subtree, $isOpen))) { $bar = $walker.GetParent($bar) }
+    Invoke-Element $button
+}
+
+Check 'every kind of change that was kept' {
+    Switch-Account 'kept'
+    Wait-Name 'Changes on this device could not be read.' | Out-Null
+    Save-Screenshot 'kept'
+
+    Open-Kept "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
+    Wait-Id 'GivenBox' | Out-Null
+    Assert ((Find-Name 'Contacts' $types::ListItem) -eq $null) 'the editor in place of the lists'
+    Save-Screenshot 'contact-kept'
+    Save-Editor
+    Wait-Line 'Ada Lovelace' | Out-Null
+
+    Open-Kept "$(Quoted 'Tax return') was not saved."
+    Wait-Id 'PercentBox' | Out-Null
+    Assert ((Get-Number 'PercentBox') -eq 80) 'the percentage that was typed'
+    Save-Editor
+    Wait-Line 'Tax return' | Out-Null
+    Assert (@(Get-Lines 'Buy flowers')[0].Current.Name.EndsWith(', not confirmed')) 'the sign on a task that waits'
+
+    Open-Kept "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved."
+    Assert ((Get-Text 'TitleBox') -eq 'Planning and review') 'the typed title'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Closed
+    Wait-Event 'Planning and review' | Out-Null
+    Wait-For 'the notes of what was saved to go' {
+        -not (Find-Name "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved.")
+    } | Out-Null
+}
+
 Check 'a read-only calendar cannot be changed' {
     Open-Agenda
     Open-Event 'Office closed'
@@ -425,7 +674,7 @@ Check 'a read-only calendar cannot be changed' {
     Assert (-not (Find-Id 'DeleteButton')) 'no delete button'
     $title = Get-Pattern (Wait-Id 'TitleBox') ([Windows.Automation.ValuePattern]::Pattern)
     Assert $title.Current.IsReadOnly 'a read-only title'
-    Assert (-not (Wait-Id 'CalendarBox').Current.IsEnabled) 'the calendar is off'
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'the calendar is off'
     Save-Screenshot 'editor-read-only'
     Send '{ESC}'
     Wait-Closed
@@ -531,11 +780,24 @@ Check 'hosted accounts that may not do everything' {
 
 Check 'the keyboard reaches everything' {
     (Wait-Id 'NewButton').SetFocus()
-    Assert-Reachable 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
+    Assert-Reachable 'CalendarItem', 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Personal', 'AccountButton'
     Open-Event 'Lisbon'
     Assert-Reachable 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'AllDayBox',
         'StartDate', 'EndDate', 'RepeatBox', 'LocationBox', 'DescriptionBox'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Section 'Tasks'
+    Assert-Reachable 'NewButton', 'Tax return', 'Completed (1)', 'Personal', 'AccountButton'
+    Open-Line 'Tax return' 'TitleBox'
+    Assert-Reachable 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Section 'Contacts'
+    Assert-Reachable 'NewButton', 'Remove Ada Lovelace from favorites', 'Personal', 'AccountButton'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert-Reachable 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
+        'NotesBox', 'FavoriteBox'
 }
 
 Set-Theme $false
@@ -543,6 +805,14 @@ Check 'dark mode' {
     Save-Screenshot 'month-dark'
     Open-Event 'Lisbon'
     Save-Screenshot 'editor-dark'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Section 'Tasks'
+    Save-Screenshot 'tasks-dark'
+    Open-Section 'Contacts'
+    Save-Screenshot 'contacts-dark'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Save-Screenshot 'contact-dark'
 }
 Set-Theme $true
 

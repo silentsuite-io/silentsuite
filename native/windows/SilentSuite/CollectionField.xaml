@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="SilentSuite.CollectionField"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
+  <ComboBox x:Name="CollectionBox" Width="280">
+    <ComboBox.ItemTemplate>
+      <DataTemplate x:DataType="local:Collection">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
+          <TextBlock Text="{x:Bind Name}" />
+        </StackPanel>
+      </DataTemplate>
+    </ComboBox.ItemTemplate>
+  </ComboBox>
+</UserControl>

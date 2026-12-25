@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="SilentSuite.DayField"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel Orientation="Horizontal" Spacing="4">
+    <CalendarDatePicker x:Name="Picker" Width="160" />
+    <TextBlock x:Name="TimeText" Margin="4,0,0,6" VerticalAlignment="Bottom" />
+    <Button
+        x:Name="ClearButton"
+        VerticalAlignment="Bottom"
+        Click="OnClear"
+        Style="{ThemeResource SubtleButtonStyle}">
+      <FontIcon FontSize="12" Glyph="&#xE711;" />
+    </Button>
+  </StackPanel>
+</UserControl>

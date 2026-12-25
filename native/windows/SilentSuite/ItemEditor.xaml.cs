@@ -35,7 +35,8 @@ public sealed partial class ItemEditor : UserControl
         this.replaces = replaces;
         InitializeComponent();
         Fields.Content = form;
-        Heading.Text = form.Heading;
+        var name = char.ToUpperInvariant(form.Kind[0]) + form.Kind[1..];
+        Heading.Text = form.IsNew ? $"New {form.Kind}" : form.CanWrite ? name : $"{name} (read-only)";
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
         // Nothing to say about a deletion: its editor shows what is stored.
@@ -49,6 +50,8 @@ public sealed partial class ItemEditor : UserControl
 
     // Fetching another version loses nothing that the user has not given up.
     internal bool IsSaving => isBusy && !isReloading;
+
+    internal string Kind => form.Kind;
 
     internal bool HasUnsavedText => form.CanWrite && form.HasChanges(isKept: replaces is not null);
 

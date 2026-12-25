@@ -22,6 +22,20 @@ internal static class Dates
 
     public static DayOfWeek ToDayOfWeek(this Weekday day) => (DayOfWeek)(((int)day + 1) % 7);
 
+    public static string Name(DateOnly day)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        return (day.DayNumber - Today.DayNumber) switch
+        {
+            -1 => "Yesterday",
+            0 => "Today",
+            1 => "Tomorrow",
+            _ => day.ToString(day.Year == Today.Year ? "M" : "d", culture),
+        };
+    }
+
+    public static string Time(CivilDateTime time) => time.ToDateTime().ToString("t", CultureInfo.CurrentCulture);
+
     // The first day, in the user's week, of the week that holds `day`.
     public static DateOnly StartOfWeek(DateOnly day)
     {

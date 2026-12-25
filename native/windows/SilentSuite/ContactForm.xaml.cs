@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using SilentSuite.Core;
+
+namespace SilentSuite;
+
+public sealed partial class ContactForm : EditorForm
+{
+    private const string OtherKind = "other";
+    private const int FirstYear = 1601; // Windows has no pickers for earlier ones.
+
+    private static readonly (string Id, string Name)[] places = [("home", "Home"), ("work", "Work"), (OtherKind, "Other")];
+
+    private static readonly (string Id, string Name)[] phoneKinds =
+    [
+        ("cell", "Cell"), ("home", "Home"), ("work", "Work"), ("voice", "Voice"), ("fax", "Fax"),
+        ("home,fax", "Home fax"), ("work,fax", "Work fax"), ("pager", "Pager"), ("text", "Text messages"),
+        ("video", "Video"), ("textphone", "Textphone"), ("callback", "Callback"), ("main", "Main"), ("car", "Car"),
+        ("msg", "Answering service"), ("bbs", "BBS"), ("modem", "Modem"), ("isdn", "ISDN"), ("pcs", "PCS"),
+        (OtherKind, "Other"),
+    ];
+
+    private readonly CoreClient core;
+    private readonly Collection[] books;
+    private readonly ContactDetails? opened; // Null for a new contact.
+    private readonly ContactDraft original; // What is stored. For a new contact, what it started with.
+    private readonly ContactDraft shown; // What the fields started with.
+    private readonly PhotoEdit photoShown;
+    private readonly Dictionary<TextBox, TextField> fields = [];
+    private readonly LabelsField labels;
+    private readonly List<(UIElement Line, Func<ContactRow> Read)> phones = [];
+    private readonly List<(UIElement Line, Func<ContactRow> Read)> emails = [];
+    private readonly List<(UIElement Line, Func<AddressRow> Read)> addresses = [];
+    private PhotoEdit photo;
+    private Birthday? fixedBorn; // One that the picker cannot show. It stays or goes.
+    private (DateTimeOffset?, bool?) bornShown;
+    private bool isYearKnown;
+
+    // `draft` and `photo` are not what is stored if they come from a change that was not saved.
+    internal ContactForm(
+        CoreClient core, Collection[] books, ContactDetails? opened, ContactDraft draft, PhotoEdit photo,
+        byte[]? storedPhoto = null)
+    {
+        this.core = core;
+        this.books = books;
+        this.opened = opened;
+        this.photo = photoShown = photo;
+        original = opened?.Draft ?? draft;
+        shown = draft;
+        InitializeComponent();
+
+        foreach (var (box, text) in new[]
+        {
+            (GivenBox, draft.Given), (FamilyBox, draft.Family), (PrefixBox, draft.Prefix), (SuffixBox, draft.Suffix),
+            (CompanyBox, draft.Company), (JobBox, draft.JobTitle), (NotesBox, draft.Notes),
+        })
+        {
+            fields[box] = new TextField(box, text);
+            box.IsReadOnly = !CanWrite;
+        }
+        labels = new LabelsField(LabelsBox, draft.Labels);
+        LabelsBox.IsReadOnly = !CanWrite;
+        FavoriteBox.IsChecked = draft.Favorite;
+        FavoriteBox.IsEnabled = CanWrite;
+        CollectionField.Fill("Address book", books, draft.BookId, isNew: opened is null);
+        NameText.Text = Picture.DisplayName = draft.ShownName;
+        NameText.Visibility = VisibleIf(draft.ShownName.Length > 0);
+
+        foreach (var row in draft.Phones) AddRow(PhoneRows, phones, row, "phone", phoneKinds);
+        foreach (var row in draft.Emails) AddRow(EmailRows, emails, row, "email", places);
+        foreach (var row in draft.Addresses) AddAddress(row);
+        AddPhoneButton.Click += (_, _) => Focus(
+            AddRow(PhoneRows, phones, new ContactRow(null, "cell", ""), "phone", phoneKinds));
+        AddEmailButton.Click += (_, _) => Focus(
+            AddRow(EmailRows, emails, new ContactRow(null, "home", ""), "email", places));
+        AddAddressButton.Click += (_, _) => Focus(AddAddress(new AddressRow(null, "home", "", "", "", "", "")));
+        AddPhoneButton.Visibility = AddEmailButton.Visibility = AddAddressButton.Visibility =
+            PhotoButtons.Visibility = VisibleIf(CanWrite);
+
+        FillBorn(draft.Born);
+        ShowPhoto(photo switch
+        {
+            PhotoEdit.Replace replaced => replaced.Jpeg,
+            PhotoEdit.Remove => null,
+            _ => storedPhoto,
+        });
+    }
+
+    internal override string Kind => "contact";
+    internal override bool IsNew => opened is null;
+    internal override bool CanWrite => opened?.CanWrite ?? true;
+    internal override string? Revision => opened?.Revision;
+    internal override Control FirstField => GivenBox;
+
+    // --- Phone numbers, email addresses and addresses
+
+    // Returns the field to type in.
+    private TextBox AddRow(
+        StackPanel panel, List<(UIElement, Func<ContactRow>)> rows, ContactRow row, string what, (string, string)[] kinds)
+    {
+        var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, what, kinds);
+        var box = Box(what == "phone" ? "Phone number" : "Email address", 360, out var value, row.Value);
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        line.Children.Add(kind);
+        line.Children.Add(box);
+        Add(panel, rows, line, line, () => row with { Kind = readKind(), Value = value.Value }, what);
+        return box;
+    }
+
+    private TextBox AddAddress(AddressRow row)
+    {
+        var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, "address", places);
+        var street = Box("Street", 560, out var streetValue, row.Street);
+        var city = Box("City", 276, out var cityValue, row.City);
+        var region = Box("State", 276, out var regionValue, row.Region);
+        var code = Box("Postal code", 276, out var codeValue, row.PostalCode);
+        var country = Box("Country", 276, out var countryValue, row.Country);
+        var top = Line(kind);
+        var line = new StackPanel { Spacing = 8 };
+        foreach (var part in new UIElement[] { top, street, Line(city, region), Line(code, country) }) line.Children.Add(part);
+        Add(AddressRows, addresses, line, top, () => row with
+        {
+            Kind = readKind(),
+            Street = streetValue.Value,
+            City = cityValue.Value,
+            Region = regionValue.Value,
+            PostalCode = codeValue.Value,
+            Country = countryValue.Value,
+        }, "address");
+        return street;
+
+        static StackPanel Line(params UIElement[] parts)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            foreach (var part in parts) line.Children.Add(part);
+            return line;
+        }
+    }
+
+    // `end` gets the button that removes `line`.
+    private void Add<T>(
+        StackPanel panel, List<(UIElement Line, Func<T> Read)> rows, UIElement line, StackPanel end, Func<T> read, string what)
+    {
+        rows.Add((line, read));
+        panel.Children.Add(line);
+        if (!CanWrite) return;
+        var remove = new Button
+        {
+            Content = new FontIcon { FontSize = 12, Glyph = "" },
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+        };
+        AutomationProperties.SetName(remove, $"Remove {what}");
+        remove.Click += (_, _) =>
+        {
+            rows.RemoveAll(row => row.Line == line);
+            panel.Children.Remove(line);
+            var add = what switch { "phone" => AddPhoneButton, "email" => AddEmailButton, _ => AddAddressButton };
+            add.Focus(FocusState.Programmatic);
+        };
+        end.Children.Add(remove);
+    }
+
+    private TextBox Box(string name, double width, out TextField field, string text)
+    {
+        var box = new TextBox { Width = width, PlaceholderText = name, IsReadOnly = !CanWrite };
+        AutomationProperties.SetName(box, name);
+        field = new TextField(box, text);
+        return box;
+    }
+
+    // Any other kind is a label from the card, which only its own row can have.
+    private (ComboBox, Func<string>) KindBox(string kind, bool isStored, string what, (string Id, string Name)[] known)
+    {
+        var isKnown = known.Any(k => k.Id == kind);
+        var choices = isKnown || !isStored ? known : [.. known, (kind, kind)];
+        var selected = isKnown || isStored ? kind : OtherKind;
+        var box = new ComboBox { Width = 144, IsEnabled = CanWrite, ItemsSource = choices.Select(k => k.Name).ToArray() };
+        box.SelectedIndex = Array.FindIndex(choices, k => k.Id == selected);
+        AutomationProperties.SetName(box, $"Kind of {what}");
+        return (box, () => choices[box.SelectedIndex].Id);
+    }
+
+    private static void Focus(TextBox box) => box.Focus(FocusState.Programmatic);
+
+    // --- Birthday
+
+    private void FillBorn(Birthday? born)
+    {
+        var date = born as Birthday.Date;
+        var year = date is null ? DateTime.Today.Year : date.Year ?? 2000; // It has a 29th of February.
+        BornPicker.MinYear = MomentField.ToPicker(new DateOnly(Math.Clamp(year, FirstYear, 1900), 1, 1));
+        BornPicker.MaxYear = MomentField.ToPicker(new DateOnly(Math.Max(year, DateTime.Today.Year), 12, 31));
+        if (born is Birthday.Text text)
+        {
+            (fixedBorn, BornBox.Text) = (born, text.Words);
+        }
+        else if (date is not null && year < FirstYear)
+        {
+            (fixedBorn, BornBox.Text) = (born, $"{year:0000}-{date.Month:00}-{date.Day:00}");
+        }
+        else if (date is not null)
+        {
+            BornPicker.SelectedDate = MomentField.ToPicker(new DateOnly(year, date.Month, date.Day));
+        }
+        isYearKnown = date?.Year is not null;
+        NoYearBox.IsChecked = date is not null && !isYearKnown;
+        bornShown = (BornPicker.SelectedDate, NoYearBox.IsChecked);
+        BornPicker.IsEnabled = NoYearBox.IsEnabled = CanWrite;
+
+        BornPicker.SelectedDateChanged += (_, e) =>
+        {
+            if (NoYearBox.IsChecked != true) isYearKnown = e.NewDate is not null;
+            ShowBorn();
+        };
+        NoYearBox.Checked += (_, _) => ShowBorn();
+        NoYearBox.Unchecked += (_, _) =>
+        {
+            // The year behind it is not one the user has seen.
+            if (!isYearKnown) BornPicker.SelectedDate = null;
+            ShowBorn();
+        };
+        ShowBorn();
+    }
+
+    private void ShowBorn()
+    {
+        BornBox.Visibility = VisibleIf(fixedBorn is not null);
+        BornPicker.Visibility = NoYearBox.Visibility = VisibleIf(fixedBorn is null);
+        BornPicker.YearVisible = NoYearBox.IsChecked != true;
+        ClearBornButton.Visibility = VisibleIf(CanWrite && (fixedBorn is not null || BornPicker.SelectedDate is not null));
+    }
+
+    private Birthday? Born
+    {
+        get
+        {
+            if (fixedBorn is not null) return fixedBorn;
+            if (shown.Born is Birthday.Date && (BornPicker.SelectedDate, NoYearBox.IsChecked) == bornShown) return shown.Born;
+            if (BornPicker.SelectedDate is not { } picked) return null;
+            var day = MomentField.FromPicker(picked);
+            return new Birthday.Date(NoYearBox.IsChecked == true ? null : day.Year, day.Month, day.Day);
+        }
+    }
+
+    private void OnClearBorn(object sender, RoutedEventArgs e)
+    {
+        fixedBorn = null;
+        BornPicker.SelectedDate = null;
+        ShowBorn();
+        BornPicker.Focus(FocusState.Programmatic);
+    }
+
+    // --- Photo
+
+    private async void ShowPhoto(byte[]? bytes)
+    {
+        PhotoButton.Content = bytes is null ? "Add photo" : "Change photo";
+        RemovePhotoButton.Visibility = VisibleIf(bytes is not null);
+        PhotoProblem.Visibility = Visibility.Collapsed;
+        Picture.ProfilePicture = bytes is null ? null : await Photos.Show(bytes);
+    }
+
+    private async void OnPhoto(object sender, RoutedEventArgs e)
+    {
+        PhotoButton.IsEnabled = false;
+        try
+        {
+            if (await Photos.Pick(XamlRoot.ContentIslandEnvironment.AppWindowId) is { } jpeg)
+            {
+                photo = new PhotoEdit.Replace(jpeg);
+                ShowPhoto(jpeg);
+            }
+        }
+        catch (Exception error) when (Photos.IsUnreadable(error))
+        {
+            PhotoProblem.Visibility = Visibility.Visible;
+        }
+        PhotoButton.IsEnabled = true;
+    }
+
+    private void OnRemovePhoto(object sender, RoutedEventArgs e)
+    {
+        photo = new PhotoEdit.Remove();
+        ShowPhoto(null);
+        PhotoButton.Focus(FocusState.Programmatic);
+    }
+
+    // --- Saving
+
+    private ContactDraft Read()
+    {
+        var (given, family, company) = (fields[GivenBox].Value, fields[FamilyBox].Value, fields[CompanyBox].Value);
+        // As in the web app. The core makes a new name for the list.
+        var hasNewName = given != shown.Given || family != shown.Family
+            || (company != shown.Company && IsBlank(given + family) && shown.ShownName.Trim() == shown.Company.Trim());
+        return new ContactDraft(
+            BookId: CollectionField.Id ?? original.BookId,
+            ShownName: hasNewName ? "" : shown.ShownName,
+            Prefix: fields[PrefixBox].Value,
+            Given: given,
+            Family: family,
+            Suffix: fields[SuffixBox].Value,
+            Company: company,
+            JobTitle: fields[JobBox].Value,
+            Notes: fields[NotesBox].Value,
+            // The core leaves out empty rows. New ones are no reason to ask before closing.
+            Phones: [.. phones.Select(row => row.Read()).Where(row => row.StoredRow is not null || !IsBlank(row.Value))],
+            Emails: [.. emails.Select(row => row.Read()).Where(row => row.StoredRow is not null || !IsBlank(row.Value))],
+            Addresses: [.. addresses.Select(row => row.Read()).Where(row => row.StoredRow is not null
+                || !IsBlank(row.Street + row.City + row.Region + row.PostalCode + row.Country))],
+            Born: Born,
+            Labels: labels.Value,
+            Favorite: FavoriteBox.IsChecked == true);
+    }
+
+    private static bool IsBlank(string text) => string.IsNullOrWhiteSpace(text);
+
+    internal override bool HasChanges(bool isKept)
+    {
+        var (safe, now) = (isKept ? shown : original, Read());
+        if (photo != (isKept ? photoShown : new PhotoEdit.Keep())) return true;
+        // Generated records compare their lists by reference.
+        return now with { Phones = safe.Phones, Emails = safe.Emails, Addresses = safe.Addresses, Labels = safe.Labels } != safe
+            || !now.Phones.SequenceEqual(safe.Phones) || !now.Emails.SequenceEqual(safe.Emails)
+            || !now.Addresses.SequenceEqual(safe.Addresses) || !now.Labels.SequenceEqual(safe.Labels);
+    }
+
+    internal override string? Mistake
+    {
+        get
+        {
+            var now = Read();
+            return IsBlank(now.ShownName + now.Given + now.Family + now.Company)
+                ? "Enter a given name, family name, or organization." : null;
+        }
+    }
+
+    internal override void Save(Button at, Action<Func<string?, Task<SaveResult>>> submit) => submit(
+        replaces => opened is null ? core.CreateContact(Read(), photo, replaces)
+            : core.UpdateContact(opened.ContactId, opened.Revision, Read(), photo, replaces));
+
+    internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit) => ConfirmDelete(
+        at, () => submit(replaces => core.DeleteContact(opened!.ContactId, opened.Revision, replaces)));
+
+    internal override async Task<StoredItem> ReadStored()
+    {
+        var stored = await core.ContactDetails(opened!.ContactId);
+        var storedPhoto = await core.ContactPhoto(opened.ContactId);
+        return new StoredItem(stored.Revision, stored.CanWrite,
+            () => new ContactForm(core, books, stored, stored.Draft, new PhotoEdit.Keep(), storedPhoto));
+    }
+}

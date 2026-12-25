@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -10,7 +9,7 @@ namespace SilentSuite;
 
 // Makes the button that stands for an event in every view.
 internal sealed class EventButtons(
-    IReadOnlyDictionary<string, CalendarItem> shown, Action<Occurrence> open, object? focused)
+    IReadOnlyDictionary<string, Collection> shown, Action<Occurrence> open, object? focused)
 {
     public Occurrence[] On(DayEvents day) =>
         [.. day.Occurrences.Where(o => shown.ContainsKey(o.CalendarId))];
@@ -20,13 +19,13 @@ internal sealed class EventButtons(
 
     // The start, if the event starts on this day at a time.
     public static string? StartOn(Occurrence item, CivilDate day) =>
-        item.Span is EventSpan.Timed timed && timed.Start.Date == day ? Time(timed.Start) : null;
+        item.Span is EventSpan.Timed timed && timed.Start.Date == day ? Dates.Time(timed.Start) : null;
 
     public static string TimesOn(Occurrence item, CivilDate day)
     {
         if (item.Span is not EventSpan.Timed timed) return "All day";
-        var start = timed.Start.Date == day ? Time(timed.Start) : "…";
-        var end = timed.End.Date == day ? Time(timed.End) : "…";
+        var start = timed.Start.Date == day ? Dates.Time(timed.Start) : "…";
+        var end = timed.End.Date == day ? Dates.Time(timed.End) : "…";
         return $"{start} – {end}";
     }
 
@@ -75,7 +74,4 @@ internal sealed class EventButtons(
         if (key.Equals(focused)) button.Loaded += (_, _) => button.Focus(FocusState.Programmatic);
         return button;
     }
-
-    private static string Time(CivilDateTime time) =>
-        time.ToDateTime().ToString("t", CultureInfo.CurrentCulture);
 }

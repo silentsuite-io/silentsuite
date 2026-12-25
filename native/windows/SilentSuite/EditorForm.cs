@@ -9,7 +9,7 @@ namespace SilentSuite;
 // them that is the same for all three.
 public abstract partial class EditorForm : UserControl
 {
-    internal abstract string Heading { get; }
+    internal abstract string Kind { get; }
     internal abstract bool IsNew { get; }
     internal abstract bool CanWrite { get; }
     // The version the fields were filled from. Null for something new.
@@ -32,10 +32,10 @@ public abstract partial class EditorForm : UserControl
 
     internal abstract Task<StoredItem> ReadStored();
 
-    private protected static void ConfirmDelete(Button at, string text, Action delete)
+    private protected void ConfirmDelete(Button at, Action delete)
     {
         var flyout = new MenuFlyout();
-        flyout.Items.Add(MenuItem(text, delete));
+        flyout.Items.Add(MenuItem($"Delete {Kind}", delete));
         flyout.ShowAt(at);
     }
 

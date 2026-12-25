@@ -45,7 +45,7 @@ public sealed partial class SignInView : UserControl
         // stays, and nothing is lost. Only the core knows, and only once it is signed in.
         if (IsOtherAccount && hasUnsavedText?.Invoke() == true
             && !await Messages.Confirm(
-                XamlRoot, "Lose unsaved changes?", "If this is another account, the open event is lost.", "Sign in")) return;
+                XamlRoot, "Lose unsaved changes?", "If this is another account, what you typed is lost.", "Sign in")) return;
         ServerChoice server = OwnServer.IsChecked == true
             ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
             : new ServerChoice.Hosted();

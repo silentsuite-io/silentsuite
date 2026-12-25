@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Globalization;
+using Microsoft.UI.Xaml.Media;
+using SilentSuite.Core;
+using Windows.UI;
+
+namespace SilentSuite;
+
+// A calendar, a list of tasks or an address book.
+internal sealed partial class Collection(ItemList item, bool isShown, bool isLocked)
+{
+    private static readonly Dictionary<string, SolidColorBrush> brushes = [];
+
+    public string Id => item.Id;
+    public string Name => item.Name;
+    public bool CanWrite => item.CanWrite;
+    public SolidColorBrush Brush { get; } = BrushFor(item.Color);
+    public bool IsShown { get; set; } = isShown;
+    public bool IsLocked => isLocked;
+    public string Hint => isLocked ? "Read-only" : "";
+
+    // The core always gives #RRGGBB. One brush for each color, so that lines with it can be equal.
+    private static SolidColorBrush BrushFor(string hex)
+    {
+        if (brushes.TryGetValue(hex, out var brush)) return brush;
+        var rgb = uint.Parse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        return brushes[hex] = new SolidColorBrush(
+            Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+    }
+}

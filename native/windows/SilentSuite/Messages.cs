@@ -35,6 +35,8 @@ internal static class Messages
         _ => "Something went wrong.",
     };
 
+    public static string Quoted(string title) => string.IsNullOrWhiteSpace(title) ? "A change" : $"“{title}”";
+
     public static string NotSaved(string what, RefusalReason reason, bool isDeletion = false)
     {
         var why = reason switch

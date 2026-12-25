@@ -28,6 +28,26 @@ internal sealed class TextField
         : box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
 }
 
+// Labels in one text box, with commas between them as in the web app.
+internal sealed class LabelsField
+{
+    private readonly TextBox box;
+    private readonly string[] original;
+    private readonly string shown;
+
+    public LabelsField(TextBox box, string[] original)
+    {
+        this.box = box;
+        this.original = original;
+        box.Text = string.Join(", ", original);
+        shown = box.Text;
+    }
+
+    // A label from another app can have a comma of its own, so untouched ones go back as they came.
+    public string[] Value => box.Text == shown ? original
+        : [.. box.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct()];
+}
+
 // A date and a time picker for one moment. The pickers have no seconds and a limited range of
 // years, so an untouched moment goes back as it came.
 internal sealed class MomentField

@@ -5,16 +5,7 @@
     xmlns:local="using:SilentSuite">
   <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
     <TextBox x:Name="TitleBox" Width="560" Header="Title" />
-    <ComboBox x:Name="CalendarBox" Width="280" Header="Calendar">
-      <ComboBox.ItemTemplate>
-        <DataTemplate x:DataType="local:CalendarItem">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
-            <TextBlock Text="{x:Bind Name}" />
-          </StackPanel>
-        </DataTemplate>
-      </ComboBox.ItemTemplate>
-    </ComboBox>
+    <local:CollectionField x:Name="CollectionField" />
     <CheckBox x:Name="AllDayBox" Content="All day" />
     <StackPanel Orientation="Horizontal" Spacing="8">
       <CalendarDatePicker x:Name="StartDate" Width="160" Header="Start" />

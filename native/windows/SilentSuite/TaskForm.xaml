@@ -1,0 +1,40 @@
+<local:EditorForm
+    x:Class="SilentSuite.TaskForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
+  <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
+    <TextBox x:Name="TitleBox" Width="560" Header="Title" />
+    <StackPanel Orientation="Horizontal" Spacing="24">
+      <local:DayField x:Name="StartField" />
+      <local:DayField x:Name="DueField" />
+    </StackPanel>
+    <TextBlock
+        x:Name="RepeatText"
+        Style="{ThemeResource CaptionTextBlockStyle}"
+        Text="This task repeats. Completing it ends all repeats."
+        Visibility="Collapsed" />
+    <StackPanel Orientation="Horizontal" Spacing="24">
+      <ComboBox x:Name="StatusBox" Width="280" Header="Status" />
+      <NumberBox
+          x:Name="PercentBox"
+          Width="160"
+          Header="Progress (%)"
+          Maximum="100"
+          Minimum="0"
+          SpinButtonPlacementMode="Inline" />
+    </StackPanel>
+    <TextBox x:Name="PlaceBox" Width="560" Header="Location" />
+    <TextBox x:Name="LinkBox" Width="560" Header="URL" InputScope="Url" />
+    <ComboBox x:Name="PriorityBox" Width="280" Header="Priority" />
+    <local:CollectionField x:Name="CollectionField" />
+    <TextBox x:Name="LabelsBox" Width="560" Header="Labels" PlaceholderText="Separated by commas" />
+    <TextBox
+        x:Name="NotesBox"
+        Width="560"
+        MinHeight="96"
+        AcceptsReturn="True"
+        Header="Notes"
+        TextWrapping="Wrap" />
+  </StackPanel>
+</local:EditorForm>

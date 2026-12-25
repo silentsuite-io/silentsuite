@@ -231,11 +231,12 @@ Check 'a save whose answer was lost settles by itself' {
     Set-Content $lose 'answers'
     New-Event 'Lost answer'
     Wait-Closed
-    Wait-Name 'Check again' $types::Button | Out-Null
+    Wait-For 'the sync to say so' { (Find-Id 'SyncButton').Current.Name -eq 'Offline, 1 not confirmed' } | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'the event on the server'
     Remove-Item $lose
     # Without a word from the user: the core looks every 30 seconds.
-    Wait-For 'the note to go' { -not (Find-Id 'WaitingButton') } 70 | Out-Null
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name -match '^Synced [^,]*$' } 70 | Out-Null
+    Assert (-not (Find-Id 'WaitingButton')) 'no note'
     Wait-Event 'Lost answer' | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'one event'
 }
@@ -268,7 +269,8 @@ Check 'a change that was not saved survives signing in again and makes no second
     Wait-Closed
     New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
     Remove-Item $lose
-    Invoke-Element (Wait-Id 'WaitingButton')
+    Invoke-Element (Wait-Id 'SyncButton')
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
     $note = "$([char]0x201C)Typed$([char]0x201D) was changed elsewhere. Your changes are not saved."
     Wait-Name $note | Out-Null
 
@@ -314,7 +316,7 @@ Check 'another account gets nothing of the one before' {
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
     Set-Text 'NameField' $other
     Send-Password $env:SS_FIXTURE_PASSWORD
-    Wait-Name 'If this is another account, the open event is lost.' | Out-Null
+    Wait-Name 'If this is another account, what you typed is lost.' | Out-Null
     Save-Screenshot 'sign-in-lose-text'
     Send '{ESC}'
     Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null

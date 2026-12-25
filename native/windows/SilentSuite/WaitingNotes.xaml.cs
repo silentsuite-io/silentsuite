@@ -73,7 +73,7 @@ public sealed partial class WaitingNotes : UserControl
 
     private static string Text(WaitingChange change)
     {
-        var name = string.IsNullOrWhiteSpace(change.Title) ? "A change" : $"“{change.Title}”";
+        var name = Messages.Quoted(change.Title);
         return change.State switch
         {
             WaitingState.Waiting => $"{name} is not confirmed by the server.",

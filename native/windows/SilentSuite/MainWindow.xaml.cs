@@ -10,8 +10,8 @@ public sealed partial class MainWindow : Window
 {
     private readonly CoreClient core;
     private readonly SessionFile? stored; // Null for the made-up account.
-    private CalendarPage? calendar;
-    private (string Name, string Server) account; // The one `calendar` shows.
+    private MainPage? main;
+    private (string Name, string Server) account; // The one `main` shows.
     private SessionState? session;
     private bool mayClose;
     private bool isClosed;
@@ -51,7 +51,7 @@ public sealed partial class MainWindow : Window
     {
         if (isClosed) return;
         if (change == CoreChange.Session) ShowSession();
-        else calendar?.OnCoreChanged(change);
+        else main?.OnCoreChanged(change);
     }
 
     private async void ShowSession()
@@ -61,7 +61,7 @@ public sealed partial class MainWindow : Window
         if (session is SessionState.Opening) return; // The window stays empty for this moment.
         if (session is SessionState.SignedOut)
         {
-            calendar = null;
+            main = null;
             Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
             return;
         }
@@ -72,19 +72,19 @@ public sealed partial class MainWindow : Window
             _ => default,
         };
         // After a session ended, someone else may sign in.
-        if (calendar is null || now != account) calendar = new CalendarPage(core, SignInAgain);
+        if (main is null || now != account) main = new MainPage(core, SignInAgain);
         account = now;
-        calendar.SetSession(session, isNowStored: stored?.IsNotStored != true);
-        Body.Content = calendar;
+        main.SetSession(session, isNowStored: stored?.IsNotStored != true);
+        Body.Content = main;
     }
 
     private void SignInAgain() => Body.Content = new SignInView(
-        core, session as SessionState.Ended, () => Body.Content = calendar, () => calendar?.HasUnsavedText == true);
+        core, session as SessionState.Ended, () => Body.Content = main, () => main?.HasUnsavedText == true);
 
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
-        if (mayClose || calendar?.WhatIsLost() is not { } lost) return;
+        if (mayClose || main?.WhatIsLost() is not { } lost) return;
         e.Cancel = true;
         BringForward();
         if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;

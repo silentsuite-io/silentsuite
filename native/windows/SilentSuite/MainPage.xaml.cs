@@ -10,14 +10,12 @@ namespace SilentSuite;
 
 // Everything after sign-in. It reads again only when the core says that something changed, also
 // after the user's own edits, so there is one way in which the screen is brought up to date.
-public sealed partial class CalendarPage : UserControl
+public sealed partial class MainPage : UserControl
 {
     private readonly CoreClient core;
     private readonly Action signInAgain;
-    private CalendarItem[] calendars = [];
-    private DayEvents[] days = [];
-    private DateOnly shownFrom; // The first of `days`.
-    private DateOnly day = Dates.Today; // The day the period on screen is around.
+    private readonly Section[] sections; // In the order of the pane.
+    private Section current;
     private WaitingChange[] waiting = [];
     private bool isOffline;
     private SessionState session = new SessionState.Opening();
@@ -26,18 +24,12 @@ public sealed partial class CalendarPage : UserControl
     // Each start is without access until the hosted service has answered. Only a long wait is shown.
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
-    private object? lastOpened; // The button the editor was opened from.
-    private int latestRequest;
 
-    internal CalendarPage(CoreClient core, Action signInAgain)
+    internal MainPage(CoreClient core, Action signInAgain)
     {
         this.core = core;
         this.signInAgain = signInAgain;
         InitializeComponent();
-        Month.NewRequested += date => NewEvent(date.ToDateTime(new TimeOnly(9, 0)));
-        Week.NewRequested += NewEvent;
-        Views.SelectedItem = MonthItem;
-        Views.SelectionChanged += (_, _) => GoTo(day);
         Waiting.OpenRequested += OpenWaiting;
         Waiting.DiscardRequested += Discard;
         Waiting.Retry = Retry;
@@ -47,13 +39,15 @@ public sealed partial class CalendarPage : UserControl
             isAccessLate = true;
             ShowAccount();
         };
-        LoadCalendars();
+        sections = [new CalendarSection(core, this), new TaskSection(core, this), new ContactSection(core, this)];
+        current = sections[0];
+        Sections.SelectedIndex = 0;
+        ShowSection();
         LoadSync();
-        GoTo(day);
     }
 
     private ItemEditor? Editor => EditorArea.Content as ItemEditor;
-    private bool IsEditing => Editor is not null;
+    internal bool IsEditing => Editor is not null;
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
 
@@ -64,7 +58,7 @@ public sealed partial class CalendarPage : UserControl
         var lost = new[]
         {
             Editor?.IsSaving == true ? "A change is still being saved."
-                : HasUnsavedText ? "The open event is not saved." : null,
+                : HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null,
             count > 0 ? NotConfirmed(count) : null,
         };
         return lost.Any(text => text is not null) ? string.Join(' ', lost.OfType<string>()) : null;
@@ -117,43 +111,16 @@ public sealed partial class CalendarPage : UserControl
 
         // The lists are empty then, and an empty calendar would look like lost data.
         LockedText.Visibility = VisibleIf(isLocked);
-        ViewArea.Visibility = VisibleIf(!isLocked);
+        SectionArea.Visibility = VisibleIf(!isLocked);
     }
 
     internal void OnCoreChanged(CoreChange change)
     {
-        if (change == CoreChange.Calendars) LoadCalendars();
-        if (change == CoreChange.Events) LoadDays();
-        // After signing in again, an open event is only there again once it was read.
-        if (change is CoreChange.Calendars or CoreChange.Events) Editor?.OnAccessChanged();
+        foreach (var section in sections) section.OnCoreChanged(change);
+        // After signing in again, what was open is only there again once it was read.
+        if (change is not (CoreChange.Session or CoreChange.Sync)) Editor?.OnAccessChanged();
         if (change == CoreChange.Sync) LoadSync();
     }
-
-    private void LoadCalendars() => Try(async () =>
-    {
-        var answer = await core.Calendars();
-        var hidden = calendars.Where(c => !c.IsShown).Select(c => c.Id).ToHashSet();
-        // If nothing can be changed at all, that is about the account, and a note says it.
-        var canWrite = answer.Any(c => c.CanWrite);
-        calendars = [.. answer.Select(c => new CalendarItem(c, !hidden.Contains(c.Id), canWrite && !c.CanWrite))];
-        CalendarList.ItemsSource = calendars;
-        NewButton.IsEnabled = calendars.Any(c => c.CanWrite);
-        ShowDays();
-    });
-
-    private void LoadDays() => Try(async () =>
-    {
-        var request = ++latestRequest;
-        var first = new DateOnly(day.Year, day.Month, 1);
-        var (from, count) = Views.SelectedItem == WeekItem ? (Dates.StartOfWeek(day), 7)
-            : Views.SelectedItem == AgendaItem ? (first, DateTime.DaysInMonth(day.Year, day.Month))
-            : (Dates.StartOfWeek(first), MonthView.DayCount);
-        var answer = await core.Days(from.ToCivil(), count, SilentsuiteCoreMethods.DeviceZone());
-        // The user may have gone on meanwhile.
-        if (request != latestRequest) return;
-        (days, shownFrom) = (answer, from);
-        ShowDays();
-    });
 
     private void LoadSync() => Try(async () =>
     {
@@ -188,68 +155,7 @@ public sealed partial class CalendarPage : UserControl
         Editor?.OnWaiting(waiting);
     });
 
-    private void GoTo(DateOnly newDay)
-    {
-        day = newDay;
-        var culture = CultureInfo.CurrentCulture;
-        var (start, end) = (Dates.StartOfWeek(day), Dates.StartOfWeek(day).AddDays(6));
-        PeriodTitle.Text = Views.SelectedItem != WeekItem || start.Month == end.Month
-            ? day.ToString("Y", culture)
-            : $"{start.ToString("MMM yyyy", culture)} – {end.ToString("MMM yyyy", culture)}";
-        LoadDays();
-    }
-
-    private void Step(int direction) => GoTo(
-        Views.SelectedItem == WeekItem ? day.AddDays(7 * direction) : day.AddMonths(direction));
-
-    private void ShowDays()
-    {
-        if (days.Length == 0) return;
-        var focused = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
-        var buttons = new EventButtons(
-            calendars.Where(c => c.IsShown).ToDictionary(c => c.Id), OpenEvent, focused ?? lastOpened);
-        if (!IsEditing) lastOpened = null;
-
-        Month.Visibility = VisibleIf(days.Length == MonthView.DayCount);
-        Week.Visibility = VisibleIf(days.Length == 7);
-        Agenda.Visibility = VisibleIf(days.Length is not MonthView.DayCount and not 7);
-        if (Month.Visibility == Visibility.Visible)
-        {
-            // The first whole week belongs to the month on screen.
-            var inMonth = shownFrom.AddDays(7);
-            Month.Show(new DateOnly(inMonth.Year, inMonth.Month, 1), days, buttons);
-        }
-        else if (Week.Visibility == Visibility.Visible)
-        {
-            Week.Show(days, buttons);
-        }
-        else
-        {
-            Agenda.Show(day, days, buttons);
-        }
-    }
-
-    private void OpenEvent(Occurrence item) => Try(async () =>
-    {
-        var details = await core.EventDetails(item.Id);
-        if (IsEditing) return;
-        lastOpened = (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
-        Edit(new EventForm(core, calendars, details, details.Draft));
-    });
-
-    private void NewEvent(DateTime start)
-    {
-        var calendar = calendars.FirstOrDefault(c => c.CanWrite && c.IsShown)
-            ?? calendars.FirstOrDefault(c => c.CanWrite);
-        if (calendar is null || IsEditing) return;
-        Edit(new EventForm(core, calendars, null, new EventDraft(
-            CalendarId: calendar.Id, Title: "", Location: "", Description: "",
-            Span: new EventSpan.Timed(
-                start.ToCivilTime(), start.AddHours(1).ToCivilTime(), SilentsuiteCoreMethods.DeviceZone()),
-            Repeat: new RepeatRule.Never())));
-    }
-
-    private void Edit(EditorForm form, string? replaces = null)
+    internal void Edit(EditorForm form, string? replaces = null)
     {
         Problem.IsOpen = false;
         var editor = new ItemEditor(core, form, replaces);
@@ -266,15 +172,13 @@ public sealed partial class CalendarPage : UserControl
         EditorArea.Content = null;
         ShowPane(true);
         UpdateLayout();
-        // Back to where the user was, or to a place that is always there.
-        NewButton.Focus(FocusState.Programmatic);
-        ShowDays();
+        current.OnEditorClosed();
     }
 
     // The editor has the whole width. Signing out from the pane would lose what it holds.
     private void ShowPane(bool show)
     {
-        CalendarArea.Visibility = Pane.Visibility = VisibleIf(show);
+        ListArea.Visibility = Pane.Visibility = VisibleIf(show);
         Grid.SetColumn(Main, show ? 1 : 0);
         Grid.SetColumnSpan(Main, show ? 1 : 2);
     }
@@ -297,7 +201,7 @@ public sealed partial class CalendarPage : UserControl
     });
 
     // Runs work the user or the core started, and shows what went wrong.
-    private async void Try(Func<Task> work) => await Run(work);
+    internal async void Try(Func<Task> work) => await Run(work);
 
     private async Task Run(Func<Task> work)
     {
@@ -316,38 +220,42 @@ public sealed partial class CalendarPage : UserControl
         }
     }
 
-    // Keyboard shortcuts reach these also while the editor covers the calendar.
-    private void OnPrevious(object sender, RoutedEventArgs e) => Unless(IsEditing, () => Step(-1));
-
-    private void OnNext(object sender, RoutedEventArgs e) => Unless(IsEditing, () => Step(1));
-
-    private void OnToday(object sender, RoutedEventArgs e) => Unless(IsEditing, () => GoTo(Dates.Today));
-
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
         if (IsEditing) return;
         // The note may be older than the last sync.
         waiting = await core.WaitingChanges();
-        var entry = waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId);
-        if (entry?.Content is not WaitingContent.ForEvent kept) return;
-        EventDetails? details = null;
-        try
+        if (waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId) is not { } entry) return;
+        Sections.SelectedIndex = entry.Content switch
         {
-            if (kept.OccurrenceId is { } id) details = await core.EventDetails(id);
-        }
-        catch (CoreException.NotFound) when (kept.Draft is not null)
-        {
-            // It is gone, so this becomes a new event.
-        }
-        // If its calendar became read-only, it can be saved in another one as something new.
-        if (kept.Draft is not null && details is { CanWrite: false } && calendars.Any(c => c.CanWrite)
-            && calendars.FirstOrDefault(c => c.Id == details.Draft.CalendarId)?.CanWrite != true) details = null;
-        var draft = kept.Draft ?? details!.Draft;
-        // The draft of a single occurrence has the rule of its series, which must not start again.
-        if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
-        if (!IsEditing) Edit(new EventForm(core, calendars, details, draft), change.ChangeId);
+            WaitingContent.ForTask => 1,
+            WaitingContent.ForContact => 2,
+            _ => 0,
+        };
+        var section = sections[Sections.SelectedIndex];
+        await section.LoadCollections();
+        var form = await section.FormFor(entry);
+        if (form is not null && !IsEditing) Edit(form, entry.ChangeId);
     });
+
+    // A change made in a list. False if it was not saved, and then a note says so.
+    internal async Task<bool> Save(string title, Func<Task<SaveResult>> call)
+    {
+        var isSaved = false;
+        await Run(async () =>
+        {
+            Problem.IsOpen = false;
+            var result = await call();
+            isSaved = result is SaveResult.Saved or SaveResult.Waiting;
+            if (isSaved) return;
+            Problem.Message = result is SaveResult.Refused refused
+                ? Messages.NotSaved(Messages.Quoted(title), refused.Reason)
+                : $"{Messages.Quoted(title)} was changed elsewhere. Try again.";
+            Problem.IsOpen = true;
+        });
+        return isSaved;
+    }
 
     private Task Retry(WaitingChange change) => Run(async () =>
     {
@@ -382,34 +290,39 @@ public sealed partial class CalendarPage : UserControl
 
     private void OnSync(object sender, RoutedEventArgs e) => Try(core.SyncNow);
 
-    private void OnNew(object sender, RoutedEventArgs e) => NewEvent(
-        day == Dates.Today ? DateTime.Today.AddHours(DateTime.Now.Hour + 1) : day.ToDateTime(new TimeOnly(9, 0)));
-
     private void OnSignInAgain(object sender, RoutedEventArgs e) => signInAgain();
 
-    private void OnMonthKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) => Select(MonthItem, e);
-
-    private void OnWeekKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) => Select(WeekItem, e);
-
-    private void OnAgendaKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) =>
-        Select(AgendaItem, e);
-
-    private void Select(SelectorBarItem view, KeyboardAcceleratorInvokedEventArgs e)
+    private void OnSectionSelected(object sender, SelectionChangedEventArgs e)
     {
-        e.Handled = true;
-        Unless(IsEditing, () => Views.SelectedItem = view);
+        // Ctrl and a click would leave none selected.
+        if (Sections.SelectedIndex < 0) Sections.SelectedIndex = Array.IndexOf(sections, current);
+        else if (current != sections[Sections.SelectedIndex]) ShowSection();
     }
 
-    private void OnCalendarToggled(object sender, RoutedEventArgs e)
+    private void ShowSection()
+    {
+        current = sections[Sections.SelectedIndex];
+        Problem.IsOpen = false;
+        SectionArea.Content = current;
+        ShowCollections(current);
+        current.Start();
+    }
+
+    internal void ShowCollections(Section section)
+    {
+        if (section == current) CollectionList.ItemsSource = section.Collections;
+    }
+
+    private void OnCollectionToggled(object sender, RoutedEventArgs e)
     {
         var box = (CheckBox)sender;
         // The first Checked event comes from the binding, not from the user.
-        if (box.DataContext is not CalendarItem item || item.IsShown == (box.IsChecked == true)) return;
+        if (box.DataContext is not Collection item || item.IsShown == (box.IsChecked == true)) return;
         item.IsShown = box.IsChecked == true;
-        ShowDays();
+        current.ShowItems();
     }
 
-    private static void Unless(bool condition, Action action)
+    internal static void Unless(bool condition, Action action)
     {
         if (!condition) action();
     }

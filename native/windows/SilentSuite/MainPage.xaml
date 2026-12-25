@@ -1,0 +1,146 @@
+<UserControl
+    x:Class="SilentSuite.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite"
+    KeyboardAcceleratorPlacementMode="Hidden">
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="220" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <Grid x:Name="Pane" Margin="8">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <ListView x:Name="Sections" SelectionChanged="OnSectionSelected">
+        <ListViewItem x:Name="CalendarItem" AutomationProperties.Name="Calendar">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <FontIcon FontSize="16" Glyph="&#xE787;" />
+            <TextBlock Text="Calendar" />
+          </StackPanel>
+        </ListViewItem>
+        <ListViewItem x:Name="TasksItem" AutomationProperties.Name="Tasks">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <FontIcon FontSize="16" Glyph="&#xE73E;" />
+            <TextBlock Text="Tasks" />
+          </StackPanel>
+        </ListViewItem>
+        <ListViewItem x:Name="ContactsItem" AutomationProperties.Name="Contacts">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <FontIcon FontSize="16" Glyph="&#xE77B;" />
+            <TextBlock Text="Contacts" />
+          </StackPanel>
+        </ListViewItem>
+      </ListView>
+      <ScrollViewer Grid.Row="1" Margin="8,12">
+        <ItemsControl x:Name="CollectionList" IsTabStop="False">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="local:Collection">
+              <CheckBox
+                  AutomationProperties.HelpText="{x:Bind Hint}"
+                  AutomationProperties.Name="{x:Bind Name}"
+                  Checked="OnCollectionToggled"
+                  IsChecked="{x:Bind IsShown}"
+                  Unchecked="OnCollectionToggled">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
+                  <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                  <FontIcon
+                      FontSize="12"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      Glyph="&#xE72E;"
+                      ToolTipService.ToolTip="Read-only"
+                      Visibility="{x:Bind IsLocked}" />
+                </StackPanel>
+              </CheckBox>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <Grid Grid.Row="2" ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <DropDownButton
+            x:Name="AccountButton"
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch">
+          <DropDownButton.Flyout>
+            <MenuFlyout>
+              <MenuFlyoutItem Click="OnSignOut" Text="Sign out" />
+            </MenuFlyout>
+          </DropDownButton.Flyout>
+        </DropDownButton>
+        <Button
+            x:Name="SyncButton"
+            Grid.Column="1"
+            Click="OnSync"
+            Style="{ThemeResource SubtleButtonStyle}">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F5" />
+          </Button.KeyboardAccelerators>
+          <Grid Width="16" Height="16">
+            <FontIcon x:Name="SyncIcon" FontSize="16" />
+            <ProgressRing
+                x:Name="SyncRing"
+                Width="16"
+                Height="16"
+                MinWidth="16"
+                MinHeight="16"
+                IsActive="False" />
+          </Grid>
+        </Button>
+      </Grid>
+    </Grid>
+
+    <Grid
+        x:Name="Main"
+        Grid.Column="1"
+        Padding="16,12,16,16"
+        Background="{ThemeResource LayerFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1,1,0,0"
+        CornerRadius="8,0,0,0">
+      <Grid x:Name="ListArea" RowSpacing="12">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel x:Name="Notes" Spacing="4">
+          <InfoBar x:Name="AccountNote" IsClosable="False">
+            <InfoBar.ActionButton>
+              <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
+            </InfoBar.ActionButton>
+          </InfoBar>
+          <local:WaitingNotes x:Name="Waiting" />
+          <InfoBar x:Name="Problem" Severity="Error" />
+        </StackPanel>
+        <ContentControl
+            x:Name="SectionArea"
+            Grid.Row="1"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            IsTabStop="False" />
+        <TextBlock
+            x:Name="LockedText"
+            Grid.Row="1"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Text="Connect to the internet to see your data."
+            Visibility="Collapsed" />
+      </Grid>
+
+      <!-- An open editor covers the lists. -->
+      <ContentControl
+          x:Name="EditorArea"
+          HorizontalContentAlignment="Stretch"
+          VerticalContentAlignment="Stretch"
+          IsTabStop="False" />
+    </Grid>
+  </Grid>
+</UserControl>
