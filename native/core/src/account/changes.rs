@@ -19,7 +19,7 @@ enum Sent {
     Refused(RefusalReason),
     /// It may have been saved.
     Unanswered,
-    NotSent,
+    Unsent,
 }
 
 /// What became of a change that was sent before.
@@ -290,7 +290,7 @@ impl Open {
         let sent = self.send(&calendar, &items);
         let is_refused = match &sent {
             Ok(Sent::Conflict | Sent::Refused(_)) | Err(_) => true,
-            Ok(Sent::NotSent) => !is_stored && self.copy.has_store(),
+            Ok(Sent::Unsent) => !is_stored && self.copy.has_store(),
             Ok(Sent::Saved | Sent::Unanswered) => false,
         };
         if is_refused {
@@ -305,8 +305,8 @@ impl Open {
             }
             Sent::Conflict => return Ok(SaveResult::Conflict),
             Sent::Refused(reason) => return Ok(refused(reason)),
-            Sent::NotSent if is_refused => return Ok(refused(RefusalReason::NotStored)),
-            Sent::NotSent => self.queue.unsend(id),
+            Sent::Unsent if is_refused => return Ok(refused(RefusalReason::NotStored)),
+            Sent::Unsent => self.queue.unsend(id),
             Sent::Unanswered => {}
         }
         // If it is only in memory, the entry it replaces is still needed when the app closes.
@@ -436,7 +436,7 @@ impl Open {
             Sent::Refused(reason) => self.fail(id, WaitingState::Refused { reason }, true),
             Sent::Unanswered if self.is_connected => {}
             Sent::Unanswered => return Err(Failure::Offline),
-            Sent::NotSent => {
+            Sent::Unsent => {
                 if !was_sent {
                     self.queue.unsend(id);
                     self.store_queue("", &[]);
@@ -580,7 +580,7 @@ impl Open {
             return Ok(Sent::Unanswered);
         }
         Ok(match (failure, error) {
-            (Failure::Offline, _) => Sent::NotSent,
+            (Failure::Offline, _) => Sent::Unsent,
             (_, SdkError::Conflict(_)) => Sent::Conflict,
             (_, SdkError::NotFound(_)) => Sent::Refused(RefusalReason::NotWritable),
             _ => Sent::Refused(match self.session.refusal().as_deref() {

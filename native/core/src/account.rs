@@ -440,18 +440,15 @@ impl RealAccount {
         }
         let signed_in = open.kept.signed_in.borrow();
         let server = &signed_in.server;
-        let mut view = View {
-            session: SessionState::SignedIn {
-                username: signed_in.username.clone(),
-                server_url: server.url.as_str().trim_end_matches('/').to_owned(),
-                hosted: server.hosted,
-                access: open.access,
-                remembered: false,
-            },
-            is_from_disk: is_start,
-            ..View::default()
-        };
+        let mut view = View::of(SessionState::SignedIn {
+            username: signed_in.username.clone(),
+            server_url: server.url.as_str().trim_end_matches('/').to_owned(),
+            hosted: server.hosted,
+            access: open.access,
+            remembered: false,
+        });
         drop(signed_in);
+        view.is_from_disk = is_start;
         view.sync.phase = SyncPhase::Syncing;
         let contents = open.copy.open(open.kept.is_saved.get());
         open.restore_changes(queue, &contents.changes);

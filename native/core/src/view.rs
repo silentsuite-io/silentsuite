@@ -94,6 +94,14 @@ impl Default for View {
 }
 
 impl View {
+    /// Before anything of the account is read.
+    pub(crate) fn of(session: SessionState) -> Self {
+        Self {
+            session,
+            ..Self::default()
+        }
+    }
+
     /// What is on this device can still be read after the session has ended.
     fn require_account(&self) -> Result<()> {
         match self.session {
