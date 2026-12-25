@@ -29,6 +29,7 @@ The server knows:
 - How many items each collection holds, and how often each one changes
 - When data was last synced
 - Which items are deleted, and when it received each deletion
+- If you turn on [automatic backups](#automatic-backups-experimental), the address of your cloud and a login to it
 
 Without External sharing, the server **cannot** see:
 
@@ -45,6 +46,16 @@ We strongly recommend:
 
 - Using a password manager to store your account password
 - Writing down your password and storing it in a secure physical location
+
+## Automatic Backups (Experimental)
+
+With [automatic backups](./automatic-backups.md) on, the server saves copies of your account to your own cloud. It copies data that is already encrypted, so it needs neither your password nor your keys.
+
+- **The file opens with your SilentSuite password.** It contains your account's encryption key, locked with that password. Anyone who gets the file can try passwords on their own computer without a limit. Argon2 makes each guess slow, but a weak password can still be found.
+- **Two-factor authentication does not protect the file.** It only protects signing in.
+- **Your cloud provider** sees the file's size, when it arrives, how many collections and items it holds and roughly how large they are.
+- **The server keeps a login to your cloud** and stores it encrypted, with a key the server also holds. With a Nextcloud folder link the login reaches one folder. With an app password it reaches all your files there.
+- **Changing your password** does not change older backups. They still open with the old password.
 
 ## What a Signed-In Browser Keeps
 
