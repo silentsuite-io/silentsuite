@@ -6,7 +6,7 @@ name: Test Bridge desktop frozen startup (non-publishing)
 # control first freezes the non-product T0 probe in the same environment.
 # Nothing is signed, notarized, released or uploaded except the test receipts
 # and build logs below. No credentials, accounts or services are involved. On
-# Windows and Linux the installer or package built from this bundle is
+# each system the installer, package or disk image built from this bundle is
 # installed, updated and removed again on the throwaway runner.
 
 on:
@@ -22,6 +22,7 @@ on:
       - 'bridge/packaging/**'
       - 'bridge/tests/windows_desktop_installer_check.ps1'
       - 'bridge/tests/linux_desktop_package_check.sh'
+      - 'bridge/tests/macos_desktop_dmg_check.sh'
       - 'bridge/src/silentsuite_bridge/**'
       - 'bridge/pyproject.toml'
       - 'bridge/tests/test_desktop_frozen.py'
@@ -63,7 +64,7 @@ jobs:
             python: "3.12.16"
             label: linux-24.04-x86_64
           - runner: macos-15
-            python: "3.12"
+            python: "3.12.10"
             label: macos-arm64
           - runner: windows-latest
             python: "3.12.10"
@@ -254,6 +255,21 @@ jobs:
               dpkg --purge silentsuite-bridge-desktop > /dev/null
               test ! -e /opt/silentsuite-bridge'
           done
+
+      - name: Install, replace and remove with the macOS disk image
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dmg-root"
+          mkdir -p "$root"
+          ditto "$RUNNER_TEMP/frozen/dist/SilentSuite Bridge.app" "$root/SilentSuite Bridge.app"
+          cp -R bridge/dev-build/notices/NOTICES bridge/dev-build/README-dev-build.txt "$root/"
+          echo "Test build. See the package job." > "$root/SOURCE.txt"
+          echo "{}" > "$root/BUILD-INFO.json"
+          bridge/packaging/macos/build-dmg.sh "$root" "$RUNNER_TEMP/bridge.dmg"
+          bridge/tests/macos_desktop_dmg_check.sh "$RUNNER_TEMP/bridge.dmg"
 
       # Receipts and logs only; no bundle or binary is uploaded.
       - name: Upload frozen startup receipt

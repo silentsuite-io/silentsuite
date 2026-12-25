@@ -371,12 +371,17 @@ coll = COLLECT(  # noqa: F821
 )
 
 if sys.platform == "darwin":
+    # macOS takes only numbers here, so "-beta" is left out.
+    version = re.search(r'^version = "([\d.]+)', (SPEC_DIR / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
     app = BUNDLE(  # noqa: F821
         coll,
         name=f"{APP_NAME}.app",
-        icon=None,
+        icon=str(SPEC_DIR / "packaging/macos/silentsuite-bridge.icns"),
         bundle_identifier=BUNDLE_IDENTIFIER,
+        version=version,
         info_plist={
+            "CFBundleVersion": version,
+            "LSMinimumSystemVersion": "14.0",  # the PySide6 6.12 wheels' minimum
             "NSHighResolutionCapable": True,
         },
     )
