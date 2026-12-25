@@ -36,7 +36,7 @@ public sealed partial class TaskSection : Section
         var answer = await Core.Tasks(Dates.Today.ToCivil(), SilentsuiteCoreMethods.DeviceZone());
         if (request != latestRequest) return;
         tasks = answer;
-        Read(answer.Select(task => (task.Id, task.Revision)));
+        OnRead();
         ShowItems();
     }
 

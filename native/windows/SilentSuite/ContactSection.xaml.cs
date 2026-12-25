@@ -35,7 +35,7 @@ public sealed partial class ContactSection : Section
         var answer = await Core.Contacts(typed);
         if (request != latestRequest) return;
         contacts = answer;
-        Read(answer.Select(contact => (contact.Id, contact.Revision)));
+        OnRead();
         // Another search starts at the top.
         if (typed != search) List.ItemsSource = lines = [];
         search = typed;

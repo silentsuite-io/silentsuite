@@ -11,8 +11,8 @@ namespace SilentSuite;
 // The calendar, the tasks or the contacts. MainPage has everything around them.
 public abstract partial class Section : UserControl
 {
-    // Versions of lines that a click has changed and the list still shows.
-    private readonly HashSet<(string Id, string Revision)> changing = [];
+    // Versions of lines that a click has changed and the list still shows. True once that is saved.
+    private readonly Dictionary<(string Id, string Revision), bool> changing = [];
     private bool isStarted;
     private DateOnly loadedOn;
 
@@ -68,16 +68,24 @@ public abstract partial class Section : UserControl
     // conflict with the first, so it is dropped. True if it was saved.
     private protected async Task<bool> SaveOnce(string id, string revision, string title, Func<Task<SaveResult>> call)
     {
-        if (!changing.Add((id, revision))) return false;
+        if (!changing.TryAdd((id, revision), false)) return false;
         var isSaved = await Page.Save(title, call);
-        if (!isSaved) changing.Remove((id, revision));
+        if (isSaved) changing[(id, revision)] = true;
+        else changing.Remove((id, revision));
         return isSaved;
     }
 
-    private protected bool IsChanging(string id, string revision) => changing.Contains((id, revision));
+    private protected bool IsChanging(string id, string revision) => changing.ContainsKey((id, revision));
 
-    // The list was read and has these versions.
-    private protected void Read(IEnumerable<(string, string)> versions) => changing.IntersectWith(versions);
+    // The list was read. If it shows a changed version again, the change was taken back, and the line
+    // can be changed once more.
+    private protected void OnRead()
+    {
+        foreach (var (version, isSaved) in changing)
+        {
+            if (isSaved) changing.Remove(version);
+        }
+    }
 
     // A kept draft for a collection that became read-only can be saved in another one as something new.
     private protected bool MustMove(string collection, bool canWrite) => !canWrite
