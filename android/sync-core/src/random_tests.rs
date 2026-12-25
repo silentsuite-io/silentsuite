@@ -142,8 +142,10 @@ struct World {
     tracks: Vec<Track>,
     versions: u32,
     raced_losses: usize,
-    /// Those of this run. An item that this run uploads must keep a later change.
-    raced: Vec<(usize, Vec<Shown>)>,
+    /// Those of this run. An item that this run uploads must keep a later change, except in the middle of a write.
+    raced: Vec<(usize, bool, Vec<Shown>)>,
+    /// Between the last look at a row and the write to it.
+    writing: bool,
     sent: HashSet<usize>,
     stuck: usize,
     log: Vec<String>,
@@ -189,6 +191,7 @@ impl World {
             raced_losses: 0,
             raced: Vec::new(),
             sent: HashSet::new(),
+            writing: false,
             stuck: 0,
             log: Vec::new(),
         }
@@ -269,7 +272,7 @@ impl World {
                 // The app applies what an ordinary listing returns over a change made meanwhile.
                 let mut raced = vec![track.base, track.phone.flatten(), track.server.flatten()];
                 raced.extend(copy.map(|copy| (!copy.deleted).then_some(copy.version)));
-                self.raced.push((item, raced));
+                self.raced.push((item, self.writing, raced));
             }
             track.phone = Some(shown);
         } else {
@@ -364,8 +367,8 @@ impl World {
         let result = sync(plan, self).now().map(|report| report.outcome);
         self.listing = false;
         self.log.push(format!("sync {result:?}"));
-        for (item, raced) in std::mem::take(&mut self.raced) {
-            if !self.sent.contains(&item) {
+        for (item, writing, raced) in std::mem::take(&mut self.raced) {
+            if writing || !self.sent.contains(&item) {
                 self.tracks[item].raced.extend(raced);
             }
         }
@@ -546,7 +549,10 @@ impl Destination for World {
     }
 
     async fn apply(&mut self, item: &Item<'_>, action: Action) -> Outcomes<Applied<&'static str>> {
-        self.step(false)?;
+        self.writing = true;
+        let step = self.step(false);
+        self.writing = false;
+        step?;
         let copy = self.copy(item);
         let row = self.by_uid(item.uid).cloned();
         if action == Action::KeepEdit {
