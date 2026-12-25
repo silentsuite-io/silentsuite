@@ -649,6 +649,9 @@ fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
 }
 
 #[cfg(test)]
+mod web_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -389,7 +389,10 @@ fn tasks_and_contacts_go_both_ways() {
     for line in ["SUMMARY:Milk", "STATUS:COMPLETED", "X-OTHER;X-A=1:kept"] {
         assert!(has_line(&stored, line), "{stored}");
     }
-    let changed = stored["content"].as_str().unwrap().replace("Milk", "Brot; 日本");
+    let changed = stored["content"]
+        .as_str()
+        .unwrap()
+        .replace("Milk", "Brot; 日本");
     other_client(LISTER, &["tasks", "edit", &task], &changed);
     block_on(client.sync_now()).unwrap();
     wait_until("the other title", || tasks()[0].title == "Brot; 日本");

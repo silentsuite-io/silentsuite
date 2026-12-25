@@ -612,7 +612,10 @@ fn an_edit_of_a_new_event_that_may_be_saved_is_not_made_twice() {
     assert_eq!(again, Ok(SaveResult::Conflict));
     // The edit is still there, and the event to save it over.
     let kept = entry(&account);
-    assert_eq!((kept.change.as_str(), kept.draft.title.as_str()), (edited.as_str(), "Dive"));
+    assert_eq!(
+        (kept.change.as_str(), kept.draft.title.as_str()),
+        (edited.as_str(), "Dive")
+    );
     assert_eq!(kept.save(&mut account), SAVED);
     assert_eq!(on_server(&device), ["Dive"]);
 }

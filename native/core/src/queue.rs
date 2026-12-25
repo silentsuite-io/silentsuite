@@ -66,7 +66,7 @@ pub(crate) struct ItemChange {
 }
 
 impl ItemChange {
-    fn is_new(&self) -> bool {
+    pub(crate) fn is_new(&self) -> bool {
         let base = self.base.as_ref();
         base.is_some_and(|base| base.revision.is_none())
     }
