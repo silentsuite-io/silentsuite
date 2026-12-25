@@ -683,13 +683,13 @@ impl upload::Adapter for World {
 
     async fn deleted(&mut self) -> Outcomes<Vec<Row>> {
         self.step(false)?;
+        // This run may no longer upload a later change, but its listing may still return the item.
+        self.listing = true;
         Ok(self.rows.iter().filter(|row| row.deleted).cloned().collect())
     }
 
     async fn dirty(&mut self, limit: usize) -> Outcomes<Vec<Row>> {
         self.step(false)?;
-        // No upload of this run includes a later change, except in another full batch.
-        self.listing = true;
         Ok(self.rows.iter().filter(|row| row.waits() && !row.deleted).take(limit).cloned().collect())
     }
 
