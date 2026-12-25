@@ -118,7 +118,6 @@ jobs:
         run: pnpm --filter @silentsuite/web exec vitest run restore-tool/roundtrip
 
       - name: Build the restore page and its Chrome check
-        if: ${{ !cancelled() }}
         run: |
           pnpm --filter @silentsuite/web build:restore-tool
           cp apps/web/public/silentsuite-restore.html "$ROUNDTRIP_OUT"
@@ -129,7 +128,6 @@ jobs:
         run: node chrome.cjs silentsuite-restore.html .
 
       - name: Restore a file close to the size limit in the page
-        if: ${{ !cancelled() }}
         working-directory: roundtrip/files
         run: node chrome.cjs silentsuite-restore.html large
 
