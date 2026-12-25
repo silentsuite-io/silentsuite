@@ -21,6 +21,8 @@
     "close": "Chiudi"
   },
   "Premium": {
+    "yourPlan": "Il tuo piano",
+    "storage": "Spazio",
     "title": "Di più con Premium",
     "short": "Premium",
     "price": "{price} al mese, pagamento annuale",

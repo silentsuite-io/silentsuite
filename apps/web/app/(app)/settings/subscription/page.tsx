@@ -356,6 +356,7 @@ export default function SubscriptionPage() {
 }
 
 function HostedSubscriptionPage() {
+  const t = useTranslations('Premium')
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'
       ? { hasStripeParameters: false, paymentIntent: null, redirectStatus: null }
@@ -490,7 +491,8 @@ function HostedSubscriptionPage() {
   useEffect(() => {
     const sequence = ++offerSequenceRef.current
     setOfferQuote(null)
-    if (!purchaseAction) return
+    // A Free account sees its price in the checkout, not on this card.
+    if (!purchaseAction || data?.hostedPlan === 'free') return
     const owner = captureOwner()
     if (!owner) return
     const live = () => sequence === offerSequenceRef.current && ownerCurrent(owner)
@@ -862,7 +864,7 @@ function HostedSubscriptionPage() {
     && !capabilities.canRetryPayment
     && !capabilities.canStartPaidSubscription
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
-  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? 'Upgrade to Premium' : capabilities.canRetryPayment
+  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
     ? 'Retry payment'
     : endedHistory === 'subscription'
       ? 'Reactivate'
@@ -884,7 +886,7 @@ function HostedSubscriptionPage() {
       {/* Subscription details card */}
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
+          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : 'Subscription'}</h2>
           {!notice && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
@@ -1031,9 +1033,9 @@ function HostedSubscriptionPage() {
           </p>
         )}
 
-        {purchaseAction && (!free || offerPrice) && (
+        {purchaseAction && !free && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            {!free && <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>}
+            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
@@ -1066,6 +1068,13 @@ function HostedSubscriptionPage() {
               </>
             )}
             {keepFailure !== null && <ActionFailure message={keepFailure} />}
+          </div>
+        )}
+
+        {free && purchaseAction && (
+          <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
+            <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h3>
+            <PremiumBenefits />
           </div>
         )}
 
