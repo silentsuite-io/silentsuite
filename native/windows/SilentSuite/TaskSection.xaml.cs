@@ -38,6 +38,20 @@ public sealed partial class TaskSection : Section
         (tasks, search) = (answer, typed);
         OnRead(saved);
         ShowItems();
+        var takenBack = answer.Select(task => (task.Id, task.Revision)).Intersect(saved).ToHashSet();
+        if (takenBack.Count > 0) Lines.KeepFocus(List, () => Renew(takenBack));
+    }
+
+    // A tick can be taken back before any list had it. Then the line is the same as before, but not its box.
+    private void Renew(HashSet<(string, string)> versions)
+    {
+        foreach (var heading in headings)
+        {
+            for (var i = 0; i < heading.Count; i++)
+            {
+                if (versions.Contains((heading[i].Id, heading[i].Revision))) heading[i] = heading[i] with { };
+            }
+        }
     }
 
     internal override void ShowItems()

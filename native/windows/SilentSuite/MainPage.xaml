@@ -16,7 +16,7 @@
         <RowDefinition Height="*" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
-      <ListView x:Name="Sections" SelectionChanged="OnSectionSelected">
+      <ListView x:Name="Sections" AutomationProperties.Name="Sections" SelectionChanged="OnSectionSelected">
         <ListViewItem x:Name="CalendarItem" AutomationProperties.Name="Calendar">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <FontIcon FontSize="16" Glyph="&#xE787;" />

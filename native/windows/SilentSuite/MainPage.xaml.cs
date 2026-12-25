@@ -224,9 +224,10 @@ public sealed partial class MainPage : UserControl
     private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
         if (IsEditing) return;
-        // The note may be older than the last sync.
+        // The note may be older than the last sync, and the change saved or on its way again.
         waiting = await core.WaitingChanges();
-        if (waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId) is not { } entry) return;
+        if (waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
+            is not { State: not WaitingState.Waiting } entry) return;
         Sections.SelectedIndex = entry.Content switch
         {
             WaitingContent.ForTask => 1,

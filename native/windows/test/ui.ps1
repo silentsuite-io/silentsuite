@@ -814,17 +814,55 @@ Check 'signing in to an own server' {
     Wait-Event 'Stand-up' | Out-Null
 }
 
-function Assert-Reachable([string[]] $Ids) {
-    $seen = [Collections.Generic.HashSet[string]]::new()
-    for ($i = 0; $i -lt 90; $i++) {
-        $focused = $auto::FocusedElement.Current
-        [void]$seen.Add($focused.AutomationId)
-        [void]$seen.Add(($focused.Name -split ', ')[0])
-        Send '{TAB}'
-    }
-    $missing = $Ids | Where-Object { -not $seen.Contains($_) }
-    Assert (-not $missing) "Tab reaches $($missing -join ', '). It reached: $($seen -join ', ')"
+function Get-Key($Element) { $Element.GetRuntimeId() -join '.' }
+
+function Get-Description($Element) {
+    $now = $Element.Current
+    "$($now.ControlType.ProgrammaticName -replace '^ControlType\.') '$($now.Name)' $($now.AutomationId) ($($now.ClassName))"
 }
+
+# In this view, everything that can have the focus has a name for a screen reader, and Tab goes round
+# and passes `$Ids`. What is wrong goes to `$gaps`, so that one run shows all of it.
+function Test-View([string] $View, [string[]] $Ids) {
+    $isFocusable = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($auto::IsKeyboardFocusableProperty, $true),
+        [Windows.Automation.PropertyCondition]::new($auto::IsEnabledProperty, $true))
+    # Areas that scroll say that they can have the focus. If Tab stops at one, it is looked at below.
+    $focusable = @(Search $isFocusable | Where-Object { $_.Current.ControlType -notin $types::Pane, $types::Window })
+    $focusable | Where-Object { -not "$($_.Current.Name)".Trim() } | ForEach-Object { Get-Description $_ } | Select-Object -Unique |
+        ForEach-Object { $script:gaps += "$View, no name: $_" }
+
+    $stops = [Collections.Generic.HashSet[string]]::new()
+    $passed = [Collections.Generic.HashSet[string]]::new()
+    $first = $null
+    for ($i = 0; $i -lt 150; $i++) {
+        Send '{TAB}'
+        $focused = $auto::FocusedElement
+        $key = Get-Key $focused
+        if (-not $first) { $first = $key }
+        if (-not $stops.Add($key)) { break }
+        [void]$passed.Add($focused.Current.AutomationId)
+        [void]$passed.Add(("$($focused.Current.Name)" -split ', ')[0])
+        if (-not "$($focused.Current.Name)".Trim()) { $script:gaps += "$View, Tab stops at: $(Get-Description $focused)" }
+    }
+    if ($key -ne $first) { $script:gaps += "$View, Tab does not go round. It ended at: $(Get-Description $focused)" }
+    $missing = $Ids | Where-Object { -not $passed.Contains($_) }
+    if ($missing) { $script:gaps += "$View, Tab does not reach $($missing -join ', '). It reached: $($passed -join ', ')" }
+
+    # What is in a list or in another stop is reached with other keys.
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $inside = $types::List, $types::Tab
+    $apart = $focusable | Where-Object {
+        $element = $_
+        while ($element -and -not $stops.Contains((Get-Key $element)) -and $element.Current.ControlType -notin $inside) {
+            $element = $walker.GetParent($element)
+        }
+        -not $element
+    } | ForEach-Object { Get-Description $_ } | Select-Object -Unique
+    "  $View`: $($stops.Count) stops, $($focusable.Count) controls$(if ($apart) { ", not on the way of Tab: $($apart -join '; ')" })"
+}
+
+function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($script:gaps -join "`n    ")" }
 
 Check 'hosted accounts that may not do everything' {
     Switch-Account 'no-access'
@@ -850,26 +888,65 @@ Check 'hosted accounts that may not do everything' {
     Wait-Closed
 }
 
-Check 'the keyboard reaches everything' {
+Check 'the keyboard reaches everything, and everything has a name' {
+    $script:gaps = @()
     (Wait-Id 'NewButton').SetFocus()
-    Assert-Reachable 'CalendarItem', 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
+    Test-View 'Month' 'CalendarItem', 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Personal', 'AccountButton'
+    Send '^2'
+    Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
+    Test-View 'Week' 'NewButton', 'WeekItem', 'Stand-up'
+    Open-Agenda
+    Test-View 'Agenda' 'NewButton', 'AgendaItem', 'Stand-up'
     Open-Event 'Lisbon'
-    Assert-Reachable 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'AllDayBox',
+    Test-View 'Event' 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'AllDayBox',
         'StartDate', 'EndDate', 'RepeatBox', 'LocationBox', 'DescriptionBox'
     Send '{ESC}'
     Wait-Closed
+    Open-Event 'Stand-up'
+    Wait-Id 'IntervalBox' | Out-Null
+    Test-View 'Repeating event' 'RepeatBox', 'EndsBox'
+    Send '{ESC}'
+    Wait-Closed
     Open-Section 'Tasks'
-    Assert-Reachable 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
+    Test-View 'Tasks' 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
-    Assert-Reachable 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
+    Test-View 'Task' 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Contacts'
-    Assert-Reachable 'Search contacts', 'NewButton', 'Beispiel Sanitär GmbH', 'Personal', 'AccountButton'
+    Test-View 'Contacts' 'Search contacts', 'NewButton', 'Beispiel Sanitär GmbH', 'Personal', 'AccountButton'
     Open-Line 'Ada Lovelace' 'GivenBox'
-    Assert-Reachable 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
-        'NotesBox', 'FavoriteBox'
+    Invoke-Element (Wait-Id 'AddAddressButton')
+    Test-View 'Contact' 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
+        'NotesBox', 'FavoriteBox', 'Phone number', 'Street', 'Remove address'
+    Assert-NoGaps
+}
+
+Check 'the same for notes, questions and signing in' {
+    $script:gaps = @()
+    Switch-Account 'kept'
+    $unreadable = 'Changes on this device could not be read.'
+    Wait-Name $unreadable | Out-Null
+    Test-View 'Notes' 'WaitingButton', 'CloseButton', 'NewButton'
+    Invoke-Element (Get-NoteButton $unreadable 'CloseButton' 'Close')
+    Wait-Name 'Discard changes?' | Out-Null
+    Test-View 'Question' 'Discard', 'Cancel' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the question to go' { -not (Find-Name 'Discard changes?') } | Out-Null
+
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Invoke-Element (Wait-Name 'Sign out anyway' $types::Button)
+    Toggle-Element (Wait-Id 'OwnServer')
+    Wait-Id 'ServerField' | Out-Null
+    Test-View 'Sign-in' 'NameField', 'PasswordField', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton'
+    Toggle-Element (Wait-Id 'OwnServer')
+    Send-Name 'two-factor'
+    Wait-Id 'CodeField' | Out-Null
+    Test-View 'Code' 'CodeField', 'MethodButton', 'ConfirmButton', 'BackButton'
+    Assert-NoGaps
 }
 
 Set-Theme $false
