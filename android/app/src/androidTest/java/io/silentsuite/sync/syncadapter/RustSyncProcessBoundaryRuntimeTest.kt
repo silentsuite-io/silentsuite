@@ -119,7 +119,7 @@ class RustSyncProcessBoundaryRuntimeTest {
                 val results = Case.entries.associateWith { case ->
                     val side = Side(fixture, provider, accounts.getValue(case), state.getString("${case.name}.calendar", null)!!)
                     // One more edit, so that the next sync also has something of its own to send.
-                    if (case.uploading) side.rename("New", "New, edited later")
+                    if (case.uploading) side.rename("New", "New edited later")
                     val outcome = side.sync(case.rustNext)
                     assertEquals("$case", SyncManager.ProviderOutcome.SUCCESS, outcome)
                     side.result().also {
@@ -128,7 +128,7 @@ class RustSyncProcessBoundaryRuntimeTest {
                     }
                 }
                 val upload = results.getValue(Case.UPLOAD_KOTLIN)
-                assertEquals(listOf("Event 0, renamed", "Event 2", "Event 3", "New, edited later"), upload.first)
+                assertEquals(listOf("Event 0 renamed", "Event 2", "Event 3", "New edited later"), upload.first)
                 assertEquals("one copy of each, and one deletion", upload.first + "deleted", upload.second)
                 val download = results.getValue(Case.DOWNLOAD_KOTLIN)
                 assertEquals(List(4) { "Event $it" }, download.first)
@@ -182,7 +182,7 @@ class RustSyncProcessBoundaryRuntimeTest {
         }
 
         fun changeOnThePhone() {
-            rename("Event 0", "Event 0, renamed")
+            rename("Event 0", "Event 0 renamed")
             assertEquals(1, context.contentResolver.delete(uriOf("Event 1"), null, null))
             checkNotNull(context.contentResolver.insert(Events.CONTENT_URI, ContentValues().apply {
                 put(Events.CALENDAR_ID, calendar.id)

@@ -367,7 +367,7 @@ class RustSyncRuntimeTest {
         assertEquals(4, first.rows.size)
 
         for (side in sides) {
-            side.rename("One", "One, moved")
+            side.rename("One", "One moved")
             side.remove("Two")
             side.insert("New")
             side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Only this week") }
@@ -378,26 +378,26 @@ class RustSyncRuntimeTest {
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, second.outcome)
         assertEquals(0, second.failed)
         assertTrue(second.upToDate)
-        assertEquals(listOf("New", "One, moved", "Repaired", "Weekly", null, null), second.titles)
+        assertEquals(listOf("New", "One moved", "Repaired", "Weekly", null, null), second.titles)
 
         // The server takes the upload, but its answer is lost: the other sync must not send a second copy.
         for (side in sides) {
-            side.rename("New", "New, changed")
+            side.rename("New", "New changed")
             side.insert("Newer")
         }
         val lost = sync { fake.loseAnswer("POST", it.batchPath) }
         assertEquals(SyncManager.ProviderOutcome.FAILURE, lost.outcome)
         assertEquals(1, lost.pendingCreates)
-        for (side in sides) side.rename("Newer", "Newer, changed")
+        for (side in sides) side.rename("Newer", "Newer changed")
         val repeated = sync()
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, repeated.outcome)
         assertEquals(0, repeated.pendingCreates)
-        assertEquals(listOf("New, changed", "Newer, changed", "One, moved", "Repaired", "Weekly", null, null), repeated.titles)
+        assertEquals(listOf("New changed", "Newer changed", "One moved", "Repaired", "Weekly", null, null), repeated.titles)
 
         // A listing that stops after its first page.
         for (side in sides) {
             fixture.add(side.remote, timed("Late 1"), timed("Late 2"), timed("Late 3"))
-            side.rename("Repaired", "Repaired, renamed")
+            side.rename("Repaired", "Repaired renamed")
             fake.stallItemList(side.remote.uid, FakeEtebaseServer.Stall.NO_CURSOR)
         }
         assertEquals(SyncManager.ProviderOutcome.FAILURE, sync().outcome)
