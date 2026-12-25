@@ -112,8 +112,8 @@ export default function AuthLayout({
             </p>
           </div>
         </div>
-        {/* Trust signals bar */}
-        <div className={`mb-3 sm:mb-6 flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs transition-colors ${
+        {/* Trust signals bar; hidden on phones during signup so the form starts higher. */}
+        <div className={`mb-3 sm:mb-6 ${isSignupFlow ? 'hidden sm:flex' : 'flex'} flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs transition-colors ${
           isDark ? 'text-navy-400' : 'text-gray-500'
         }`}>
           <div className="flex items-center gap-1.5">
