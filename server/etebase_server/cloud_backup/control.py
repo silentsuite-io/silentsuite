@@ -171,7 +171,8 @@ def request_run(user):
         raise _too_many(limits.run_requested_at + RUN_PAUSE - now)
     row = _connected(user)
     row.next_run_at, row.attempts = now, 0
-    row.save(update_fields=["next_run_at", "attempts"])
+    row.can_delete = True  # The user may have allowed it since. The run finds out.
+    row.save(update_fields=["next_run_at", "attempts", "can_delete"])
     limits.run_requested_at = now
     limits.save()
 

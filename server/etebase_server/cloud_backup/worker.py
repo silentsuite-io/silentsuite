@@ -48,6 +48,10 @@ FINAL = frozenset((
 ))
 RETRY_AFTER = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
 MAX_RETRY_AFTER_SECONDS = 3600
+# Deletes that may fail in one clean-up before the rest is left for the next run.
+FAILED_DELETES = 3
+# Unfinished uploads we remember in order to delete them. Beyond that the oldest are forgotten.
+LEFTOVERS = 10
 
 
 class Fenced(Exception):
@@ -233,12 +237,10 @@ def _check(job):
     """Show that we can write, read back and delete in the folder, before any backup goes there."""
     if job.dav.address.make_folder:
         job.ask(job.dav.make_folder)
-    name = f"silentsuite-check-{_random()}"
+    _delete_leftovers(job, failures=1)  # A check has little time.
     data = secrets.token_bytes(32)
-    job.ask(job.dav.put, name, BytesIO(data))
-    if not job.ask(job.dav.matches, name, len(data), hashlib.sha256(data).hexdigest()):
-        raise CloudError("internal")
-    job.delete(name)
+    name = f"silentsuite-check-{_random()}"
+    job.remove(_upload(job, name, BytesIO(data), len(data), hashlib.sha256(data).hexdigest()))
     with _ending(job.ticket) as row:
         row.state, row.error, row.damaged, row.attempts = "active", "", 0, 0
         row.checked = True
@@ -259,12 +261,18 @@ def _run(job):
         # An upload and a download at the slowest speed we accept must fit in the time of one run.
         if 2 * (BASE_SECONDS + size / BYTES_PER_SECOND) + 300 > RUN_SECONDS:
             raise TooLarge
-        for leftover in job.config.files.filter(state="uploading"):
-            job.remove(leftover)
+        _delete_leftovers(job)
         newest = job.config.files.filter(state="verified").order_by("-pk").first()
         if newest is None or newest.sha256 != sha256 or not _still_there(job, newest):
-            _upload(job, spool, size, sha256, damaged)
-    _prune(job, damaged)
+            name = f"silentsuite-backup-{timezone.now():%Y%m%dT%H%M%SZ}-{_random()}.ssbackup"
+            file = _upload(job, name, spool, size, sha256, damaged)
+            with _locked(job.ticket):
+                file.state = "verified"
+                file.save(update_fields=["state"])
+    try:
+        _prune(job, damaged)
+    except CloudError:
+        pass  # The new copy is safe, so the run succeeded. The next one deletes what is still too much.
     with _ending(job.ticket) as row:
         now = timezone.now()
         row.attempts, row.damaged = 0, damaged
@@ -291,18 +299,36 @@ def _still_there(job, file):
         raise
 
 
-def _upload(job, spool, size, sha256, damaged):
-    name = f"silentsuite-backup-{timezone.now():%Y%m%dT%H%M%SZ}-{_random()}.ssbackup"
-    # Stored first, so the next run finds and deletes what an interrupted upload left behind.
+def _upload(job, name, stream, size, sha256, damaged=0):
+    # Stored first, so the next job finds and deletes what an interrupted upload left behind.
     with _locked(job.ticket) as row:
         file = row.files.create(name=name, size=size, sha256=sha256, damaged=damaged)
-    job.ask(job.dav.put, name, spool)
+    job.ask(job.dav.put, name, stream)
     if not job.ask(job.dav.matches, name, size, sha256):
         job.remove(file)
         raise CloudError("internal")
+    return file
+
+
+def _clean_up(job, files, failures=FAILED_DELETES):
+    """Delete files of our ledger. One that cannot be deleted right now stays in it for the next run."""
+    for file in files:
+        try:
+            job.remove(file)
+        except CloudError as error:
+            # Anything else, such as a refused login, also applies to every other request.
+            if error.code not in ("unreachable", "not_found"):
+                raise
+            failures -= 1
+            if not failures:
+                return
+
+
+def _delete_leftovers(job, failures=FAILED_DELETES):
+    unfinished = job.config.files.filter(state="uploading").order_by("-pk")
+    _clean_up(job, unfinished, failures)
     with _locked(job.ticket):
-        file.state = "verified"
-        file.save(update_fields=["state"])
+        BackupFile.objects.filter(pk__in=[file.pk for file in unfinished.all()[LEFTOVERS:]]).delete()
 
 
 def _prune(job, damaged):
@@ -314,8 +340,7 @@ def _prune(job, damaged):
     incomplete = [file for file in files if file.damaged]
     complete = [file for file in files if not file.damaged]
     candidates = incomplete if damaged else incomplete + complete
-    for file in candidates[:max(0, len(candidates) - keep)]:
-        job.remove(file)
+    _clean_up(job, candidates[:max(0, len(candidates) - keep)])
 
 
 def sweep():

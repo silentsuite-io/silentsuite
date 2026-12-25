@@ -96,8 +96,9 @@ ETEBASE_CLOUD_BACKUP_KEYRING = os.environ.get("ETEBASE_CLOUD_BACKUP_KEYRING", ""
 ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE = env_flag("ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE")
 # Where a backup is built before its upload. Empty means the system's temporary directory.
 ETEBASE_CLOUD_BACKUP_SPOOL_DIR = os.environ.get("ETEBASE_CLOUD_BACKUP_SPOOL_DIR", "")
-# The restore page is proven to open files up to the default size.
-ETEBASE_CLOUD_BACKUP_MAX_BYTES = env_byte_limit("ETEBASE_CLOUD_BACKUP_MAX_BYTES", 268435456, 1048576, 1073741824)
+# The restore page is proven to open files up to the default size. The maximum (405 MiB) is what a slow cloud
+# can still take and give back within the worker's one hour for a run.
+ETEBASE_CLOUD_BACKUP_MAX_BYTES = env_byte_limit("ETEBASE_CLOUD_BACKUP_MAX_BYTES", 268435456, 1048576, 424673280)
 # A comma-separated list of login names. When set, everyone else sees a server without this feature.
 ETEBASE_CLOUD_BACKUP_ONLY = os.environ.get("ETEBASE_CLOUD_BACKUP_ONLY", "")
 # Only trust X-Forwarded-For when an operator explicitly says the server is

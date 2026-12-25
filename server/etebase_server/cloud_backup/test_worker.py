@@ -15,9 +15,10 @@ from django.utils import timezone
 
 from etebase_server.django.models import CollectionItem
 from etebase_server.fastapi.test_list_limits import _add_collection, _add_item, _uid
+from etebase_server.fastapi.test_request_body_limits import _settings_probe
 
 from . import control, sealing, test_owner, test_snapshot, webdav, worker
-from .models import BackupConfig, BackupFile
+from .models import BackupConfig, BackupFile, BackupUser
 
 pytestmark = pytest.mark.django_db(transaction=True)
 private_logs = test_owner.private_logs
@@ -149,7 +150,7 @@ def test_failed_check_is_repeated_before_any_backup(cloud):
     assert cloud.step() == ["MKCOL", "PUT"]
     assert cloud.outcome == ("error", "unreachable")
     del cloud.dav.answers["PUT"]
-    assert cloud.step() == ["MKCOL", "PUT", "GET", "DELETE"]
+    assert cloud.step() == ["MKCOL", "DELETE", "PUT", "GET", "DELETE"]
     assert cloud.outcome == ("active", "")
 
 
@@ -158,6 +159,23 @@ def test_check_reads_back_what_it_wrote(cloud):
     cloud.dav.answers["GET"] = lambda handler: handler.reply(200, b"x" * 32)
     cloud.step()
     assert cloud.outcome == ("error", "internal") and not cloud.row.checked
+    assert not cloud.dav.files and not BackupFile.objects.exists()
+
+
+def test_file_of_a_failed_check_is_deleted_by_the_next_one(cloud):
+    cloud.connect()
+    cloud.dav.answer("GET", 503)
+    assert cloud.step() == ["PUT", "GET"]
+    [left] = cloud.dav.files
+    assert cloud.account.view()["config"]["fileCount"] == 0
+    # Also when the user connects the same folder again. A folder that will not delete it now is no obstacle.
+    cloud.connect(password="new private password")
+    cloud.dav.answer("DELETE", 503)
+    assert cloud.step() == ["DELETE", "PUT", "GET"]
+    del cloud.dav.answers["GET"], cloud.dav.answers["DELETE"]
+    assert cloud.step() == ["DELETE", "DELETE", "PUT", "GET", "DELETE"]
+    assert FOLDER + "silentsuite-check-" in left and not cloud.dav.files and not BackupFile.objects.exists()
+    assert cloud.outcome == ("active", "")
 
 
 def test_unchanged_data_is_not_uploaded_again(connected):
@@ -234,6 +252,65 @@ def test_interrupted_upload_is_cleaned_up(connected):
     assert len(connected.files) == 2
 
 
+def leave_unfinished(cloud):
+    """An upload that failed after the server had stored the file."""
+    cloud.dav.answer("GET", 503)
+    cloud.backup()
+    del cloud.dav.answers["GET"]
+    file = cloud.row.files.get(state="uploading")
+    assert FOLDER + file.name in cloud.dav.files
+    return file
+
+
+@pytest.mark.parametrize("status", [503, 423, 409])
+def test_unfinished_file_that_cannot_be_deleted_now_stops_no_backup(connected, status):
+    connected.step()
+    file, success = leave_unfinished(connected), connected.row.last_success_at
+    connected.dav.answer("DELETE", status)
+    assert connected.step() == ["DELETE", "PUT", "GET"]
+    assert connected.outcome == ("active", "") and connected.row.last_success_at > success
+    assert connected.row.files.get(state="uploading") == file
+    del connected.dav.answers["DELETE"]
+    assert connected.step() == ["DELETE", "HEAD"]
+    assert FOLDER + file.name not in connected.dav.files
+    assert [f.state for f in connected.row.files.all()] == ["verified"] * 2
+
+
+def test_refused_login_during_the_clean_up_stops_the_run(connected):
+    leave_unfinished(connected)
+    connected.dav.answer("DELETE", 401)
+    assert connected.step() == ["DELETE"]
+    assert connected.outcome == ("error", "unauthorized") and connected.row.next_run_at is None
+
+
+def test_unfinished_files_are_not_remembered_without_limit(connected):
+    connected.step()
+    files = [test_owner.add_file(connected.account, f"silentsuite-check-{n:06}", "uploading") for n in range(14)]
+    connected.dav.answer("DELETE", 503)
+    connected.change()
+    assert connected.step() == ["DELETE"] * worker.FAILED_DELETES + ["PUT", "GET"]
+    assert connected.outcome == ("active", "")
+    kept = connected.row.files.filter(state="uploading").order_by("pk")
+    assert list(kept) == files[-worker.LEFTOVERS:]
+
+
+@pytest.mark.parametrize("status", [503, 401])
+def test_failed_clean_up_of_old_copies_is_no_failed_backup(connected, status):
+    connected.step()
+    connected.backup()
+    success, old = connected.row.last_success_at, connected.files
+    connected.dav.answer("DELETE", status)
+    assert connected.backup() == ["PUT", "GET", "DELETE"]
+    assert connected.outcome == ("active", "") and connected.row.last_success_at > success
+    assert connected.row.attempts == 0 and connected.row.next_run_at > timezone.now() + timedelta(hours=23)
+    assert connected.files[:2] == old and connected.row.files.filter(state="verified").count() == 3
+    # The next run makes up for it, also without anything new.
+    del connected.dav.answers["DELETE"]
+    newest = connected.files[1:]
+    assert connected.step() == ["HEAD", "DELETE"]
+    assert connected.files == newest and connected.row.files.count() == 2
+
+
 def test_folder_without_the_right_to_delete(cloud):
     cloud.dav.answer("DELETE", 403)
     cloud.connect(keep=1)
@@ -253,6 +330,15 @@ def test_right_to_delete_is_lost_later(connected):
     assert connected.outcome == ("active", "") and not connected.row.can_delete
     assert connected.backup() == ["PUT", "GET"]
     assert len(connected.files) == 4
+    # "Back up now" tries again, whether or not the user has given the right back.
+    connected.account.send("POST", "run/")
+    assert connected.step() == ["HEAD", "DELETE"] and not connected.row.can_delete
+    del connected.dav.answers["DELETE"]
+    assert connected.step() == ["HEAD"]
+    BackupUser.objects.update(run_requested_at=None)
+    connected.account.send("POST", "run/")
+    assert connected.step() == ["HEAD", "DELETE", "DELETE"] and connected.row.can_delete
+    assert len(connected.files) == 2
 
 
 # Failures
@@ -351,6 +437,16 @@ def test_limits():
     assert (worker.RUN_SECONDS, worker.CHECK_SECONDS, worker.LEASE) == (3600, 120, timedelta(seconds=120))
     # The default size fits in one run.
     assert 2 * (webdav.BASE_SECONDS + 268435456 / webdav.BYTES_PER_SECOND) + 300 <= worker.RUN_SECONDS
+
+
+def test_server_refuses_a_size_that_no_run_could_finish():
+    largest = int(((worker.RUN_SECONDS - 300) / 2 - webdav.BASE_SECONDS) * webdav.BYTES_PER_SECOND)
+    show = "import etebase_server.settings as s; print(s.ETEBASE_CLOUD_BACKUP_MAX_BYTES)"
+    accepted = _settings_probe({"ETEBASE_CLOUD_BACKUP_MAX_BYTES": str(largest)}, show)
+    assert accepted.returncode == 0 and accepted.stdout.strip() == str(largest)
+    refused = _settings_probe({"ETEBASE_CLOUD_BACKUP_MAX_BYTES": str(largest + 1)}, show)
+    assert refused.returncode != 0
+    assert f"ETEBASE_CLOUD_BACKUP_MAX_BYTES must be a whole number of bytes from 1048576 to {largest}" in refused.stderr
 
 
 @pytest.mark.parametrize("days,late,expected", [
@@ -470,8 +566,9 @@ def test_replaced_during_a_run(connected, during, folder, disconnect):
     assert after == [(BackupConfig.objects.values().get(), list(BackupFile.objects.values()))]
     assert connected.outcome == ("checking", "") and connected.row.keep == 5
     assert not any(path.startswith(OTHER) for _, path, _ in connected.dav.requests)
-    # The new connection starts as usual.
-    assert connected.step() == ["PUT", "GET", "DELETE"]
+    # The new connection starts as usual, after deleting what the old one left in the same folder.
+    leftover = ["DELETE"] * connected.row.files.filter(state="uploading").count()
+    assert connected.step() == leftover + ["PUT", "GET", "DELETE"]
     assert connected.outcome == ("active", "")
 
 
