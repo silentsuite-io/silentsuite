@@ -99,7 +99,7 @@ final class ReminderTests: AppTestCase {
         closeSettings(app)
         XCTAssertFalse(app.wait(for: .notRunning, timeout: 2))
 
-        XCUIApplication(bundleIdentifier: "com.apple.dock").icons
+        XCUIApplication(bundleIdentifier: "com.apple.dock").dockItems
             .matching(NSPredicate(format: "label BEGINSWITH 'SilentSuite' OR title BEGINSWITH 'SilentSuite'"))
             .firstMatch.click()
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
