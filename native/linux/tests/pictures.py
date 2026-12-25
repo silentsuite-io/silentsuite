@@ -29,7 +29,7 @@ class Pictures(ui.AppTestCase):
         self.theme = theme
         self.launch(
             '--demo', zone='Europe/Berlin', is_installed=True, clock='12h', ADW_DEBUG_COLOR_SCHEME=scheme,
-            SILENTSUITE_DEMO_NOW='2026-12-24T10:05:00', LC_TIME='en_GB.UTF-8')
+            SILENTSUITE_DEMO_NOW='2026-12-24T10:05:00', LC_TIME='en_GB.UTF-8', has_lists=True)
         self.see('Stand-up,', timeout=30)
         self.wait(self.has_focus, 'the window gets no keys')
         # Without its borders the window has just the size of the web page.

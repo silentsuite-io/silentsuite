@@ -146,7 +146,8 @@ class Notifications:
 
 
 class AppTestCase(unittest.TestCase):
-    def launch(self, *arguments, zone='Etc/UTC', is_installed=False, clock='24h', **environment):
+    def launch(self, *arguments, zone='Etc/UTC', is_installed=False, clock='24h', has_lists=False,
+               **environment):
         home = tempfile.mkdtemp()
         self.home = pathlib.Path(home)
         self.app_id = 'io.silentsuite.SilentSuite.' + ('Demo' if '--demo' in arguments else 'Test')
@@ -161,10 +162,10 @@ class AppTestCase(unittest.TestCase):
         settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
         settings.parent.mkdir()
         settings.write_text('[Settings]\ngtk-enable-animations=false\n')
-        # Otherwise it depends on how much of the screen the borders of the window take.
+        # With the whole sidebar there is twice as much for `nodes` to go through.
         self.choices = self.home / self.app_id / 'window.ini'
         self.choices.parent.mkdir()
-        self.choices.write_text('[Window]\nSidebarCollapsed=false\n')
+        self.choices.write_text(f'[Window]\nSidebarCollapsed={str(not has_lists).lower()}\n')
         self.environment = {
             **os.environ,
             'TZ': zone,
@@ -458,7 +459,7 @@ class DemoTests(AppTestCase):
     """On the core's made-up account."""
 
     def test_month(self):
-        self.launch_demo()
+        self.launch_demo(has_lists=True)
         for name in ['Personal', 'Work', 'Familie', 'Team holidays']:
             self.assertTrue(self.controls(f'Hide {name}'), name)
         self.see('Lisbon,')
@@ -477,7 +478,7 @@ class DemoTests(AppTestCase):
         self.see(f'{today:%B %Y}')
 
     def test_sidebar_and_theme(self):
-        self.launch_demo()
+        self.launch_demo(has_lists=True, is_installed=True)
         self.press('Tasks')
         self.see('Hide Shared')
         today = datetime.datetime.now(datetime.timezone.utc).date()
@@ -974,7 +975,7 @@ class TaskTests(AppTestCase):
         time.sleep(0.5)
 
     def test_list(self):
-        self.launch_tasks()
+        self.launch_tasks(has_lists=True)
         for heading in ['Overdue', 'Today', 'Next 7 Days', 'Later', 'No Date', 'Completed', 'Cancelled']:
             self.see(heading)
         self.see('New Task')
@@ -1091,7 +1092,7 @@ class ContactTests(AppTestCase):
         self.contact_closes()
 
     def test_list_and_card(self):
-        self.launch_contacts()
+        self.launch_contacts(has_lists=True)
         self.see('New Contact')
         # The keys of the calendar do not move it while it is not shown.
         key('alt+Right', 'alt+1')
@@ -1656,7 +1657,7 @@ class RealTests(AppTestCase):
         self.other_client('signup')
         self.other_client('add', text=self.event('First', 10))
 
-        self.launch()
+        self.launch(has_lists=True)
         self.sign_in('not-the-password')
         self.see_text('Wrong email')
         self.type(password, 'Password')
@@ -1725,7 +1726,7 @@ class RealTests(AppTestCase):
             self.other_client('tasks', 'add', text=self.task(title))
         self.other_client('contacts', 'add', text=self.contact('Ada', 'Lovelace', 102))
         self.other_client('contacts', 'add', text=self.contact('Mary', 'Somerville', 103))
-        self.launch()
+        self.launch(has_lists=True)
         self.sign_in(password)
         self.see('First,', timeout=30)
 
