@@ -708,6 +708,14 @@ def _unique_json_object(pairs):
     return result
 
 
+def test_every_android_module_runs_its_unit_tests_in_ci():
+    workflow = (ROOT / ".github/workflows/build-android.yml").read_text(encoding="utf-8")
+    modules = sorted(path.parent.parent.name for path in (ROOT / "android").glob("*/src/test"))
+    assert "app" in modules
+    missing = [module for module in modules if f" {module}:testDebugUnitTest" not in workflow]
+    assert missing == []
+
+
 def test_runtime_ledger_model_fails_closed_for_every_executed_noncanonical_testcase():
     canonical = {("CanonicalTest", "expected")}
     expected = set(canonical)
