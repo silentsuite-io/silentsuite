@@ -325,12 +325,13 @@ class AppTestCase(unittest.TestCase):
         key(with_key)
 
     def choose(self, field, index):
-        """From a drop-down. A key can get lost while it opens, so the row says when it is reached."""
+        """From a drop-down. A key can get lost while it opens, so the row says when it is reached. `index`
+        is counted from the end, because the value it has now can be a row as well, before the others."""
         def rows():
             boxes = [node for node in self.nodes(field) if node.get_role() == Atspi.Role.COMBO_BOX]
             return [node for box in boxes for node in walk(box) if node.get_role() == Atspi.Role.LIST_ITEM]
         self.press(field)
-        self.wait(lambda: len(rows()) > index, f'“{field}” does not open')
+        self.wait(lambda: len(rows()) > 3, f'“{field}” does not open')
         for _ in range(12):
             if has(rows()[index], Atspi.StateType.FOCUSED):
                 break
@@ -1175,7 +1176,7 @@ class TaskTests(AppTestCase):
         self.launch_tasks()
         self.create('Paint the fence')
         self.press('Due')
-        self.choose('Priority', 3)
+        self.choose('Priority', -2)
         self.type('Garden', 'Add Label')
         self.screenshot('task-new')
         self.press('Save')
@@ -1184,7 +1185,7 @@ class TaskTests(AppTestCase):
         self.see('Garden')
 
         self.open_task('Paint the fence')
-        self.choose('Status', 1)
+        self.choose('Status', -3)
         self.type('Paint the shed', 'Title')
         self.press('Save')
         self.editor_closes()

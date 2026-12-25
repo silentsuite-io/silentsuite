@@ -126,7 +126,7 @@ class Pictures(ui.AppTestCase):
         self.click_on('All day')
         self.type('Concert', 'Title')
         self.type('Philharmonie', 'Location')
-        self.open_rule('Weekly', 2)
+        self.open_rule('Weekly', -3)
         self.focus(lambda: [self.field('Title')], 'the title')
         key('End')
         self.roll(4)
@@ -191,8 +191,8 @@ class Pictures(ui.AppTestCase):
         self.press(f'{title},')
         self.is_opened(title)
 
-    def open_rule(self, name, steps):
-        self.choose('Repeat frequency,', steps)
+    def open_rule(self, name, index):
+        self.choose('Repeat frequency,', index)
         self.see(f'Repeat frequency, {name}')
         self.press('Custom')
         self.see('Simple')
