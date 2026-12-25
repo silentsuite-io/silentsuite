@@ -21,14 +21,20 @@ wait_for() {  # seconds, command...
 }
 dashboard() { curl -fsS -m 5 "http://127.0.0.1:$port/" 2>/dev/null; }
 serves() { dashboard >/dev/null; }
-running() { pgrep -f "^$app/" >/dev/null; }
+pids() {  # of the app and its browser helpers
+  local link
+  for link in /proc/[0-9]*/exe; do
+    case "$(sudo readlink "$link" || true)" in "$app"/*) link=${link#/proc/}; echo "${link%/exe}" ;; esac
+  done
+}
+running() { [ -n "$(pids)" ]; }
 stopped() { ! running; }
 start() { "$exe" --background > "$work/app-$1.log" 2>&1 & wait_for 90 serves || fail "$1: the app serves its dashboard"; ok "$1: the app serves its dashboard"; }
 # Chromium's outer sandbox layer: a browser helper in a user namespace of its own.
 sandboxed() {
   local own pid space
   own=$(readlink /proc/self/ns/user)
-  for pid in $(pgrep -f "^$app/_internal/.*QtWebEngineProcess"); do
+  for pid in $(pids); do
     space=$(sudo readlink "/proc/$pid/ns/user") || continue
     [ "$space" = "$own" ] || return 0
   done
@@ -63,11 +69,13 @@ ok "the installed app runs with the full browser sandbox"
 ok "start at sign-in can be changed in the app"
 
 # Update over the running app.
+running || fail "the app is still running before the update"
 sudo dpkg -i "$deb"
 wait_for 10 stopped || fail "the update closed the running app"
 ok "the update closed the running app and its browser helpers"
 start "after the update"
 
+running || fail "the app is still running before it is removed"
 sudo apt-get remove -y silentsuite-bridge-desktop
 wait_for 10 stopped || fail "removing it closed the running app"
 for path in $app $menu $profile; do
