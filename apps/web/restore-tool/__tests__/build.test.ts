@@ -7,7 +7,7 @@ it('builds one self-contained page that may not use the network', async () => {
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1]
   expect(policy?.split('; ')).toEqual([
     "default-src 'none'", "script-src 'unsafe-inline' 'wasm-unsafe-eval'", "style-src 'unsafe-inline'",
-    'connect-src data:', 'worker-src blob:', "form-action 'none'",
+    'connect-src data:', 'worker-src blob:', "form-action 'none'", "base-uri 'none'",
   ])
   expect(html.indexOf(policy!)).toBeLessThan(html.indexOf('<script'))
   // One inline script and nothing loaded from elsewhere.

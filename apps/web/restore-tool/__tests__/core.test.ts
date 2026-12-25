@@ -113,7 +113,7 @@ describe('openBackup', () => {
     ]) await expect(openBackup(file, PASSWORD)).rejects.toMatchObject(problem('damaged'))
   })
 
-  it('refuses a record longer than any this format writes', async () => {
+  it('refuses a record that runs past the end of the file', async () => {
     const file = backupFile(records)
     file.set([0xff, 0xff, 0xff, 0xff], 10)
     await expect(openBackup(file, PASSWORD)).rejects.toMatchObject(problem('damaged'))
@@ -138,6 +138,21 @@ describe('openBackup', () => {
 })
 
 describe('restoreFiles', () => {
+  it('skips and counts a record over the size limit, and restores the rest', async () => {
+    const oversized = new Uint8Array(512 * 1024 * 1024 + 1)
+    const backup = await openBackup(backupFile([...records, oversized], { items: 9 }), PASSWORD)
+    expect(backup).toMatchObject({ itemCount: 8, unreadableRecords: 1 })
+    expect((await restoreFiles(backup)).counts)
+      .toEqual({ events: 2, tasks: 1, contacts: 1, notes: 3, other: 1, unreadable: 1 })
+    // It explains one missing item, not two.
+    await expect(openBackup(backupFile([...records, oversized], { items: 10 }), PASSWORD)).rejects.toMatchObject(problem('damaged'))
+  })
+
+  it('passes on how much was already missing when the server made the file', async () => {
+    await expect(openBackup(backupFile(records), PASSWORD)).resolves.toMatchObject({ damaged: 0 })
+    await expect(openBackup(backupFile(records, { damaged: 2 }), PASSWORD)).resolves.toMatchObject({ damaged: 2 })
+  })
+
   it('writes the files "Export All Data" writes', async () => {
     const { zip, counts } = await restoreFiles(await openBackup(backupFile(records), PASSWORD))
     expect(counts).toEqual({ events: 2, tasks: 1, contacts: 1, notes: 3, other: 1, unreadable: 0 })

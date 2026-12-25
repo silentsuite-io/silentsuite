@@ -37,12 +37,13 @@ function clearResult() {
   result.hidden = true
 }
 
-function showResult(found: RestoreCounts) {
+function showResult(found: RestoreCounts, damaged: number) {
   counts.replaceChildren(...[
     plural(found.events, 'event'), plural(found.tasks, 'task'), plural(found.contacts, 'contact'), plural(found.notes, 'note'),
   ].map((text) => Object.assign(document.createElement('li'), { textContent: text })))
   leftOut.textContent = [
     found.unreadable > 0 ? `${plural(found.unreadable, 'item')} could not be read.` : '',
+    damaged > 0 ? `${plural(damaged, 'item')} ${damaged === 1 ? 'was' : 'were'} already damaged on the server.` : '',
     found.other > 0 ? `${plural(found.other, 'app data item')} not included.` : '',
   ].filter(Boolean).join(' ')
   result.hidden = false
@@ -66,7 +67,7 @@ form.addEventListener('submit', async (event) => {
     const restored = await restoreFiles(backup)
     archive = await restored.zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true })
     password.value = ''
-    showResult(restored.counts)
+    showResult(restored.counts, backup.damaged)
   } catch (error) {
     // Only the error's kind is shown: a message could carry decrypted text.
     problem.textContent = error instanceof BackupError

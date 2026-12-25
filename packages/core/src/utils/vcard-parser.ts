@@ -1,3 +1,5 @@
+import { utf8Size } from './utf8.js';
+
 /**
  * Lightweight vCard 3.0 (RFC 2426) parser/generator.
  * Supports common contact properties with line folding and escaping.
@@ -124,15 +126,12 @@ function splitCommaValues(value: string): string[] {
 
 // ── Line folding ──
 
-// Not Node's Buffer: a plain browser page, such as the offline restore tool, has none.
-const utf8 = new TextEncoder();
-
 function foldLine(line: string): string {
   const parts: string[] = [];
   let current = '';
   let octets = 0;
   for (const character of line) {
-    const size = utf8.encode(character).length;
+    const size = utf8Size(character);
     if (octets + size > 75) {
       parts.push(current);
       current = ' '; // The continuation marker counts towards the next line's limit.
@@ -544,7 +543,7 @@ function foldRetainedLine(line: string): string {
     let end = start;
     let bytes = 0;
     while (end < chars.length) {
-      const charBytes = utf8.encode(chars[end]!).length;
+      const charBytes = utf8Size(chars[end]!);
       if (end > start && bytes + charBytes > limit) break;
       bytes += charBytes;
       end++;

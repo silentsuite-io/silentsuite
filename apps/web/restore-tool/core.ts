@@ -35,6 +35,7 @@ import {
 import { buildNotesArchive, readNotesForExport } from '@/app/lib/notes-export'
 
 const MAGIC = 'SSBACKUP1\n'
+// The writer keeps every record below this. A longer one is not decoded, only skipped and counted.
 const MAX_RECORD_BYTES = 512 * 1024 * 1024
 
 export type BackupProblem = 'not-a-backup' | 'newer-format' | 'damaged' | 'wrong-password' | 'newer-backup-unusable'
@@ -70,12 +71,14 @@ interface ParsedBackup {
   account: AccountRecord
   collections: { record: CollectionRecord; items: ItemRecord[] }[]
   itemCount: number
+  unreadableRecords: number
+  damaged: number
 }
 
 type BackupRecord = { t?: unknown } & Record<string, unknown>
 
-/** The records of the file with the offset each starts at. The first one is always a readable header. */
-function* readRecords(bytes: Uint8Array): Generator<{ start: number; end: number; record: BackupRecord }> {
+/** The records of the file with the offset each starts at; `record` is null for one that is too long to read. */
+function* readRecords(bytes: Uint8Array): Generator<{ start: number; record: BackupRecord | null }> {
   const magic = new TextDecoder().decode(bytes.subarray(0, MAGIC.length))
   if (magic !== MAGIC) {
     if (magic.startsWith('SSBACKUP')) throw new BackupError(bytes.length < MAGIC.length ? 'damaged' : 'newer-format')
@@ -87,7 +90,12 @@ function* readRecords(bytes: Uint8Array): Generator<{ start: number; end: number
     if (start + 4 > bytes.length) throw new BackupError('damaged')
     const length = view.getUint32(start)
     const end = start + 4 + length
-    if (length > MAX_RECORD_BYTES || end > bytes.length) throw new BackupError('damaged')
+    if (end > bytes.length) throw new BackupError('damaged')
+    if (length > MAX_RECORD_BYTES) {
+      yield { start, record: null }
+      start = end
+      continue
+    }
     let record: unknown
     try {
       record = decode(bytes.subarray(start + 4, end))
@@ -95,12 +103,12 @@ function* readRecords(bytes: Uint8Array): Generator<{ start: number; end: number
       throw new BackupError('damaged')
     }
     if (!record || typeof record !== 'object') throw new BackupError('damaged')
-    yield { start, end, record: record as BackupRecord }
+    yield { start, record: record as BackupRecord }
     start = end
   }
 }
 
-function readAccount(record: BackupRecord | undefined): AccountRecord {
+function readAccount(record: BackupRecord | null | undefined): AccountRecord {
   if (record?.t !== 'header') throw new BackupError('damaged')
   if (record.format !== 1) throw new BackupError('newer-format')
   const account = record.account as Partial<AccountRecord> | undefined
@@ -110,7 +118,7 @@ function readAccount(record: BackupRecord | undefined): AccountRecord {
   return account as AccountRecord
 }
 
-function firstRecord(bytes: Uint8Array): BackupRecord | undefined {
+function firstRecord(bytes: Uint8Array): BackupRecord | null | undefined {
   for (const { record } of readRecords(bytes)) return record
 }
 
@@ -120,12 +128,15 @@ async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
   const account = readAccount(firstRecord(bytes))
   const collections = new Map<string, ParsedBackup['collections'][number]>()
   let itemCount = 0
-  let last: { start: number; record: BackupRecord } | undefined
+  let unreadableRecords = 0
+  let last: { start: number; record: BackupRecord | null } | undefined
   for (const { start, record } of readRecords(bytes)) {
-    if (last?.record.t === 'end') throw new BackupError('damaged')
+    if (last?.record?.t === 'end') throw new BackupError('damaged')
     last = { start, record }
     // Record types this version does not know are skipped: additions keep the format number.
-    if (record.t === 'col') {
+    if (!record) {
+      unreadableRecords += 1
+    } else if (record.t === 'col') {
       const collection = record as unknown as CollectionRecord
       if (typeof collection.item?.uid !== 'string') throw new BackupError('damaged')
       collections.set(collection.item.uid, { record: collection, items: [] })
@@ -138,11 +149,15 @@ async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
   if (!last || end?.t !== 'end' || !(end.sha256 instanceof Uint8Array)) throw new BackupError('damaged')
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(0, last.start) as BufferSource))
   const expected = end.sha256
-  if (expected.length !== digest.length || digest.some((byte, index) => byte !== expected[index]) ||
-      end.collections !== collections.size || end.items !== itemCount) {
+  if (expected.length !== digest.length || digest.some((byte, index) => byte !== expected[index])) throw new BackupError('damaged')
+  // The counts must match, except that a record too long to read may be any missing collection or item.
+  const missingCollections = Number(end.collections) - collections.size
+  const missingItems = Number(end.items) - itemCount
+  if (!(missingCollections >= 0 && missingItems >= 0 && missingCollections + missingItems <= unreadableRecords)) {
     throw new BackupError('damaged')
   }
-  return { account, collections: [...collections.values()], itemCount }
+  const damaged = typeof end.damaged === 'number' ? end.damaged : 0
+  return { account, collections: [...collections.values()], itemCount, unreadableRecords, damaged }
 }
 
 /** The library's Account for a password, as after a login but without one. */
@@ -183,8 +198,12 @@ export interface OpenedCollection {
 
 export interface OpenedBackup {
   collections: OpenedCollection[]
-  /** Items in the file, readable or not. */
+  /** Items in the file, readable or not, without `unreadableRecords`. */
   itemCount: number
+  /** Records too long to read. */
+  unreadableRecords: number
+  /** What the server could not include when it made the file, as its end record says. */
+  damaged: number
 }
 
 /**
@@ -232,7 +251,7 @@ export async function openBackup(bytes: Uint8Array, password: string, newer?: Ui
       // As above: its items are counted as unreadable.
     }
   }
-  return { collections, itemCount: parsed.itemCount }
+  return { collections, itemCount: parsed.itemCount, unreadableRecords: parsed.unreadableRecords, damaged: parsed.damaged }
 }
 
 export interface RestoreCounts {
@@ -306,6 +325,6 @@ export async function restoreFiles(backup: OpenedBackup): Promise<{ zip: JSZip; 
     other,
   }
   // Whatever the file holds and nothing above accounts for, so no loss goes unreported.
-  const unreadable = backup.itemCount - Object.values(counts).reduce((sum, count) => sum + count, 0)
+  const unreadable = backup.itemCount + backup.unreadableRecords - Object.values(counts).reduce((sum, count) => sum + count, 0)
   return { zip, counts: { ...counts, unreadable } }
 }

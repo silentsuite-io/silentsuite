@@ -58,22 +58,29 @@ export async function backupRecords(
   return records
 }
 
-function frame(record: FileRecord): Buffer {
-  const body = Buffer.from(encode(record))
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(body.length)
-  return Buffer.concat([length, body])
+/** Length prefix and body; a Uint8Array is a body written as it is. */
+function frame(record: FileRecord | Uint8Array): Uint8Array[] {
+  const body = record instanceof Uint8Array ? record : encode(record)
+  const length = new Uint8Array(4)
+  new DataView(length.buffer).setUint32(0, body.length)
+  return [length, body]
 }
 
 /** The whole file; `end` overrides fields of a correct end record. */
-export function backupFile(records: FileRecord[], end: FileRecord = {}, magic = 'SSBACKUP1\n'): Uint8Array {
-  const body = Buffer.concat([Buffer.from(magic), ...records.map(frame)])
-  return new Uint8Array(Buffer.concat([body, frame({
-    t: 'end',
-    collections: records.filter((record) => record.t === 'col').length,
-    items: records.filter((record) => record.t === 'item').length,
-    damaged: 0,
-    sha256: new Uint8Array(createHash('sha256').update(body).digest()),
-    ...end,
-  })]))
+export function backupFile(records: (FileRecord | Uint8Array)[], end: FileRecord = {}, magic = 'SSBACKUP1\n'): Uint8Array {
+  const parts = [new TextEncoder().encode(magic), ...records.flatMap(frame)]
+  const hash = createHash('sha256')
+  for (const part of parts) hash.update(part)
+  const count = (type: string) => records.filter((record) => !(record instanceof Uint8Array) && record.t === type).length
+  parts.push(...frame({
+    t: 'end', collections: count('col'), items: count('item'), damaged: 0, sha256: new Uint8Array(hash.digest()), ...end,
+  }))
+  // Filled in place: the oversized-record test would otherwise hold several copies of half a gigabyte.
+  const file = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    file.set(part, offset)
+    offset += part.length
+  }
+  return file
 }
