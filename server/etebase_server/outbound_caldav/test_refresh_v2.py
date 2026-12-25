@@ -14,7 +14,7 @@ from etebase_server.hosted_caldav.control import dispatch
 from etebase_server.hosted_caldav.models import DeploymentGate, Job, Operation, Source
 
 from . import config, dav, dav_v2_store as store, grants_v2, service
-from .models import DavMapping, Grant, GrantSource, Reservation
+from .models import DavMapping, Grant, GrantSource, Journal, Reservation
 from .test_dav_v2 import _apply, envelope, grant_for, owner as owner
 from .test_dav_v2_access import assert_retry
 from .test_persistence import ics, native_write
@@ -56,6 +56,48 @@ def test_poll_retires_expired_booking_without_losing_freshness(owner, monkeypatc
     snapshot = store.snapshot(grant_id)
     assert snapshot["fresh"] and not snapshot["resources"]
     assert snapshot["busy"][0]["start"] == "2099-01-01T10:00:00Z"
+
+
+def test_waiting_bookings_do_not_close_a_scheduler_while_the_owner_is_away(owner, monkeypatch):
+    source = test_control.active(owner)
+    native = _add_collection(owner[0])
+    grant, _ = grant_for(owner[0], native=native)
+    grant.mode, grant.expected_count = "scheduler", 2
+    grant.save()
+    row = GrantSource(grant=grant, ordinal=1, hosted_source=source, expected_epoch=source.epoch)
+    grants_v2.seal(row, grants_v2._identity(source, False, timezone.now()))
+    row.save()
+    grants_v2.stamp(grant, service.resolve_scope(grant), timezone.now())
+    grant_id = str(grant.pk)
+    owner[1].delete()
+
+    def book(name, hour):
+        text = envelope(hour).replace("booking-1", name)
+        return store.stage(grant_id, "bookings", name + ".ics", "PUT", name, text, None, None)["status"]
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        event = dict(test_worker.resource(), ics=ics("20990101T120000Z", "20990101T130000Z"))
+        return {"done": True, "resources": [event], "candidate": profile["candidate"], "token": "new"}
+
+    assert book("booking-1", 10) == 201
+    assert Journal.objects.filter(grant=grant).count() == 1
+    monkeypatch.setattr(provider, "snapshot", poll)
+    test_worker.step()
+    # The provider's change arrived, and the booking still blocks its time.
+    snapshot = store.snapshot(grant_id)
+    assert snapshot["fresh"] and len(snapshot["resources"]) == 1
+    assert [row["start"] for row in snapshot["busy"]] == ["2099-01-01T10:00:00Z", "2099-01-01T12:00:00Z"]
+    assert book("booking-2", 10) == 409
+    assert book("booking-3", 12) == 409
+    assert book("booking-4", 14) == 201
+    assert Journal.objects.filter(grant=grant).count() == 2
+
+    # A change in the encrypted calendar still needs an owner app.
+    native_write(native)
+    test_worker.step()
+    snapshot = store.snapshot(grant_id)
+    assert not snapshot["fresh"] and not snapshot["busy"]
 
 
 @pytest.mark.parametrize("case", ["hosted", "unchanged_native", "changed_native", "revoked"])
