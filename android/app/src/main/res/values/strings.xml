@@ -415,6 +415,7 @@
     <string name="import_dialog_adding_entries">Adding entries...</string>
     <string name="import_dialog_success">Processed %1$d entries.\nAdded: %2$d\nChanged: %3$d\nSkipped: %4$d</string>
     <string name="import_dialog_partial_success">Processed %1$d entries.\nAdded: %2$d\nChanged: %3$d\nSkipped: %4$d\nFailed: %5$d\n\nSome entries could not be imported.</string>
+    <string name="import_dialog_after_sync">New and changed entries appear in SilentSuite after the next sync.</string>
     <string name="import_account_top_notice">Choose what to copy into this collection. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing.</string>
     <string name="import_device_permission_calendar">To copy events from another account on this phone, SilentSuite needs to read and write calendars.</string>
     <string name="import_device_permission_contacts">To copy contacts from another account on this phone, SilentSuite needs to read and write contacts.</string>

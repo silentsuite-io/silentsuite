@@ -523,6 +523,8 @@ class SiblingRoutesRuntimeTest {
         val account = addAccount(manager, "import-complete", "import-complete-generation")
         val info = CollectionInfo().apply { uid = "import-uid"; enumType = CollectionInfo.Type.CALENDAR }
         var completions = 0
+        val syncRequests = java.util.concurrent.CopyOnWriteArrayList<Pair<Account?, String>>()
+        io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = { requested, authority, _ -> syncRequests += requested to authority }
         ImportFragment.importCompletionOverride = { identity ->
             assertEquals(account, identity.account)
             assertEquals("import-complete-generation", identity.creationId)
@@ -537,7 +539,8 @@ class SiblingRoutesRuntimeTest {
             ).use { scenario ->
                 scenario.recreate()
                 scenario.onActivity { it.findViewById<View>(R.id.import_file).performClick() }
-                val expectedMessage = context.getString(R.string.import_dialog_success, 3L, 2L, 1L, 0L)
+                val expectedMessage = context.getString(R.string.import_dialog_success, 3L, 2L, 1L, 0L) +
+                    "\n\n" + context.getString(R.string.import_dialog_after_sync)
                 waitUntil("import result dialog") {
                     var shown = false
                     scenario.onActivity { activity ->
@@ -559,8 +562,11 @@ class SiblingRoutesRuntimeTest {
                 assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
             }
             assertEquals(1, completions)
+            assertTrue("imported entries are uploaded without waiting for the periodic sync: $syncRequests",
+                (account to android.provider.CalendarContract.AUTHORITY) in syncRequests)
         } finally {
             ImportFragment.importCompletionOverride = null
+            io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = null
             removeAccountAndWait(manager, account)
         }
     }

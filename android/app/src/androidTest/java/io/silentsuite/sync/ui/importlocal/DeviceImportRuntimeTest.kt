@@ -23,6 +23,7 @@ import android.provider.ContactsContract.RawContacts
 import android.view.View
 import android.widget.ExpandableListView
 import android.widget.TextView
+import androidx.fragment.app.DialogFragment
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,6 +36,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -47,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -314,6 +317,61 @@ class DeviceImportRuntimeTest {
         // The picker says why and lists no source to copy from.
         assertPickerRefuses(main, creationId, "no-such-calendar", R.string.import_device_destination_missing)
         assertPickerRefuses(main, creationId, "read-only-calendar", R.string.edit_owner_only_anon)
+    }
+
+    /** The copies are written past the sync framework, so without a request they wait for the periodic sync. */
+    @Test
+    fun copyingFromAnotherAccountRequestsASyncAndTheResultSaysWhenTheEntriesAppear() {
+        val source = sourceCalendar("Personal")
+        seedSeries(source, seriesUid, "series-sync")
+        val creationId = "device-import-${System.nanoTime()}"
+        val main = mainAccount(creationId)
+        calendar(main, "own-calendar")
+        val info = CollectionInfo().apply {
+            uid = "own-calendar"
+            enumType = CollectionInfo.Type.CALENDAR
+        }
+        val requests = CopyOnWriteArrayList<Pair<Account?, String>>()
+        val previousDispatch = requestSyncDispatchOverride
+        requestSyncDispatchOverride = { account, authority, _ -> requests += account to authority }
+        try {
+            ActivityScenario.launch<ImportActivity>(ImportActivity.newIntent(context, main, creationId, info)).use { scenario ->
+                waitUntil("import chooser") {
+                    var shown = false
+                    scenario.onActivity { shown = it.findViewById<View>(R.id.import_account)?.isShown == true }
+                    shown
+                }
+                scenario.onActivity { it.findViewById<View>(R.id.import_account).performClick() }
+                waitUntil("source calendar") {
+                    var picked = false
+                    scenario.onActivity { activity ->
+                        val list = activity.findViewById<ExpandableListView>(android.R.id.list) ?: return@onActivity
+                        val adapter = list.expandableListAdapter ?: return@onActivity
+                        val group = (0 until adapter.groupCount).firstOrNull {
+                            (adapter.getGroup(it) as CalendarAccount).account == source.account
+                        } ?: return@onActivity
+                        assertTrue("nothing is requested before the copy: $requests", requests.isEmpty())
+                        list.expandGroup(group)
+                        val position = list.getFlatListPosition(ExpandableListView.getPackedPositionForChild(group, 0))
+                        list.performItemClick(list, position, adapter.getChildId(group, 0))
+                        picked = true
+                    }
+                    picked
+                }
+                waitUntil("import result") {
+                    var shown = false
+                    scenario.onActivity { activity ->
+                        val dialog = (activity.supportFragmentManager.findFragmentByTag("importResult") as? DialogFragment)?.dialog
+                        shown = dialog?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+                            ?.endsWith(context.getString(R.string.import_dialog_after_sync)) == true
+                    }
+                    shown
+                }
+            }
+            assertTrue("the copies are uploaded right away: $requests", (main to CalendarContract.AUTHORITY) in requests)
+        } finally {
+            requestSyncDispatchOverride = previousDispatch
+        }
     }
 
     // fixtures
