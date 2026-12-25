@@ -266,7 +266,8 @@ impl CoreClient {
     /// If the entry is about a whole event that still exists and can be changed, the answer is
     /// `Conflict`. Read `waiting_changes` again. The same if the server turns out to have saved the
     /// entry; then it is gone, and the event is shown. While it is not known whether the server has
-    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays.
+    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays. `create_task` and
+    /// `create_contact` do the same.
     pub async fn create_event(
         &self,
         draft: EventDraft,
@@ -535,8 +536,8 @@ impl CoreClient {
     /// nothing is left to do for it, see `WaitingChange::change_id`.
     ///
     /// Each sync sends those that wait. They are stored, see `WaitingChange::stored`, so closing the app
-    /// or signing in again loses none of them. A kept draft fits the event as it is shown now; read
-    /// them again after every `CoreChange::Events`, `Tasks` and `Contacts`.
+    /// or signing in again loses none of them. A kept draft fits the event, task or contact as it
+    /// is shown now; read them again after every `CoreChange::Events`, `Tasks` and `Contacts`.
     pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
         self.read(
             |fake| fake.waiting_changes(),

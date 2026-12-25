@@ -113,6 +113,9 @@ impl FakeAccount {
         self.require_writable(&draft.list_id)?;
         let replaces = self.replaced(replaces)?;
         let draft = checked(draft)?;
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(SaveResult::Conflict);
+        }
         let id = self.number();
         let task = FakeTask {
             draft,

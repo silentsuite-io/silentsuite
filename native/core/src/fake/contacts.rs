@@ -120,6 +120,9 @@ impl FakeAccount {
         let replaces = self.replaced(replaces)?;
         let kept = self.kept_contact(replaces.as_deref());
         let typed = checked(draft, None, kept)?;
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(SaveResult::Conflict);
+        }
         let contact = FakeContact {
             photo: new_photo(&photo, None)?,
             draft: numbered(&typed),

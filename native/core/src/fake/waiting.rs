@@ -138,6 +138,32 @@ impl FakeAccount {
         Ok(Some(id.to_owned()))
     }
 
+    /// Whether the whole event, the task or the contact that this entry is about can still be
+    /// changed. Then it must not be made a second time.
+    pub(super) fn is_still_there(&self, change_id: Option<&str>) -> Result<bool> {
+        let mut kept = self.waiting_changes()?.into_iter();
+        let kept = kept.find(|change| Some(change.change_id.as_str()) == change_id);
+        let can_write = match kept.map(|kept| kept.content) {
+            Some(WaitingContent::ForEvent {
+                occurrence_id: Some(id),
+                scope: EditScope::AllOccurrences,
+                ..
+            }) => self.event_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForTask {
+                task_id: Some(id), ..
+            }) => self.task_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForContact {
+                contact_id: Some(id),
+                ..
+            }) => self.contact_details(&id).map(|now| now.can_write),
+            _ => Ok(false),
+        };
+        match can_write {
+            Err(CoreError::NotFound) => Ok(false),
+            can_write => can_write,
+        }
+    }
+
     pub(super) fn write(&mut self, edit: Edit, replaces: Option<String>) -> Result<SaveResult> {
         self.changed = changes_of(&edit.content);
         // Deleting always works.

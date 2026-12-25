@@ -22,6 +22,7 @@ const RETURNER: &str = "returner@example.test";
 const SUBSCRIBER: &str = "subscriber@example.test";
 const TRAVELLER: &str = "traveller@example.test";
 const COLLEAGUE: &str = "colleague@example.test";
+const LISTER: &str = "lister@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -342,6 +343,108 @@ fn stored_with(line: &str) -> Value {
     event
 }
 
+/// The only thing in the other client's `tasks` or `contacts`, as it is stored.
+fn only_stored(list: &str) -> Value {
+    let stored = other_client(LISTER, &[list, "show"], "");
+    let stored: Vec<Value> = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored.len(), 1);
+    stored[0].clone()
+}
+
+fn has_line(stored: &Value, line: &str) -> bool {
+    let mut lines = stored["content"].as_str().unwrap().split("\r\n");
+    lines.any(|stored| stored == line)
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn tasks_and_contacts_go_both_ways() {
+    let today = CivilDate {
+        year: 2026,
+        month: 6,
+        day: 2,
+    };
+    other_client(LISTER, &["signup"], "");
+    for list in ["tasks", "contacts"] {
+        other_client(LISTER, &[list, "make"], "");
+    }
+    let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:one\r\nSUMMARY:Milk\r\n\
+                X-OTHER;X-A=1:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let task = other_client(LISTER, &["tasks", "add"], task);
+    let client = open(&data_folder(LISTER), &Arc::default());
+    let password = setting("SS_FIXTURE_PASSWORD");
+    assert_eq!(sign_in(&client, LISTER, password), Ok(SignInStep::Done));
+
+    let tasks = || block_on(client.tasks(String::new(), today, BERLIN.to_owned())).unwrap();
+    wait_until("the task", || tasks().iter().any(|one| one.title == "Milk"));
+    let lists = block_on(client.task_lists()).unwrap();
+    assert_eq!((lists.len(), lists[0].name.as_str()), (1, "Fixture tasks"));
+    // The calendar is still there, and only that.
+    assert_eq!(block_on(client.calendars()).unwrap().len(), 1);
+    let shown = tasks().remove(0);
+    let done = client.set_task_done(shown.id.clone(), shown.revision, true);
+    assert_eq!(block_on(done), Ok(SaveResult::Saved));
+    let stored = only_stored("tasks");
+    assert_eq!(stored["uid"], *task);
+    for line in ["SUMMARY:Milk", "STATUS:COMPLETED", "X-OTHER;X-A=1:kept"] {
+        assert!(has_line(&stored, line), "{stored}");
+    }
+    let changed = stored["content"].as_str().unwrap().replace("Milk", "Brot; 日本");
+    other_client(LISTER, &["tasks", "edit", &task], &changed);
+    block_on(client.sync_now()).unwrap();
+    wait_until("the other title", || tasks()[0].title == "Brot; 日本");
+    let shown = tasks().remove(0);
+    assert_eq!(shown.progress, TaskProgress::Completed);
+    let deleted = client.delete_task(shown.id, shown.revision, None);
+    assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    assert_eq!(other_client(LISTER, &["tasks", "show"], ""), "[]");
+
+    let book = block_on(client.address_books()).unwrap()[0].id.clone();
+    let draft = ContactDraft {
+        book_id: book,
+        shown_name: String::new(),
+        prefix: String::new(),
+        given: "Zoë".to_owned(),
+        family: "Müller; 日本".to_owned(),
+        suffix: String::new(),
+        company: String::new(),
+        job_title: String::new(),
+        notes: String::new(),
+        phones: vec![ContactRow {
+            stored_row: None,
+            kind: "cell".to_owned(),
+            value: "+49 30 1".to_owned(),
+        }],
+        emails: Vec::new(),
+        addresses: Vec::new(),
+        born: None,
+        labels: Vec::new(),
+        favorite: false,
+    };
+    let jpeg = include_bytes!("../src/fake/photo.jpg").to_vec();
+    let photo = PhotoEdit::Replace { jpeg: jpeg.clone() };
+    let created = client.create_contact(draft, photo, None);
+    assert_eq!(block_on(created), Ok(SaveResult::Saved));
+    let stored = only_stored("contacts");
+    assert_eq!(stored["meta"]["name"], stored["uid"]);
+    assert!(has_line(&stored, "TEL;TYPE=CELL:+49 30 1"), "{stored}");
+    let uid = stored["uid"].as_str().unwrap();
+    let changed = stored["content"].as_str().unwrap();
+    let changed = changed.replace("END:VCARD", "NOTE:Theirs\r\nEND:VCARD");
+    other_client(LISTER, &["contacts", "edit", uid], &changed);
+    block_on(client.sync_now()).unwrap();
+    let contacts = || block_on(client.contacts("muller".to_owned())).unwrap();
+    let details = || block_on(client.contact_details(contacts()[0].id.clone())).unwrap();
+    wait_until("the note", || details().draft.notes == "Theirs");
+    let shown = details();
+    let photo = block_on(client.contact_photo(shown.contact_id.clone()));
+    assert_eq!(photo, Ok(Some(jpeg)));
+    let deleted = client.delete_contact(shown.contact_id, shown.revision, None);
+    assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");
+    block_on(client.sign_out(false)).unwrap();
+}
+
 fn change_id(result: SaveResult) -> String {
     match result {
         SaveResult::Waiting { change_id } => change_id,
@@ -414,7 +517,7 @@ fn changes_reach_the_other_client() {
     let content = changed["content"].as_str().unwrap();
     assert!(content.contains("\r\nX-OTHER;X-A=1:kept\r\n"));
     assert!(content.contains("\r\nX-MORE:kept\r\nEND:VALARM\r\n"));
-    assert_eq!(changed["meta"]["name"], "event");
+    assert_eq!(changed["meta"]["name"], "fixture");
     assert_eq!(changed["meta"]["other"]["kept"], true);
 
     // The editor's version is out of date now, which shows before the server is asked.
