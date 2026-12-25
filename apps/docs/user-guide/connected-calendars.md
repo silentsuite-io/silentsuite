@@ -1,8 +1,8 @@
-# Connected calendars (Experimental)
+# Connected calendars
 
 You can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline.
 
-Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need active access. If **Manage CalDAV connections** says server sync is disabled, you can still disconnect existing calendars.
+Nothing is connected until you add a calendar. To add one in the web app, your server must have calendar sync enabled. On the hosted service, you also need active access. If **Connected calendars** says server sync is disabled, you can still disconnect existing calendars.
 
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.
@@ -20,12 +20,14 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 ## Connect a calendar
 
-1. In the web app, open **Settings → Experimental** and turn on **Connected calendars** for this device.
-2. Select **Manage CalDAV connections → Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
+1. In the web app, open **Settings → Import**. **Connected calendars** is at the top. These calendars stay in sync, while files you import below are copied once.
+2. Select **Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
 3. Choose **Read only** or **Allow changes at provider** for each calendar you want. Leave the others on **Don’t connect**. Calendars with the same name are numbered. If you cannot tell them apart, rename them at your provider and start again.
-4. Select **Connect selected calendars**. Open Calendar and wait for the first sync. Under **Manage CalDAV connections**, **Refresh** checks the status and last sync time.
+4. Select **Connect selected calendars**. Open Calendar and wait for the first sync. Under **Connected calendars**, **Refresh** checks the status and last sync time.
 
 You can connect up to eight calendars. The list from **Find calendars** expires after five minutes. If it expires, cancel and start again. The server removes unused discovery data during cleanup.
+
+Connected calendars appear in every browser where you use SilentSuite. If one is already open, reload the page to see a new connection at once.
 
 On Android, look under **CalDAV** in SilentSuite’s Android settings. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
 
@@ -42,11 +44,11 @@ Open the change under the calendar name to check its status.
 
 ## Pause, recover or disconnect
 
-Turning off the device switch clears local copies. Signing out ends the local session. **Server sync continues** in both cases. Check pending edits before clearing local data or pausing. Pausing cancels changes that the server hasn’t sent yet. Changes already sent can still take effect.
+Signing out ends the local session. On Android, turning off the **Connected calendars** switch clears that device's copies. **Server sync continues** in both cases. Check pending edits before clearing local data or pausing. Pausing cancels changes that the server hasn’t sent yet. Changes already sent can still take effect.
 
 If hosted access expires or a payment is being retried, sync pauses. The server keeps the login and calendar copies until you disconnect or the server operator removes your sync account. Once access returns, sync normally resumes within an hour. You can still disconnect during the pause.
 
-Under **Manage CalDAV connections**, choose the action for the affected calendar.
+Under **Settings → Import → Connected calendars**, choose the action for the affected calendar.
 
 | What you see or want | What to do |
 | --- | --- |

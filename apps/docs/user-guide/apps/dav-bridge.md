@@ -372,7 +372,7 @@ The setting only affects shares you've created or confirmed in the web app; it d
 
 ### Request Access as an Agent
 
-Bridge v0.5.26-beta includes the experimental `agent pair` command. Check for `agent pair` in `silentsuite-bridge --help` before using it. Pairing also needs a server with pairing enabled and a web app that supports approval.
+Bridge v0.5.26-beta includes the `agent pair` command. Check for `agent pair` in `silentsuite-bridge --help` before using it. Pairing also needs a server with pairing enabled and a web app that supports approval.
 
 Run this on the agent's machine under its own operating system account, away from the owner's Bridge profile and keys.
 
