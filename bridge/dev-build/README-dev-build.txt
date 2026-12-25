@@ -34,6 +34,10 @@ Next to that folder:
 The program folder is left exactly as PyInstaller built it. The other files
 sit beside it, not inside it.
 
+The Windows installer puts the contents of the program folder and all of these
+files into %LOCALAPPDATA%\Programs\SilentSuite Bridge. This file is called
+README.txt there.
+
 
 Checking that you have the right build
 --------------------------------------

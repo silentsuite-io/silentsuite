@@ -3,7 +3,7 @@
 ;   ISCC /DAppVersion=<version> /DSourceRoot=<dir> /O<out> /F<name> installer.iss
 ;
 ; SourceRoot holds the unchanged PyInstaller folder "SilentSuite Bridge", NOTICES,
-; SOURCE.txt and README-dev-build.txt. The app goes into this user's Programs folder, which needs no administrator
+; SOURCE.txt, BUILD-INFO.json and README-dev-build.txt. The app goes into this user's Programs folder, which needs no administrator
 ; rights and is the place desktop_autostart.py accepts for start at sign-in.
 
 #ifndef AppVersion
@@ -57,6 +57,7 @@ Type: filesandordirs; Name: "{app}\NOTICES"
 Source: "{#SourceRoot}\{#AppName}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceRoot}\NOTICES\*"; DestDir: "{app}\NOTICES"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceRoot}\SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\BUILD-INFO.json"; DestDir: "{app}"; Flags: ignoreversion
 ; Carries the notice that this app uses Qt under the LGPL.
 Source: "{#SourceRoot}\README-dev-build.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 
@@ -80,37 +81,57 @@ begin
   Result := not FileExists(ExpandConstant('{localappdata}\Programs\{#AppName}\{#AppExe}'));
 end;
 
-function RunHidden(Parameters: String): Integer;
+{ Windows refuses to open the file of a running program for writing. }
+function InUse(FileName: String): Boolean;
+var
+  Stream: TFileStream;
 begin
-  if not Exec(ExpandConstant('{cmd}'), '/C ' + Parameters, '', SW_HIDE, ewWaitUntilTerminated, Result) then
-    Result := -1;
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  try
+    Stream := TFileStream.Create(FileName, fmOpenReadWrite);
+    Stream.Free;
+  except
+    Result := True;
+  end;
 end;
 
+{ The Qt helper stops by itself shortly after the app. }
 function BridgeRunning: Boolean;
+var
+  Folder: String;
 begin
-  Result := RunHidden('tasklist /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%" /NH | find /I "{#AppExe}"') = 0;
+  Folder := ExpandConstant('{localappdata}\Programs\{#AppName}\');
+  Result := InUse(Folder + '{#AppExe}') or InUse(Folder + '_internal\PySide6\QtWebEngineProcess.exe');
+end;
+
+procedure EndBridge(Force: String);
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/C taskkill ' + Force + ' /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { Asks the window to close first. That only hides it while start at sign-in is on, so a
-  copy still running after five seconds is ended. Its sync resumes at the next start. }
+  copy still running after five seconds is ended. Its sync resumes at the next start.
+  Never add /T: a browser opened from a link in the app is a child process too. }
 function StopBridge: Boolean;
 var
   I: Integer;
 begin
   for I := 0 to 39 do
   begin
-    if not BridgeRunning then
-    begin
-      Result := True;
+    Result := not BridgeRunning;
+    if Result then
       Exit;
-    end;
     if I = 0 then
-      RunHidden('taskkill /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%"')
+      EndBridge('')
     else if I >= 10 then
-      RunHidden('taskkill /F /T /FI "IMAGENAME eq {#AppExe}" /FI "USERNAME eq %USERNAME%"');
+      EndBridge('/F');
     Sleep(500);
   end;
-  Result := False;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

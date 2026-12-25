@@ -1,5 +1,5 @@
-# Builds the Windows installer from an assembled folder: the program, NOTICES, SOURCE.txt and
-# README-dev-build.txt.
+# Builds the Windows installer from an assembled folder: the program, NOTICES, SOURCE.txt,
+# BUILD-INFO.json and README-dev-build.txt.
 param(
     [Parameter(Mandatory)][string]$SourceRoot,
     [Parameter(Mandatory)][string]$OutDir,

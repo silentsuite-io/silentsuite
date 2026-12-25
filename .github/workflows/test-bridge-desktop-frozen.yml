@@ -212,6 +212,7 @@ jobs:
           Copy-Item -Recurse bridge\dev-build\notices\NOTICES "$root\NOTICES"
           Copy-Item bridge\dev-build\README-dev-build.txt $root
           Set-Content "$root\SOURCE.txt" "Test build. See the package job."
+          Set-Content "$root\BUILD-INFO.json" "{}"
           bridge\packaging\windows\build-installer.ps1 -SourceRoot $root -OutDir "$env:RUNNER_TEMP\installer" -Name setup
           bridge\tests\windows_desktop_installer_check.ps1 -Setup "$env:RUNNER_TEMP\installer\setup.exe" `
             -Out "$env:RUNNER_TEMP\t4-frozen"

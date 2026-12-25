@@ -42,7 +42,8 @@ licences. The same in-place method below works for them.
 
 Option 1: replace a library inside the bundle
 ---------------------------------------------
-1. Copy the whole extracted program folder somewhere new and work on the
+1. Copy the whole extracted program folder (or, after using the Windows
+   installer, %LOCALAPPDATA%\Programs\SilentSuite Bridge) somewhere new and work on the
    copy. Keep the original for comparison.
 2. Get the source for the exact version that shipped. SOURCE.txt says where
    the matching archives are, and NOTICES records the versions.
