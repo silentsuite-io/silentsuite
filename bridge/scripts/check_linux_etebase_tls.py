@@ -167,7 +167,8 @@ def serve(cert: Path, key: Path) -> _AlertServer:
 def probe(port: int, cert_file: Path, home: Path) -> tuple[int, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("SSL_CERT_")}
     env["SSL_CERT_FILE"] = str(cert_file)
-    # An empty directory, so only SSL_CERT_FILE can supply trust.
+    # An empty directory. The SDK may still add the system's certificates, which
+    # don't matter here: both CAs exist only for this check.
     env["SSL_CERT_DIR"] = str(home)
     result = subprocess.run(
         [sys.executable, "-c", PROBE, f"https://localhost:{port}/"],

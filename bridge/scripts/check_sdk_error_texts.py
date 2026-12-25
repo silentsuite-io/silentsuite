@@ -5,14 +5,15 @@ Usage: python scripts/check_sdk_error_texts.py
 The SDK reports every failure as text only, and Bridge tells them apart by that
 text. The unit tests mock the SDK, so they cannot notice an SDK update that words
 an error differently. This signs in with the real SDK against a local server that
-fails in fixed ways, and compares what Bridge would show.
+fails in fixed ways, and compares what Bridge would show. The server runs in its
+own process because the SDK holds the GIL while it waits for a reply.
 """
 
 from __future__ import annotations
 
+import multiprocessing
 import socket
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import etebase
@@ -59,6 +60,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def serve(ports) -> None:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        ports.send(server.server_port)
+        server.serve_forever()
+
+
 def sign_in_error(url: str) -> etebase_python.Error:
     try:
         etebase.Account.login(etebase.Client("error-text-check", url), "user", "password")
@@ -76,15 +83,27 @@ def main() -> None:
         failed |= not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {error}")
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    server = context.Process(target=serve, args=(send,), daemon=True)
+    server.start()
+    try:
+        if not receive.poll(30):
+            sys.exit("ERROR: the local server did not start")
+        port = receive.recv()
         for name, (*_, expected) in CASES.items():
-            error = sign_in_error(f"http://127.0.0.1:{server.server_port}/{name}/")
+            error = sign_in_error(f"http://127.0.0.1:{port}/{name}/")
             check(name, error, expected)
+            if str(error).startswith("error sending request"):
+                # A timeout must not pass as the reply this case is about.
+                failed = True
+                print(f"FAIL {name}: the server's reply did not reach the SDK")
             if name == "html-401" and not is_session_refused(error):
                 failed = True
                 print("FAIL html-401: not recognized as a refused session")
-        server.shutdown()
+    finally:
+        server.terminate()
+        server.join()
 
     with socket.socket() as closed:
         # Bound but not listening, so the connection is refused.

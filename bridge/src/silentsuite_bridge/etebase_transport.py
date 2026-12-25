@@ -730,6 +730,10 @@ def _login_worker(send, proxy, url, server_url, username, password):
             if key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
                 del os.environ[key]
         os.environ["HTTP_PROXY"] = proxy
+        # On Windows the SDK takes the system proxy's exception list when
+        # NO_PROXY is empty, even with HTTP_PROXY set. A server on that list
+        # would then be contacted without the relay, and so without TLS.
+        os.environ["NO_PROXY"] = "relay-only.invalid"
         try:
             account = Account.login(Client("silentsuite-bridge", url), username, password)
             account.force_server_url(server_url)

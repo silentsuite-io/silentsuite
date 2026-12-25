@@ -47,7 +47,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The last main before the Python 3.12 / etebase 0.32.1 move: the stack existing
+  # The last main before the Python 3.12 / etebase 0.32.0 move: the stack existing
   # installs run today and the source a rollback release would ship.
   OLD_REF: 6bd0ab5bff9c82e25660855ebf3308092a3def78
   OLD_SDK: '0.31.5'
