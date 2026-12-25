@@ -11,6 +11,8 @@ struct EventEditor: View {
     @State private var form: EventForm?
     /// What the fields were filled with.
     @State private var filled: EventDraft?
+    /// The date and the rule in a kept draft are not the ones the user chose.
+    @State private var isScheduleReset = false
     /// Those a new event can be in. Taken once: when the session ends, none can be changed.
     @State private var calendars: [Calendar] = []
     @State private var isAskingToSave = false
@@ -29,7 +31,7 @@ struct EventEditor: View {
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload) {
             if let form = Binding($form) {
                 EventFields(form: form, calendars: calendars, fixedCalendar: fixedCalendar,
-                            isTitleFocused: $isTitleFocused)
+                            isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
         .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
@@ -74,6 +76,7 @@ struct EventEditor: View {
     private func show(_ details: EventDetails) {
         use(details)
         fill(EventForm(details.draft))
+        isScheduleReset = false
     }
 
     private func use(_ details: EventDetails) {
@@ -99,7 +102,8 @@ struct EventEditor: View {
 
     /// Shows what the user typed over the event as it is now.
     private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async throws {
-        guard case .forEvent(let occurrenceID, let scope, var draft?) = change.content else { return editor.close() }
+        guard case .forEvent(let occurrenceID, let revision, let scope, var draft?, let isReset) = change.content
+        else { return editor.close() }
         editor.keptID = change.changeId
         do {
             guard let occurrenceID else { throw CoreError.NotFound }
@@ -107,6 +111,8 @@ struct EventEditor: View {
             // In a calendar that became read-only it is as good as gone.
             guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
             use(now)
+            // The date and the rule of the draft belong to this version, which can be older.
+            if let revision { editor.revision = revision }
         } catch CoreError.NotFound {
             // It becomes a new event. The draft of one occurrence has the rule of its series.
             if scope == .thisOccurrence { draft.repeat = .never }
@@ -115,6 +121,7 @@ struct EventEditor: View {
             }
         }
         fill(EventForm(draft))
+        isScheduleReset = isReset
         editor.problem = problem
         isTitleFocused = true
     }
@@ -139,8 +146,8 @@ struct EventEditor: View {
         editor.run {
             if let details {
                 try await client.updateEvent(
-                    occurrenceId: details.occurrenceId, revision: details.revision, draft: draft, scope: scope,
-                    replaces: editor.keptID)
+                    occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, draft: draft,
+                    scope: scope, replaces: editor.keptID)
             } else {
                 try await client.createEvent(draft: draft, replaces: editor.keptID)
             }
@@ -151,7 +158,7 @@ struct EventEditor: View {
         guard let details else { return }
         editor.run {
             try await client.deleteEvent(
-                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope,
+                occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, scope: scope,
                 replaces: editor.keptID)
         }
     }
@@ -162,6 +169,7 @@ private struct EventFields: View {
     let calendars: [Calendar]
     /// Set if the event stays in the calendar it is in.
     let fixedCalendar: String?
+    let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
 
     var body: some View {
@@ -182,6 +190,9 @@ private struct EventFields: View {
                 }
             }
             Section {
+                if isScheduleReset {
+                    Text("Date and repeat were reset. Check them before you save.")
+                }
                 Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { form.setAllDay($0) }))
                 DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
                            displayedComponents: components)

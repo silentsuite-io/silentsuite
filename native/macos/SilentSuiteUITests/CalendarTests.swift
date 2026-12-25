@@ -328,6 +328,28 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].exists, app.debugDescription)
     }
 
+    /// The user and somebody else both moved the event. The editor has the other one's date.
+    func testDateThatWasReset() {
+        let app = launchDemo()
+        changeAccount(to: "kept", in: app)
+        app.buttons["Check Again"].click()
+        let first = text("“Stand-up with Zoë” was not saved", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(text("“Planning and review” was not saved", in: app).waitForExistence(timeout: 5),
+                      app.debugDescription)
+        app.windows.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "Planning and review")
+        XCTAssertTrue(text("Date and repeat were reset. Check them before you save.", in: app).exists,
+                      app.debugDescription)
+        screenshot(app, "date-reset")
+        app.buttons["Save"].click()
+        choose("All Events", in: app)
+        XCTAssertTrue(event("Planning and review", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(event("Planning", in: app).exists, app.debugDescription)
+    }
+
     func testQuittingAsksFirst() {
         let app = launchDemo()
         // Nothing is stored for this one.

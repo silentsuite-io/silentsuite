@@ -63,7 +63,7 @@ try {
   process.exitCode = status ?? 1
   if (status === 0) {
     const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
-    assert.deepEqual(titles, ['Changed', 'Third'], 'the changes of the app are not on the server')
+    assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')
   }
 } finally {
   await fixtures.stop()

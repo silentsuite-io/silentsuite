@@ -5,7 +5,7 @@ import XCTest
 /// app's library, made the account and the event "First". It adds "Second" once this app has read
 /// the calendar. At the end test/run.mjs looks for this app's changes with that client.
 ///
-/// Xcode runs the tests in the order of their names, so the second one finds what the first one left.
+/// Xcode runs the tests in the order of their names, so each one finds what the one before it left.
 final class ServerTests: AppTestCase {
     private func setting(_ name: String) throws -> String {
         guard let value = ProcessInfo.processInfo.environment["SS_FIXTURE_\(name)"] else {
@@ -22,6 +22,35 @@ final class ServerTests: AppTestCase {
         type(try setting("USER"), into: username)
         type(try setting("PASSWORD"), into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
+    }
+
+    func testStartWithoutConnection() throws {
+        _ = try setting("SERVER")
+        let app = launch()
+        try signIn(app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        // Nothing listens there, so no request gets through.
+        app.terminate()
+        app.launchEnvironment["HTTPS_PROXY"] = "http://127.0.0.1:9"
+        app.launch()
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        create("Picnic", in: app)
+        saveWithoutAnswer(in: app)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "server-offline")
+
+        // It is sent without being asked for. At the end test/run.mjs looks whether it is there once.
+        app.terminate()
+        app.launchEnvironment["HTTPS_PROXY"] = nil
+        app.launch()
+        XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 60), app.debugDescription)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// The keychain cannot be read, written or cleared.
