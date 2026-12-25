@@ -195,6 +195,7 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
 
     before = structuredClone(state)
     expect(await onServer(owner)).toEqual(before)
+    await updateItem(owner, home, dinner, event('dinner', 'Dinner with Zoe 🎄', 'X-KEEP-ME:yes'))
     beforeFile = writeBackup('before.ssbackup', alice, before)
 
     // Then she changes an event, deletes a task and her contacts, adds a note and gets a new password.
@@ -306,7 +307,9 @@ describe.skipIf(!SERVER)('a backup the server wrote', () => {
     expect(await inBackup(file, password)).toEqual(state)
     writeFileSync(path.join(OUT, 'large/cases.json'), JSON.stringify([{
       file: 'large.ssbackup', attempts: [{ password }],
-      counts: ['0 events', '0 tasks', '0 contacts', `${sizes.length} notes`], leftOut: '', files: hashes(await restored(file, password)),
+      counts: ['0 events', '0 tasks', '0 contacts', `${sizes.length} notes`], leftOut: '', files: {
+        ...hashes(await restored(file, password)), 'silentsuite-notes/Large/Note 7.md': sha256('another text'),
+      },
     }]))
   })
 })
