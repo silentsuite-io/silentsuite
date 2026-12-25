@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -43,9 +44,12 @@ public sealed partial class TaskSection : Section
         if (tasks is null) return;
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
+        var search = SearchBox.Text.Trim();
+        var showsCompleted = CompletedButton.IsChecked == true || search.Length > 0;
         var now = tasks
             .Where(task => shown.ContainsKey(task.ListId))
-            .Where(task => CompletedButton.IsChecked == true || task.Group is not (TaskGroup.Completed or TaskGroup.Cancelled))
+            .Where(task => search.Length == 0 || task.Labels.Append(task.Title).Any(text => Contains(text, search)))
+            .Where(task => showsCompleted || task.Group is not (TaskGroup.Completed or TaskGroup.Cancelled))
             .ToLookup(task => task.Group);
         Lines.KeepFocus(List, () =>
         {
@@ -120,6 +124,18 @@ public sealed partial class TaskSection : Section
 
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
         Page.Save(line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
+
+    // As in the contacts, but these are all here already.
+    private static bool Contains(string text, string search) => CultureInfo.CurrentCulture.CompareInfo.IndexOf(
+        text, search, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e) => ShowItems();
+
+    private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
+    {
+        e.Handled = true;
+        if (!Page.IsEditing) SearchBox.Focus(FocusState.Keyboard);
+    }
 
     private void OnCompleted(object sender, RoutedEventArgs e) => ShowItems();
 }

@@ -474,6 +474,25 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
+Check 'searching tasks' {
+    Open-Section 'Tasks'
+    Send '^f'
+    Send 'VERLANG' # Without the umlaut.
+    Wait-NoLine 'Tax return'
+    Wait-Line 'Pass verlängern' | Out-Null
+    Send '^azuhause' # A label.
+    Wait-NoLine 'Pass verlängern'
+    Wait-Line 'Tax return' | Out-Null
+    Send '^abake' # Also what is completed.
+    Wait-Line 'Bake bread' | Out-Null
+    Save-Screenshot 'tasks-search'
+    Send '^anothing like it'
+    Wait-Name 'No tasks' | Out-Null
+    Send '^a{DEL}'
+    Wait-Line 'Tax return' | Out-Null
+    Assert (-not (Get-Lines 'Bake bread')) 'completed tasks are out of the way again'
+}
+
 Check 'ticking a task and taking it back' {
     Open-Section 'Tasks'
     # Fewer lines, so that all of them are on screen.
@@ -806,7 +825,7 @@ Check 'the keyboard reaches everything' {
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Tasks'
-    Assert-Reachable 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
+    Assert-Reachable 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
     Assert-Reachable 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
