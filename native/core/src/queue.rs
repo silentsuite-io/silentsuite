@@ -576,6 +576,10 @@ mod tests {
         }
 
         fn keep(&mut self, change: Change) -> u32 {
+            let change = Change {
+                is_stored: false,
+                ..change
+            };
             match self.queue.fold_in(&change, &UTC) {
                 Some(id) => id,
                 None => self.queue.add(change),

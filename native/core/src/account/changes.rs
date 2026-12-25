@@ -819,9 +819,7 @@ impl Open {
             .zip(self.items_of(calendar).ok());
         let copied = |copy: &Writer| -> rusqlite::Result<()> {
             match &synced {
-                Some((synced, manager)) => {
-                    write_items(copy, manager, synced, uids.iter().copied())
-                }
+                Some((synced, manager)) => write_items(copy, manager, synced, uids.iter().copied()),
                 None => Ok(()),
             }
         };
