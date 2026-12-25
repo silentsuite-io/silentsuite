@@ -37,6 +37,9 @@ describe('public analytics privacy contract', () => {
     ['?utm_campaign=c01', '?utm_campaign=c01'],
     // A bad value is dropped without taking the good one with it.
     ['?utm_source=conference&utm_campaign=c01', '?utm_campaign=c01'],
+    // An affiliate link code never reaches analytics.
+    ['?via=abcdefgh', ''],
+    ['?utm_source=mastodon&via=abcdefgh', '?utm_source=mastodon'],
   ])('keeps only the published labels of %s', (search, kept) => {
     expect(sanitizedSignupPageUrl(signup + search)).toBe(signup + kept)
   })
