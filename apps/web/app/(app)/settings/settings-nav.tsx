@@ -44,7 +44,8 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       label: t('data'),
       links: [
         { label: t('sharing'), href: '/settings/sharing', hint: t('sharingHint') },
-        ...(connected ? [{ label: 'Connected calendars', href: '/settings/experimental', anchor: '#caldav-connections', hint: 'Manage CalDAV connections' }] : []),
+        // Elsewhere they are part of Import, which the Android app doesn't have.
+        ...(isAndroidBundle && connected ? [{ label: 'Connected calendars', href: '/settings/experimental', anchor: '#caldav-connections', hint: 'Manage CalDAV connections' }] : []),
         { label: 'Import', href: '/settings/import', hint: 'Calendars, tasks & contacts' },
         { label: 'Export', href: '/settings/export', hint: 'Download your data' },
       ],

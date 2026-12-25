@@ -11,6 +11,8 @@ import { SyncProvider } from '../sync-provider'
 
 const connected = vi.hoisted(() => vi.fn())
 vi.mock('@/app/stores/connected-calendars', () => ({ refreshConnectedCalendars: connected }))
+// Its own request would count as a live-update request below.
+vi.mock('../hosted-events', () => ({ HostedEvents: () => null }))
 vi.mock('@/app/stores/use-preferences-sync-store', () => ({
   usePreferencesSyncStore: { getState: () => ({ initialize: async () => {}, loadFromRemote: async () => {} }) },
 }))

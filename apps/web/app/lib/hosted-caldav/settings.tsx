@@ -8,8 +8,8 @@ import { useHydratedNativeAccount } from '../calendar-session'
 import { verifiedNativeOrigin } from '../native-origin'
 import { useOwnServerLacks } from '../own-server-feature'
 import {
-  HostedError, identifier, listSources, notifyHostedChanges, openHostedScope, rights,
-  setHostedEnabled, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
+  hadConnections, HostedError, identifier, listSources, notifyHostedChanges, openHostedScope, rights,
+  useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
 } from './client'
 
 const button = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
@@ -38,35 +38,35 @@ function AccountSetting() {
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
   const lacks = useOwnServerLacks(session, askSources)
-  const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
+  const shown = !!session && !(lacks && !(isAndroidBundle && enabled))
   useEffect(() => {
+    if (!shown) return
     const followLink = () => {
-      if (window.location.hash === '#caldav-connections') setOpen(true)
+      if (window.location.hash !== '#caldav-connections') return
+      setOpen(true)
+      // The browser looked for this section before the account was ready.
+      document.getElementById('caldav-connections')?.scrollIntoView?.()
     }
     followLink()
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
-  }, [])
-  // A switch that is already on stays, so it can be turned off.
-  if (!session || (lacks && !enabled)) return null
+  }, [shown])
+  if (!shown) return null
+  const connections = <Connections key={JSON.stringify([session.epoch, session.userId, session.fingerprint, enabled])} session={session} enabled={enabled} />
+  if (!isAndroidBundle) return <>
+    <section id="caldav-connections" className="space-y-3">
+      <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Connected calendars</h2>
+      <p className={muted}>These CalDAV calendars stay in sync. Imported files are copied once.</p>
+      {connections}
+    </section>
+    <hr className="border-[rgb(var(--border))]" />
+  </>
   return <div id="caldav-connections" className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-    {!isAndroidBundle && <>
-    <div className="flex items-center justify-between gap-4">
-      <label htmlFor="connected-calendars" className="font-medium">Connected calendars</label>
-      <input id="connected-calendars" type="checkbox" role="switch" checked={enabled} aria-describedby="connected-help"
-        className="h-5 w-5 shrink-0 accent-emerald-600" onChange={() => {
-          try { setHostedEnabled(session, !enabled); setFailed(false) }
-          catch { setFailed(true) }
-        }} />
-    </div>
-    <p id="connected-help" className={muted}>Show CalDAV calendars on this device. Turning this off clears local copies. Server sync continues until you pause or disconnect.</p>
-    {failed && <p role="alert">Could not save this setting.</p>}
-    </>}
     <button type="button" className={button} aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? 'Close connections' : 'Manage CalDAV connections'}
     </button>
-    {open && <Connections key={JSON.stringify([session.epoch, session.userId, session.fingerprint, enabled])} session={session} enabled={enabled} />}
+    {open && connections}
   </div>
 }
 
@@ -122,6 +122,8 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
       const result = await listSources(scope)
       scope.assertCurrent()
       setStatus(result)
+      // Connected in another browser: show the calendars now, not at the next check.
+      if (!isAndroidBundle && result.sources.length && !hadConnections(session)) notifyHostedChanges()
     } catch (caught) {
       if (active.current === scope) {
         setStatus(undefined)

@@ -11,41 +11,38 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 
 const PREFIX = 'silentsuite-connected-caldav-v1:'
 const CHANGED = 'silentsuite-hosted-calendars-changed'
-const preferenceListeners = new Set<() => void>()
 
-// Reuse the signed-in native session and its account fences. Outbound sharing has a separate opt-in.
+// Reuse the signed-in native session and its account fences.
 export function useHostedSession() {
   const session = useCalendarSession()
   return isIOSStore ? null : session
 }
 export type HostedSession = NonNullable<ReturnType<typeof useHostedSession>>
 
+// Only the Android app has a switch. Elsewhere nothing is connected until the user connects it.
 function optedIn(session: HostedSession) {
-  if (isAndroidBundle) return androidCalendarsEnabled(session.fingerprint)
-  try { return localStorage.getItem(PREFIX + session.fingerprint) === 'on' }
-  catch { return false }
+  return !isAndroidBundle || androidCalendarsEnabled(session.fingerprint)
 }
 
 function subscribePreference(change: () => void) {
-  if (isAndroidBundle) return subscribeAndroidCalendars(change)
-  const storage = (e: StorageEvent) => { if (!e.key || e.key.startsWith(PREFIX)) change() }
-  preferenceListeners.add(change)
-  window.addEventListener('storage', storage)
-  return () => {
-    preferenceListeners.delete(change)
-    window.removeEventListener('storage', storage)
-  }
+  return isAndroidBundle ? subscribeAndroidCalendars(change) : () => undefined
 }
 
 export function useHostedEnabled(session: HostedSession | null) {
   return useSyncExternalStore(subscribePreference, () => !!session && optedIn(session), () => false)
 }
 
-export function setHostedEnabled(session: HostedSession, value: boolean) {
-  const key = PREFIX + session.fingerprint
-  if (value) localStorage.setItem(key, 'on')
-  else localStorage.removeItem(key)
-  for (const change of preferenceListeners) change()
+/** Whether this browser last saw connected calendars, so that a failed first check is worth telling the user. */
+export function hadConnections(session: HostedSession) {
+  try { return localStorage.getItem(PREFIX + session.fingerprint) === 'on' }
+  catch { return false }
+}
+
+export function rememberConnections(session: HostedSession, connected: boolean) {
+  try {
+    if (connected) localStorage.setItem(PREFIX + session.fingerprint, 'on')
+    else localStorage.removeItem(PREFIX + session.fingerprint)
+  } catch { /* Storage is unavailable. */ }
 }
 
 function changeChannel() {

@@ -2,11 +2,16 @@ import { create } from 'zustand'
 import type { CalendarEvent } from '@silentsuite/core'
 import type { CalendarList } from './use-calendar-list-store'
 import { isCurrentAccountEpoch } from '../lib/account-epoch'
+import { isAndroidBundle } from '../lib/android-bundle'
 import { androidDomainVisible } from '../lib/android-presentation'
-import { HostedError, listSources, openHostedScope, type HostedScope, type HostedSession, type HostedSource } from '../lib/hosted-caldav/client'
+import { hadConnections, HostedError, listSources, openHostedScope, rememberConnections, type HostedScope, type HostedSession, type HostedSource } from '../lib/hosted-caldav/client'
 import { calendarId, expired, operation, readable, snapshot, stale, type Snapshot } from '../lib/hosted-events/events'
 import { forget, held, persist, purge, reconcile, restore, type Proposal } from '../lib/hosted-events/proposals'
 import { useAuthStore } from './use-auth-store'
+
+// With nothing connected: how soon a return to the app looks again, and the first wait after a failure.
+const EMPTY_MS = 15 * 60_000
+const RETRY_MS = 60_000
 
 type Entry = { source: HostedSource; data?: Snapshot; proposals: Proposal[]; keepDrafts: boolean; failed?: boolean }
 type Calendar = CalendarList & { source: HostedSource; stale: boolean; proposals: Proposal[] }
@@ -50,6 +55,11 @@ function controller(session: HostedSession) {
   let write: HostedScope | undefined
   let again = false
   let unavailable = false
+  // Whether calendars are connected as far as this browser knows. Android has its own switch and always looks.
+  let connected = isAndroidBundle || hadConnections(session)
+  let answered = false
+  let nextLook = 0
+  let retry = RETRY_MS
   const active = () => current === instance && isCurrentAccountEpoch(session.epoch) && androidDomainVisible('calendar')
 
   function purgeInaccessible() {
@@ -80,7 +90,7 @@ function controller(session: HostedSession) {
           update: canEdit(entry, 'update', uid), delete: canEdit(entry, 'delete', uid) } })
       }
     }
-    useHostedEvents.setState({ calendars, events, unavailable })
+    useHostedEvents.setState({ calendars, events, unavailable: unavailable && connected })
     if (Number.isFinite(deadline)) timer = setTimeout(publish, Math.min(2147483647, Math.max(0, deadline - Date.now())))
   }
 
@@ -115,6 +125,23 @@ function controller(session: HostedSession) {
     }
   }
 
+  function settle(found: boolean) {
+    answered = true
+    nextLook = Date.now() + EMPTY_MS
+    retry = RETRY_MS
+    if (isAndroidBundle) return
+    connected = found
+    rememberConnections(session, found)
+  }
+
+  /**
+   * Keep connected calendars current. Most accounts have none: they are asked about at the start and
+   * then only when the user returns after a while, so calendars connected elsewhere still appear.
+   */
+  function poll(returned = false) {
+    if (connected || (returned || !answered) && Date.now() >= nextLook) void refresh()
+  }
+
   async function refresh() {
     if (!active()) return
     publish()
@@ -142,6 +169,7 @@ function controller(session: HostedSession) {
       entries.clear()
       for (const [id, entry] of next) entries.set(id, entry)
       unavailable = !result.enabled
+      settle(entries.size > 0)
       publish()
       purgeInaccessible()
       if (!result.enabled) return
@@ -162,6 +190,11 @@ function controller(session: HostedSession) {
     } catch (error) {
       if (read !== scope || !active()) return
       unavailable = true
+      if (error instanceof HostedError && error.status === 404) settle(false)
+      else {
+        nextLook = Date.now() + retry
+        retry = Math.min(retry * 2, EMPTY_MS)
+      }
       if (error instanceof HostedError && [401, 403, 404].includes(error.status)) {
         entries.clear()
         try { purge(session) } catch { /* Storage is unavailable. */ }
@@ -219,7 +252,7 @@ function controller(session: HostedSession) {
   }
 
   const instance = {
-    session, refresh, clear, save,
+    session, refresh, poll, clear, save,
     toggle(id: string) { if (hidden.has(id)) hidden.delete(id); else hidden.add(id); publish() },
     dismiss(id: string, proposal: Proposal) {
       const entry = entries.get(id)

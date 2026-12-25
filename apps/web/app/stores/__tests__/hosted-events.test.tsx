@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import CalendarWorkspace from '@/app/(app)/calendar/calendar-workspace'
 import { ensureEncryptedEnvelope } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { HostedError, listSources, notifyHostedChanges, openHostedScope, setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
+import { HostedError, listSources, notifyHostedChanges, openHostedScope, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
 import { HostedEvents } from '@/app/providers/hosted-events'
 import { hostedEvents, resetHostedEvents, startHostedEvents, useHostedEvents } from '../hosted-events'
 import { useAuthStore } from '../use-auth-store'
@@ -65,7 +65,6 @@ afterEach(() => {
 })
 
 async function open() {
-  setHostedEnabled(session, true)
   renderWithIntl(<HostedEvents />)
   await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
 }
@@ -91,7 +90,7 @@ it('keeps pages atomic, restarts on a moved cursor and drops revoked content', a
   expect(view().events).toEqual([])
 })
 
-it('keeps stale snapshots view-only, expires them and ignores a late page on opt-out', async () => {
+it('keeps stale snapshots view-only, expires them and ignores a late page on sign-out', async () => {
   source.lastSuccess = new Date(Date.now() - 600001).toISOString()
   await open()
   expect(view().events[0]?.linked.update).toBe(false)
@@ -103,7 +102,7 @@ it('keeps stale snapshots view-only, expires them and ignores a late page on opt
   changes = () => new Promise(resolve => { finish = resolve })
   const pending = hostedEvents()!.refresh()
   await waitFor(() => expect(finish).toBeDefined())
-  act(() => setHostedEnabled(session, false))
+  act(() => resetHostedEvents(true))
   finish(respond(page))
   await pending
   expect(view().events).toEqual([])
@@ -111,8 +110,6 @@ it('keeps stale snapshots view-only, expires them and ignores a late page on opt
 
 it('edits from workspace search, keeps provider data separate and recovers a lost receipt without another write', async () => {
   renderWithIntl(<><HostedEvents /><CalendarWorkspace /></>)
-  expect(send).not.toHaveBeenCalled()
-  act(() => setHostedEnabled(session, true))
   await waitFor(() => expect(view().events).toHaveLength(1))
   fireEvent.change(screen.getAllByRole('textbox', { name: 'Search events' })[0]!, { target: { value: 'Workshop' } })
   fireEvent.click(screen.getAllByRole('button', { name: /Workshop/ })[0]!)
@@ -415,7 +412,6 @@ it('keeps the calendar usable when a draft was sealed with a key that is gone', 
 
 it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the second page', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
-  setHostedEnabled(session, true)
   source.state = 'uncertain'
   source.stale = true
   source.rights = ['read']
@@ -443,7 +439,6 @@ it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the 
 
 it('rejects ambiguous, noncanonical, malformed UTF-8 and oversized calendar content', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
-  setHostedEnabled(session, true)
   const scope = openHostedScope(session, 'read')
   const padded = Buffer.from(ics + ' '.repeat((4 - ics.length % 3) % 3)).toString('base64')
   const invalid = Buffer.concat([Buffer.from(ics.replace('Workshop', '')), Buffer.from([255])])

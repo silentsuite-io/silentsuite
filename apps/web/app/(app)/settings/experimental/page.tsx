@@ -5,7 +5,8 @@ import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
 import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
-import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -28,8 +29,24 @@ export default function ExperimentalSettingsPage() {
   return <ExperimentalSettings key={fingerprint ?? 'no-account'} />
 }
 
+// Settings that left this page, by the anchor older links use.
+const MOVED: Record<string, string> = {
+  '#caldav-connections': '/settings/import#caldav-connections',
+}
+
 function ExperimentalSettings() {
   const t = useTranslations('SettingsNavigation')
+  const router = useRouter()
+  useEffect(() => {
+    if (isAndroidBundle || isIOSStore) return
+    const followLink = () => {
+      const moved = MOVED[window.location.hash]
+      if (moved) router.replace(moved)
+    }
+    followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [router])
   return (
     <section className="space-y-4">
       <div>
@@ -42,7 +59,7 @@ function ExperimentalSettings() {
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}
-      {!isIOSStore && <ConnectedCalendarsSetting />}
+      {isAndroidBundle && <ConnectedCalendarsSetting />}
       <SecurityKeysExperiment />
       <CalendarViewsSetting />
       <EventInvitationsSetting />

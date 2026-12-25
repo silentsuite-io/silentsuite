@@ -24,21 +24,22 @@ export function HostedEvents() {
     }
     admitted.current = session.fingerprint
     const owner = startHostedEvents(session)
-    const refresh = () => { void owner.refresh() }
+    const refresh = () => owner.poll()
+    const returned = () => owner.poll(true)
     const unsubscribe = subscribeHostedChanges(sourceId => {
       owner.clear(sourceId)
-      refresh()
+      void owner.refresh()
     })
     const sync = useSyncStore.subscribe((next, old) => {
-      if (next.isOnline && (!old.isOnline || next.lastSyncedAt !== old.lastSyncedAt)) refresh()
+      if (next.isOnline && (!old.isOnline || next.lastSyncedAt !== old.lastSyncedAt)) owner.poll(!old.isOnline)
     })
     const timer = setInterval(refresh, 60000)
-    window.addEventListener('focus', refresh)
+    window.addEventListener('focus', returned)
     return () => {
       clearInterval(timer)
       unsubscribe()
       sync()
-      window.removeEventListener('focus', refresh)
+      window.removeEventListener('focus', returned)
       if (hostedEvents() === owner) resetHostedEvents()
     }
   }, [session, enabled, calendar])
