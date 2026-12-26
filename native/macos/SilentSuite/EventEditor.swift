@@ -61,9 +61,9 @@ struct EventEditor: View {
         .task {
             calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
-            case .new(let day):
+            case .new(let day, let minutes):
                 guard let calendar = calendars.first else { return editor.close() }
-                fill(EventForm(newOn: day, calendarID: calendar.id))
+                fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id))
                 isTitleFocused = true
             case .existing(let id):
                 await editor.load { show(try await client.eventDetails(occurrenceId: id)) }

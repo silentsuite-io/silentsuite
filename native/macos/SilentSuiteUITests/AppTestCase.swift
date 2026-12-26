@@ -20,6 +20,9 @@ class AppTestCase: XCTestCase {
 
     func launchDemo(zone: String = "Etc/UTC", arguments: [String] = []) -> XCUIApplication {
         let app = launch(zone: zone, arguments: ["--demo"] + arguments)
+        // These fixtures include dates outside the current week.
+        XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 30), app.debugDescription)
+        app.buttons["Month"].click()
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
         return app
     }

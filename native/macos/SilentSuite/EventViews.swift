@@ -51,54 +51,150 @@ extension AppModel {
     }
 }
 
-/// The number of a day, with the marker for today.
-struct DayNumber: View {
-    let day: Date
-    let isToday: Bool
-    var isDimmed = false
+enum GridLook {
+    static let frame = Color(0xc4c7c5)
+    static let day = Color(0x79747e)
+    static let today = Look.primaryStrong
+}
 
-    var body: some View {
-        Text(day, format: .dateTime.day())
-            .fontWeight(isToday ? .semibold : .regular)
-            .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(isDimmed ? .tertiary : .primary))
-            .frame(minWidth: 24, minHeight: 24)
-            .background(isToday ? Look.primaryStrong : .clear, in: .circle)
+extension DayEvent {
+    var gridTitle: String { (occurrence.repeats ? "↻ " : "") + title }
+
+    var ink: Color {
+        let rgb = UInt32((calendar?.color ?? "#808080").dropFirst(), radix: 16) ?? 0x808080
+        func linear(_ channel: UInt32) -> Double {
+            let value = Double(channel & 255) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb)
+        // Compare contrast with white and the web app's near-black (#0a1018).
+        return (luminance + 0.05) / 0.055 >= 1.05 / (luminance + 0.05) ? Look.Shade.navy950 : .white
     }
 }
 
-/// One line for an event, in the month grid and in the all-day row of the week.
-struct EventLine: View {
-    static let height: CGFloat = 18
-
+struct GridEventStyle: ButtonStyle {
     let event: DayEvent
-    let open: () -> Void
+    var radius: CGFloat = 6
+    var isBar = false
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(event.ink)
+            .lineLimit(1)
+            .clipped()
+            .background(event.color.opacity(isBar || hovered ? 1 : 0.92))
+            .clipShape(.rect(cornerRadius: radius))
+            .contentShape(.rect)
+            .shadow(color: .black.opacity(scheme == .dark ? (hovered ? 0.35 : 0.25) : (hovered ? 0.12 : 0.06)),
+                    radius: hovered ? 4 : 1, y: hovered ? 2 : 1)
+            .offset(y: hovered ? -0.5 : 0)
+            .onHover { hovered = $0 }
+            .focusMark(gap: 1, color: Look.focusRing)
+    }
+}
+
+/// One bar per occurrence per week, even when the core returns it in several days.
+struct EventBar: Identifiable {
+    let event: DayEvent
+    let first: Int
+    var last: Int
+    var row = 0
+    var id: String { event.id }
+
+    var continuesLeft: Bool {
+        guard case .allDay(let start, _) = event.occurrence.span else { return false }
+        return start != event.day
+    }
+
+    func continuesRight(in days: [Date]) -> Bool {
+        guard case .allDay(_, let end) = event.occurrence.span else { return false }
+        return end != CivilDate(days[last])
+    }
+
+    static func arrange(_ days: [[DayEvent]]) -> [EventBar] {
+        var indices: [String: Int] = [:]
+        var bars: [EventBar] = []
+        for (index, events) in days.enumerated() {
+            for event in events {
+                if let existing = indices[event.id] {
+                    bars[existing].last = index
+                } else {
+                    indices[event.id] = bars.count
+                    bars.append(EventBar(event: event, first: index, last: index))
+                }
+            }
+        }
+        // Reserve continuous space for long events before filling gaps with single-day events.
+        bars.sort { ($0.first == $0.last ? 1 : 0) < ($1.first == $1.last ? 1 : 0) }
+        var rows: [Set<Int>] = []
+        for index in bars.indices {
+            let span = bars[index].first...bars[index].last
+            let row = rows.firstIndex { $0.isDisjoint(with: span) } ?? rows.count
+            if row == rows.count { rows.append([]) }
+            rows[row].formUnion(span)
+            bars[index].row = row
+        }
+        return bars
+    }
+}
+
+struct EventBars: View {
+    let bars: [EventBar]
+    let state: WindowState
+    let days: [Date]
+    let month: Bool
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 4) {
-                ColorDot(color: event.color, isWaiting: event.occurrence.waiting, size: 7)
-                // The time shows only where the whole title fits beside it.
-                ViewThatFits(in: .horizontal) {
-                    if let time = event.startText {
-                        HStack(spacing: 4) {
-                            Text(event.title)
-                            Spacer(minLength: 0)
-                            Text(time).foregroundStyle(.secondary)
+        GeometryReader { proxy in
+            let width = proxy.size.width / 7
+            ForEach(bars) { bar in
+                let event = bar.event
+                let long = bar.first != bar.last
+                let left = !month && bar.continuesLeft
+                let right = !month && bar.continuesRight(in: days)
+                let inset: CGFloat = month ? 19 : 2
+                let tips: CGFloat = (left ? 10 : 0) + (right ? 10 : 0)
+                let length = width * CGFloat(bar.last - bar.first + 1) - inset - tips
+                Button { state.editor = .existing(occurrenceID: event.id) } label: {
+                    HStack(spacing: 4) {
+                        if month && !long, let time = event.startText, width >= 100 {
+                            Text(time).monospacedDigit().fixedSize()
                         }
+                        Text(event.gridTitle)
                     }
-                    Text(event.title).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(Inter.font(month ? 10.88 : 12, month ? .medium : .semibold))
+                    .padding(.horizontal, 6)
+                    .frame(width: max(1, length), height: long && month ? 21 : 20,
+                           alignment: .leading)
+                    .overlay(alignment: .leading) {
+                        if !month && !left { GridLook.today.frame(width: 4) }
+                    }
                 }
-                .lineLimit(1)
+                .buttonStyle(GridEventStyle(event: event, radius: long && month ? 6 : 4, isBar: !month))
+                .overlay(alignment: .leading) {
+                    if left { tip.rotationEffect(.degrees(180)).offset(x: -10) }
+                }
+                .overlay(alignment: .trailing) {
+                    if right { tip.offset(x: 10) }
+                }
+                .accessibilityLabel(event.spokenText + ", " + days[bar.first].formatted(date: .complete, time: .omitted))
+                .help(event.spokenText)
+                .offset(x: CGFloat(bar.first) * width + (month ? 5 : left ? 10 : 0),
+                        y: CGFloat(bar.row) * (month ? 28 : 22))
             }
-            .inter(.xs)
-            .padding(.horizontal, 4)
-            .frame(height: Self.height - 2)
-            .background(event.isAllDay ? event.color.opacity(0.2) : .clear, in: .rect(cornerRadius: 4))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 4)
-        .padding(.bottom, 2)
-        .accessibilityLabel(event.spokenText)
+    }
+
+    private var tip: some View {
+        Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 10, y: 10))
+            path.addLine(to: CGPoint(x: 0, y: 20))
+        }
+        .fill(Look.primary.opacity(0.15))
+        .frame(width: 10, height: 20)
+        .allowsHitTesting(false)
     }
 }

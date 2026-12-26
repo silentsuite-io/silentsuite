@@ -70,11 +70,18 @@ struct CalendarWindow: View {
     @ViewBuilder private var page: some View {
         switch state.area {
         case .calendar:
-            switch state.mode {
-            case .month: MonthView(model: model, state: state)
-            case .week: WeekView(model: model, state: state)
-            case .agenda: AgendaView(model: model, state: state)
+            Group {
+                switch state.mode {
+                case .month: MonthView(model: model, state: state)
+                case .week: WeekView(model: model, state: state)
+                case .agenda: AgendaView(model: model, state: state)
+                }
             }
+            .background(Look.background)
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(GridLook.frame).allowsHitTesting(false) }
+            .padding(.horizontal, Look.Layout.contentPadding)
+            .padding(.bottom, Look.Layout.contentPadding)
         case .tasks: TasksView(model: model, state: state)
         case .contacts: ContactsView(model: model, state: state)
         case .notes, .admin:
@@ -119,38 +126,77 @@ private struct PageTools: View {
     @Bindable var state: WindowState
 
     var contentFocused: FocusState<Bool>.Binding
+    @State private var width: CGFloat = 1040
 
     var body: some View {
         if let new = state.area.newTitle {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
-                    if state.area == .calendar { steps }
-                    Text(state.area == .calendar ? state.title : String(localized: state.area.title))
-                        .line(.lg, .semibold)
-                        .foregroundStyle(Look.foreground)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("page-title")
-                    Spacer(minLength: 8)
+                    if state.area == .calendar {
+                        steps
+                        if width >= 720 { dateLabel }
+                    } else {
+                        Text(state.area.title)
+                            .line(.lg, .semibold)
+                            .foregroundStyle(Look.foreground)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("page-title")
+                    }
+                    Spacer(minLength: 0)
                     if state.area == .calendar {
                         Segments(choices: CalendarMode.allCases.map { Choice(value: $0, title: $0.title) },
                                  selection: $state.mode)
+                            .fixedSize()
                     }
-                    Button { state.createNew() } label: {
-                        HStack(spacing: 6) {
-                            Icon(.plus, 16)
-                            Text(new)
+                    if state.area != .calendar || model.canCreate {
+                        Button { state.createNew() } label: {
+                            HStack(spacing: 6) {
+                                Icon(.plus, 16)
+                                if state.area != .calendar { Text(new) }
+                                else if width >= 880 { Text("New event") }
+                            }
                         }
+                        .buttonStyle(WebButton(kind: .main, isSmall: true))
+                        .accessibilityLabel(Text(new))
+                        .disabled(!state.canCreateNew(model))
+                        .fixedSize()
                     }
-                    .buttonStyle(WebButton(kind: .main, isSmall: true))
-                    .accessibilityLabel(Text(new))
-                    .disabled(!state.canCreateNew(model))
                 }
-                if state.area != .calendar { SearchField(text: $state.search, requests: state.searchRequests) }
+                if state.area != .calendar {
+                    SearchField(text: $state.search, requests: state.searchRequests)
+                } else if width < 720 {
+                    HStack(spacing: 8) { dateLabel; Spacer(minLength: 0) }
+                }
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .padding(.horizontal, Look.Layout.contentPadding)
             .padding(.top, Look.Layout.contentPadding)
             .padding(.bottom, 12)
         }
+    }
+
+    @ViewBuilder private var dateLabel: some View {
+        Text(state.title)
+            .line(.lg, .semibold)
+            .foregroundStyle(Look.foreground)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("page-title")
+            .layoutPriority(1)
+        if state.mode == .week {
+            Text("Week \(state.weekNumber)")
+                .line(.xs, .medium)
+                .foregroundStyle(Look.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Look.surface, in: .rect(cornerRadius: 6))
+                .fixedSize()
+                .accessibilityIdentifier("week-number")
+                .help("Calendar week")
+        }
+        Text(state.timeZoneNote)
+            .line(.xs)
+            .foregroundStyle(Look.muted)
+            .help(state.timeZoneNote)
     }
 
     private var steps: some View {

@@ -61,7 +61,7 @@ enum SaveProblem: Hashable {
 }
 
 enum EditorTarget: Hashable, Identifiable {
-    case new(Date)
+    case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
     case newTask
     case task(id: String)
@@ -85,7 +85,7 @@ final class WindowState {
         }
     }
     var search = ""
-    var mode = CalendarMode.month
+    var mode = CalendarMode.week
     var date = Clock.now
     var today = Clock.now
     var hidden: Set<String> = []
@@ -159,6 +159,20 @@ final class WindowState {
         return (first..<last).formatted(.interval.day().month(.wide).year())
     }
 
+    /// The fourth day determines which year a week belongs to, also across New Year.
+    var weekNumber: Int {
+        let middle = days[3]
+        return ((calendar.ordinality(of: .day, in: .year, for: middle) ?? 1) - 1) / 7 + 1
+    }
+
+    var timeZoneNote: String {
+        let offset = TimeZone.current.secondsFromGMT(for: date) / 60
+        let minutes = abs(offset) % 60
+        let fraction = minutes == 0 ? "" : String(format: ":%02d", minutes)
+        let sign = offset < 0 ? "-" : "+"
+        return String(localized: "Times in \(deviceZone()) (GMT\(sign)\(abs(offset) / 60)\(fraction))")
+    }
+
     /// Today if it is on screen, otherwise the first day that belongs to the view.
     var dayForNewEvent: Date {
         let granularity: SystemCalendar.Component = mode == .week ? .weekOfYear : .month
@@ -181,7 +195,7 @@ final class WindowState {
 
     func createNew() {
         switch area {
-        case .calendar: editor = .new(dayForNewEvent)
+        case .calendar: editor = .new(dayForNewEvent, minutes: nil)
         case .tasks: editor = .newTask
         case .contacts: editor = .newContact
         case .notes, .admin, .settings: break

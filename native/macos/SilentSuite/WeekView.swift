@@ -4,128 +4,238 @@ import SwiftUI
 struct WeekView: View {
     let model: AppModel
     let state: WindowState
-
-    private static let hourHeight: CGFloat = 44
-    private static let gutter: CGFloat = 56
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let days = state.days
         let events = days.map { model.events(on: $0, hiding: state.hidden) }
-
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: Self.gutter, height: 1)
-                ForEach(days, id: \.self) { day in
-                    HStack(spacing: 4) {
-                        Text(day, format: .dateTime.weekday(.abbreviated)).foregroundStyle(.secondary)
-                        DayNumber(day: day, isToday: state.isToday(day))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
-                    .accessibilityAddTraits(.isHeader)
-                }
-            }
-            .padding(.vertical, 4)
-
-            HStack(alignment: .top, spacing: 0) {
-                Color.clear.frame(width: Self.gutter, height: 1)
-                ForEach(days.indices, id: \.self) { index in
-                    VStack(spacing: 0) {
-                        ForEach(events[index].filter(\.isAllDay)) { event in
-                            EventLine(event: event) { state.editor = .existing(occurrenceID: event.id) }
+        let bars = EventBar.arrange(events.map { $0.filter(\.isAllDay) })
+        let columns = events.map(WeekBlock.arrange)
+        GeometryReader { proxy in
+            let hours = Hours(columns: columns, space: proxy.size.height)
+            let gutter: CGFloat = proxy.size.width < 700 ? 52 : 75
+            ScrollView {
+                VStack(spacing: 0) {
+                    headings(days)
+                        .padding(.leading, gutter)
+                    EventBars(bars: bars, state: state, days: days, month: false)
+                        .frame(height: CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22)
+                        .padding(.leading, gutter)
+                    GridLook.frame.frame(height: 1)
+                    ZStack(alignment: .topLeading) {
+                        hourLabels(hours, gutter: gutter)
+                        HStack(spacing: 0) {
+                            ForEach(days.indices, id: \.self) { index in
+                                WeekColumn(day: days[index], blocks: columns[index], hours: hours,
+                                           state: state, canCreate: model.canCreate)
+                            }
                         }
+                        .padding(.leading, gutter)
                     }
-                    .frame(maxWidth: .infinity, alignment: .top)
+                    .frame(height: hours.height * CGFloat(hours.count))
+                    .padding(.top, 6)
                 }
+                .padding(.horizontal, 1)
             }
-            .padding(.bottom, 4)
-            Divider()
+            .id(days.first)
+        }
+    }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    HStack(alignment: .top, spacing: 0) {
-                        hours
-                        ForEach(days.indices, id: \.self) { index in
-                            column(events[index].filter { !$0.isAllDay }, day: days[index])
-                        }
-                    }
+    private func headings(_ days: [Date]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(days, id: \.self) { day in
+                let today = state.isToday(day)
+                VStack(spacing: 4) {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                        .font(Inter.font(12, today ? .bold : .medium))
+                        .frame(height: 18)
+                        .foregroundStyle(today ? GridLook.today : GridLook.day)
+                    Text(day, format: .dateTime.day())
+                        .font(Inter.font(20, .medium))
+                        .foregroundStyle(today ? Color.white : GridLook.day)
+                        .frame(width: 40, height: 40)
+                        .background(today ? GridLook.today : .clear, in: .circle)
                 }
-                // A scroll bar that is always visible would push the columns out of line with the days.
-                .scrollIndicators(.never)
-                .onAppear { proxy.scrollTo(8, anchor: .top) }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityAddTraits([.isHeader, .isStaticText])
+                .accessibilityIdentifier(today ? "week-today" : "week-day")
             }
         }
     }
 
-    private var hours: some View {
+    private func hourLabels(_ hours: Hours, gutter: CGFloat) -> some View {
         VStack(spacing: 0) {
-            ForEach(0..<24) { hour in
-                Text(CivilDateTime(gmt: Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)).timeText)
-                    .inter(.xs)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
-                    .frame(width: Self.gutter - 6, height: Self.hourHeight, alignment: .topTrailing)
-                    .padding(.trailing, 6)
-                    .id(hour)
+            ForEach(hours.first..<(hours.first + hours.count), id: \.self) { hour in
+                Look.border.opacity(scheme == .dark ? 0.25 : 0.4)
+                    .frame(height: 1)
+                    .padding(.leading, gutter - 15)
+                    .frame(height: hours.height, alignment: .top)
+                    .overlay(alignment: .topLeading) {
+                        if hour != hours.first {
+                            Text(hours.label(hour))
+                                .inter(.xs)
+                                .foregroundStyle(GridLook.day)
+                                .offset(x: gutter > 60 ? 17 : 3, y: -8)
+                        }
+                    }
             }
         }
         .accessibilityHidden(true)
     }
+}
 
-    private func column(_ events: [DayEvent], day: Date) -> some View {
-        ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                ForEach(0..<24) { _ in
-                    Color.clear
-                        .frame(height: Self.hourHeight)
-                        .overlay(alignment: .top) { Rectangle().fill(Look.border).frame(height: 1) }
+/// Expand the usual day for early and late events, and tall windows.
+private struct Hours {
+    let first: Int
+    let count: Int
+    let height: CGFloat
+
+    init(columns: [[WeekBlock]], space: CGFloat) {
+        let blocks = columns.flatMap { $0 }
+        let start = min(7, (blocks.map(\.start).min() ?? 420) / 60)
+        let end = max(23, ((blocks.map(\.end).max() ?? 1380) + 59) / 60)
+        count = min(24, max(end - start, Int(ceil(space / 72))))
+        first = max(0, min(24 - count, start - (count - (end - start)) / 2))
+        height = min(72, max(48, space / CGFloat(count)))
+    }
+
+    func label(_ hour: Int) -> String {
+        let style = Date.FormatStyle(timeZone: .gmt).hour()
+        let date = Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)
+        return date.formatted(style)
+    }
+
+    func y(_ minute: Int) -> CGFloat { CGFloat(minute - first * 60) * height / 60 }
+
+    func slot(from start: CGFloat, to end: CGFloat? = nil) -> Range<Int> {
+        func snap(_ y: CGFloat) -> Int {
+            first * 60 + min(count * 2, max(0, Int((y * 2 / height).rounded()))) * 30
+        }
+        let a = snap(start)
+        let b = end.map(snap) ?? a
+        let lower = min((first + count) * 60 - 30, min(a, b))
+        return lower..<max(lower + (end == nil ? 60 : 30), max(a, b))
+    }
+}
+
+private struct WeekColumn: View {
+    let day: Date
+    let blocks: [WeekBlock]
+    let hours: Hours
+    let state: WindowState
+    let canCreate: Bool
+    @GestureState private var selection: Range<Int>? = nil
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { point in create(hours.slot(from: point.y)) }
+                    .gesture(DragGesture(minimumDistance: 10)
+                        .updating($selection) { drag, value, _ in
+                            if canCreate { value = hours.slot(from: drag.startLocation.y, to: drag.location.y) }
+                        }
+                        .onEnded { drag in create(hours.slot(from: drag.startLocation.y, to: drag.location.y)) })
+                ForEach(blocks) { block in
+                    let width = proxy.size.width * 0.95 / CGFloat(block.laneCount)
+                    let height = block.height(perHour: hours.height)
+                    Button { state.editor = .existing(occurrenceID: block.id) } label: {
+                        BlockLabel(block: block, width: width, height: height)
+                    }
+                    .buttonStyle(GridEventStyle(event: block.event))
+                    .help(block.event.spokenText + " " + block.event.occurrence.location)
+                    .accessibilityLabel(block.event.spokenText + ", " + day.formatted(date: .complete, time: .omitted))
+                    .offset(x: width * CGFloat(block.lane) + 3, y: hours.y(block.start) + 1)
                 }
-            }
-            GeometryReader { proxy in
-                ForEach(WeekBlock.arrange(events)) { block in
-                    let width = proxy.size.width / CGFloat(block.laneCount)
-                    button(block, day: day)
-                        .frame(width: max(0, width - 2), height: block.height(perHour: Self.hourHeight))
-                        .offset(x: width * CGFloat(block.lane) + 1,
-                                y: CGFloat(block.start) / 60 * Self.hourHeight)
+                if state.isToday(day) { nowLine.allowsHitTesting(false) }
+                if let selection {
+                    selectionBox(selection).allowsHitTesting(false)
                 }
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 24 * Self.hourHeight)
-        .overlay(alignment: .leading) { Rectangle().fill(Look.border).frame(width: 1) }
-        .contentShape(.rect)
-        .onTapGesture(count: 2) {
-            if model.canCreate { state.editor = .new(day) }
+        .overlay(alignment: .leading) {
+            Look.border.opacity(scheme == .dark ? 0.25 : 0.4).frame(width: 1).allowsHitTesting(false)
         }
     }
 
-    private func button(_ block: WeekBlock, day: Date) -> some View {
-        Button { state.editor = .existing(occurrenceID: block.id) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    if block.event.occurrence.waiting {
-                        ColorDot(color: block.event.color, isWaiting: true, size: 7)
+    private func create(_ slot: Range<Int>) {
+        guard canCreate, state.editor == nil else { return }
+        state.editor = .new(day, minutes: slot)
+    }
+
+    private var nowLine: some View {
+        TimelineView(.everyMinute) { _ in
+            let time = SystemCalendar.current.dateComponents([.hour, .minute], from: Clock.now)
+            let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+            if minute >= hours.first * 60 && minute < (hours.first + hours.count) * 60 {
+                Look.primaryText.frame(height: 2)
+                    .overlay(alignment: .leading) { Circle().fill(Look.primaryText).frame(width: 8).offset(x: -4) }
+                    .offset(y: hours.y(minute))
+            }
+        }
+    }
+
+    private func selectionBox(_ slot: Range<Int>) -> some View {
+        let start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound) * 60)
+        let end = start.addingTimeInterval(Double(slot.count) * 60)
+        return VStack(spacing: 0) {
+            Text(CivilDateTime(gmt: start).timeText).frame(maxWidth: .infinity, alignment: .leading)
+            Text(CivilDateTime(gmt: end).timeText).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .inter(.px11, .medium)
+        .foregroundStyle(Look.primaryText)
+        .padding(.horizontal, 6)
+        .frame(height: CGFloat(slot.count) * hours.height / 60)
+        .background(Look.primary.opacity(0.15), in: .rect(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Look.primary.opacity(0.5), lineWidth: 2) }
+        .offset(y: hours.y(slot.lowerBound))
+    }
+}
+
+private struct BlockLabel: View {
+    let block: WeekBlock
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let event = block.event
+        let start = CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.start) * 60)).timeText
+        let end = CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.end) * 60)).timeText
+        Group {
+            if height < 36 {
+                HStack(spacing: 6) {
+                    Text(event.gridTitle).font(Inter.font(10.88, .semibold))
+                    if width > 90 {
+                        Spacer(minLength: 0)
+                        Text(start).font(Inter.font(10.88, .medium)).fixedSize()
                     }
-                    Text(block.event.title).fontWeight(.medium)
                 }
-                if let time = block.event.startText, block.end - block.start >= 45 {
-                    Text(time).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(event.gridTitle).font(Inter.font(11.52, .semibold))
+                    detail(.clock, start + " – " + end)
+                    if height >= 92 && !event.occurrence.location.isEmpty {
+                        detail(.mapPin, event.occurrence.location)
+                    }
                 }
             }
-            .inter(.xs)
-            .lineLimit(1)
-            .padding(.leading, 7)
-            .padding(.vertical, 1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(block.event.color.opacity(0.2))
-            .overlay(alignment: .leading) { Rectangle().fill(block.event.color).frame(width: 3) }
-            .clipShape(.rect(cornerRadius: 4))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(block.event.spokenText + ", " + day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+        .padding(.horizontal, min(8, width / 8))
+        .padding(.vertical, height >= 58 ? 3 : 0)
+        .frame(width: width, height: height, alignment: height >= 58 ? .topLeading : .leading)
+    }
+
+    private func detail(_ icon: Lucide, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Icon(icon, 15).foregroundStyle(Look.primaryText)
+            Text(text).font(Inter.font(11.52, .medium))
+        }
     }
 }
 
@@ -143,17 +253,16 @@ private struct WeekBlock: Identifiable {
     init?(_ event: DayEvent) {
         guard case .timed(let start, let end, _) = event.occurrence.span else { return nil }
         self.event = event
-        // Tall enough for one line of text, also just before midnight and in the hour a clock
-        // change repeats.
-        let lowest = 24
+        // Times are already in the display zone. Split at midnight before assigning lanes.
         let first = start.date == event.day ? Int(start.hour * 60 + start.minute) : 0
         let last = end.date == event.day ? Int(end.hour * 60 + end.minute) : 24 * 60
-        self.start = min(first, 24 * 60 - lowest)
-        self.end = max(last, self.start + lowest)
+        // The fall clock change can put the displayed end before the start.
+        self.start = min(first, last > first ? 1439 : 1410)
+        self.end = min(1440, last > first ? last : self.start + 30)
     }
 
     func height(perHour hourHeight: CGFloat) -> CGFloat {
-        CGFloat(min(end, 24 * 60) - start) / 60 * hourHeight - 1
+        max(12, CGFloat(end - start) / 60 * hourHeight)
     }
 
     static func arrange(_ events: [DayEvent]) -> [WeekBlock] {

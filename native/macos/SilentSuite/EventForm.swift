@@ -29,17 +29,19 @@ struct EventForm {
     var count: Int32 = 10
     var lastDay: Date
 
-    init(newOn day: Date, calendarID: String) {
+    init(newOn day: Date, minutes: Range<Int>?, calendarID: String) {
         let calendar = SystemCalendar.current
-        // The next full hour today, nine o'clock on another day.
-        let hour = calendar.isDate(day, inSameDayAs: Clock.now) ? min(calendar.component(.hour, from: Clock.now) + 1, 23) : 9
+        let now = Clock.now
+        let time = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        let snapped = calendar.isDate(day, inSameDayAs: now) ? min(1410, (time + 15) / 30 * 30) : 540
+        let slot = minutes ?? (snapped..<(snapped + 60))
         title = ""
         location = ""
         notes = ""
         self.calendarID = calendarID
         isAllDay = false
-        start = CivilDate(day).gmtDate(hour: Int32(hour))
-        end = start.addingTimeInterval(3600)
+        start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound) * 60)
+        end = start.addingTimeInterval(Double(slot.count) * 60)
         zone = deviceZone()
         lastDay = start
     }

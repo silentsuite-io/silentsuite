@@ -4,6 +4,55 @@ import XCTest
 /// Runs the app on the core's made-up account. The app reads again only when the core's listener
 /// tells it to, so every check for a changed event, calendar or session also covers the listener.
 final class CalendarTests: AppTestCase {
+    func testWeekNavigationAndSlot() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Berlin"
+        app.launchArguments = ["--demo"]
+        app.launch()
+        let badge = app.staticTexts["week-number"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 30), app.debugDescription)
+        let title = pageTitle(app)
+        app.buttons["Next"].click()
+        XCTAssertNotEqual(pageTitle(app), title)
+        app.buttons["Previous"].click()
+        XCTAssertEqual(pageTitle(app), title)
+        app.buttons["Month"].click()
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 5))
+        let day = app.descendants(matching: .any)["month-today"].firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
+        day.click()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        XCTAssertEqual(pageTitle(app), title)
+        let heading = app.descendants(matching: .any)["week-today"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        // Noon is two and a half hours below the 9:30 meeting at the default window height.
+        let meeting = event("Stand-up", in: app)
+        XCTAssertTrue(meeting.waitForExistence(timeout: 5))
+        let slot = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: heading.frame.midX - meeting.frame.midX, dy: 120))
+        slot.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle("Grid appointment", in: app)
+        save(in: app)
+        let saved = event("Grid appointment", in: app)
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("12:00"), saved.label)
+        XCTAssertEqual(saved.frame.height, 48, accuracy: 2)
+
+        // Drag upward from 11:30 to 10:00. Releasing opens an unsaved draft.
+        let bottom = slot.withOffset(CGVector(dx: 0, dy: -24))
+        bottom.click(forDuration: 0.2, thenDragTo: slot.withOffset(CGVector(dx: 0, dy: -96)))
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle("Drawn appointment", in: app)
+        save(in: app)
+        let drawn = event("Drawn appointment", in: app)
+        XCTAssertTrue(drawn.waitForExistence(timeout: 5))
+        XCTAssertTrue(drawn.label.contains("10:00"), drawn.label)
+        XCTAssertEqual(drawn.frame.height, 72, accuracy: 2)
+    }
+
     func testMonth() {
         let app = launchDemo()
         let title = pageTitle(app)
@@ -545,7 +594,7 @@ final class CalendarTests: AppTestCase {
             XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
             let bar = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text))
             XCTAssertTrue(bar.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertFalse(app.windows.buttons["New Event"].firstMatch.isEnabled, app.debugDescription)
+            XCTAssertFalse(app.windows.buttons["New Event"].firstMatch.exists, app.debugDescription)
             screenshot(app, "account-\(name)")
             signOut(app)
             XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)

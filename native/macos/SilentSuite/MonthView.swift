@@ -7,77 +7,112 @@ struct MonthView: View {
 
     var body: some View {
         let days = state.days
-
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(days.prefix(7), id: \.self) { day in
-                    Text(day, format: .dateTime.weekday(.abbreviated))
-                        .inter(.xs)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 8)
-                }
-            }
-            .padding(.vertical, 6)
-            .accessibilityHidden(true)
-
-            GeometryReader { proxy in
-                let height = proxy.size.height / CGFloat(days.count / 7)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
-                    ForEach(days, id: \.self) { day in
-                        MonthCell(model: model, state: state, day: day, height: height)
+        let weeks = stride(from: 0, to: days.count, by: 7).map { offset in
+            let dates = Array(days[offset..<(offset + 7)])
+            let events = dates.map { model.events(on: $0, hiding: state.hidden) }
+            return MonthWeek(days: dates, events: events, first: offset == 0)
+        }
+        GeometryReader { proxy in
+            let minimum = weeks.reduce(CGFloat.zero) { $0 + $1.height }
+            let extra = max(0, proxy.size.height - minimum) / CGFloat(weeks.count)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(weeks) { week in
+                        HStack(spacing: 0) {
+                            ForEach(week.days.indices, id: \.self) { index in
+                                MonthCell(state: state, day: week.days[index], first: week.first,
+                                          hidden: week.hidden[index])
+                                    .frame(width: max(0, proxy.size.width / 7))
+                            }
+                        }
+                        .frame(height: week.height + extra)
+                        .overlay(alignment: .top) { GridLook.frame.frame(height: 1) }
+                        .overlay {
+                            EventBars(bars: week.bars, state: state, days: week.days, month: true)
+                                .padding(.top, week.first ? 58.5 : 42)
+                        }
                     }
                 }
             }
+            .id(days.first)
         }
     }
 }
 
+private struct MonthWeek: Identifiable {
+    let days: [Date]
+    let first: Bool
+    let bars: [EventBar]
+    let hidden: [Int]
+    let height: CGFloat
+    var id: Date { days[0] }
+
+    init(days: [Date], events: [[DayEvent]], first: Bool) {
+        self.days = days
+        self.first = first
+        let shown = EventBar.arrange(events).filter { $0.row < 4 }
+        bars = shown
+        hidden = events.indices.map { index in
+            events[index].count - shown.filter { ($0.first...$0.last).contains(index) }.count
+        }
+        let rows = (shown.map(\.row).max() ?? -1) + 1
+        let header: CGFloat = first ? 56.5 : 40
+        let footer: CGFloat = hidden.contains(where: { $0 > 0 }) ? 30 : 4
+        height = max(91, header + CGFloat(rows) * 28 + footer)
+    }
+}
+
 private struct MonthCell: View {
-    let model: AppModel
     let state: WindowState
     let day: Date
-    let height: CGFloat
+    let first: Bool
+    let hidden: Int
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
 
     var body: some View {
-        let events = model.events(on: day, hiding: state.hidden)
-        let lines = max(1, Int((height - 34) / EventLine.height))
-        let shown = events.count > lines ? lines - 1 : events.count
-        let isInMonth = SystemCalendar.current.isDate(day, equalTo: state.date, toGranularity: .month)
-        let isToday = state.isToday(day)
-
-        VStack(alignment: .leading, spacing: 0) {
-            DayNumber(day: day, isToday: isToday, isDimmed: !isInMonth)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(4)
-                // A heading of its own. SwiftUI stretches the only element in a container over all
-                // of it, so without this VoiceOver would outline the whole day for a single event.
+        let today = state.isToday(day)
+        VStack(spacing: 0) {
+            if first {
+                Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                    .line(.px11)
+                    .foregroundStyle(GridLook.day)
+                    .accessibilityHidden(true)
+            }
+            Text(day, format: .dateTime.day())
+                .inter(.xs)
+                .foregroundStyle(today ? Color.white : Look.muted)
+                .frame(width: 24, height: 24)
+                .background(today ? GridLook.today : .clear, in: .circle)
+                .accessibilityIdentifier(today ? "month-today" : "month-day")
                 .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
                 .accessibilityAddTraits(.isHeader)
-            ForEach(events.prefix(shown)) { event in
-                EventLine(event: event) { state.editor = .existing(occurrenceID: event.id) }
-                    .opacity(isInMonth ? 1 : 0.5)
-            }
-            if shown < events.count {
-                Button("\(events.count - shown) more") {
-                    state.date = day
-                    state.mode = .week
+                .accessibilityAction(named: Text("Show week")) { open() }
+            if hidden > 0 {
+                Button(action: open) {
+                    Text(hidden == 1 ? "+ 1 event" : "+ \(hidden) events")
+                        .line(.xs)
+                        .foregroundStyle(Look.muted)
+                        .frame(height: 26)
                 }
                 .buttonStyle(.plain)
-                .inter(.xs)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(height: EventLine.height)
+                .focusMark()
+                .accessibilityLabel("Show week, \(hidden) more events")
+                .padding(.top, 122)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .top)
-        .frame(height: height, alignment: .top)
-        .overlay(alignment: .top) { Rectangle().fill(Look.border).frame(height: 1) }
-        .overlay(alignment: .leading) { Rectangle().fill(Look.border).frame(width: 1) }
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
+        .overlay { Rectangle().strokeBorder(Look.border.opacity(scheme == .dark ? 0.25 : 0.4)) }
         .contentShape(.rect)
-        .onTapGesture(count: 2) {
-            if model.canCreate { state.editor = .new(day) }
-        }
+        .onHover { hovered = $0 }
+        .onTapGesture(perform: open)
         .accessibilityElement(children: .contain)
+    }
+
+    private func open() {
+        state.date = day
+        state.mode = .week
     }
 }
