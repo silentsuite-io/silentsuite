@@ -92,7 +92,7 @@ struct IconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Icon(icon, size).frame(width: box, height: box)
+            Icon(icon, size, label: name).frame(width: box, height: box)
         }
         .buttonStyle(IconFace(kind: kind))
         .accessibilityLabel(Text(name))
@@ -199,6 +199,7 @@ struct SearchField: View {
             Icon(.search, 16).foregroundStyle(Look.muted)
             TextField("Search", text: $text, prompt: Text("Search").foregroundStyle(Look.muted))
                 .focused($isFocused)
+                .accessibilityLabel("Search")
                 .accessibilityIdentifier("search")
         }
         .field(isFocused: isFocused)

@@ -258,7 +258,9 @@ private struct ListRow: View {
                 Spacer(minLength: 0)
                 MenuButton(name: "Open \(list.name) actions", width: 176, isSmall: true,
                            hint: !list.canWrite ? words.onlyAdmin : isLast ? words.another : nil,
-                           around: (frame, id)) { items } label: { Icon(.ellipsis, 14).frame(width: 24, height: 24) }
+                           around: (frame, id)) { items } label: {
+                    Icon(.ellipsis, 14, label: "Open \(list.name) actions").frame(width: 24, height: 24)
+                }
                     .buttonStyle(IconFace(kind: .tiny))
                     .accessibilityLabel("Open \(list.name) actions")
             }

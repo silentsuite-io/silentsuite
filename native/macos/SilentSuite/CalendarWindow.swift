@@ -26,8 +26,10 @@ struct CalendarWindow: View {
                 .offset(x: 8, y: 8)
                 .zIndex(1)
             Sidebar(model: model, state: state)
+                .focusSection()
             VStack(spacing: 0) {
                 PageBar(model: model, state: state)
+                    .focusSection()
                 AccessBar(model: model, state: state)
                 PageTools(model: model, state: state, contentFocused: $contentFocused)
                 page

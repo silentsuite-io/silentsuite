@@ -132,18 +132,25 @@ struct Icon: View {
     let shape: Lucide
     let size: CGFloat
     var isFilled = false
+    let label: LocalizedStringResource?
 
-    init(_ shape: Lucide, _ size: CGFloat, isFilled: Bool = false) {
+    init(_ shape: Lucide, _ size: CGFloat, isFilled: Bool = false, label: LocalizedStringResource? = nil) {
         self.shape = shape
         self.size = size
         self.isFilled = isFilled
+        self.label = label
     }
 
     var body: some View {
-        Image(nsImage: Self.image(shape, size, isFilled))
+        let image = Image(nsImage: Self.image(shape, size, isFilled))
             .renderingMode(.template)
             .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        // Hiding the only label of a button also hides its keyboard focus from VoiceOver.
+        if let label {
+            image.accessibilityLabel(Text(label))
+        } else {
+            image.accessibilityHidden(true)
+        }
     }
 
     private struct Key: Hashable {

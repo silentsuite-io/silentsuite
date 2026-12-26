@@ -39,11 +39,14 @@ final class KeyboardTests: AppTestCase {
     func testSmallCalendar() {
         let app = launchDemo()
         let title = pageTitle(app)
-        app.buttons["Next month"].click()
+        // Reach the grid through its month controls, independent of the window's initial focus.
+        for _ in 0..<60 {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("label: 'Next month'") }) { break }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        app.typeKey(.space, modifierFlags: [])
         XCTAssertNotEqual(pageTitle(app), title)
         // From the first of that month to the last week of the one before.
-        app.typeKey(.tab, modifierFlags: [])
-        app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.leftArrow, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
@@ -107,7 +110,8 @@ final class KeyboardTests: AppTestCase {
         var reached: Set<[Int]> = []
         var way: [String] = []
         var first: Set<[Int]>?
-        for _ in 0..<all.count + 10 {
+        // The contact card also has selectable text stops between its links.
+        for _ in 0..<(all.count * 2 + 10) {
             app.typeKey(.tab, modifierFlags: [])
             let focused = controls().filter(\.hasFocus)
             let here = Set(focused.map(\.path))

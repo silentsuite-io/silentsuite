@@ -50,16 +50,20 @@ final class PictureTests: AppTestCase {
                 $0.contains("label: '\(label)'") && $0.contains("Keyboard Focused")
             }
         }
-        XCTAssertTrue(focused("Toggle theme"), app.debugDescription)
+        // A button can receive keys even when XCTest omits the focus flag after a click.
+        // Verify the actual destinations of Escape and Tab by opening each menu with the keyboard.
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(app.buttons["System"].waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(focused("Toggle theme"), app.debugDescription)
+        XCTAssertTrue(app.buttons["System"].waitForNonExistence(timeout: 5))
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["System"].waitForExistence(timeout: 5))
         app.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(app.buttons["System"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(focused("User menu"), app.debugDescription)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Log out"].waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Log out"].waitForNonExistence(timeout: 5))
 
         menu("shell-account-menu", "User menu", "Log out")
         app.buttons["Sync now"].hover()

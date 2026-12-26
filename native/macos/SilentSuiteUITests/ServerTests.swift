@@ -79,6 +79,9 @@ final class ServerTests: AppTestCase {
         app.terminate()
         app.launchEnvironment["HTTPS_PROXY"] = "http://127.0.0.1:9"
         app.launch()
+        // Relaunch restores Contacts. Verify it before checking the calendar's stored event.
+        XCTAssertTrue(text("Augusta Lovelace", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         show("2", until: "Buy soil", in: app)
         app.checkBoxes["Buy soil"].click()
@@ -104,6 +107,9 @@ final class ServerTests: AppTestCase {
         app.terminate()
         app.launchEnvironment["HTTPS_PROXY"] = nil
         app.launch()
+        // Relaunch restores Contacts. Verify it before checking the calendar's stored event.
+        XCTAssertTrue(text("Augusta Lovelace", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 60), app.debugDescription)
         signOut(app)

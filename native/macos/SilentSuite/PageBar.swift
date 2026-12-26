@@ -22,7 +22,7 @@ struct PageBar: View {
                         state.choose(theme, model.settings)
                     }
                 }
-            } label: { Icon(.sunMoon, 16).frame(width: 32, height: 32) }
+            } label: { Icon(.sunMoon, 16, label: "Toggle theme").frame(width: 32, height: 32) }
                 .buttonStyle(IconFace(kind: .bar))
                 .accessibilityLabel("Toggle theme")
             account
@@ -84,6 +84,7 @@ private struct SyncState: View {
                 .animation(.easeInOut(duration: 0.3), value: phase)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(name))
+                .accessibilityAddTraits(.isStaticText)
             if hasWords, let words {
                 Text(words).line(.xs).foregroundStyle(phase == .failed ? Look.Shade.rose400 : Look.Shade.amber400)
             }
@@ -99,7 +100,7 @@ private struct SyncState: View {
             } label: {
                 TimelineView(.animation(paused: phase != .syncing)) { time in
                     let turn = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-                    Icon(.refreshCw, 14).rotationEffect(.degrees(phase == .syncing ? turn * 360 : 0))
+                    Icon(.refreshCw, 14, label: "Sync now").rotationEffect(.degrees(phase == .syncing ? turn * 360 : 0))
                 }
                 .frame(width: 26, height: 26)
             }
