@@ -284,10 +284,24 @@ pub(crate) fn exclude(content: &str, key: i64, stamp: &Stamp) -> Result<String> 
     checked(document)
 }
 
+pub(crate) fn read_for_write(content: &str) -> Result<Event> {
+    let event = Event::read(content).ok_or_else(damaged)?;
+    // Without an RRULE only DTSTART is shown, with no key. Even a request for the
+    // whole series can come from an editor that showed just this one date.
+    if event.has_more_dates && event.rule.is_none() {
+        return Err(unsupported("some dates of this event are hidden"));
+    }
+    Ok(event)
+}
+
 fn open(content: &str) -> Result<(Event, Document)> {
-    Event::read(content)
-        .zip(Document::read(content, "VEVENT"))
-        .ok_or_else(|| unsupported("the stored event is damaged and cannot be changed safely"))
+    let event = read_for_write(content)?;
+    let document = Document::read(content, "VEVENT").ok_or_else(damaged)?;
+    Ok((event, document))
+}
+
+fn damaged() -> CoreError {
+    unsupported("the stored event is damaged and cannot be changed safely")
 }
 
 fn unsupported(detail: &str) -> CoreError {
@@ -853,6 +867,20 @@ mod tests {
         let guests = item(&format!("{DAILY}\nATTENDEE:mailto:guest@example.test"));
         let edited = change(&guests, 3, EditScope::ThisOccurrence, |_| {});
         assert!(matches!(edited, Err(CoreError::Unsupported { .. })));
+    }
+
+    #[test]
+    fn dates_without_a_rule_cannot_be_edited_as_a_single_event() {
+        let dates = "RDATE;TZID=Europe/Berlin:20260609T100000";
+        let content = item(&DAILY.replace("RRULE:FREQ=DAILY;COUNT=5", dates));
+        for scope in [EditScope::ThisOccurrence, EditScope::AllOccurrences] {
+            let moved = change(&content, 1, scope, |draft| draft.span = timed(1, 11));
+            assert!(matches!(moved, Err(CoreError::Unsupported { .. })));
+        }
+
+        let mixed = item(&format!("{DAILY}\n{dates}"));
+        let (series, _) = separate_one(&mixed, 1);
+        assert!(series.contains(dates));
     }
 
     #[test]
