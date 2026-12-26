@@ -633,7 +633,10 @@ pub(crate) mod tests {
         fill(&mut store);
         let before = store.contents().unwrap();
         assert!(before.stoken.is_some());
-        store.db.pragma_update(None, "user_version", version).unwrap();
+        store
+            .db
+            .pragma_update(None, "user_version", version)
+            .unwrap();
         drop(store);
         let (store, contents) = Store::open(&folder.db()).unwrap();
         let expected = Contents {

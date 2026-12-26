@@ -572,7 +572,9 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
     let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
     assert_eq!(copy(), OfflineCopy::Locked);
     assert_eq!(block_on(app.0.notebooks()), Ok(Vec::new()));
-    let notes = app.0.notes(String::new(), vec!["personal-notes".to_owned()]);
+    let notes = app
+        .0
+        .notes(String::new(), vec!["personal-notes".to_owned()]);
     assert_eq!(block_on(notes), Ok(Vec::new()));
     assert!(matches!(
         block_on(app.0.note_details("1".to_owned())),

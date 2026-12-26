@@ -32,7 +32,7 @@ fn times(ics: &str, after: i64, until: i64, host: &TimeZone) -> Vec<i64> {
     let (alarms, event) = match &item {
         Parsed::Event(event) => (&event.alarms, Some(&**event)),
         Parsed::Task(task) => (&task.alarms, task.as_event.as_deref()),
-        Parsed::Contact(_) => unreachable!(),
+        Parsed::Contact(_) | Parsed::Note(_) => unreachable!(),
     };
     let found = rings(alarms, event, Mark::new(after, host), until - 1, host);
     let mut times: Vec<i64> = found.iter().map(|ring| ring.at).collect();
