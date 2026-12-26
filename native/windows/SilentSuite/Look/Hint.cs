@@ -22,11 +22,12 @@ internal sealed class Hint
     // None while there is no text.
     public static void Add(FrameworkElement target, PlacementMode place, double distance, string? style, Func<string?> text)
     {
-        var tip = new ToolTip { Placement = place, PlacementTarget = target };
+        var tip = new ToolTip { Placement = place, PlacementTarget = target, IsHitTestVisible = false };
         if (style is not null) tip.Style = (Style)Application.Current.Resources[style];
         if (place == PlacementMode.Right) tip.HorizontalOffset = distance;
         else tip.VerticalOffset = distance;
-        ToolTipService.SetToolTip(target, tip);
+        // These hints open immediately. Registering a second, delayed owner can close them under the pointer.
+        target.Loaded += (_, _) => tip.XamlRoot = target.XamlRoot;
         var hint = new Hint(tip, text);
         target.PointerEntered += (_, _) => hint.Show(true);
         target.PointerExited += (_, _) => hint.Show(false);
@@ -34,11 +35,6 @@ internal sealed class Hint
         target.LostFocus += (_, _) => hint.Show(false);
         tip.Closed += (_, _) => hint.second.Stop();
         target.Unloaded += (_, _) => hint.Show(false);
-        // Windows opens it as well, after a while.
-        tip.Opened += (_, _) =>
-        {
-            if (text() is null) tip.IsOpen = false;
-        };
     }
 
     private void Show(bool isWanted)
