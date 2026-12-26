@@ -1,0 +1,118 @@
+name: Apple compatibility
+
+on:
+  schedule:
+    - cron: '17 6 3 * *'
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/apple-qa.yml, bridge/scripts/check_macos_keychain.py]
+
+permissions:
+  contents: read
+
+concurrency: apple-compatibility-${{ github.ref }}
+
+jobs:
+  keychain:
+    needs: bridge
+    if: "!cancelled() && github.event.repository.visibility == 'public'"
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.15.3'
+      - run: python -m pip install ./bridge
+      - run: python -I bridge/scripts/check_macos_keychain.py
+
+  bridge:
+    if: github.event.repository.visibility == 'public'
+    runs-on: macos-15
+    timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/silentsuite-io/silentsuite/releases/latest > release.json
+          tag=$(jq -er '.tag_name' release.json)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          for arch in arm64 x86_64; do
+            file=silentsuite-bridge-macos-$arch
+            digest=$(jq -er --arg file "$file" '.assets[] | select(.name==$file) | .digest' release.json)
+            gh release download "$tag" -R silentsuite-io/silentsuite -p "$file"
+            test "sha256:$(shasum -a 256 "$file" | cut -d' ' -f1)" = "$digest"
+            test "$(lipo -archs "$file")" = "$arch"
+          done
+      - name: Run both binaries, using Rosetta for Intel
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for file in silentsuite-bridge-macos-*; do
+            chmod +x "$file"
+            "./$file" --version | tee version.txt
+            grep -F -- "${TAG#v}" version.txt
+          done
+
+  mac:
+    needs: keychain
+    if: "!cancelled() && github.event.repository.visibility == 'public'"
+    uses: ./.github/workflows/native-macos.yml
+
+  iphone:
+    needs: mac
+    if: "!cancelled() && github.event.repository.visibility == 'public'"
+    uses: ./.github/workflows/ios.yml
+
+  safari:
+    needs: iphone
+    if: "!cancelled() && github.event.repository.visibility == 'public'"
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Capture the live sign-in page for visual inspection
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) |
+             .value[] | select(.name | startswith("iPhone"))] | last.udid')
+          trap 'xcrun simctl shutdown "$device" || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl openurl "$device" https://app.silentsuite.io/login
+          sleep 15
+          xcrun simctl io "$device" screenshot safari.png
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: safari
+          path: safari.png
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    needs: [bridge, keychain, mac, iphone, safari]
+    if: always() && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      TAG: ${{ needs.bridge.outputs.tag }}
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - run: |
+          {
+            echo "## Apple compatibility · $GITHUB_SHA"
+            echo "Bridge ${TAG:-unknown} checksum, architecture and --version on ARM and Rosetta. Keychain, native Mac and iPhone tests use this commit."
+            echo
+            jq -r 'to_entries[] | "- " + .key + " — " + (if .value.result=="success" then "passed" elif .value.result=="failure" then "failed" else "not tested" end)' <<< "$RESULTS"
+            echo
+            echo "Safari checks screenshot capture only. Inspect the live login page and both app artifacts on this run within seven days."
+            echo "Not tested here — Safari sign-in, Home Screen installation, physical iPhone push, keyboard and background sync, Intel hardware, Gatekeeper, interactive Keychain prompts, tray, Apple Calendar and Contacts."
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.[]; .result=="success")' <<< "$RESULTS"
