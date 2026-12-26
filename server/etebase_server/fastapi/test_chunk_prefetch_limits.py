@@ -192,7 +192,7 @@ def test_boundary_and_bounded_reads(stored, monkeypatch, budget, expected):
         stored.rev, Context(stored.user, "auto", repeated_chunk_bytes_left=budget)
     )
     assert sum(body is not None for _, body in data.chunks) == expected
-    assert reads[:2] == [-1, -1]
+    assert reads[:2] == [len(BODY) + 1] * 2
     assert reads[2:] == ([9] if budget == 8 else [])
     assert len(opened) == (2 if budget == 0 else 3)
 
@@ -273,3 +273,20 @@ def test_catch_up_frame_shares_budget(stored):
     actual = [body for item in frames[0]["data"] for body in bodies(item["content"])]
     assert sum(len(body) for body in actual if body is not None) <= 3 * len(BODY)
     assert None in actual
+
+
+def test_distinct_files_share_inline_budget(client, stored, monkeypatch):
+    from etebase_server.fastapi import utils
+
+    monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", len(BODY), raising=False)
+    models.RevisionChunkRelation.objects.filter(revision=stored.rev).delete()
+    models.RevisionChunkRelation.objects.create(chunk=stored.chunk, revision=stored.rev)
+    other = models.CollectionItemChunk(uid=uid(), collection=stored.col)
+    other.chunkFile.save("IGNORED", ContentFile(BODY))
+    models.RevisionChunkRelation.objects.create(chunk=other, revision=stored.rev)
+    path = f"{API}/{stored.col.uid}/item/{stored.item.uid}/"
+    reply = client.get(path, headers=headers(stored))
+    assert reply.status_code == 200
+    chunks = msgpack_decode(reply.content)["content"]["chunks"]
+    assert [tuple(entry) for entry in chunks] == [(stored.chunk.uid, BODY), (other.uid, None)]
+    assert client.get(path + f"chunk/{other.uid}/download/", headers=headers(stored)).content == BODY

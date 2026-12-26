@@ -87,14 +87,15 @@ class CollectionItemRevisionInOut(BaseModel):
                 elif uncharged:
                     context.prefetched_chunks[chunk_obj.pk] = (obj.pk, True)
 
-                remaining = context.repeated_chunk_bytes_left
-                if uncharged or remaining > 0:
+                remaining = context.inline_chunk_bytes_left
+                if not uncharged:
+                    remaining = min(remaining, context.repeated_chunk_bytes_left)
+                if remaining > 0:
                     try:
                         with open(chunk_obj.chunkFile.path, "rb") as f:
-                            if uncharged:
-                                content = f.read()
-                            elif os.fstat(f.fileno()).st_size <= remaining:
-                                content = f.read(remaining + 1)
+                            size = os.fstat(f.fileno()).st_size
+                            if size <= remaining:
+                                content = f.read(size + 1)
                                 if len(content) > remaining:
                                     content = None
                     except FileNotFoundError:
@@ -105,11 +106,13 @@ class CollectionItemRevisionInOut(BaseModel):
                             and models.CollectionItemRevision.objects.filter(pk=obj.pk, current=True).exists()
                         ):
                             raise
-                if not uncharged:
-                    if content is None:
+                if content is None:
+                    context.chunk_budget_omitted = True
+                    if not uncharged:
                         context.repeated_chunk_bytes_left = 0
-                        context.chunk_budget_omitted = True
-                    else:
+                else:
+                    context.inline_chunk_bytes_left -= len(content)
+                    if not uncharged:
                         context.repeated_chunk_bytes_left -= len(content)
             chunks.append((chunk_obj.uid, content))
         return cls(uid=obj.uid, meta=bytes(obj.meta), deleted=obj.deleted, chunks=chunks)
@@ -235,6 +238,9 @@ class ItemDepIn(BaseModel):
 # written while the collection row is locked, so this bounds how long one
 # request holds that lock. Shipped clients send at most 50 per request.
 MAX_BULK_ITEMS = 200
+# A default 64 MiB request at the SDK's 16 KiB minimum needs at most
+# 4096 full chunks, plus a tail and mapping header per item.
+MAX_WRITE_CHUNKS = 4608
 
 # How long after the server received a deletion the item's older revisions can be purged.
 DELETED_ITEM_RETENTION = timedelta(days=30)
@@ -467,7 +473,13 @@ def process_revisions_for_item(
     return revision
 
 
+def check_chunk_count(items: t.Sequence[CollectionItemIn]):
+    if sum(len(item.content.chunks) for item in items) > MAX_WRITE_CHUNKS:
+        raise HttpError("too_many_chunks", "Request has too many chunks.", status_code=status.HTTP_400_BAD_REQUEST)
+
+
 def _create(data: CollectionIn, user: UserType):
+    check_chunk_count([data.item])
     with hosted.write(user.pk, data.item.uid, creating=True, items=[data.item]) as files:
         if data.item.etag is not None:
             raise ValidationError("bad_etag", "etag is not null")
@@ -639,6 +651,7 @@ def item_bulk_common(
     if len(data.items) > MAX_BULK_ITEMS or len(data.deps or ()) > MAX_BULK_ITEMS:
         raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
 
+    check_chunk_count(data.items)
     queryset = models.Collection.objects.filter(members__user=user)
     with hosted.write(user.pk, uid, items=data.items) as files:
         collection_object = get_object_or_404(queryset.select_for_update(), uid=uid)

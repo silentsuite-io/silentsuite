@@ -479,3 +479,49 @@ class TestInvitationLifecycle:
         with patch.object(routes, "sendfile", side_effect=lambda path: open(path, "rb")):
             with routes.chunk_download(uid, collection) as downloaded:
                 assert downloaded.read() == b"original"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_invitation_uid_is_unique_per_recipient(user_factory):
+    owner = user_factory(username="test_user_invite_owner")
+    recipient = user_factory(username="test_user_invite_target")
+    other = user_factory(username="test_user_invite_other")
+    first = _invite(_add_member(owner, _make_collection(owner)), recipient)
+    second = _add_member(other, _make_collection(other))
+    fields = dict(uid=first.uid, fromMember=second, signedEncryptionKey=b"key")
+    with pytest.raises(IntegrityError):
+        models.CollectionInvitation.objects.create(user=recipient, **fields)
+    models.CollectionInvitation.objects.create(user=owner, **fields)
+    assert models.CollectionInvitation.objects.get(user=recipient, uid=first.uid) == first
+
+
+def test_invitation_key_size():
+    from pydantic import ValidationError
+
+    fields = dict(uid=_uid("invite"), version=1, accessLevel=models.AccessLevels.READ_WRITE,
+                  username="recipient", collection=_uid("col"))
+    CollectionInvitationIn(**fields, signedEncryptionKey=b"x" * 4096)
+    with pytest.raises(ValidationError):
+        CollectionInvitationIn(**fields, signedEncryptionKey=b"x" * 4097)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_migration_preserves_pending_invitations_with_duplicate_ids(user_factory):
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    owner = user_factory(username="test_user_migrate_owner")
+    recipient = user_factory(username="test_user_migrate_target")
+    first = _invite(_add_member(owner, _make_collection(owner)), recipient)
+    second = _invite(_add_member(owner, _make_collection(owner)), recipient)
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate([("django_etebase", "0050_revision_deleted_at")])
+        models.CollectionInvitation.objects.filter(pk=second.pk).update(uid=first.uid)
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+    second.refresh_from_db()
+    assert second.uid != first.uid
+    assert bytes(second.signedEncryptionKey) == b"synthetic-signed-key"
+    assert models.CollectionInvitation.objects.get(user=recipient, uid=first.uid) == first
