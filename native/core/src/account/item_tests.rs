@@ -713,3 +713,54 @@ fn a_file_of_the_first_version_gets_the_other_lists() {
     let shown = (tasks(&account, "").len(), contacts(&account, "").len());
     assert_eq!((shown, states(&account)), ((1, 1), Vec::new()));
 }
+
+#[test]
+fn a_list_rename_allows_an_edit_but_a_deleted_list_refuses_a_creation() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    let other = &lists.device.other;
+    other.change_list(&lists.list, Some("Shopping"));
+    assert_eq!(account.set_task_done(&id, &opened.revision, true), SAVED);
+    assert!(lists.task_text().contains("STATUS:COMPLETED"));
+    other.change_list(&lists.list, None);
+    let save = account.create_task(new_task(&lists.list, "Tea"), None);
+    assert!(matches!(
+        save,
+        Ok(SaveResult::Refused {
+            reason: RefusalReason::NotWritable,
+            ..
+        })
+    ));
+    assert_eq!(other.contents(&lists.list).len(), 1);
+}
+
+#[test]
+fn renaming_a_list_does_not_allow_overwriting_a_changed_task() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    let other = &lists.device.other;
+    other.change_list(&lists.list, Some("Shopping"));
+    other.edit(&lists.list, &lists.task, &task("SUMMARY:Theirs"));
+    assert_eq!(account.delete_task(&id, &opened.revision, None), CONFLICT);
+    assert!(lists.task_text().contains("SUMMARY:Theirs"));
+}
+
+#[test]
+fn an_offline_delete_after_a_rename_survives_a_lost_confirmation() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    lists.device.line.loses.set(Loses::Everything);
+    let waiting = waits(account.delete_task(&id, &opened.revision, None));
+    lists.device.other.change_list(&lists.list, Some("Shopping"));
+    lists.device.line.loses.set(Loses::Confirmation);
+    assert_eq!(waits(account.retry_change(&waiting)), waiting);
+    lists.device.line.loses.set(Loses::Nothing);
+    assert_eq!(account.retry_change(&waiting), SAVED);
+    assert!(lists.device.other.contents(&lists.list).is_empty());
+}
