@@ -1237,8 +1237,8 @@ export function EventDialog({
           setSaving(true)
           setSaveError(null)
           try {
-            // The series as listed now, so that a save that did not happen puts it back. Offline a
-            // move to another calendar is queued, which a save at one revision never is.
+            // Offline moves can try the queue only without an opened revision. The store still
+            // keeps the listed series for rollback if the queue refuses the move.
             const listed = patch.calendarId !== undefined && !navigator.onLine
               ? undefined : useCalendarStore.getState().events.find((e) => e.id === event.id)
             const outcome = await updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate, listed)

@@ -1306,6 +1306,33 @@ describe('WEB-05 calendar update refused by the production queue', () => {
     toastMock.showErrorToast.mockReset()
   })
 
+  it.each(['single', 'all'])('restores the original event after a refused offline move (%s)', async (scope) => {
+    const event = {
+      ...makeRecurringEvent({ calendarId: 'cal-1', ...(scope === 'single' ? { recurrenceRule: null } : {}) }),
+      revision: 'original',
+    }
+    useCalendarStore.setState({ events: [event] })
+    etebaseMock.state.itemCache = new Map([[event.id, {}]])
+    etebaseMock.state.itemCollectionMap = new Map([[event.id, 'cal-1']])
+    etebaseMock.state.moveItem.mockResolvedValue(null)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    try {
+      const store = useCalendarStore.getState()
+      const patch = { calendarId: 'cal-2', title: 'Unsaved title' }
+      const result = scope === 'single'
+        ? store.updateEvent(event.id, patch)
+        : store.updateRecurringEvent(event.id, patch, 'all', event.startDate)
+      await expect(result).resolves.toBe('failed')
+      expect(etebaseMock.state.moveItem).toHaveBeenCalledOnce()
+      expect(useCalendarStore.getState().events).toEqual([event])
+      expect(await getAll(queueGuard())).toEqual([])
+    } finally {
+      online.mockRestore()
+      _setEncryptedQueuePersistenceAvailableForTests(true)
+    }
+  })
+
   it.each([
     ['online', true],
     ['offline', false],
