@@ -500,6 +500,45 @@ class RustSyncRuntimeTest {
         assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
     }
 
+    private fun aLaterListingOfOurUploadKeepsChangesMadeAfterReadingThePage() {
+        val (kotlin, rust) = ownCalendars(timed("First"), timed("Edit"), timed("Remove"))
+        val first = upload(kotlin, rust) { it.insert("New") }
+        assertTrue(first.upToDate)
+        for (side in listOf(kotlin, rust))
+            assertEquals("the first listing leaves its own upload alone", 0L, side.lastResult.stats.numUpdates)
+        // After the collection refresh, change an unrelated event first on the same page.
+        // This upload skips listing, so the next run sees all three of its own revisions.
+        val sent = upload(kotlin, rust, mirrored = false) {
+            it.onServer("First") { setContent(timed("Changed elsewhere")) }
+            it.rename("Edit", "Uploaded")
+            it.rename("Remove", "Also uploaded")
+            it.rename("New", "Untouched")
+        }
+        assertFalse(sent.upToDate)
+        val kept = listOf(kotlin, rust).map { side ->
+            fixture.atLog("Updating local event resource", 1, {
+                side.rename("Uploaded", "Later")
+                side.remove("Also uploaded")
+            }) { side.upload() }
+        }
+        assertEquals(kept[0], kept[1])
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        for (side in listOf(kotlin, rust))
+            assertEquals("only the changed server revision is rewritten", 1L, side.lastResult.stats.numUpdates)
+        assertEquals(1L, kept[0].rows.single { it.title == "Later" }.dirty)
+        assertEquals(1, kept[0].rows.single { it.title == "Also uploaded" }.deleted)
+        val next = upload(kotlin, rust)
+        assertEquals(listOf("Changed elsewhere", "Later", "Untouched", null), next.titles)
+        assertTrue(next.rows.none { it.dirty != 0L })
+
+        // A later rebuild must still reapply the stored rows with current time-zone rules.
+        for (side in listOf(kotlin, rust)) side.forgetTimeZoneReread()
+        val rebuilt = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, rebuilt.outcome)
+        for (side in listOf(kotlin, rust))
+            assertEquals(next.rows.size.toLong(), side.lastResult.stats.numUpdates)
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = ownCalendars(timed("First"))
         upload(kotlin, rust)
@@ -516,6 +555,8 @@ class RustSyncRuntimeTest {
         val next = upload(kotlin, rust)
         assertEquals(listOf("From another device", "Third"), next.titles)
         assertTrue(next.rows.all { it.dirty == 0L })
+
+        aLaterListingOfOurUploadKeepsChangesMadeAfterReadingThePage()
     }
 
     /** In a listing from the start, Rust learns with each page which events have changes on the phone. These come after that. */

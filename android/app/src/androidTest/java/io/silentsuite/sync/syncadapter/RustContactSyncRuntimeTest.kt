@@ -24,6 +24,7 @@ import com.etebase.client.Collection
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
@@ -135,6 +136,35 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun aLaterListingOfOurUploadKeepsGroupChangesAndLabelDeletion() {
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"),
+            group("Team"), group("Other", "Grace"), group("Old"))
+        both(kotlin, rust)
+        val sent = both(kotlin, rust) {
+            it.edit("Ada") { note = "Sent" }
+            it.renameGroup("Team", "Uploaded")
+            it.renameGroup("Other", "Members")
+            it.renameGroup("Old", "Remove")
+        }
+        assertTrue("CATEGORIES:Home" in sent.card("Ada"))
+        assertEquals(listOf("MEMBER:Grace"), sent.members("Members"))
+        val kept = during(kotlin, rust, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.renameGroup("Uploaded", "Later")
+            it.leave("Grace", "Members")
+            it.removeGroup("Remove")
+            it.removeGroup("Home")
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.rows.single { name(it.text) == "Later" }.pending)
+        assertTrue(kept.rows.single { name(it.text) == "Remove" }.deleted)
+        assertTrue(kept.labels.isEmpty())
+        val next = both(kotlin, rust)
+        assertEquals(listOf("Ada", "Grace", "Later", "Members"), next.names)
+        assertTrue(next.members("Members").isEmpty())
+        assertTrue(next.card("Ada").none { it.startsWith("CATEGORIES:") })
+        assertTrue(next.rows.none { it.pending })
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = pair(card("Ada"))
         both(kotlin, rust)
@@ -146,6 +176,30 @@ class RustContactSyncRuntimeTest {
         val next = both(kotlin, rust)
         assertTrue("NOTE:Third" in next.card("Ada"))
         assertTrue(next.rows.none { it.pending })
+
+        aLaterListingOfOurUploadKeepsGroupChangesAndLabelDeletion()
+
+        // Even a clean echo can destroy a deletion made between the dirty check and update.
+        val (first, second) = pair()
+        for (side in listOf(first, second)) side.insert("New", "Home")
+        val write = RustSyncFixture.LogStep("Updating local address book resource", 1) {}
+        Logger.log.addHandler(write)
+        try {
+            val created = both(first, second)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, created.outcome)
+            assertTrue("CATEGORIES:Home" in created.card("New"))
+            assertEquals("no write back of the new contact during the first listing", 1, write.left)
+        } finally {
+            Logger.log.removeHandler(write)
+        }
+        for (side in listOf(first, second)) side.forgetListing()
+        val cleared = during(first, second, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.removeGroup("Home")
+        }
+        assertTrue(cleared.labels.isEmpty())
+        assertTrue(both(first, second).card("New").none { it.startsWith("CATEGORIES:") })
+        for (side in listOf(first, second)) side.remove("New")
+        assertTrue(both(first, second).names.isEmpty())
     }
 
     @Test fun editsDuringAListingFromTheStartAreMergedWithTheServer() {
@@ -465,6 +519,9 @@ class RustContactSyncRuntimeTest {
                 put(Groups.TITLE, title)
             }))
         }
+
+        fun removeGroup(title: String) = assertEquals(1, provider.delete(
+            ContentUris.withAppendedId(Groups.CONTENT_URI, groupId(title)), null, null))
 
         fun renameGroup(title: String, newTitle: String) = assertEquals(1, provider.update(
             ContentUris.withAppendedId(Groups.CONTENT_URI, groupId(title)),
