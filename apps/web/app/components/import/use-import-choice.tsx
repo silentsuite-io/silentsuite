@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { ModalDialog } from '../modal-dialog'
 
 export type ImportChoice = 'skip' | 'add' | 'update'
-type Kind = 'events' | 'contacts' | 'tasks' | 'notes'
+type Kind = 'events' | 'contacts' | 'tasks'
 const options = [
   ['skip', 'Skip', 'Keep the existing items and import only new ones.'],
   ['add', 'Add copies', 'Keep both versions of each match.'],
