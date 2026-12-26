@@ -356,3 +356,28 @@ it('keeps an open event for its editor when a sync removes it', async () => {
 
   expect(useCalendarStore.getState().openEventDeleted).toMatchObject({ id: event.id, title: 'Base' })
 })
+
+it('refuses a second task delete if the changed version could not be displayed', async () => {
+  const item = await bothDevicesShow('task')
+  await item.other.save('Changed on A')
+  vi.spyOn(useEtebaseStore.getState(), 'refreshCollection').mockRejectedValueOnce(new Error('Unavailable'))
+  expect(await item.remove()).toBe(false)
+  expect(item.shown()[0]?.title).toBe('Base')
+  expect(await item.remove()).toBe(false)
+  expect(await item.read()).toEqual({ title: 'Changed on A', description: 'Base text' })
+  expect(item.shown()[0]?.title).toBe('Changed on A')
+  await item.remove()
+  expect(await item.read()).toBeNull()
+})
+
+it.each(['offline', 'denied'])('allows a delete after a pending task edit fails (%s)', async failure => {
+  const item = await bothDevicesShow('task')
+  if (failure === 'offline') server.offline = true
+  else server.writeDenied.add(useEtebaseStore.getState().itemCollectionMap.get(item.id)!)
+  const saving = item.save({ title: 'Local edit' })
+  const removing = item.remove()
+  expect(await saving).toBe(false)
+  expect(await removing).toBe(failure === 'offline' ? 'queued' : false)
+  expect(item.shown()).toEqual(failure === 'offline' ? [] : [{ title: 'Base', description: 'Base text' }])
+  expect(showErrorToast).not.toHaveBeenCalledWith('Not deleted: this task changed on another device.')
+})
