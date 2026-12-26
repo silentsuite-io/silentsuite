@@ -409,9 +409,7 @@ final class CalendarTests: AppTestCase {
         endSession(whileEditing: "Zahnarzt Müller", in: app)
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         screenshot(app, "ended-in-editor")
-        signInAgain(in: app)
-        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 10), app.debugDescription)
-        XCTAssertEqual(titleField(app).value as? String, "ended")
+        checkEditorRecovery(as: "someone else", in: app)
         replaceTitle("Rescued", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
@@ -443,15 +441,6 @@ final class CalendarTests: AppTestCase {
         replaceTitle("ended", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(app.sheets.buttons["Sign In"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func signInAgain(as username: String? = nil, in app: XCUIApplication) {
-        app.sheets.buttons["Sign In"].firstMatch.click()
-        let password = app.secureTextFields["password"]
-        XCTAssertTrue(password.waitForExistence(timeout: 5), app.debugDescription)
-        if let username { type(username, into: app.textFields["username"]) }
-        type("made-up", into: password)
-        app.buttons["submit"].click()
     }
 
     func testLastDayBeforeTheStart() {

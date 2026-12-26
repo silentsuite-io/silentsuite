@@ -155,7 +155,7 @@ struct EditorFrame<Fields: View>: View {
         .frame(width: 460, height: 540)
         .background(Look.background)
         .sheet(isPresented: $isSigningIn) {
-            SignInView(client: editor.model.client, session: editor.model.session,
+            SignInView(client: editor.model.client, session: editor.model.session, editing: true,
                        isCovered: editor.window.isAskingToQuit) {
                 isSigningIn = false
             }

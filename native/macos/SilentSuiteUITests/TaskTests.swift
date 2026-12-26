@@ -49,6 +49,18 @@ final class TaskTests: AppTestCase {
         XCTAssertTrue(text("Tax return", in: app).exists)
     }
 
+    func testEditorRecoveryCaseSensitiveServerPath() {
+        let app = launchDemo()
+        changeAccount(to: "editor", server: "https://sync.example.com/Team", in: app)
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        create("ended", in: app)
+        app.buttons["Save"].click()
+        checkEditorRecovery(server: "https://sync.example.com/team", in: app)
+        replaceTitle("Rescued", in: app)
+        save(in: app)
+    }
+
     func testDark() {
         XCUIDevice.shared.appearance = .dark
         defer { XCUIDevice.shared.appearance = .light }

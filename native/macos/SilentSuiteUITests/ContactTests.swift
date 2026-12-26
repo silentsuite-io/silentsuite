@@ -36,6 +36,18 @@ final class ContactTests: AppTestCase {
         XCTAssertTrue(text("Dr. Grace Hopper", in: app).exists, app.debugDescription)
     }
 
+    func testEditorRecoveryHostedAccountRejectsOwnServer() {
+        let app = launchDemo()
+        changeAccount(to: "editor", in: app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        create("ended", in: app)
+        app.buttons["Save"].click()
+        checkEditorRecovery(server: "https://sync.example.com", in: app)
+        replaceTitle("Rescued", in: app)
+        save(in: app)
+    }
+
     func testDark() {
         XCUIDevice.shared.appearance = .dark
         defer { XCUIDevice.shared.appearance = .light }

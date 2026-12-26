@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SignInView: View {
     let client: CoreClient
+    private let editorSession: SessionState?
     /// Set when it is shown over the calendar, to sign in again after a session ended.
     var close: (() -> Void)?
     /// While something is on top of it, Escape and Return must not reach its buttons.
@@ -23,8 +24,10 @@ struct SignInView: View {
 
     private enum Field { case username, password, code }
 
-    init(client: CoreClient, session: SessionState? = nil, isCovered: Bool = false, close: (() -> Void)? = nil) {
+    init(client: CoreClient, session: SessionState? = nil, editing: Bool = false,
+         isCovered: Bool = false, close: (() -> Void)? = nil) {
         self.client = client
+        editorSession = editing ? session : nil
         self.isCovered = isCovered
         self.close = close
         if case .ended(let username, let server, let hosted) = session {
@@ -117,6 +120,12 @@ struct SignInView: View {
     }
 
     private func submit() async {
+        // The open editor keeps its draft and destination from the previous session.
+        if case .ended(let owner, let address, let hosted) = editorSession,
+           username != owner || isOwnServer == hosted || (isOwnServer && server != address) {
+            problem = String(localized: "Use the same account and server to continue editing. Sign out first to switch accounts.")
+            return
+        }
         isBusy = true
         problem = nil
         defer { isBusy = false }

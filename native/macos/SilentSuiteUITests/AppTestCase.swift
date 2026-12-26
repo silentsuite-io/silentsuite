@@ -101,11 +101,43 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    func changeAccount(to username: String, remember: Bool = true, shows title: String? = "Stand-up",
+    func signInAgain(as username: String? = nil, server: String? = nil, in app: XCUIApplication) {
+        app.sheets.buttons["Sign In"].firstMatch.click()
+        let password = app.secureTextFields["password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5), app.debugDescription)
+        if let username { type(username, into: app.textFields["username"]) }
+        if let server {
+            if !app.textFields["server"].exists {
+                app.descendants(matching: .any)["Own server"].firstMatch.click()
+            }
+            type(server, into: app.textFields["server"])
+        }
+        type("made-up", into: password)
+        app.buttons["submit"].click()
+    }
+
+    func checkEditorRecovery(as username: String? = nil, server: String? = nil, in app: XCUIApplication) {
+        XCTAssertTrue(app.sheets.buttons["Sign In"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        signInAgain(as: username, server: server, in: app)
+        waitForProblem(containing: "Use the same account and server", in: app)
+        if username != nil { screenshot(app, "editor-sign-in") }
+        app.buttons["cancel-sign-in"].click()
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        signInAgain(in: app)
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "ended")
+    }
+
+    func changeAccount(to username: String, server: String? = nil, remember: Bool = true, shows title: String? = "Stand-up",
                                in app: XCUIApplication) {
         signOut(app)
         let field = app.textFields["username"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        if let server {
+            app.descendants(matching: .any)["Own server"].firstMatch.click()
+            type(server, into: app.textFields["server"])
+        }
         type(username, into: field)
         type("made-up", into: app.secureTextFields["password"])
         if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
