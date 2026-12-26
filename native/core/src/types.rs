@@ -749,3 +749,46 @@ impl NoteSave {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListKind {
+    Event,
+    Task,
+    Contact,
+    Note,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListBlock {
+    LastOne,
+    NotAdmin,
+    Generated,
+    WaitingChanges,
+    NotLoaded,
+    Unreadable,
+    ReadOnly,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ListControls {
+    /// Save this when opening the menu. A change to the contents also invalidates it.
+    pub revision: String,
+    pub count: u32,
+    pub can_edit: bool,
+    pub delete_block: Option<ListBlock>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListStatus {
+    Done,
+    Conflict,
+    /// Sync and look for the returned ID. Do not repeat the operation.
+    Unconfirmed,
+    Refused,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ListOutcome {
+    pub id: String,
+    pub status: ListStatus,
+}

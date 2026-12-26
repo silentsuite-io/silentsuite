@@ -292,7 +292,7 @@ impl RealAccount {
     }
 
     /// The error for a change that was not made.
-    fn report(&mut self, failure: &Failure) -> CoreError {
+    pub(super) fn report(&mut self, failure: &Failure) -> CoreError {
         match failure {
             Failure::SessionEnded => {
                 self.stop(failure);
@@ -308,7 +308,7 @@ impl RealAccount {
 
 impl Open {
     /// The next sync comes right away, or right after the one that goes on.
-    fn hurry(&mut self) {
+    pub(super) fn hurry(&mut self) {
         if self.due.is_some() {
             self.due = Some(Instant::now());
             self.has_new = true;

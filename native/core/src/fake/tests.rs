@@ -966,3 +966,32 @@ fn a_kept_note_only_offers_a_copy() {
     let saved = block_on(copy).unwrap().current.unwrap();
     assert_eq!(saved.draft.title, "unconfirmed conflict (conflicted copy)");
 }
+
+#[test]
+fn list_edits_use_the_open_menu_revision_for_each_kind() {
+    let app = App::new("ada", true);
+    let client = &app.0;
+    for kind in [
+        ListKind::Event,
+        ListKind::Task,
+        ListKind::Contact,
+        ListKind::Note,
+    ] {
+        let created = client.create_list(kind, " New ".into(), "#123456".into());
+        let created = block_on(created).unwrap();
+        assert_eq!(created.status, ListStatus::Done);
+        let id = created.id;
+        let old = block_on(client.list_controls(id.clone())).unwrap();
+        assert!(old.can_edit);
+        let rename = client.change_list(id.clone(), old.revision.clone(), Some("Two".into()), None);
+        assert_eq!(block_on(rename).unwrap().status, ListStatus::Done);
+        let stale = client.delete_list(id.clone(), old.revision);
+        assert_eq!(block_on(stale).unwrap().status, ListStatus::Conflict);
+        let current = block_on(client.list_controls(id.clone())).unwrap();
+        let delete = client.delete_list(id.clone(), current.revision);
+        assert_eq!(block_on(delete).unwrap().status, ListStatus::Done);
+        assert!(block_on(client.list_controls(id)).is_err());
+    }
+    let invalid = client.create_list(ListKind::Note, " ".into(), "#123456".into());
+    assert!(block_on(invalid).is_err());
+}
