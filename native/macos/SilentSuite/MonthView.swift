@@ -9,7 +9,7 @@ struct MonthView: View {
         let days = state.days
         let weeks = stride(from: 0, to: days.count, by: 7).map { offset in
             let dates = Array(days[offset..<(offset + 7)])
-            let events = dates.map { model.events(on: $0, hiding: state.hidden) }
+            let events = dates.map { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
             return MonthWeek(days: dates, events: events, first: offset == 0)
         }
         GeometryReader { proxy in

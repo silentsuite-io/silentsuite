@@ -8,7 +8,7 @@ struct WeekView: View {
 
     var body: some View {
         let days = state.days
-        let events = days.map { model.events(on: $0, hiding: state.hidden) }
+        let events = days.map { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
         let bars = EventBar.arrange(events.map { $0.filter(\.isAllDay) })
         let columns = events.map(WeekBlock.arrange)
         GeometryReader { proxy in

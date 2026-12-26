@@ -57,7 +57,7 @@ struct SmallCalendar: View {
                     ForEach(week * 7..<week * 7 + 7, id: \.self) { index in
                         DayCell(day: days[index], date: state.date, today: state.today,
                                 isMarked: hasFocus && KeyUse.shared.isOn && index == marked,
-                                colors: model.colors(on: days[index], hiding: state.hidden)) { open(days[index]) }
+                                colors: model.colors(on: days[index], hiding: model.listChoices.hidden[.calendar] ?? [])) { open(days[index]) }
                     }
                 }
             }

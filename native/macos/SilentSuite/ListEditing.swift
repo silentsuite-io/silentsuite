@@ -49,7 +49,6 @@ final class ListEditing {
 
     var field: Field?
     private(set) var busy = false
-    private(set) var generation = 0
     private(set) var unconfirmed: Set<String> = []
 
     func allowed(_ model: AppModel) -> Bool {
@@ -99,10 +98,7 @@ final class ListEditing {
         guard allowed(model), let account = model.account else { return }
         busy = true
         Task {
-            defer {
-                busy = false
-                generation += 1
-            }
+            defer { busy = false }
             guard account == model.account else { return }
             do {
                 let outcome = try await operation()

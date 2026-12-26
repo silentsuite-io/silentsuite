@@ -90,17 +90,15 @@ final class WindowState {
     }
     var search = ""
     var notebook: String?
-    var hiddenNotebooks: Set<String> = []
 
-    func chooseNotebook(_ id: String) {
-        hiddenNotebooks.remove(id)
+    func chooseNotebook(_ id: String, model: AppModel) {
+        model.listChoices.show(id, true, in: .notes, model: model)
         notebook = notebook == id ? nil : id
     }
 
     var mode = CalendarMode.week
     var date = Clock.now
     var today = Clock.now
-    var hidden: Set<String> = []
     var editor: EditorTarget?
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
@@ -110,7 +108,7 @@ final class WindowState {
     func writableNotebooks(_ model: AppModel) -> [ItemList] {
         guard model.allowsNoteWrites else { return [] }
         return model.notebooks.filter {
-            $0.canWrite && !hiddenNotebooks.contains($0.id) && (notebook == nil || notebook == $0.id)
+            $0.canWrite && model.listChoices.hidden[.notes]?.contains($0.id) != true && (notebook == nil || notebook == $0.id)
         }
     }
     var isAskingToQuit = false
@@ -356,9 +354,7 @@ final class WindowState {
     func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {
         do {
             try await client.signOut(discardWaitingChanges: discardingChanges)
-            hidden = []
             notebook = nil
-            hiddenNotebooks = []
             search = ""
             date = Clock.now
         } catch CoreError.WaitingChanges(let count) {

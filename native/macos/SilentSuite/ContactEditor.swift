@@ -59,7 +59,8 @@ struct ContactEditor: View {
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
             default:
-                guard let book = books.first else { return editor.close() }
+                let preferred = editor.model.listChoices.defaults[.contacts]
+                guard let book = books.first(where: { $0.id == preferred }) ?? books.first else { return editor.close() }
                 fill(ContactForm(bookID: book.id))
                 isNameFocused = true
             }

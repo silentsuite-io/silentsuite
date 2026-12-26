@@ -63,7 +63,11 @@ private struct RootView: View {
             case .signedOut:
                 SignInView(client: model.client)
             case .signedIn, .ended:
-                CalendarWindow(model: model, state: state)
+                if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
+                    CalendarWindow(model: model, state: state)
+                } else {
+                    StartView()
+                }
             }
         }
         .onChange(of: model.account) { previous, _ in
@@ -75,7 +79,6 @@ private struct RootView: View {
             state.editorHasChanges = false
             state.search = ""
             state.notebook = nil
-            state.hiddenNotebooks = []
         }
         .onAppear {
             // Install the monitor before the first Tab, even when no button has focus yet.

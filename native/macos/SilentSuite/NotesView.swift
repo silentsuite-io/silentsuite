@@ -30,7 +30,7 @@ struct NotesView: View {
                 }
             } else if ready {
                 let books = model.notebooks.filter { book in
-                    !state.hiddenNotebooks.contains(book.id) && (state.notebook == nil || state.notebook == book.id)
+                    model.listChoices.hidden[.notes]?.contains(book.id) != true && (state.notebook == nil || state.notebook == book.id)
                 }
                 if model.notebooks.isEmpty {
                     EmptyPage(.stickyNote, "No notes yet")

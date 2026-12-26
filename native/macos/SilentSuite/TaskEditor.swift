@@ -40,7 +40,8 @@ struct TaskEditor: View {
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
             default:
-                guard let list = lists.first else { return editor.close() }
+                let preferred = editor.model.listChoices.defaults[.tasks]
+                guard let list = lists.first(where: { $0.id == preferred }) ?? lists.first else { return editor.close() }
                 fill(TaskForm(listID: list.id))
                 isTitleFocused = true
             }

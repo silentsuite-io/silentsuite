@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// The core owns storage, encryption and account cleanup. Each sign-in gets a
+/// fresh instance so a delayed read or a queued write cannot cross accounts.
+@MainActor @Observable
+final class ListChoices {
+    private static let keys: [WindowArea: String] = [
+        .calendar: "event", .tasks: "task", .contacts: "contact", .notes: "note"
+    ]
+    private(set) var defaults: [WindowArea: String] = [:]
+    private(set) var hidden: [WindowArea: Set<String>] = [:]
+    private(set) var ready = false
+    private(set) var failed = false
+    private var reading = false
+    @ObservationIgnored private var lastWrite: Task<Void, Never>?
+
+    func load(_ model: AppModel) async {
+        guard !ready, !reading, !model.isLocked, !model.hasEnded, let owner = model.account else { return }
+        reading = true
+        failed = false
+        defer { reading = false }
+        do {
+            var storedDefaults: [WindowArea: String] = [:]
+            var storedHidden: [WindowArea: Set<String>] = [:]
+            for (area, key) in Self.keys {
+                guard model.listChoices === self, model.account == owner else { return }
+                storedDefaults[area] = try await model.client.deviceValue(name: "default." + key)
+                guard model.listChoices === self, model.account == owner else { return }
+                if let json = try await model.client.deviceValue(name: "hidden." + key) {
+                    storedHidden[area] = try JSONDecoder().decode(Set<String>.self, from: Data(json.utf8))
+                }
+            }
+            guard model.listChoices === self, model.account == owner else { return }
+            defaults = storedDefaults
+            hidden = storedHidden
+            ready = true
+        } catch {
+            failed = true
+        }
+    }
+
+    func setDefault(_ id: String, in area: WindowArea, model: AppModel) {
+        guard ready, let key = Self.keys[area] else { return }
+        defaults[area] = id
+        save(model, name: "default." + key, value: id)
+    }
+
+    func show(_ id: String, _ shown: Bool, in area: WindowArea, model: AppModel) {
+        guard ready, let key = Self.keys[area] else { return }
+        var ids = hidden[area] ?? []
+        if shown { ids.remove(id) } else { ids.insert(id) }
+        guard ids != (hidden[area] ?? []), let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+        hidden[area] = ids
+        save(model, name: "hidden." + key, value: String(decoding: data, as: UTF8.self))
+    }
+
+    private func save(_ model: AppModel, name: String, value: String) {
+        let earlier = lastWrite
+        let owner = model.account
+        lastWrite = Task {
+            await earlier?.value
+            guard model.listChoices === self, model.account == owner, owner != nil else { return }
+            do {
+                try await model.client.setDeviceValue(name: name, value: value)
+            } catch {
+                if model.listChoices === self && model.account == owner {
+                    await NSAlert.say(String(localized: "Couldn’t save this preference on this Mac."), message(for: error))
+                }
+            }
+        }
+    }
+}

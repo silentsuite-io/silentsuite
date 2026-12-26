@@ -42,7 +42,8 @@ final class NoteSession {
             keptID = change.changeId
             conflict = true
         default:
-            initial = NoteDraft(notebookId: lists.first?.id ?? "", title: "", text: "")
+            let preferred = lists.first { $0.id == model.listChoices.defaults[.notes] }
+            initial = NoteDraft(notebookId: preferred?.id ?? lists.first?.id ?? "", title: "", text: "")
             blocked = lists.isEmpty
         }
         draft = initial

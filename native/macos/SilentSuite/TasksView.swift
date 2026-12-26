@@ -60,7 +60,7 @@ struct TasksView: View {
     }
 
     private var groups: [Heading] {
-        let shown = model.tasks.filter { !state.hidden.contains($0.listId) }
+        let shown = model.tasks.filter { model.listChoices.hidden[.tasks]?.contains($0.listId) != true }
         let byGroup = Dictionary(grouping: shown, by: \.group)
         return TaskGroup.inOrder.compactMap { id in byGroup[id].map { Heading(id: id, tasks: $0) } }
     }

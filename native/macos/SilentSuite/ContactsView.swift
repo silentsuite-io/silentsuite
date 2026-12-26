@@ -8,7 +8,7 @@ struct ContactsView: View {
     @State private var selection: String?
 
     var body: some View {
-        let shown = model.contacts.filter { !state.hidden.contains($0.bookId) }
+        let shown = model.contacts.filter { model.listChoices.hidden[.contacts]?.contains($0.bookId) != true }
         // Keep both columns in the window's Tab order. A split view creates a separate
         // key loop for the card, trapping focus after the last contact link.
         HStack(spacing: 0) {

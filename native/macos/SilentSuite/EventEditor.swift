@@ -62,7 +62,8 @@ struct EventEditor: View {
             calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day, let minutes):
-                guard let calendar = calendars.first else { return editor.close() }
+                let preferred = editor.model.listChoices.defaults[.calendar]
+                guard let calendar = calendars.first(where: { $0.id == preferred }) ?? calendars.first else { return editor.close() }
                 fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id))
                 isTitleFocused = true
             case .existing(let id):

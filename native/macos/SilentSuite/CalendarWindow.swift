@@ -298,7 +298,7 @@ private struct EventResults: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let found {
-                let shown = found.filter { !state.hidden.contains($0.calendarId) }
+                let shown = found.filter { model.listChoices.hidden[.calendar]?.contains($0.calendarId) != true }
                 if shown.isEmpty {
                     Text("No results").line(.xs).foregroundStyle(Look.muted)
                 } else {

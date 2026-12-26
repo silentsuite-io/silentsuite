@@ -41,6 +41,23 @@ final class ListTests: AppTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
+    func testDefaultAndHiddenCalendarStayWithTheAccount() {
+        let app = launchDemo()
+        app.buttons["Open Work actions"].click()
+        app.buttons["Set as default"].click()
+        app.checkBoxes["Personal"].click()
+        app.buttons["Tasks"].click()
+        app.buttons["Calendar"].click()
+        XCTAssertEqual(app.checkBoxes["Personal"].value as? Int, 0)
+        create("New meeting", in: app)
+        XCTAssertEqual(app.popUpButtons["calendar"].value as? String, "Work")
+        app.buttons["Cancel"].firstMatch.click()
+        changeAccount(to: "another-person", in: app)
+        XCTAssertEqual(app.checkBoxes["Personal"].value as? Int, 1)
+        create("Another meeting", in: app)
+        XCTAssertEqual(app.popUpButtons["calendar"].value as? String, "Personal")
+    }
+
     func testSharedListActionsAreDisabled() {
         let app = launchDemo()
         app.buttons["Open Team holidays actions"].click()

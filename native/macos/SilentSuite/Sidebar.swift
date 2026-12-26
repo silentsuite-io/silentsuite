@@ -178,9 +178,9 @@ private struct ListPanel: View {
 
     var body: some View {
         let lists = self.lists
-        // The core does not know which one the user chose. New events go to this one. For the other lists
-        // the web app marks none until one was chosen.
-        let first = state.area == .calendar ? lists.first(where: \.canWrite)?.id : nil
+        let preferred = model.listChoices.defaults[state.area]
+        let first = lists.first { $0.id == preferred && $0.canWrite }?.id
+            ?? (state.area == .calendar ? lists.first(where: \.canWrite)?.id : nil)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(words.title)
@@ -196,6 +196,9 @@ private struct ListPanel: View {
                 .disabled(!state.listEditing.allowed(model) || state.listEditing.field != nil)
             }
             .padding(.bottom, 4)
+            if model.listChoices.failed {
+                Button("Retry list preferences") { Task { await model.listChoices.load(model) } }
+            }
             VStack(spacing: 2) {
                 if state.area == .notes {
                     Button { state.notebook = nil } label: {
@@ -217,16 +220,10 @@ private struct ListPanel: View {
                     ListRow(model: model, state: state, list: list, words: words, isDefault: list.id == first,
                             count: state.area == .contacts ? model.contactCounts[list.id] ?? 0 : nil,
                             isShown: Binding(get: {
-                                state.area == .notes ? !state.hiddenNotebooks.contains(list.id) : !state.hidden.contains(list.id)
+                                model.listChoices.hidden[state.area]?.contains(list.id) != true
                             }, set: { shown in
-                                if state.area == .notes {
-                                    if shown {
-                                        state.hiddenNotebooks.remove(list.id)
-                                    } else {
-                                        state.hiddenNotebooks.insert(list.id)
-                                        if state.notebook == list.id { state.notebook = nil }
-                                    }
-                                } else if shown { state.hidden.remove(list.id) } else { state.hidden.insert(list.id) }
+                                model.listChoices.show(list.id, shown, in: state.area, model: model)
+                                if !shown && state.notebook == list.id { state.notebook = nil }
                             }))
                 }
                 if let field = state.listEditing.field, field.area == state.area, field.list == nil {
@@ -289,12 +286,13 @@ private struct ListRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Toggle(list.name, isOn: $isShown)
+                .disabled(!model.listChoices.ready)
                 .toggleStyle(ColorBox(color: Color(hex: list.color)))
                 .accessibilityHint(list.canWrite ? "" : String(localized: "Read-only"))
             if editing.field?.list?.id == list.id {
                 ListNameField(model: model, editing: editing)
             } else if state.area == .notes {
-                Button { state.chooseNotebook(list.id) } label: {
+                Button { state.chooseNotebook(list.id, model: model) } label: {
                     Text(list.name).line(.xs, state.notebook == list.id ? .medium : .normal)
                         .foregroundStyle(state.notebook == list.id ? Look.primaryText : isShown ? Look.foreground : Look.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -348,7 +346,7 @@ private struct ListRow: View {
         .help(list.canWrite ? "" : String(localized: "Read-only"))
         .background(state.notebook == list.id ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
         .place($frame)
-        .task(id: ControlRequest(list: list, generation: editing.generation, waiting: model.waiting)) {
+        .task(id: ControlRequest(list: list, generation: model.listGeneration, waiting: model.waiting.map(\.changeId))) {
             let current = try? await model.client.listControls(id: list.id)
             if !Task.isCancelled { controls = current }
         }
@@ -377,11 +375,13 @@ private struct ListRow: View {
     private struct ControlRequest: Equatable {
         let list: ItemList
         let generation: Int
-        let waiting: [WaitingChange]
+        let waiting: [String]
     }
 
     private var items: [WebMenu.Item] {
-        [
+        // The confirmation and mutation must both use the revision displayed when this menu opened.
+        let controls = self.controls
+        return [
             .init(icon: .pencil, title: "Rename", isOn: canEdit) {
                 guard canEdit, let controls, let account = model.account else { return }
                 editing.field = .init(area: state.area, account: account, list: list, revision: controls.revision,
@@ -389,7 +389,10 @@ private struct ListRow: View {
             },
             isDefault
                 ? .init(icon: .star, title: words.theDefault, kind: .star, isOn: false, action: {})
-                : .init(icon: .star, title: "Set as default", isOn: false, action: {}),
+                : .init(icon: .star, title: "Set as default",
+                        isOn: list.canWrite && controls != nil && controls?.deleteBlock != .generated && model.listChoices.ready) {
+                    model.listChoices.setDefault(list.id, in: state.area, model: model)
+                },
             .init(icon: .palette, title: "Change color", isOn: canEdit) { choosingColor = true },
             .init(icon: .trash2, title: words.delete, kind: .danger, isOn: canEdit && controls?.deleteBlock == nil) {
                 guard canEdit, let controls else { return }

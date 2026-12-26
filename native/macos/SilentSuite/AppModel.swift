@@ -24,6 +24,8 @@ final class AppModel {
     /// Those the search finds, which are all without one.
     private(set) var contacts: [ContactEntry] = []
     private(set) var contactsFailed = false
+    private(set) var listChoices = ListChoices()
+    private(set) var listGeneration = 0
     private(set) var notebooks: [ItemList] = []
     private(set) var notesGeneration = 0
 
@@ -133,13 +135,22 @@ final class AppModel {
         for await change in changes {
             switch change {
             case .session: await readSession()
-            case .calendars, .events: await readCalendar()
+            case .calendars, .events:
+                listGeneration += 1
+                await readCalendar()
             case .sync:
                 await readSync()
+                if !listChoices.failed { await listChoices.load(self) }
                 comeUp()
-            case .tasks: await readTasks()
-            case .contacts: await readContacts()
-            case .notes: notesGeneration += 1
+            case .tasks:
+                listGeneration += 1
+                await readTasks()
+            case .contacts:
+                listGeneration += 1
+                await readContacts()
+            case .notes:
+                listGeneration += 1
+                notesGeneration += 1
             case .reminders: await reminders.showDue()
             }
         }
@@ -158,7 +169,10 @@ final class AppModel {
             await readSync()
             notebooks = []
             notesGeneration += 1
+            let previous = account
             self.session = session
+            if account != previous { listChoices = ListChoices() }
+            await listChoices.load(self)
             reminders.follow(session)
             comeUp()
         } catch {
