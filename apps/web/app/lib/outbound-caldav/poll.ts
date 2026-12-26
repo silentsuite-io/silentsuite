@@ -20,6 +20,7 @@ export interface PublisherStatus {
   /** Kinds the server can share; absent when it shares single calendars only. */
   kinds?: readonly SourceKind[]
   agentPairing?: boolean
+  calendarNames?: boolean
   availabilityOnly?: boolean
   grantsV2?: boolean
   manageGrantsV2?: boolean
@@ -69,6 +70,7 @@ export function startPolling(
   let kinds: readonly SourceKind[] | undefined
   let agentPairing: boolean | undefined
   let availabilityOnly: boolean | undefined
+  let calendarNames = false
   let grantsV2 = false
   let manageGrantsV2 = false
   let calendarGrants: ListedGrant[] | undefined
@@ -171,6 +173,7 @@ export function startPolling(
         kinds = capability.kinds
         agentPairing = capability.agentPairing
         availabilityOnly = capability.availabilityOnly
+        calendarNames = !!capability.calendarNames
         grantsV2 = !!capability.grantsV2
         manageGrantsV2 = !!capability.manageGrantsV2
         enabled = true
@@ -179,7 +182,7 @@ export function startPolling(
       assertCurrent()
       grants = listed
       if (grantsV2 || manageGrantsV2) void calendars()
-      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
@@ -197,7 +200,7 @@ export function startPolling(
         stop()
       } else {
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       }
     } finally {
       listing = false

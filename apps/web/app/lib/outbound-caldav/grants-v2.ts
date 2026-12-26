@@ -1,3 +1,4 @@
+import type { CalendarNames } from './calendar-names'
 import { z } from 'zod'
 import type { EncryptedItemWire } from './wire'
 
@@ -64,8 +65,11 @@ export function calendarControl(request: Request) {
     async list() {
       return (await request(root, 'GET', z.object({ grants: z.array(z.union([grant, blocked])).max(16) }))).grants
     },
-    async create(input: Selection) {
-      const data = await request(root, 'POST', credentials, scopeOf(input), 201)
+    async create(input: Selection & CalendarNames) {
+      const data = await request(root, 'POST', credentials, {
+        ...scopeOf(input),
+        ...(input.mode === 'full' && input.calendarNames?.some(Boolean) ? { calendarNames: input.calendarNames } : {}),
+      }, 201)
       const url = new URL(data.url)
       if (!sameScope(data.grant, input) || data.grant.active || data.grant.phase !== 'pending'
         || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
