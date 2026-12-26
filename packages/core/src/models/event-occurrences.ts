@@ -43,13 +43,15 @@ function readOverride(event: CalendarEvent, block: string[]): { instance: Date; 
   if (topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED') return { instance, changed: null }
   try {
     const changed = fromVEvent(block.join('\r\n'))
+    const descriptionSource = topLevelProperty(block, 'DESCRIPTION') ? changed : event
     if (!Number.isFinite(changed.startDate.getTime()) || !Number.isFinite(changed.endDate.getTime())) return null
     return {
       instance,
       changed: {
         ...changed, recurrenceRule: null, overrides: undefined, calendarId: event.calendarId,
         title: topLevelProperty(block, 'SUMMARY') ? changed.title : event.title,
-        description: topLevelProperty(block, 'DESCRIPTION') ? changed.description : event.description,
+        description: descriptionSource.description,
+        descriptionLine: descriptionSource.descriptionLine,
         location: topLevelProperty(block, 'LOCATION') ? changed.location : event.location,
         categories: topLevelProperty(block, 'CATEGORIES') ? changed.categories : event.categories,
         // Without its own end an override keeps the series' length, except a date-only one in a
@@ -85,6 +87,7 @@ export function overriddenOccurrence(master: CalendarEvent, instance: Date): Cal
       allDay: changed.allDay,
       title: changed.title,
       description: changed.description,
+      descriptionLine: changed.descriptionLine,
       location: changed.location,
       categories: changed.categories,
     }

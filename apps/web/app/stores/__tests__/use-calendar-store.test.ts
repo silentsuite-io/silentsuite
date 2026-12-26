@@ -1346,6 +1346,28 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     resetStore()
   })
 
+  const html = 'DESCRIPTION;ALTREP="data:text/html,Weekly":Hello'
+  const formatted = SERIES.replace('SUMMARY:Weekly', 'SUMMARY:Weekly\r\n' + html)
+
+  it.each(['this', 'this_and_future'] as const)('keeps formatted text on a title-only %s edit', async scope => {
+    const master = seedRemote(formatted)
+    await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Copy' }, scope, new Date('2027-03-15T10:00:00Z'))
+    expect(lastScoped().copyContent).toContain(html)
+  })
+
+  it.each(['DESCRIPTION;ALTREP="data:text/html,Own":Hello', 'DESCRIPTION:Hello', ''])(
+    'keeps the invited date’s description when changing its title: %s', async own => {
+      const master = seedRemote(formatted.replace('END:VEVENT', [
+        'X-SILENTSUITE-INVITE:1', 'END:VEVENT', 'BEGIN:VEVENT', 'UID:web03-series',
+        'RECURRENCE-ID:20270315T100000Z', 'DTSTART:20270315T150000Z', 'DTEND:20270315T160000Z',
+        'SUMMARY:Moved', own, 'END:VEVENT',
+      ].filter(Boolean).join('\r\n')))
+      await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Renamed' }, 'this', new Date('2027-03-15T10:00:00Z'))
+      const saved = deserializeCalendarEvent(lastUpdated())
+      expect(saved.overrides?.[0]?.filter(line => line.startsWith('DESCRIPTION'))).toEqual([own || html])
+    },
+  )
+
   it('a title edit uploads the attendee, transparency and extra properties unchanged', async () => {
     const event = seedRemote(SERIES)
     await useCalendarStore.getState().updateEvent(event.id, { title: 'Weekly v2' })
