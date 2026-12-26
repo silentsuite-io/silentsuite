@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -43,11 +43,6 @@ function watchSourceWrites(poller: Poller, passive: boolean) {
   }
 }
 
-const hints: ShareHints = {
-  viewed: () => useOutboundStatusStore.getState().viewers > 0,
-  approved: () => useConnectedCalendars.getState().sharingApprovals !== '',
-}
-
 function watchForShares(poller: Poller) {
   const unsubscribe = [
     useOutboundStatusStore.subscribe((s, prior) => {
@@ -62,6 +57,17 @@ function watchForShares(poller: Poller) {
 
 export function ExternalSharingPublisher() {
   const session = useOutboundSession()
+  const hints = useMemo((): ShareHints | undefined => {
+    if (!session) return
+    // A reconnect can precede the sync that reports a new approval. Keep the
+    // local creation signal for this session only, even after leaving Sharing.
+    const initial = useOutboundStatusStore.getState().changes
+    return {
+      viewed: () => useOutboundStatusStore.getState().viewers > 0,
+      approved: () => useOutboundStatusStore.getState().changes !== initial
+        || useConnectedCalendars.getState().sharingApprovals !== '',
+    }
+  }, [session])
   const enabled = useExternalSharingEnabled(session)
   const canShare = useCanShare(enabled)
   // Without sharing pages, a session that can write still keeps existing scheduling shares current.
@@ -95,7 +101,7 @@ export function ExternalSharingPublisher() {
       stop?.()
       if (useOutboundStatusStore.getState().current?.session === session) useOutboundStatusStore.setState({ current: null })
     }
-  }, [session, enabled, online, canShare, passive, viewedOnly])
+  }, [session, hints, enabled, online, canShare, passive, viewedOnly])
 
   return null
 }

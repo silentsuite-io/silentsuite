@@ -9,6 +9,11 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 vi.mock('@/app/lib/outbound-caldav/projection', () => ({ projectBusy: vi.fn() }))
 
+const publish = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('@/app/lib/outbound-caldav/publisher', async (original) => ({
+  ...await original<object>(), enforceApproval: async () => {}, refreshSnapshot: publish,
+}))
+
 const MINUTE = 60_000
 const origin = 'https://native.fixture.invalid'
 const account = { serverUrl: origin + '/', authToken: 'x'.repeat(40), getCollectionManager: () => ({}) }
@@ -18,7 +23,7 @@ const grant = {
   generation: 1, phase: 'stale', lastPublishedAt: null, coverageStart: null, coverageEnd: null,
 }
 const calendarShare = { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 }
-let server: { grants: object[]; calendarShares: object[]; status: number }
+let server: { grants: object[]; calendarShares: object[]; status: number; waiting?: boolean; outage?: string }
 let requests: string[]
 let canWrite: boolean
 
@@ -45,6 +50,7 @@ async function syncFor(ms: number) {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  publish.mockClear()
   localStorage.clear()
   server = { grants: [], calendarShares: [], status: 200 }
   requests = []
@@ -54,7 +60,10 @@ beforeEach(() => {
     const path = new URL(String(url)).pathname.replace('/api/v1', '')
     requests.push(path)
     if (server.status !== 200) return new Response(null, { status: server.status })
-    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, kinds: ['events'] })
+    if (server.outage && path.endsWith(server.outage)) return new Response(null, { status: 503 })
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, agentPairing: server.waiting !== undefined, kinds: ['events'] })
+    if (path.endsWith('/pairings')) return Response.json({ pairings: server.waiting ? [{ grantId: calendarShare.id, label: 'Agent', state: 'ready', expiresAt: new Date(Date.now() + MINUTE).toISOString() }] : [] })
+    if (path.endsWith('/state')) return Response.json({ grant: server.grants[0], full: [], busy: [], work: [] })
     if (path.endsWith('/grants-v2')) return Response.json({ grants: server.calendarShares })
     return Response.json({ grants: server.grants })
   }))
@@ -194,4 +203,50 @@ it('backs off while the server fails', async () => {
   await openApp()
   await syncFor(60 * MINUTE)
   expect(requests.length).toBeLessThan(25)
+})
+
+it.each(['navigate', 'reconnect', 'expire'])('tracks the first pairing after leaving Sharing (%s)', async (step) => {
+  server.waiting = true
+  const app = await openApp(true)
+  act(() => shareCreated())
+  if (step !== 'reconnect') await approvals('first approval')
+  await app.page(false)
+  if (step === 'reconnect') {
+    act(() => useSyncStore.setState({ isOnline: false }))
+    await act(async () => { useSyncStore.setState({ isOnline: true }); await vi.dynamicImportSettled() })
+  }
+  await wait(15_000)
+  expect(publish).not.toHaveBeenCalled()
+  server.waiting = false
+  if (step !== 'expire') server.grants = [{ ...grant, id: calendarShare.id, sourceToken: 'approved' }]
+  await wait(15_000)
+  if (step !== 'expire') {
+    expect(publish).toHaveBeenCalledTimes(1)
+  } else {
+    expect(count('/outbound-caldav/pairings')).toBeGreaterThan(1)
+    requests = []
+    await wait(20 * MINUTE)
+    expect(requests).toEqual([])
+  }
+})
+
+it('shows existing calendar shares as soon as the calendar list resolves', async () => {
+  server.calendarShares = [calendarShare]
+  await openApp(true)
+  expect(useOutboundStatusStore.getState().current?.status.calendarGrants).toEqual([calendarShare])
+})
+
+it.each(['/grants-v2', '/pairings'])('backs off when only %s is unavailable and no shares are listed', async (path) => {
+  server.waiting = false
+  server.outage = path
+  await approvals('past approval')
+  await openApp()
+  await wait(60 * MINUTE)
+  expect(count('/outbound-caldav' + path)).toBeGreaterThan(1)
+  expect(requests.length).toBeLessThan(50)
+  server.outage = undefined
+  await wait(16 * MINUTE)
+  requests = []
+  await wait(30 * MINUTE)
+  expect(requests).toEqual([])
 })

@@ -94,6 +94,10 @@ export function startPolling(
   let calendarGrants: ListedGrant[] | undefined
   let nextCalendarRead = 0
   let publishingCalendars = false
+  let ready = false
+  function showLists() {
+    if (ready && !stopped && !signal.aborted) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+  }
   async function calendars() {
     if (publishingCalendars || Date.now() < nextCalendarRead) return
     publishingCalendars = true
@@ -103,6 +107,7 @@ export function startPolling(
       assertCurrent()
       calendarGrants = listed
       calendarLook = asked
+      if (asked === looks) showLists()
       if (!grantsV2) return
       for (const grant of listed) {
         if (stopped || signal.aborted) return
@@ -115,7 +120,9 @@ export function startPolling(
       calendarGrants = undefined
     } finally {
       nextCalendarRead = asked === looks ? Date.now() + EMPTY_INTERVAL_MS : 0
-      if (hints && !grants?.length) nextList = nextCalendarRead
+      if (hints && !grants?.length && asked === looks) {
+        nextList = calendarGrants?.length ? nextCalendarRead : Math.max(nextList, nextCalendarRead)
+      }
       publishingCalendars = false
       restIfEmpty()
     }
@@ -145,6 +152,9 @@ export function startPolling(
   // A list requested before the latest `look` does not answer it.
   let looks = 0
   let grantLook = 0
+  let pairingLook = 0
+  let waitingForPickup = false
+  let pairingFailed = false
   let calendarLook = 0
   let nextList = 0
   let retry = REFRESH_RETRY_MS
@@ -245,6 +255,7 @@ export function startPolling(
     if (stopped) return
     ensureTimer()
     if (!hints || hints.viewed() || grantLook !== looks || grants?.length !== 0) return
+    if (agentPairing && (pairingLook !== looks || waitingForPickup || pairingFailed)) return
     if (grantsV2 && (calendarLook !== looks || calendarGrants?.length !== 0)) return
     stopTimer?.()
     stopTimer = undefined
@@ -257,16 +268,32 @@ export function startPolling(
     try {
       assertCurrent()
       await readCapability()
+      // Pending pairings are absent from the grant list until pickup. Check them
+      // first so a pickup that removes the last pairing is visible in the list below.
+      if (agentPairing && !hints?.viewed() && !grants?.length && (pairingLook !== asked || waitingForPickup || pairingFailed)) {
+        const waiting = await control.pairings().catch(() => undefined)
+        assertCurrent()
+        // The server omits expired requests. A failed check cannot prove the list is empty.
+        pairingFailed = !waiting
+        if (waiting) waitingForPickup = waiting.length > 0
+        pairingLook = asked
+      }
       const listed = await control.list()
       assertCurrent()
+      if (listed.length) pairingLook = 0
       grants = listed
       grantLook = asked
       await readCapability()
-      retry = REFRESH_RETRY_MS
-      if (hints && !listed.length) nextList = asked === looks ? Date.now() + EMPTY_INTERVAL_MS : 0
+      // A successful grant list does not mean the other lists recovered.
+      // Keep checks prompt for active shares, a waiting agent or a visible form.
+      const backOff = hints && !hints.viewed() && !listed.length && !calendarGrants?.length
+        && !waitingForPickup && (pairingFailed || (grantsV2 && !calendarGrants))
+      if (hints && !listed.length) nextList = asked === looks ? Date.now() + (backOff ? retry : EMPTY_INTERVAL_MS) : 0
+      retry = backOff ? Math.min(retry * 2, MAX_RETRY_MS) : REFRESH_RETRY_MS
       if (grantsV2 || manageGrantsV2) void calendars()
       // Without the capabilities a sharing page would offer the wrong form.
-      if (capable) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+      ready = capable
+      showLists()
       restIfEmpty()
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
@@ -292,6 +319,7 @@ export function startPolling(
       startBatch()
     } catch (error) {
       if (signal.aborted || stopped) return
+      ready = false
       if (error instanceof ControlError && error.status === 404) {
         update({ availability: 'disabled' })
         stop()
@@ -329,6 +357,7 @@ export function startPolling(
   function look() {
     if (stopped) return
     looks += 1
+    retry = REFRESH_RETRY_MS
     nextList = 0
     nextCalendarRead = 0
     ensureTimer()
