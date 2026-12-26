@@ -24,18 +24,6 @@ sudo dnf install kdepim-runtime-etesync
 
 Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
 
-::: warning Outdated packages
-A volunteer's OBS repository, `home:fawz:libetebase`, offers `kdepim-runtime-etesync` for Ubuntu 24.04 and earlier. It ships libetebase 0.5.3, which lacks the security fixes in libetebase 0.6.0. SilentSuite does not maintain these packages.
-:::
-
-To use the native resource anyway, add that repository and install:
-
-```bash
-sudo apt install kdepim-runtime-etesync
-```
-
-Check the [EteSync downloads page](https://www.etesync.com/downloads/) for the latest package links.
-
 ### Other Distributions
 
 See the [EteSync KDE guide](https://www.etesync.com/guides/kde/) and the [developer blog](https://www.thejollyblog.tech/posts/KDE/etesync-v2-kontact) for build-from-source instructions.
