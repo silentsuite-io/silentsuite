@@ -9,6 +9,7 @@ mod contact;
 mod copy;
 mod days;
 mod event;
+mod export;
 mod fake;
 mod files;
 mod ical;
@@ -460,6 +461,16 @@ impl CoreClient {
                 Ok(())
             }
             Account::Real(account) => account.set_device_value(name, value),
+        })
+        .await
+    }
+
+    /// One ICS or VCF, or a flat set of Markdown files. None selects all lists of
+    /// this kind. Notes need a connection. Resolve waiting changes before export.
+    pub async fn export_data(&self, kind: ListKind, list_id: Option<String>) -> Result<ExportData> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.export_data(kind, list_id.as_deref()),
+            Account::Real(account) => account.export_data(kind, list_id.as_deref()),
         })
         .await
     }

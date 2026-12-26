@@ -1043,3 +1043,20 @@ fn desktop_settings_validate_before_saving_and_keep_the_pending_indicator() {
         .unwrap()
         .contains(&BERLIN.into()));
 }
+
+#[test]
+fn export_is_available_read_only_but_not_while_locked() {
+    let read = App::new("read-only", true);
+    for kind in [
+        ListKind::Event,
+        ListKind::Task,
+        ListKind::Contact,
+        ListKind::Note,
+    ] {
+        let data = block_on(read.0.export_data(kind, None)).unwrap();
+        assert!(data.count > 0);
+        assert!(!data.files.is_empty());
+    }
+    let locked = App::new("locked", true);
+    assert!(block_on(locked.0.export_data(ListKind::Event, None)).is_err());
+}

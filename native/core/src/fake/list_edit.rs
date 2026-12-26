@@ -2,7 +2,7 @@ use super::*;
 use crate::lists::ListEdit;
 
 impl Content {
-    fn parent_list(&self) -> &str {
+    pub(super) fn parent_list(&self) -> &str {
         match self {
             Self::Event(event) => &event.draft.calendar_id,
             Self::Task(task) => &task.draft.list_id,
