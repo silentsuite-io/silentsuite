@@ -252,8 +252,44 @@ fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component
     Ok(event)
 }
 
-/// The content of a new event.
+pub(crate) fn check_reminder(span: &EventSpan, minutes: i32) -> Result<()> {
+    let first = match span {
+        EventSpan::AllDay { .. } => -1439,
+        EventSpan::Timed { .. } => 0,
+    };
+    if !(first..=525_600).contains(&minutes) {
+        return Err(invalid("the reminder is outside the allowed range"));
+    }
+    Ok(())
+}
+
+// As in buildAlarmTrigger in packages/core/src/models/calendar-event.ts.
+fn trigger(minutes: i32) -> String {
+    let sign = if minutes < 0 { "" } else { "-" };
+    let n = minutes.unsigned_abs();
+    if n == 0 {
+        "PT0S".to_owned()
+    } else if n.is_multiple_of(1440) {
+        format!("{sign}P{}D", n / 1440)
+    } else if n.is_multiple_of(60) {
+        format!("{sign}PT{}H", n / 60)
+    } else {
+        format!("{sign}PT{n}M")
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
+    create_with_reminder(draft, stamp, None, None)
+}
+
+/// A kept draft has no alarm field. Its queued calendar text is the source on retry.
+pub(crate) fn create_with_reminder(
+    draft: &EventDraft,
+    stamp: &Stamp,
+    minutes: Option<i32>,
+    kept: Option<&str>,
+) -> Result<String> {
     if draft.repeat == RepeatRule::Custom {
         return Err(invalid("a new event cannot have a custom repeat rule"));
     }
@@ -264,6 +300,21 @@ pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
     let mut event = new_event(draft, &form, stamp)?;
     if let Some(rule) = rule_line(&draft.repeat, &form)? {
         event.add(rule);
+    }
+    if let Some(text) = kept {
+        let source = Document::read(text, "VEVENT").ok_or_else(damaged)?;
+        if minutes.is_some() && !source.main().inner("VALARM").is_empty() {
+            return Err(invalid("the kept event already has reminders"));
+        }
+        event.copy_from(source.main(), &[], "VALARM");
+    }
+    if let Some(minutes) = minutes {
+        check_reminder(&draft.span, minutes)?;
+        let mut alarm = Component::new("VALARM");
+        alarm.add("ACTION:DISPLAY".to_owned());
+        alarm.add(format!("TRIGGER:{}", trigger(minutes)));
+        alarm.set_text("DESCRIPTION", draft.title.trim());
+        event.add_inner(alarm);
     }
     checked_series(Document::new(event), stamp.host)
 }
@@ -626,6 +677,59 @@ mod tests {
             .collect();
         shown.sort_by_key(|(at, ..)| *at);
         shown
+    }
+
+    #[test]
+    fn retry_cannot_overwrite_an_imported_alarm() {
+        let alarm = "BEGIN:VALARM\nACTION:AUDIO\nTRIGGER:-PT15M\nX-ID:1\nEND:VALARM";
+        let kept = item(&format!("{DAILY}\n{alarm}"));
+        let draft = shown(&kept).remove(0).2;
+        let retry = |minutes| {
+            stamped(|stamp| create_with_reminder(&draft, stamp, minutes, Some(&kept)))
+        };
+        assert!(retry(Some(5)).is_err());
+        assert!(retry(None).unwrap().contains(&alarm.replace('\n', "\r\n")));
+    }
+
+    #[test]
+    fn new_display_alarms_match_the_web_editor() {
+        let mut draft = shown(&item(DAILY)).remove(0).2;
+        draft.title = " Lunch, tea;\ncoffee ".to_owned();
+        let save = |draft: &EventDraft, minutes| {
+            stamped(|stamp| create_with_reminder(draft, stamp, minutes, None))
+        };
+        assert!(!save(&draft, None).unwrap().contains("VALARM"));
+        for bad in [i32::MIN, -1, 525_601] {
+            assert!(matches!(
+                save(&draft, Some(bad)),
+                Err(CoreError::InvalidInput { .. })
+            ));
+        }
+        for (minutes, expected) in [
+            (0, "PT0S"),
+            (15, "-PT15M"),
+            (90, "-PT90M"),
+            (120, "-PT2H"),
+            (1440, "-P1D"),
+            (525_600, "-P365D"),
+        ] {
+            let content = save(&draft, Some(minutes)).unwrap();
+            let alarm = format!(
+                "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:{expected}\r\n\
+                 DESCRIPTION:Lunch\\, tea\\;\\ncoffee\r\nEND:VALARM\r\n"
+            );
+            assert!(content.contains(&alarm));
+            assert_eq!(Event::read(&content).unwrap().alarms.len(), 1);
+        }
+        draft.span = EventSpan::AllDay {
+            first_day: june(1),
+            last_day: june(1),
+        };
+        assert!(save(&draft, Some(-1440)).is_err());
+        for (minutes, expected) in [(-540, "PT9H"), (-570, "PT570M"), (-1439, "PT1439M")] {
+            let content = save(&draft, Some(minutes)).unwrap();
+            assert!(content.contains(&format!("TRIGGER:{expected}\r\n")));
+        }
     }
 
     fn times_of(content: &str) -> Vec<(i32, i32)> {

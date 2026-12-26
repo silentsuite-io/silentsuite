@@ -590,7 +590,8 @@ fn an_event_that_was_not_saved_is_made_from_its_entry() {
     let device = Device::new(false);
     let mut account = started(&device);
     device.line.loses.set(Loses::Requests);
-    let id = waits(create(&mut account, &device.calendar, "Swim"));
+    let swim = draft(&device.calendar, "Swim");
+    let id = waits(account.create_event_with_reminder(&swim, None, Some(0)));
     device.line.loses.set(Loses::Nothing);
     device.server.is_broken.set(true);
     for _ in 0..3 {
@@ -601,6 +602,8 @@ fn an_event_that_was_not_saved_is_made_from_its_entry() {
     assert_eq!(account.create_event(&draft, Some(&id)), SAVED);
     assert!(entries(&account).is_empty());
     assert_eq!(on_server(&device), ["Swim"]);
+    let events = device.other.contents(&device.calendar);
+    assert!(events.values().next().unwrap().contains("TRIGGER:PT0S"));
 }
 
 #[test]

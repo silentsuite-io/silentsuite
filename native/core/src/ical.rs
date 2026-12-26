@@ -260,6 +260,11 @@ impl Component {
         }
     }
 
+    pub(crate) fn add_inner(&mut self, component: Self) {
+        let end = self.0.len() - 1;
+        self.0.splice(end..end, component.0);
+    }
+
     /// Takes over the properties with these names and the components of one kind as they are.
     pub(crate) fn copy_from(&mut self, from: &Self, names: &[&str], components: &str) {
         for name in names {

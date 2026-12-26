@@ -300,9 +300,26 @@ impl CoreClient {
         draft: EventDraft,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
+        self.create_event_with_reminder(draft, replaces, None).await
+    }
+
+    /// Minutes before the start, from 0 to 525600. For all-day events, -1439 through
+    /// -1 mean minutes after midnight. Pass the editor's final choice, including
+    /// `None` for no alarm. When retrying a kept draft with alarms, pass `None`
+    /// to keep them. A new offset cannot overwrite existing alarms.
+    pub async fn create_event_with_reminder(
+        &self,
+        draft: EventDraft,
+        replaces: Option<String>,
+        minutes: Option<i32>,
+    ) -> Result<SaveResult> {
         self.save(move |account| match account {
-            Account::Fake(account) => account.create_event(draft, replaces.as_deref()),
-            Account::Real(account) => account.create_event(&draft, replaces.as_deref()),
+            Account::Fake(account) => {
+                account.create_event_with_reminder(draft, replaces.as_deref(), minutes)
+            }
+            Account::Real(account) => {
+                account.create_event_with_reminder(&draft, replaces.as_deref(), minutes)
+            }
         })
         .await
     }
