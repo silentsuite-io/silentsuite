@@ -157,6 +157,23 @@ it('waits for a local series edit before deleting all occurrences', async () => 
   expect(showErrorToast).not.toHaveBeenCalled()
 })
 
+it.each(['single', 'series'])('stops a pending %s delete when the edit ahead of it conflicts', async (kind) => {
+  const item = await bothDevicesShow('event', kind === 'series' ? daily : undefined)
+  await item.other.save('Changed on A')
+  const write = server.holdNextWrite()
+  const saving = item.save({ title: 'Local' })
+  await write.arrived
+  const removing = kind === 'series'
+    ? useCalendarStore.getState().deleteRecurringEvent(item.id, 'all', occurrence)
+    : item.remove()
+  write.release()
+
+  expect(await saving).toBe('conflict')
+  expect(await removing).toBe('failed')
+  expect(await item.read()).toEqual({ title: 'Changed on A', description: 'Base text' })
+  expect(item.shown()).toEqual([await item.read()])
+})
+
 describe.each(['event', 'task'] as const)('an %s another device changed', (kind) => {
   it('is not overwritten by a save made on the older version, and the next save keeps both', async () => {
     const item = await bothDevicesShow(kind)

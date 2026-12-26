@@ -697,9 +697,10 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     // An edit made here just before is no other device's: the delete follows it.
     const saving = savingEdits.get(targetId)
     if (saving) {
-      await saving
-      if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
-      // A refused edit shows the event again; it is still to be deleted.
+      const result = await saving
+      // A conflict refreshed the list. The delete was requested before the new version was shown.
+      if (!isCurrentAccountEpoch(accountEpoch) || result.outcome === 'conflict') return 'failed'
+      // A rejected local edit can put the event back before this delete.
       set((state) => ({ events: state.events.filter((e) => e.id !== targetId) }))
     }
     const expected = expectedDelete(opened)
