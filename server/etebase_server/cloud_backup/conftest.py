@@ -76,6 +76,7 @@ def _serving(certificate=None):
         stub.port = server.server_address[1]
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(certificate)
             # The handshake then happens in the thread of the connection, not in the accept loop.
             server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
