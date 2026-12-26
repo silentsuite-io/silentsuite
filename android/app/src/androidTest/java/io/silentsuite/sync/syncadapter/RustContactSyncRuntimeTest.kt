@@ -24,6 +24,7 @@ import com.etebase.client.Collection
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
@@ -177,6 +178,28 @@ class RustContactSyncRuntimeTest {
         assertTrue(next.rows.none { it.pending })
 
         aLaterListingOfOurUploadKeepsGroupChangesAndLabelDeletion()
+
+        // Even a clean echo can destroy a deletion made between the dirty check and update.
+        val (first, second) = pair()
+        for (side in listOf(first, second)) side.insert("New", "Home")
+        val write = RustSyncFixture.LogStep("Updating local address book resource", 1) {}
+        Logger.log.addHandler(write)
+        try {
+            val created = both(first, second)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, created.outcome)
+            assertTrue("CATEGORIES:Home" in created.card("New"))
+            assertEquals("no write back of the new contact during the first listing", 1, write.left)
+        } finally {
+            Logger.log.removeHandler(write)
+        }
+        for (side in listOf(first, second)) side.forgetListing()
+        val cleared = during(first, second, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.removeGroup("Home")
+        }
+        assertTrue(cleared.labels.isEmpty())
+        assertTrue(both(first, second).card("New").none { it.startsWith("CATEGORIES:") })
+        for (side in listOf(first, second)) side.remove("New")
+        assertTrue(both(first, second).names.isEmpty())
     }
 
     @Test fun editsDuringAListingFromTheStartAreMergedWithTheServer() {
