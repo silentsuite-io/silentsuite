@@ -3,6 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
+import { androidSettingsTopic } from '../settings-list'
 import { AndroidSettingsTopicPage } from '../topic-page'
 import {
   ANDROID_SETTINGS_BRIDGE,
@@ -309,7 +310,7 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    if (operation === 'openDebugInfo') renderSettings('advanced')
+    if (operation === 'openDebugInfo') renderSettings('diagnostics')
     else {
       renderSettings('help')
       expect(await screen.findByText('0.5.26-beta')).toBeVisible()
@@ -334,7 +335,7 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings('experimental')
+    renderSettings('extras')
     const toggle = screen.getByRole('switch', { name: 'Connected calendars' })
     await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).not.toBeChecked()
@@ -368,9 +369,29 @@ describe('Android Settings', () => {
     expect(bridge.commands.find(command => command.operation === 'setTheme')?.args).toEqual({ mode: 'dark' })
   })
 
+  it('opens Extras from the connected calendars fragment', () => {
+    expect(androidSettingsTopic('#caldav-connections')).toBe('extras')
+    expect(androidSettingsTopic('#extras')).toBe('extras')
+  })
+
+  it('keeps network and diagnostics together on the legacy advanced link', () => {
+    window.history.replaceState(null, '', '/settings/android/#advanced')
+    try {
+      render(
+        <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+          <AndroidSettingsTopicPage />
+        </NextIntlClientProvider>,
+      )
+      expect(screen.getByRole('switch', { name: 'Proxy' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Debug info' })).toBeDisabled()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
   it('asks for a proxy address before turning the proxy on', async () => {
     const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
-    renderSettings('advanced')
+    renderSettings('network')
     const proxy = screen.getByRole('switch', { name: 'Proxy' })
     await waitFor(() => expect(proxy).toBeEnabled())
     fireEvent.click(proxy)
@@ -383,6 +404,7 @@ describe('Android Settings', () => {
 
   it.each([
     ['', '/settings/'], ['#unknown', '/settings/'], ['#account', '/settings/account/'],
+    ['#date-time', 'Time format'], ['#calendar', 'First day of week'],
     ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Notes editor'],
   ])('opens the right place for the earlier link %s', async (hash, target) => {
     window.history.replaceState(null, '', '/settings/android/' + hash)
@@ -480,6 +502,8 @@ describe('Android Settings', () => {
     install(bridge)
     renderSettings('experimental')
 
+    expect(screen.queryByRole('switch', { name: 'Birthdays calendar' })).toBeNull()
+    expect(bridge.commands.some(command => command.operation === 'readBirthdaysState')).toBe(false)
     const toggle = screen.getByRole('switch', { name: 'New calendar sync' })
     await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).not.toBeChecked()
@@ -500,7 +524,7 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings('experimental')
+    renderSettings('extras')
 
     const birthdays = screen.getByRole('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Home screen widgets' })).toBeEnabled())
@@ -515,7 +539,7 @@ describe('Android Settings', () => {
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     let state: BirthdaysState = { enabled, blockedBy: code }
     const bridge = installBirthdays(() => state)
-    const view = renderSettings('experimental')
+    const view = renderSettings('extras')
     const toggle = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await screen.findByText(message)
     expect(toggle).toHaveAccessibleDescription(message)
@@ -532,7 +556,7 @@ describe('Android Settings', () => {
     contacts.unmount()
 
     state = { enabled: !enabled, blockedBy: null }
-    renderSettings('experimental')
+    renderSettings('extras')
     const returned = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(returned).toBeEnabled())
     expect(returned.checked).toBe(!enabled)
@@ -542,7 +566,7 @@ describe('Android Settings', () => {
   it.each(birthdaysCases)('keeps the checkmark when a write races with $code', async ({ code, enabled, message }) => {
     let state: BirthdaysState = { enabled, blockedBy: null }
     const bridge = installBirthdays(() => state)
-    renderSettings('experimental')
+    renderSettings('extras')
     const toggle = screen.getByRole<HTMLInputElement>('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
@@ -567,7 +591,7 @@ describe('Android Settings', () => {
   it('rereads the server after a generic Birthdays failure', async () => {
     let state: BirthdaysState = { enabled: true, blockedBy: null }
     const bridge = installBirthdays(() => state)
-    renderSettings('experimental')
+    renderSettings('extras')
     const toggle = screen.getByRole('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
@@ -582,7 +606,7 @@ describe('Android Settings', () => {
 
   it('ignores a Birthdays refusal from the previous account', async () => {
     const bridge = installBirthdays(() => ({ enabled: true, blockedBy: null }))
-    renderSettings('experimental')
+    renderSettings('extras')
     const toggle = screen.getByRole('switch', { name: 'Birthdays calendar' })
     await waitFor(() => expect(toggle).toBeEnabled())
     fireEvent.click(toggle)
@@ -613,9 +637,9 @@ describe('Android Settings', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(bridge.commands.map(({ operation }) => operation)).toEqual([
-      'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
+      'readReminders', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
     ])
-    expect(bridge.commands[2]).toMatchObject({ version: 1, args: { enabled: true } })
+    expect(bridge.commands[3]).toMatchObject({ version: 1, args: { enabled: true } })
   })
 
   it('settles an admitted write before hiding a domain and fences further writes until it returns', async () => {
@@ -713,7 +737,7 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
     bridge.reply({ version: 1, id: command.id, ok: true, result })
   })
   install(bridge)
-  renderSettings('experimental')
+  renderSettings('appearance')
   const toggle = await screen.findByLabelText('Notify me in SilentSuite')
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
@@ -749,7 +773,7 @@ it('keeps the saved reminder switch reachable through enable and disable on the 
     bridge.reply({ version: 1, id: command.id, ok: true, result })
   })
   install(bridge)
-  renderSettings('experimental')
+  renderSettings('appearance')
   const label = 'Notify me in SilentSuite'
   const toggle = await screen.findByLabelText(label)
   expect(toggle).not.toBeChecked()

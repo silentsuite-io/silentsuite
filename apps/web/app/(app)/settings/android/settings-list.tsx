@@ -5,9 +5,9 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
-  ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical, RefreshCw, StickyNote, SunMoon, Users, Wrench,
+  Activity, ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical,
+  House, LayoutGrid, Network, RefreshCw, Shield, StickyNote, SunMoon, Users,
 } from 'lucide-react'
-import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/client'
 import { Group, Row } from './rows'
 
 /**
@@ -17,6 +17,12 @@ import { Group, Row } from './rows'
 const hashTopics = {
   '#system-sync': 'sync',
   '#contacts-sync': 'sync',
+  '#date-time': 'date-time',
+  '#extras': 'extras',
+  '#caldav-connections': 'extras',
+  '#network': 'network',
+  '#diagnostics': 'diagnostics',
+  '#android-home': 'android-home',
   '#calendar': 'calendar',
   '#notes': 'notes',
   '#transfers': 'transfers',
@@ -57,23 +63,26 @@ function useGroups() {
   const settings = useTranslations('SettingsNavigation')
   const navigation = useTranslations('Navigation')
   const transfers = useTranslations('AndroidTransfers')
-  const connected = useHostedEnabled(useHostedSession())
   return [
     [
       { label: t('account'), href: '/settings/account/', icon: CircleUser },
+      { label: settings('security'), href: '/settings/security/', icon: Shield },
       { label: settings('sharing'), href: '/settings/sharing/', icon: Users },
-      ...(connected ? [{ label: 'Connected calendars', href: '/settings/experimental/#caldav-connections', icon: CalendarDays }] : []),
     ],
     [
       { label: t('systemSync'), href: base + '#system-sync', icon: RefreshCw },
-      { label: t('calendarContacts'), href: base + '#calendar', icon: CalendarClock },
+      { label: t('dateTime'), href: base + '#date-time', icon: CalendarClock },
+      { label: navigation('calendar'), href: base + '#calendar', icon: CalendarDays },
+      { label: t('displayAlerts'), href: base + '#appearance', icon: SunMoon },
+      { label: settings('extras'), href: base + '#extras', icon: LayoutGrid },
       { label: navigation('notes'), href: base + '#notes', icon: StickyNote },
-      { label: t('notificationsAppearance'), href: base + '#appearance', icon: SunMoon },
       { label: transfers('title'), href: base + '#transfers', icon: ArrowDownUp },
     ],
     [
       { label: t('help'), href: base + '#help', icon: CircleHelp },
-      { label: t('advanced'), href: base + '#advanced', icon: Wrench },
+      { label: t('network'), href: base + '#network', icon: Network },
+      { label: t('diagnostics'), href: base + '#diagnostics', icon: Activity },
+      { label: t('androidHome'), href: base + '#android-home', icon: House },
       { label: settings('experimental'), href: '/settings/experimental/', icon: FlaskConical },
     ],
   ]
@@ -84,7 +93,6 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 function useCurrentHref() {
   const path = usePathname().replace(/\/?$/, '/')
   const topic = androidSettingsTopic(useAndroidSettingsHash())
-  if (path === '/settings/security/') return '/settings/account/'
   return path === base ? base + (topic === 'sync' ? '#system-sync' : '#' + topic) : path
 }
 
@@ -120,18 +128,16 @@ export function AndroidSettingsList({ rail = false }: { rail?: boolean }) {
 /** Title of a sub page with the way back. Android's own Back does the same. */
 export function AndroidSettingsBar() {
   const t = useTranslations('Navigation')
-  const security = useTranslations('SettingsNavigation')
   const android = useTranslations('AndroidSettings')
   const current = useCurrentHref()
-  const inAccount = usePathname().startsWith('/settings/security')
   const page = useGroups().flat().find(link => link.href === current)
   return (
     <div className="flex min-h-11 items-center gap-1">
-      <Link href={inAccount ? '/settings/account/' : '/settings/'} aria-label={inAccount ? android('account') : t('settings')}
-        className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing} ${inAccount ? '' : 'lg:hidden'}`}>
+      <Link href="/settings/" aria-label={t('settings')}
+        className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing} lg:hidden`}>
         <ChevronLeft aria-hidden="true" className="h-5 w-5" />
       </Link>
-      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{inAccount ? security('security') : page?.label}</h2>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{current === base + '#advanced' ? android('advanced') : page?.label}</h2>
     </div>
   )
 }
