@@ -90,6 +90,7 @@ generated_override() {
 services:
   server:
     environment:
+      ETEBASE_BOOTSTRAP_ADMIN_TOKEN: ""
       ETEBASE_OWNER_PASSWORD: ${ETEBASE_OWNER_PASSWORD:?Set in .env by install.sh}
       ETEBASE_REGISTRATION_TOKEN: ${ETEBASE_REGISTRATION_TOKEN:?Set in .env by install.sh}
 OVERRIDE
@@ -675,11 +676,10 @@ enable_web_app() {
   token="$(sed -n 's/^ETEBASE_REGISTRATION_TOKEN=//p' .env | tail -n 1)"
   [[ "$password" =~ ^[0-9a-f]{32}$ ]] || password="$(openssl rand -hex 16)"
   [[ "$token" =~ ^[0-9a-f]{64}$ ]] || token="$(openssl rand -hex 32)"
-  # The web app cannot send the bootstrap token, so that one goes, with the
-  # installer's advice to use it.
+  # Keep the bootstrap token in .env. Only the web override
+  # disables it and enables the installation password in a single rename.
   {
     sed -E -e '/^(SILENTSUITE_WEB_IMAGE|WEB_PORT|ETEBASE_OWNER_PASSWORD|ETEBASE_REGISTRATION_TOKEN)=/d' \
-      -e 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=.*/ETEBASE_BOOTSTRAP_ADMIN_TOKEN=/' \
       -e 's/^# One-time first-signup token\. Use this only for .*/# Not used with your own web app: every signup needs the installation password./' \
       -e '/^# entering https:.*bootstrap_token=/d' \
       -e '/^# server URL in the app\. After the first account exists/d' .env
