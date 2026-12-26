@@ -76,6 +76,7 @@
   <Grid Margin="0,4,0,0" RowSpacing="12" SizeChanged="OnLayoutChanged">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid ColumnSpacing="8">
@@ -142,7 +143,49 @@
         </StackPanel>
       </Button>
     </Grid>
-    <Border Grid.Row="1" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
+    <Grid Grid.Row="1" Margin="4,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" MaxWidth="448" />
+      </Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBox x:Name="SearchBox" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
+            Style="{StaticResource SearchField}" TextChanged="OnSearch" KeyDown="OnSearchInput">
+          <TextBox.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
+          </TextBox.KeyboardAccelerators>
+        </TextBox>
+        <ListView x:Name="Results" Margin="0,8,0,0" MaxHeight="276" AutomationProperties.Name="Matching events"
+            SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnResult" Visibility="Collapsed">
+          <ListView.ItemContainerStyle>
+            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="12,8" />
+              <Setter Property="Margin" Value="0,0,0,4" />
+              <Setter Property="CornerRadius" Value="6" />
+            </Style>
+          </ListView.ItemContainerStyle>
+          <ListView.ItemTemplate>
+            <DataTemplate x:DataType="local:EventLine">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="10" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="10" Height="10" Margin="0,5,0,0" VerticalAlignment="Top" Fill="{x:Bind Color}" />
+                <StackPanel Grid.Column="1">
+                  <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
+                  <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
+                      Foreground="{ThemeResource muted}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+        <TextBlock x:Name="NoResults" Text="No results" FontSize="12" Margin="12,16,0,8"
+            Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="2" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
       <Grid>
         <local:MonthView x:Name="Month" Visibility="Collapsed" />
         <local:WeekView x:Name="Week" />

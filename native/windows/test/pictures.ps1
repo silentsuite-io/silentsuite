@@ -85,6 +85,14 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Week 52' | Out-Null
         Wait-Name 'December 21–27, 2026' | Out-Null
         Take 'calendar-week'
+        Set-Text 'SearchBox' 'l'
+        Wait-Line 'Planning' | Out-Null
+        Take 'calendar-search'
+        Set-Text 'SearchBox' 'xyz'
+        Wait-Name 'No results' | Out-Null
+        Take 'calendar-search-none'
+        Set-Text 'SearchBox' ''
+        Wait-For 'the search to close' { -not (Find-Name 'No results') } | Out-Null
         $stand = (Wait-Event 'Stand-up').Current.BoundingRectangle
         Assert ($stand.Height -ge 11 -and $stand.Height -le 14) 'fifteen minutes at 48 pixels per hour'
         $trip = (Wait-Event 'Lisbon').Current.BoundingRectangle

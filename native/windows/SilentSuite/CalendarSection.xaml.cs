@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+using System.Collections.ObjectModel;
 using System.Globalization;
+using Windows.System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -18,10 +20,15 @@ public sealed partial class CalendarSection : Section
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
+    private readonly ObservableCollection<EventLine> results = [];
+    private Occurrence[]? matches;
+    private string? openedResult;
+    private int searchRequest;
 
     internal CalendarSection(CoreClient core, MainPage page) : base(core, page)
     {
         InitializeComponent();
+        Results.ItemsSource = results;
         Month.DayPicked += date =>
         {
             if (Page.IsEditing) return;
@@ -87,6 +94,72 @@ public sealed partial class CalendarSection : Section
         if (request != latestRequest) return;
         (days, shownDay, shownView) = (answer, wanted, requestedView);
         ShowItems();
+        if (!string.IsNullOrWhiteSpace(SearchBox.Text)) await Search();
+    }
+
+    private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
+    {
+        e.Handled = true;
+        if (!Page.IsEditing) SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private void OnSearchInput(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            SearchBox.Text = "";
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Down && results.Count > 0)
+        {
+            e.Handled = Lines.Focus(Results, results[0].Id);
+        }
+    }
+
+    private void OnSearch(object sender, TextChangedEventArgs e)
+    {
+        matches = null;
+        ShowResults();
+        Page.Try(Search);
+    }
+
+    private async Task Search()
+    {
+        var request = ++searchRequest;
+        var query = SearchBox.Text.Trim();
+        if (query.Length == 0) return;
+        var found = await Core.SearchEvents(query, Dates.Today.ToCivil(), Dates.Zone);
+        if (request != searchRequest) return;
+        matches = found;
+        ShowResults();
+    }
+
+    private void ShowResults()
+    {
+        if (matches is null && results.Count == 0)
+        {
+            NoResults.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var shown = Collections.Where(calendar => calendar.IsShown).ToDictionary(calendar => calendar.Id);
+        EventLine[] lines = [.. (matches ?? []).Where(item => shown.ContainsKey(item.CalendarId))
+            .Select(item => EventLine.For(item, shown[item.CalendarId]))];
+        Lines.KeepFocus(Results, () => Lines.Update(results, lines));
+        Results.Visibility = VisibleIf(lines.Length != 0);
+        NoResults.Visibility = VisibleIf(matches is not null && lines.Length == 0);
+    }
+
+    private void OnResult(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not EventLine line || Page.IsEditing) return;
+        Page.Try(async () =>
+        {
+            var details = await Core.EventDetails(line.Id);
+            if (!IsLoaded || Page.IsEditing || !results.Contains(line)) return;
+            openedResult = line.Id;
+            GoTo(line.Date);
+            Page.Edit(new EventForm(Core, Collections, details, details.Draft));
+        });
     }
 
     internal void GoTo(DateOnly newDay)
@@ -142,6 +215,7 @@ public sealed partial class CalendarSection : Section
 
     internal override void ShowItems()
     {
+        ShowResults();
         if (days.Length == 0) return;
         var focused = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
         var buttons = new EventButtons(
@@ -173,7 +247,9 @@ public sealed partial class CalendarSection : Section
 
     internal override void OnEditorClosed()
     {
-        base.OnEditorClosed();
+        if (openedResult is null) base.OnEditorClosed();
+        else if (!Lines.Focus(Results, openedResult)) SearchBox.Focus(FocusState.Programmatic);
+        openedResult = null;
         ShowItems();
     }
 
@@ -252,4 +328,18 @@ public sealed partial class CalendarSection : Section
         e.Handled = true;
         MainPage.Unless(Page.IsEditing, () => choice.IsChecked = true);
     }
+}
+
+internal sealed partial record EventLine(string Id, DateOnly Date, Brush Color, string Name, string Detail) : ILine
+{
+    internal static EventLine For(Occurrence item, Collection calendar)
+    {
+        var date = item.Span is EventSpan.Timed span ? span.Start.Date : ((EventSpan.AllDay)item.Span).FirstDay;
+        var detail = $"{calendar.Name} · {date.ToDate():MMM d, yyyy}";
+        if (EventButtons.StartOn(item, date) is { } time) detail += $", {time}";
+        var title = string.IsNullOrWhiteSpace(item.Title) ? "Untitled" : item.Title;
+        return new EventLine(item.Id, date.ToDate(), calendar.Brush, title, detail);
+    }
+
+    public override string ToString() => $"{Name}, {Detail}";
 }

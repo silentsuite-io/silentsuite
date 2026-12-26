@@ -100,6 +100,35 @@ Check 'week navigation and opening a week from the month' {
     Wait-Event 'Stand-up' | Out-Null
 }
 
+Check 'searching across dates, opening the result and hiding a calendar' {
+    (Wait-Id 'TodayButton').SetFocus()
+    Send '^f'
+    Wait-For 'calendar search focus' { $auto::FocusedElement.Current.AutomationId -eq 'SearchBox' } | Out-Null
+    Send 'MULLER'
+    Open-Line 'Zahnarzt Müller' 'TitleBox'
+    Assert ((Get-Text 'TitleBox') -eq 'Zahnarzt Müller') 'the matching appointment'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-Event 'Zahnarzt Müller' | Out-Null
+    Assert ((Get-Text 'SearchBox') -eq 'MULLER') 'the search is still there'
+    Wait-For 'the result has focus again' { $auto::FocusedElement.Current.Name.StartsWith('Zahnarzt Müller, ') } | Out-Null
+    Set-Text 'SearchBox' 'Room 2'
+    Wait-Line 'Planning' | Out-Null
+    Assert (@(Get-Lines 'Planning').Count -eq 1) 'one result for a series'
+    Hide-List 'Work'
+    Wait-Name 'No results' | Out-Null
+    Assert (-not (Get-Lines 'Planning')) 'no results from a hidden calendar'
+    Invoke-Element (Wait-Name 'Show Work' $types::Button)
+    Wait-Line 'Planning' | Out-Null
+    Set-Text 'SearchBox' 'Lisbon'
+    Set-Text 'SearchBox' 'xyz'
+    Wait-Name 'No results' | Out-Null
+    Assert (-not (Get-Lines 'Lisbon')) 'the latest search wins'
+    (Wait-Id 'SearchBox').SetFocus()
+    Send '{ESC}'
+    Wait-For 'the search to clear' { (Get-Text 'SearchBox') -eq '' -and -not (Find-Name 'No results') } | Out-Null
+}
+
 Check 'the week and the agenda' {
     (Wait-Id 'NewButton').SetFocus()
     Send '^2'
@@ -1023,7 +1052,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
         'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
-    Test-View 'Week' 'NewButton', 'WeekItem', 'Stand-up'
+    Test-View 'Week' 'NewButton', 'WeekItem', 'Search events', 'Stand-up'
     Open-Settings
     Test-View 'Settings' 'RemindersSwitch' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
     Close-Settings

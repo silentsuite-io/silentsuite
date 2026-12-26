@@ -25,6 +25,18 @@ await Check("text and lists arrive intact", async () =>
     }
 });
 
+await Check("search returns an editable occurrence in the display zone", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var result = (await core.SearchEvents("Room 2", today, "Europe/Berlin")).Single();
+    Equal("Planning", result.Title);
+    var start = ((EventSpan.Timed)result.Span).Start;
+    Equal(new CivilDate(2027, 1, 5), start.Date);
+    var details = await core.EventDetails(result.Id);
+    Equal(result.Revision, details.Revision);
+    Equal(start, ((EventSpan.Timed)details.Draft.Span).Start);
+});
+
 await Check("text goes both ways", async () =>
 {
     using var core = CoreClient.Fake(today);
