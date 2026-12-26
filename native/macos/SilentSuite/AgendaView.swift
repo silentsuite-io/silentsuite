@@ -1,45 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-/// The month as a list. Arrow keys and Return reach every event here.
+/// A month of cards. Keep the list's arrow keys and Return, with one stop per occurrence.
 struct AgendaView: View {
     let model: AppModel
     let state: WindowState
-    @State private var selection: Row?
+    @State private var selection: String?
 
-    /// An event over several days has a row in each.
-    private struct Row: Hashable {
-        let day: Date
-        let occurrenceID: String
-    }
-
-    private struct Day: Identifiable {
-        let id: Date
-        let events: [DayEvent]
+    private var events: [DayEvent] {
+        var seen = Set<String>()
+        return state.days.flatMap { model.events(on: $0, hiding: state.hidden) }
+            .filter { seen.insert($0.id).inserted }
     }
 
     var body: some View {
-        let days = state.days
-            .map { Day(id: $0, events: model.events(on: $0, hiding: state.hidden)) }
-            .filter { !$0.events.isEmpty }
-
+        let cards = events
         ScrollViewReader { proxy in
             List(selection: $selection) {
-                ForEach(days) { day in
-                    Section {
-                        ForEach(day.events) { event in
-                            row(event).tag(Row(day: day.id, occurrenceID: event.id))
-                        }
-                    } header: {
-                        Text(day.id, format: .dateTime.weekday(.wide).day().month(.wide))
-                            .foregroundStyle(state.isToday(day.id) ? AnyShapeStyle(Look.primaryText) : AnyShapeStyle(.secondary))
-                    }
-                    .id(day.id)
+                ForEach(cards) { event in
+                    AgendaCard(event: event)
+                        .tag(event.id)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .contentShape(.rect)
+                        .onTapGesture { open(event.id) }
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .accessibilityLabel("Agenda")
-            .contextMenu(forSelectionType: Row.self) { rows in
+            .contextMenu(forSelectionType: String.self) { rows in
                 Button("Open") { open(rows.first) }
             } primaryAction: { rows in
                 open(rows.first)
@@ -49,40 +40,114 @@ struct AgendaView: View {
                 open(selection)
                 return .handled
             }
-            .onChange(of: days.map(\.id), initial: true) {
-                if let next = days.first(where: { $0.id >= SystemCalendar.current.startOfDay(for: state.today) }) {
+            .onChange(of: cards.first?.id, initial: true) {
+                let today = CivilDate(state.today).gmtDate()
+                if let next = cards.first(where: { $0.day.gmtDate() >= today }) {
                     proxy.scrollTo(next.id, anchor: .top)
                 }
             }
         }
         .overlay {
-            if days.isEmpty && !model.failed {
-                EmptyPage(.calendarDays, "No Events")
+            if cards.isEmpty && !model.failed {
+                Text("No events in this view").line(.sm).foregroundStyle(Look.muted).padding(16)
             }
         }
     }
 
-    private func open(_ row: Row?) {
-        if let row { state.editor = .existing(occurrenceID: row.occurrenceID) }
+    private func open(_ id: String?) {
+        if let id { state.editor = .existing(occurrenceID: id) }
+    }
+}
+
+private struct AgendaCard: View {
+    let event: DayEvent
+    @State private var hovered = false
+
+    private var date: String {
+        let first = switch event.occurrence.span {
+        case .allDay(let day, _): day
+        case .timed(let start, _, _): start.date
+        }
+        return first.gmtDate().formatted(Date.FormatStyle(timeZone: .gmt).weekday(.abbreviated).month().day())
     }
 
-    private func row(_ event: DayEvent) -> some View {
-        HStack(spacing: 8) {
-            Text(event.startText ?? (event.isAllDay ? String(localized: "All day") : ""))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .frame(width: 72, alignment: .trailing)
-            ColorDot(color: event.color, isWaiting: event.occurrence.waiting, size: 8)
-            Text(event.title)
-            Text(event.occurrence.location).foregroundStyle(.secondary)
-            Spacer()
-            if event.occurrence.repeats {
-                Image(systemName: "repeat").foregroundStyle(.secondary)
+    private var time: String {
+        guard case .timed(let start, let end, _) = event.occurrence.span else { return String(localized: "All day") }
+        return start.timeText + " – " + end.timeText
+    }
+
+    private var ownTime: String? {
+        guard let zone = event.occurrence.ownZone, zone != deviceZone(),
+              case .timed(let start, let end, _) = event.occurrence.span else { return nil }
+        guard let from = eventClock(start.gmtDate, zone: zone), let to = eventClock(end.gmtDate, zone: zone)
+        else { return zone }
+        return CivilDateTime(gmt: from).timeText + " – " + CivilDateTime(gmt: to).timeText + " " + zone
+    }
+
+    var body: some View {
+        let item = event.occurrence
+        HStack(alignment: .top, spacing: 12) {
+            ColorDot(color: event.color, isWaiting: item.waiting, size: 10).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(event.title).line(.sm, .medium).foregroundStyle(Look.foreground)
+                    Spacer(minLength: 0)
+                    Text(date).line(.xs).fixedSize()
+                }
+                HStack(spacing: 8) {
+                    if let calendar = event.calendar {
+                        HStack(spacing: 4) {
+                            Circle().fill(event.color).frame(width: 6, height: 6)
+                            Text(calendar.name).line(.xs, .medium)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Look.background, in: .capsule)
+                    }
+                    if item.repeats {
+                        Icon(.repeat2, 12)
+                        Text("Repeats").line(.xs)
+                    }
+                }
+                HStack(spacing: 4) {
+                    if !event.isAllDay { Icon(.clock, 12) }
+                    Text(time).line(.xs)
+                    if let ownTime { Text(ownTime).line(.px10, .medium).padding(.horizontal, 4) }
+                }
+                if !item.location.isEmpty {
+                    HStack(spacing: 4) {
+                        Icon(.mapPin, 12)
+                        Text(item.location).line(.xs)
+                    }
+                }
+                if !item.notesStart.isEmpty {
+                    Text(item.notesStart).paragraph(.xs).lineLimit(2)
+                }
+                if !item.labels.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(item.labels.indices, id: \.self) { index in
+                            Text(item.labels[index]).line(.xs)
+                                .padding(.horizontal, 6)
+                                .background(Look.primary.opacity(0.1), in: .capsule)
+                        }
+                    }
+                }
             }
         }
-        .lineLimit(1)
+        .foregroundStyle(Look.muted)
+        .padding(12)
+        .panel(Look.surface, line: hovered ? Look.primary : Look.border, radius: 8)
+        .onHover { hovered = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(event.spokenText)
+        .accessibilityLabel(spoken)
         .accessibilityAddTraits(.isStaticText)
+    }
+
+    private var spoken: String {
+        let item = event.occurrence
+        let repeats = item.repeats ? String(localized: "Repeats") : ""
+        let parts = [event.title, date, time, ownTime ?? "", event.calendar?.name ?? "", repeats,
+                     item.location, item.notesStart, item.waiting ? String(localized: "Not synced yet") : ""]
+        return (parts + item.labels).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

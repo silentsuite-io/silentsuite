@@ -107,7 +107,7 @@ struct CalendarWindow: View {
 
     @ViewBuilder private func editor(_ target: EditorTarget) -> some View {
         switch target {
-        case .new, .existing: EventEditor(model: model, state: state, target: target)
+        case .new, .existing, .reschedule: EventEditor(model: model, state: state, target: target)
         case .newTask, .task: TaskEditor(model: model, state: state, target: target)
         case .newContact, .contact: ContactEditor(model: model, state: state, target: target)
         case .kept(let change, _):

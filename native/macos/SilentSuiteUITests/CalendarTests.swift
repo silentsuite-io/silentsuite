@@ -53,6 +53,45 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(drawn.frame.height, 72, accuracy: 2)
     }
 
+    func testMoveAndResizeOneOccurrence() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Helsinki"
+        app.launchArguments = ["--demo"]
+        app.launch()
+        let meeting = event("Planning", in: app)
+        XCTAssertTrue(meeting.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(meeting.label.contains("3:00"))
+        let grip = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        grip.click(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -48)))
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Europe/Berlin"].exists)
+        screenshot(app, "drag-in-event-zone")
+        replaceTitle("Moved meeting", in: app)
+        app.buttons["Save"].click()
+        choose("Only This Event", in: app)
+        let moved = event("Moved meeting", in: app)
+        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        XCTAssertTrue(moved.label.contains("2:00"), moved.label)
+        XCTAssertEqual(moved.frame.height, 72, accuracy: 2)
+        let edge = moved.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -24)))
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        app.buttons["Save"].click()
+        choose("Only This Event", in: app)
+        XCTAssertEqual(moved.frame.height, 48, accuracy: 2)
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(meeting.waitForExistence(timeout: 5))
+        XCTAssertTrue(meeting.label.contains("3:00"))
+        app.buttons["Agenda"].click()
+        XCTAssertTrue(meeting.waitForExistence(timeout: 5))
+        XCTAssertTrue(meeting.label.contains("Room 2"), meeting.label)
+        XCTAssertTrue(meeting.label.contains("Europe/Berlin"), meeting.label)
+        XCTAssertTrue(meeting.label.contains("Repeats"), meeting.label)
+    }
+
     func testCalendarSearch() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: .command)
@@ -129,7 +168,6 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "agenda-light")
         row.click()
-        app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "Stand-up")
         app.typeKey(.escape, modifierFlags: [])

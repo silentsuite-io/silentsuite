@@ -59,3 +59,26 @@ extension CivilDateTime {
         return gmtDate.formatted(style)
     }
 }
+
+/// Editors store wall clocks in GMT. Resolve the displayed local time before changing
+/// zones. A skipped or repeated clock time cannot safely identify one instant.
+func eventClock(_ displayed: Date, zone: String?) -> Date? {
+    guard let zone else { return displayed }
+    guard let target = TimeZone(identifier: zone) else { return nil }
+    let local = SystemCalendar(identifier: .gregorian)
+    let parts: Set<SystemCalendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    let wall = SystemCalendar.gmt.dateComponents(parts, from: displayed)
+    guard let instant = local.date(from: wall),
+          local.dateComponents(parts, from: instant) == wall else { return nil }
+    let shifted = instant.addingTimeInterval(Double(target.secondsFromGMT(for: instant)))
+    for clock in [local.timeZone, target] {
+        let offset = clock.secondsFromGMT(for: instant)
+        for hours in [-24.0, 24.0] {
+            let other = clock.secondsFromGMT(for: instant.addingTimeInterval(hours * 3600))
+            if other != offset && clock.secondsFromGMT(for: instant.addingTimeInterval(Double(offset - other))) == other {
+                return nil
+            }
+        }
+    }
+    return shifted
+}

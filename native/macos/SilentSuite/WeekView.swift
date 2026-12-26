@@ -26,7 +26,7 @@ struct WeekView: View {
                         hourLabels(hours, gutter: gutter)
                         HStack(spacing: 0) {
                             ForEach(days.indices, id: \.self) { index in
-                                WeekColumn(day: days[index], blocks: columns[index], hours: hours,
+                                WeekColumn(day: days[index], index: index, blocks: columns[index], hours: hours,
                                            state: state, canCreate: model.canCreate)
                             }
                         }
@@ -124,10 +124,15 @@ private struct Hours {
 
 private struct WeekColumn: View {
     let day: Date
+    let index: Int
     let blocks: [WeekBlock]
     let hours: Hours
     let state: WindowState
     let canCreate: Bool
+    @GestureState private var dragging = false
+    @State private var proposal: Proposal?
+    @State private var cancelled = false
+    @State private var keys: Any?
     @GestureState private var selection: Range<Int>? = nil
     @Environment(\.colorScheme) private var scheme
 
@@ -151,17 +156,111 @@ private struct WeekColumn: View {
                     .buttonStyle(GridEventStyle(event: block.event))
                     .help(block.event.spokenText + " " + block.event.occurrence.location)
                     .accessibilityLabel(block.event.spokenText + ", " + day.formatted(date: .complete, time: .omitted))
+                    .highPriorityGesture(move(block, width: proxy.size.width, height: height),
+                                         including: block.event.occurrence.canMove ? .all : .subviews)
                     .offset(x: width * CGFloat(block.lane) + 3, y: hours.y(block.start) + 1)
                 }
                 if state.isToday(day) { nowLine.allowsHitTesting(false) }
                 if let selection {
                     selectionBox(selection).allowsHitTesting(false)
                 }
+                if let proposal, !cancelled {
+                    preview(proposal, width: proxy.size.width).allowsHitTesting(false)
+                }
             }
         }
+        .zIndex(proposal == nil ? 0 : 1)
+        .onChange(of: dragging) { _, moving in
+            if moving {
+                cancelled = false
+                keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard event.keyCode == 53 else { return event }
+                    cancelled = true
+                    return nil
+                }
+            } else {
+                proposal = nil
+                removeKeys()
+            }
+        }
+        .onDisappear { removeKeys() }
         .overlay(alignment: .leading) {
             Look.border.opacity(scheme == .dark ? 0.25 : 0.4).frame(width: 1).allowsHitTesting(false)
         }
+    }
+
+    private func removeKeys() {
+        keys.map(NSEvent.removeMonitor)
+        keys = nil
+    }
+
+    private struct Proposal {
+        let id: String
+        let revision: String
+        let title: String
+        let resizing: Bool
+        let shift: Int
+        let minutes: Range<Int>
+    }
+
+    private func move(_ block: WeekBlock, width: CGFloat, height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 5)
+            .updating($dragging) { _, value, _ in value = true }
+            .onChanged { drag in
+                let event = block.event.occurrence
+                guard event.canMove, width > 0 else { return }
+                let resizing = drag.startLocation.y >= height - 6
+                let delta = drag.translation.height * 60 / hours.height
+                let bottom = (hours.first + hours.count) * 60
+                let shift = Int((drag.translation.width / width).rounded())
+                let start: Int
+                let end: Int
+                if resizing {
+                    start = block.start
+                    let snapped = Int(((CGFloat(block.end) + delta) / 30).rounded()) * 30
+                    end = min(bottom, max(start + 30, snapped))
+                } else {
+                    let length = block.end - block.start
+                    let snapped = Int(((CGFloat(block.start) + delta) / 30).rounded()) * 30
+                    start = min(bottom - length, max(hours.first * 60, snapped))
+                    end = start + length
+                }
+                proposal = Proposal(id: block.id, revision: proposal?.revision ?? event.revision, title: block.event.title,
+                                    resizing: resizing, shift: resizing ? 0 : min(6 - index, max(-index, shift)),
+                                    minutes: start..<end)
+            }
+            .onEnded { _ in
+                guard let proposal, !cancelled, state.editor == nil, block.event.occurrence.canMove,
+                      proposal.shift != 0 || proposal.minutes != (block.start..<block.end) else { return }
+                let midnight = CivilDate(day).gmtDate().addingTimeInterval(Double(proposal.shift) * 86400)
+                guard case .timed(let oldStart, let oldEnd, _) = block.event.occurrence.span else { return }
+                // A resize must not round the original start, nor a move the duration.
+                let start = proposal.resizing ? oldStart.gmtDate
+                    : midnight.addingTimeInterval(Double(proposal.minutes.lowerBound) * 60)
+                let end = proposal.resizing ? midnight.addingTimeInterval(Double(proposal.minutes.upperBound) * 60)
+                    : start.addingTimeInterval(oldEnd.gmtDate.timeIntervalSince(oldStart.gmtDate))
+                state.editor = .reschedule(id: proposal.id, revision: proposal.revision, start: start, end: end)
+            }
+    }
+
+    private func preview(_ proposal: Proposal, width: CGFloat) -> some View {
+        let color = proposal.resizing ? Look.Shade.blue500 : Look.accentSolid
+        let start = CivilDate(day).gmtDate().addingTimeInterval(Double(proposal.minutes.lowerBound) * 60)
+        let end = start.addingTimeInterval(Double(proposal.minutes.count) * 60)
+        return VStack(alignment: .leading, spacing: 0) {
+            if !proposal.resizing && proposal.minutes.count >= 45 {
+                Text(proposal.title).line(.px11, .semibold)
+            }
+            Text(CivilDateTime(gmt: start).timeText + " – " + CivilDateTime(gmt: end).timeText)
+                .line(.px10, .medium)
+        }
+        .foregroundStyle(proposal.resizing ? Color(light: 0x2563eb, dark: 0x60a5fa) : Look.primaryText)
+        .padding(.horizontal, 6)
+        .frame(width: width, height: hours.height * CGFloat(proposal.minutes.count) / 60,
+               alignment: proposal.resizing ? .bottomLeading : .topLeading)
+        .background(color.opacity(0.2), in: .rect(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.6), lineWidth: 2) }
+        .offset(x: width * CGFloat(proposal.shift), y: hours.y(proposal.minutes.lowerBound))
     }
 
     private func create(_ slot: Range<Int>) {

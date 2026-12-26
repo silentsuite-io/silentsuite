@@ -63,6 +63,7 @@ enum SaveProblem: Hashable {
 enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
+    case reschedule(id: String, revision: String, start: Date, end: Date)
     case newTask
     case task(id: String)
     case newContact

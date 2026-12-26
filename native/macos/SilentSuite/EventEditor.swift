@@ -67,6 +67,23 @@ struct EventEditor: View {
                 isTitleFocused = true
             case .existing(let id):
                 await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
+            case .reschedule(let id, let revision, let start, let end):
+                await editor.load {
+                    let current = try await client.eventDetails(occurrenceId: id)
+                    show(current)
+                    // Keep the original draft for Cancel, quit protection and the series scope prompt.
+                    guard current.canWrite, current.revision == revision,
+                          case .timed(_, _, let zone) = current.draft.span else {
+                        editor.problem = .other(String(localized: "The event changed. Check its times before moving it."))
+                        return
+                    }
+                    guard let from = eventClock(start, zone: zone), let to = eventClock(end, zone: zone), to > from else {
+                        editor.problem = .other(String(localized: "Check the times in the event’s time zone."))
+                        return
+                    }
+                    form?.start = from
+                    form?.end = to
+                }
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
             default:
