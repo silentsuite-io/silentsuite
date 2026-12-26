@@ -1,7 +1,7 @@
 # Desktop core
 
 The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows
-its calendars, tasks and contacts and changes what is in them. The app gives it a `SecretStore` for
+its calendars, tasks, contacts and Markdown notes. Hosted notes are currently read-only. The app gives it a `SecretStore` for
 the session. On the hosted service Billing says whether the account may be used and changed; a
 self-hosted server is never asked that. `CoreClient::fake` keeps made-up data in memory, for
 building the screens. The interface is provisional.
@@ -17,7 +17,11 @@ talk to a server: three versions of that code could each damage the same data in
 - A save is one of four things: saved, waiting, a conflict or refused. The core keeps a waiting
   change with its draft in `waiting_changes` until it is saved, replaced or discarded, and sends it
   by itself. Never save it a second time.
-- An entry that ended in a conflict or was refused keeps what the user typed. Open the editor with
+- A note that conflicts keeps the original draft and offers no revision. Show the newer version
+  separately. Only an explicit “Save as a copy” may call `create_note` with that change ID as
+  `replaces`. A waiting or saved copy already has its own ID in `NoteSave.current`. Never repeat
+  a creation after a lost answer. Use the returned revision for the next edit of that copy.
+- For events, tasks and contacts a conflict or refusal keeps what the user typed. Open the editor with
   its draft and save with its `revision` and `replaces`. If `schedule_replaced` is set, date and
   repeat are not the ones the user typed: say so in the editor.
 - Without a `revision` a kept draft can only become something new: save it with `create_event`,

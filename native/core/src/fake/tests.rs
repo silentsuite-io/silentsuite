@@ -938,3 +938,29 @@ fn saving_a_note_returns_the_revision_for_the_next_edit() {
     assert_eq!(stale, Ok(SaveResult::Conflict));
     assert_eq!(block_on(app.0.delete_note(id, saved.revision, None)), SAVED);
 }
+
+#[test]
+fn a_kept_note_only_offers_a_copy() {
+    let app = App::new("ada", true);
+    let books = vec!["personal-notes".to_owned()];
+    let notes = block_on(app.0.notes("Lisbon".to_owned(), books)).unwrap();
+    let id = notes[0].id.clone();
+    let opened = block_on(app.0.note_details(id.clone())).unwrap();
+    let mut draft = opened.draft;
+    draft.title = "unconfirmed conflict".to_owned();
+    let update = app.0.update_note(id, opened.revision, draft, None);
+    let kept = change_id(Ok(block_on(update).unwrap().result));
+    assert_eq!(app.retry(&kept), Ok(SaveResult::Conflict));
+    let entry = app.entry("unconfirmed conflict");
+    let WaitingContent::ForNote {
+        revision: None,
+        draft: Some(draft),
+        ..
+    } = entry.content
+    else {
+        panic!("a conflict must not offer a revision")
+    };
+    let copy = app.0.create_note(draft.with_title(true), Some(kept));
+    let saved = block_on(copy).unwrap().current.unwrap();
+    assert_eq!(saved.draft.title, "unconfirmed conflict (conflicted copy)");
+}

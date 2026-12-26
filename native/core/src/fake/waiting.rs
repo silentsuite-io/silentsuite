@@ -514,13 +514,12 @@ impl FakeAccount {
         let now = self.current(change.item).map(|(item, _)| item);
         match typed {
             WaitingContent::ForEvent { .. } => self.fit_event(change, typed)?,
-            WaitingContent::ForNote {
-                note_id: Some(id),
-                revision,
-                ..
-            } => {
-                let current = self.note_details(id).ok().filter(|note| note.can_write);
-                *revision = current.map(|note| note.revision);
+            WaitingContent::ForNote { revision, .. } => {
+                *revision = change
+                    .after
+                    .as_ref()
+                    .filter(|_| change.is_waiting())
+                    .map(|item| item.revision.to_string());
             }
             WaitingContent::ForTask {
                 task_id: Some(_),

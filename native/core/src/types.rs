@@ -332,7 +332,7 @@ pub enum WaitingContent {
         photo: PhotoEdit,
         photo_lost: bool,
     },
-    /// The original typed draft, never merged over a newer note.
+    /// Only waiting edits have a revision. A conflict can only be saved as a copy.
     ForNote {
         note_id: Option<String>,
         revision: Option<String>,

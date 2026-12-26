@@ -62,8 +62,13 @@ impl FakeAccount {
         }
         self.require_writable(&draft.notebook_id)?;
         let replaces = self.replaced(replaces)?;
-        if self.is_still_there(replaces.as_deref())? {
-            return Ok(NoteSave::conflict());
+        if let Some(id) = &replaces {
+            let kept = self.waiting_changes()?;
+            let entry = kept.iter().find(|one| one.change_id == *id);
+            let content = entry.map(|one| &one.content);
+            if !matches!(content, Some(WaitingContent::ForNote { draft: Some(_), .. })) {
+                return Err(crate::days::invalid("only a kept note can be copied"));
+            }
         }
         let item = self.number();
         self.save_note(item, None, draft, replaces)
@@ -83,7 +88,7 @@ impl FakeAccount {
                 detail: "this cannot move to another list yet".to_owned(),
             });
         }
-        if current.revision != revision {
+        if replaces.is_some() || current.revision != revision {
             return Ok(NoteSave::conflict());
         }
         let item = id.parse().map_err(|_| CoreError::NotFound)?;
@@ -121,7 +126,7 @@ impl FakeAccount {
     ) -> Result<SaveResult> {
         let current = self.note_details(id)?;
         self.require_writable(&current.draft.notebook_id)?;
-        if current.revision != revision {
+        if replaces.is_some() || current.revision != revision {
             return Ok(SaveResult::Conflict);
         }
         let replaces = self.replaced(replaces)?;

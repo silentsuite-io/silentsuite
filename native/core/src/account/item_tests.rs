@@ -757,7 +757,10 @@ fn an_offline_delete_after_a_rename_survives_a_lost_confirmation() {
     let opened = task_now(&account, &id).unwrap();
     lists.device.line.loses.set(Loses::Everything);
     let waiting = waits(account.delete_task(&id, &opened.revision, None));
-    lists.device.other.change_list(&lists.list, Some("Shopping"));
+    lists
+        .device
+        .other
+        .change_list(&lists.list, Some("Shopping"));
     lists.device.line.loses.set(Loses::Confirmation);
     assert_eq!(waits(account.retry_change(&waiting)), waiting);
     lists.device.line.loses.set(Loses::Nothing);
@@ -836,4 +839,51 @@ fn hosted_notes_stay_read_only_until_selection_is_known() {
     let mut account = started(&device);
     let save = account.create_note(markdown(&book), None);
     assert_eq!(save, Err(CoreError::ReadOnly));
+}
+
+#[test]
+fn a_kept_rename_never_overwrites_new_text_and_a_lost_copy_answer_is_safe() {
+    let device = Device::new(false);
+    let book = device.other.add_collection(Kind::Note, "Ideas");
+    let mut account = started(&device);
+    let mut draft = markdown(&book);
+    let made = account.create_note(draft.clone(), None).unwrap();
+    let opened = made.current.unwrap();
+    let id = opened.note_id;
+    device.line.loses.set(Loses::Everything);
+    draft.title = "Morning".to_owned();
+    let save = account.update_note(&id, &opened.revision, draft.clone(), None);
+    let change = waits(Ok(save.unwrap().result));
+    let (_, uid) = id.split_once('/').unwrap();
+    device.other.edit(&book, uid, "New paragraphs");
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let entry = entries(&account).remove(0);
+    assert_eq!(entry.state, WaitingState::Conflict);
+    assert_eq!(
+        entry.content,
+        WaitingContent::ForNote {
+            note_id: Some(id.clone()),
+            revision: None,
+            draft: Some(draft.clone()),
+        }
+    );
+    let current = lock(&account.view).note_details(&id).unwrap();
+    let kept = Some(change.as_str());
+    let saved = account.update_note(&id, &current.revision, draft.clone(), kept);
+    assert_eq!(saved.unwrap(), NoteSave::conflict());
+    assert_eq!(account.delete_note(&id, &current.revision, kept), CONFLICT);
+    device.line.loses.set(Loses::Answers);
+    let copy = draft.with_title(true);
+    let saved = account.create_note(copy.clone(), kept).unwrap();
+    let waiting = waits(Ok(saved.result));
+    assert_ne!(saved.current.unwrap().note_id, id);
+    assert_eq!(account.create_note(copy, kept), Err(CoreError::NotFound));
+    drop(account);
+    let account = started(&device);
+    assert!(!entries(&account).iter().any(|one| one.change_id == waiting));
+    let contents = device.other.contents(&book);
+    assert_eq!(contents.len(), 2);
+    assert_eq!(contents[uid], "New paragraphs");
+    assert!(contents.values().any(|text| text == &opened.draft.text));
 }

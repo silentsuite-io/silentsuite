@@ -263,8 +263,15 @@ impl RealAccount {
         let book = &draft.notebook_id;
         lock(&self.view).require_writable(Kind::Note, book)?;
         let replaces = self.replaced(change_id)?;
-        if !self.may_create(replaces)? {
-            return Ok(NoteSave::conflict());
+        if let Some(id) = replaces {
+            let change = self.opened()?.queue.find(id).ok_or(CoreError::NotFound)?;
+            if change.kind != Kind::Note || change.left().is_none() {
+                return Err(invalid("only a kept note can be copied"));
+            }
+            if !self.is_unsaved(id)? {
+                self.conflict();
+                return Ok(NoteSave::conflict());
+            }
         }
         let mut item = self.opened()?.new_item(book, String::new())?;
         item.text = Some(crate::note::Pending::encode(&draft, now())?);
@@ -287,7 +294,12 @@ impl RealAccount {
         draft: NoteDraft,
         change_id: Option<&str>,
     ) -> Result<NoteSave> {
-        let Some(target) = self.target(Kind::Note, id, revision, change_id)? else {
+        if change_id.is_some() {
+            self.conflict();
+            return Ok(NoteSave::conflict());
+        }
+        let Some(target) = self.target(Kind::Note, id, revision, None)? else {
+            self.conflict();
             return Ok(NoteSave::conflict());
         };
         self.require_same(&target, &draft.notebook_id)?;
@@ -302,7 +314,10 @@ impl RealAccount {
         revision: &str,
         change_id: Option<&str>,
     ) -> Result<SaveResult> {
-        let Some(target) = self.target(Kind::Note, id, revision, change_id)? else {
+        if change_id.is_some() {
+            return Ok(self.conflict());
+        }
+        let Some(target) = self.target(Kind::Note, id, revision, None)? else {
             return Ok(self.conflict());
         };
         let note = crate::note::Pending::read(&target.opened.text).ok_or(CoreError::NotFound)?;
