@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { dateFormatExample, formatEventDateInput, parseEventDateInput } from '@/app/lib/date'
+import { TaskDatePicker } from './TaskDatePicker'
 
 /**
  * A task date typed as text in the user's date-format preference, like the event dialog's date
@@ -76,8 +77,18 @@ export function TaskDateInput({
     }
   }
 
+  const handlePick = (isoDate: string) => {
+    // An explicit calendar pick commits at once, even with commitOnBlur: the value is
+    // already a valid ISO day (or '' for Clear), exactly what typing it would report.
+    setText(formatEventDateInput(isoDate, dateFormat))
+    setError(null)
+    reported.current = isoDate
+    onChange(isoDate)
+  }
+
   return (
-    <span className={`flex min-w-0 flex-col ${containerClassName}`}>
+    <span className={`relative flex min-w-0 flex-col ${containerClassName}`}>
+      <span className="flex min-w-0 items-stretch gap-1.5">
       <input
         type="text"
         // Every accepted format needs a separator, which a digits-only keypad can't type.
@@ -90,9 +101,16 @@ export function TaskDateInput({
           if (commitOnBlur && e.key === 'Enter') e.currentTarget.blur()
         }}
         aria-invalid={error ? 'true' : undefined}
-        className={className}
+        className={`${className ?? ''} min-w-0 flex-1`}
         {...inputProps}
       />
+      <TaskDatePicker
+        value={value}
+        onSelect={handlePick}
+        disabled={inputProps.readOnly}
+        fieldLabel={inputProps['aria-label']}
+      />
+      </span>
       {error && (
         <span className="mt-1 text-xs text-red-500" role="alert">
           {error}

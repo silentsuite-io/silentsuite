@@ -1344,7 +1344,14 @@
     "moveUnconfirmed": "Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Listen. Prüfe das nach der nächsten Synchronisierung.",
     "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
     "offlineWithCopy": "Du bist offline. Neue Aufgaben brauchen eine Verbindung.",
-    "invalidDateFormat": "Verwende das Format {dateExample}"
+    "invalidDateFormat": "Verwende das Format {dateExample}",
+    "openCalendar": "Kalender öffnen",
+    "previousMonth": "Vorheriger Monat",
+    "nextMonth": "Nächster Monat",
+    "nextWeek": "Nächste Woche",
+    "clearDate": "Datum löschen",
+    "month": "Monat",
+    "year": "Jahr"
   },
   "TasksLists": {
     "title": "Aufgabenlisten",

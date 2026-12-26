@@ -1344,7 +1344,14 @@
     "moveUnconfirmed": "Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi. Controlla dopo la prossima sincronizzazione.",
     "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
     "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
-    "invalidDateFormat": "Usa il formato {dateExample}"
+    "invalidDateFormat": "Usa il formato {dateExample}",
+    "openCalendar": "Apri calendario",
+    "previousMonth": "Mese precedente",
+    "nextMonth": "Mese successivo",
+    "nextWeek": "Settimana prossima",
+    "clearDate": "Cancella data",
+    "month": "Mese",
+    "year": "Anno"
   },
   "TasksLists": {
     "title": "Elenchi attività",

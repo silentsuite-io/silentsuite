@@ -1344,7 +1344,14 @@
     "moveUnconfirmed": "Move not confirmed: the task may be in both lists. Check after the next sync.",
     "offline": "You are offline. New tasks and edits need a connection.",
     "offlineWithCopy": "You are offline. New tasks need a connection.",
-    "invalidDateFormat": "Use {dateExample} format"
+    "invalidDateFormat": "Use {dateExample} format",
+    "openCalendar": "Open calendar",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "nextWeek": "Next week",
+    "clearDate": "Clear date",
+    "month": "Month",
+    "year": "Year"
   },
   "TasksLists": {
     "title": "Task Lists",
