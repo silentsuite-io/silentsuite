@@ -25,6 +25,36 @@ fn june(day: i32) -> CivilDate {
 struct App(Arc<CoreClient>);
 
 #[test]
+fn create_with_an_optional_reminder_and_edit_in_demo() {
+    let app = App::new("ada", true);
+    let save = |title, minutes| {
+        let draft = event(title, 2);
+        block_on(app.0.create_event_with_reminder(draft, None, minutes))
+    };
+    let bad = save("Bad", Some(-1));
+    assert!(matches!(bad, Err(CoreError::InvalidInput { .. })));
+    assert!(app.events("Bad").is_empty());
+    assert_eq!(save("Swim", Some(15)), SAVED);
+    assert_eq!(save("Quiet", None), SAVED);
+    let rename = |draft: &mut EventDraft| draft.title = "Dive".to_owned();
+    assert_eq!(app.edit("Swim", 2, ALL, rename), SAVED);
+    let reminder = |title| {
+        let events = app.events(title);
+        let (id, _) = super::events::read_id(&events[0].1.id).unwrap();
+        let read = app.0.read(
+            move |account| match &account.opened(id)?.content {
+                super::Content::Event(event) => Ok(event.reminder),
+                _ => unreachable!(),
+            },
+            |_| unreachable!(),
+        );
+        block_on(read).unwrap()
+    };
+    assert_eq!(reminder("Dive"), Some(15));
+    assert_eq!(reminder("Quiet"), None);
+}
+
+#[test]
 fn search_opens_the_next_planning_meeting() {
     let app = App::new("ada", true);
     let search = |text: &str| {

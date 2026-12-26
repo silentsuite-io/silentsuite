@@ -81,6 +81,37 @@ fn due(content: &str, before: i64, now: i64) -> Vec<Reminder> {
 }
 
 #[test]
+fn a_new_alarm_survives_offline_edits_restart_and_delivery() {
+    use super::queue_tests::{draft, rename, started, waits, SAVED};
+
+    let device = device(&[]);
+    let mut account = device.start_offline();
+    let swim = draft(&device.calendar, "Swim");
+    waits(account.create_event_with_reminder(&swim, None, Some(15)));
+    waits(rename(&mut account, "Swim", "Pool"));
+    waits(rename(&mut account, "Pool", "Dive"));
+    drop(account);
+
+    let mut account = device.start_offline();
+    waits(rename(&mut account, "Dive", "Practice"));
+    // The draft starts on June 3 at 10:00 in Berlin.
+    let rings = at(9, 45) + 24 * HOUR;
+    assert!(take(&mut account, rings - MINUTE).is_empty());
+    assert_eq!(take(&mut account, rings), ["Practice"]);
+    assert!(take(&mut account, rings).is_empty());
+    drop(account);
+
+    let mut account = started(&device);
+    assert_eq!(rename(&mut account, "Practice", "Lesson"), SAVED);
+    let events = device.other.contents(&device.calendar);
+    assert_eq!(events.len(), 1);
+    let text = events.values().next().unwrap();
+    assert!(text.contains("SUMMARY:Lesson"));
+    assert_eq!(text.matches("BEGIN:VALARM").count(), 1);
+    assert!(text.contains("TRIGGER:-PT15M\r\nDESCRIPTION:Swim\r\nEND:VALARM"));
+}
+
+#[test]
 fn a_reminder_rings_once_also_after_a_restart() {
     let device = device(&[lunch()]);
     let mut account = device.start_offline();
