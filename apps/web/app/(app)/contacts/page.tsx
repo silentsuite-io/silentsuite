@@ -62,6 +62,13 @@ function personalDisplayName(given: string, family: string): string {
   return [given.trim(), family.trim()].filter(Boolean).join(' ')
 }
 
+// The saved display name has no prefix when it was composed here. A name from another app may
+// already contain it ("Dr. Ada Lovelace"), so only the plain given and family name gets one.
+function nameWithPrefix({ displayName, name }: Contact): string {
+  const prefix = name.prefix.trim()
+  return prefix && displayName.trim() === personalDisplayName(name.given, name.family) ? `${prefix} ${displayName}` : displayName
+}
+
 // Family name, then given name, then display name, so "Dr. Ada Lovelace" files under L.
 // A contact without a family name files under its given name, or else its display name.
 function sortContacts(contacts: Contact[]): Contact[] {
@@ -565,8 +572,8 @@ function ContactForm({
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder={ct('prefix')} className={INPUT_CLASS} />
-              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder={ct('suffix')} className={INPUT_CLASS} />
+              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder={ct('prefix')} aria-label={ct('prefix')} className={INPUT_CLASS} />
+              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder={ct('suffix')} aria-label={ct('suffix')} className={INPUT_CLASS} />
             </div>
           </fieldset>
 
@@ -576,7 +583,7 @@ function ContactForm({
             {phones.map((p, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => { const next = [...phones]; next[i] = { ...p, type: t }; setPhones(next) }} />
-                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder={ct('phoneNumber')} className={INPUT_CLASS} />
+                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder={ct('phoneNumber')} aria-label={ct('phoneNumber')} className={INPUT_CLASS} />
                 {phones.length > 1 && (
                   <button type="button" onClick={() => setPhones(phones.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
                     <X className="h-4 w-4" />
@@ -595,7 +602,7 @@ function ContactForm({
             {emails.map((em, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => { const next = [...emails]; next[i] = { ...em, type: t }; setEmails(next) }} />
-                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder={ct('emailAddress')} className={INPUT_CLASS} />
+                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder={ct('emailAddress')} aria-label={ct('emailAddress')} className={INPUT_CLASS} />
                 {emails.length > 1 && (
                   <button type="button" onClick={() => setEmails(emails.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
                     <X className="h-4 w-4" />
@@ -619,21 +626,21 @@ function ContactForm({
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} className={INPUT_CLASS} />
+                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} aria-label={ct('street')} className={INPUT_CLASS} />
                 <div className="grid grid-cols-2 items-start gap-1.5">
                   <div>
-                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} className={INPUT_CLASS} />
+                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} aria-label={ct('city')} className={INPUT_CLASS} />
                     {!a.country?.trim() && <CountrySuggestion city={a.city} onSelect={(country) => {
                       const next = [...addresses]
                       next[i] = { ...a, country }
                       setAddresses(next)
                     }} />}
                   </div>
-                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} className={INPUT_CLASS} />
+                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} aria-label={ct('state')} className={INPUT_CLASS} />
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder={ct('postalCode')} className={INPUT_CLASS} />
-                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder={ct('country')} className={INPUT_CLASS} />
+                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder={ct('postalCode')} aria-label={ct('postalCode')} className={INPUT_CLASS} />
+                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder={ct('country')} aria-label={ct('country')} className={INPUT_CLASS} />
                 </div>
               </div>
             ))}
@@ -645,8 +652,8 @@ function ContactForm({
           {/* Organization & Title */}
           <fieldset disabled={fieldsLocked} className="space-y-2">
             <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('work')}</legend>
-            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder={ct('organization')} className={INPUT_CLASS} />
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ct('jobTitle')} className={INPUT_CLASS} />
+            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder={ct('organization')} aria-label={ct('organization')} className={INPUT_CLASS} />
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ct('jobTitle')} aria-label={ct('jobTitle')} className={INPUT_CLASS} />
           </fieldset>
 
           {/* Address Book selector — colored pill buttons */}
@@ -885,6 +892,7 @@ function EditableField({
         onChange={(e) => setLocalValue(e.target.value)}
         onBlur={handleBlur}
         placeholder={placeholder}
+        aria-label={placeholder}
         rows={3}
         className={`${INPUT_CLASS} resize-none`}
       />
@@ -898,6 +906,7 @@ function EditableField({
       onChange={(e) => setLocalValue(e.target.value)}
       onBlur={handleBlur}
       placeholder={placeholder}
+      aria-label={placeholder}
       className={INPUT_CLASS}
     />
   )
@@ -1248,7 +1257,7 @@ function ContactDetail({
             </button>
           )}
           <div className="text-center">
-            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
+            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{nameWithPrefix(contact)}</h3>
             {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
                 {contact.title && subtitleOrg

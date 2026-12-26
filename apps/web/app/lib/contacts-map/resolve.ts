@@ -69,7 +69,8 @@ function uniqueKeys<T>(pairs: Iterable<[string, T]>): Map<string, T> {
   return result
 }
 
-function regionNames(locale: string, style: 'long' | 'short'): Intl.DisplayNames | null {
+/** Null in a browser without Intl.DisplayNames. */
+export function regionNames(locale: string, style: 'long' | 'short'): Intl.DisplayNames | null {
   try {
     return new Intl.DisplayNames([locale], { type: 'region', style, fallback: 'none' })
   } catch {
@@ -86,14 +87,18 @@ export interface CountryIndex {
  *  so a name in another language matches only in a browser set to it. */
 export const BASE_NAME_LOCALES = ['en', 'de', 'fr', 'es', 'it'] as const
 
-/** Country keys: ISO codes, Natural Earth names and region names in the base and given locales. */
+/** Names a country suggestion may have saved in one browser that another version's region names lack: English "Türkiye"
+ *  before CLDR 43, Italian "Swaziland" from CLDR 42. Only used for matching; saved contacts are never rewritten. */
+const OTHER_NAMES: Readonly<Record<string, readonly string[]>> = { SZ: ['Swaziland'], TR: ['Türkiye'] }
+
+/** Country keys: ISO codes, Natural Earth names, the other names above and region names in the base and given locales. */
 export function buildCountryIndex(countries: CountryEntry[], locales: readonly string[]): CountryIndex {
   const namers = [...new Set([...BASE_NAME_LOCALES, ...locales])]
     .flatMap((locale) => [regionNames(locale, 'long'), regionNames(locale, 'short')])
     .filter((namer): namer is Intl.DisplayNames => namer !== null)
   const pairs: Array<[string, string]> = []
   for (const entry of countries) {
-    const names = [entry.code, entry.a3 ?? '', ...entry.names]
+    const names = [entry.code, entry.a3 ?? '', ...entry.names, ...(OTHER_NAMES[entry.code] ?? [])]
     for (const namer of namers) names.push(namer.of(entry.code) ?? '')
     for (const name of names) pairs.push([normalise(name), entry.code])
   }

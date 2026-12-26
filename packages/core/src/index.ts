@@ -131,6 +131,7 @@ export {
   assertInvitationSendable,
   buildInvitationIcs,
   generateVTimezone,
+  generateLastingVTimezone,
   overrideRecurrenceId,
   overrideBlockAt,
   occurrenceInvitation,
