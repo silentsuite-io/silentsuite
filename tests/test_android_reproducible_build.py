@@ -267,6 +267,34 @@ def conscrypt_gradle_fixture(directory: Path, *, with_anchor: bool = True) -> Pa
     return android / "build.gradle"
 
 
+def test_conscrypt_ci_mirrors_plugin_classpath_and_build_dependencies(tmp_path: Path):
+    mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+    patch = block_containing(read(CONSCRYPT_SCRIPT), "gradlePluginPortal()")
+    logic = tmp_path / "build-logic"
+    logic.mkdir()
+    root_settings = tmp_path / "settings.gradle"
+    root_settings.write_text(
+        "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n"
+        "dependencyResolutionManagement { repositories { google(); mavenCentral() } }\n",
+        encoding="utf-8",
+    )
+    build = logic / "build.gradle.kts"
+    build.write_text("repositories { mavenCentral(); google(); gradlePluginPortal() }", encoding="utf-8")
+
+    result = run_block(patch, str(tmp_path))
+    assert result.returncode == 0, result.stderr
+    settings = logic / "settings.gradle"
+    plugins = read(settings)
+    assert plugins.index("pluginManagement") < plugins.index(mirror) < plugins.index("gradlePluginPortal()")
+    assert read(root_settings).count(f"google(); {mirror}; mavenCentral()") == 2
+    assert f"{mirror}; mavenCentral(); google(); gradlePluginPortal()" in read(build)
+
+    # Never overwrite plugin resolution rules added by a future upstream release.
+    settings.write_text("upstream", encoding="utf-8")
+    assert run_block(patch, str(tmp_path)).returncode != 0
+    assert read(settings) == "upstream"
+
+
 def test_conscrypt_build_patches_both_java_toolchains_to_jdk17(tmp_path: Path):
     patch = block_containing(read(CONSCRYPT_SCRIPT), "cFlags '-fvisibility=hidden',")
     conscrypt_gradle_fixture(tmp_path)
