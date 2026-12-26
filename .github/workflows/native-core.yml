@@ -18,7 +18,7 @@ on:
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
   push:
-    branches: [main, feature/native-parity-settings]
+    branches: [main, feature/native-parity-account]
     paths:
       - native/core/**
       - desktop/test/fixtures/**
