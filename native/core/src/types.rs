@@ -758,6 +758,20 @@ pub enum ListKind {
     Note,
 }
 
+#[derive(uniffi::Record)]
+pub struct ExportFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ExportData {
+    pub files: Vec<ExportFile>,
+    /// Successfully included items, not occurrences or files.
+    pub count: u32,
+    pub skipped: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListBlock {
     LastOne,

@@ -8,18 +8,26 @@ pub(crate) struct Metadata {
     pub(crate) edited_ms: i64,
 }
 
-impl Metadata {
+// Export must distinguish missing values from defaults supplied for display.
+#[derive(serde::Deserialize)]
+pub(crate) struct Fields {
+    #[serde(rename = "type")]
+    pub(crate) kind: Option<String>,
+    pub(crate) name: Option<serde_json::Value>,
+    pub(crate) mtime: Option<serde_json::Value>,
+}
+
+impl Fields {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        #[derive(serde::Deserialize)]
-        struct Fields {
-            #[serde(rename = "type")]
-            kind: Option<String>,
-            name: Option<serde_json::Value>,
-            mtime: Option<serde_json::Value>,
-        }
         // Ignore unknown values here. They need not be representable as JSON.
         rmp::decode::read_map_len(&mut std::io::Cursor::new(bytes)).ok()?;
-        let fields: Fields = rmp_serde::from_slice(bytes).ok()?;
+        rmp_serde::from_slice(bytes).ok()
+    }
+}
+
+impl Metadata {
+    pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
+        let fields = Fields::read(bytes)?;
         if fields.kind.is_some_and(|kind| !kind.is_empty()) {
             return None; // Attachments and other future item types.
         }

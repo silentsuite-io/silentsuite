@@ -1,6 +1,8 @@
 //! Reading and writing iCalendar text. The rules follow `packages/core/src/utils/ical-parser.ts`,
 //! so that an item another client wrote is read the same way here as in the web app.
 
+pub(crate) mod export;
+
 pub(crate) struct Property<'a> {
     /// In capitals.
     pub(crate) name: String,
