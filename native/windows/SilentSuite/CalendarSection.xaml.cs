@@ -40,6 +40,10 @@ public sealed partial class CalendarSection : Section
         Week.MoveRequested += OnMove;
         view = shownView = WeekItem;
         WeekItem.IsChecked = true;
+        MenuItem.EnableNavigation(ViewMenu, ViewButton);
+        WeekChoice.Click += (_, _) => WeekItem.IsChecked = true;
+        MonthChoice.Click += (_, _) => MonthItem.IsChecked = true;
+        AgendaChoice.Click += (_, _) => AgendaItem.IsChecked = true;
         foreach (var choice in new[] { WeekItem, MonthItem, AgendaItem })
         {
             choice.Checked += (_, _) =>
@@ -192,6 +196,7 @@ public sealed partial class CalendarSection : Section
             : start.Month != end.Month ? $"{start:MMMM d} – {end:MMMM d, yyyy}"
             : $"{start:MMMM d}–{end:d, yyyy}";
         Badge.Visibility = VisibleIf(view == WeekItem);
+        AgendaItem.Visibility = VisibleIf(view == AgendaItem);
         WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
         var zone = Dates.Zone;
         var local = TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? found : TimeZoneInfo.Local;

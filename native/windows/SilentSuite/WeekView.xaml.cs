@@ -250,7 +250,7 @@ public sealed partial class WeekView : UserControl
         source.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             if (pointer is not null || !e.GetCurrentPoint(source).Properties.IsLeftButtonPressed) return;
-            if (item is null && e.OriginalSource != source) return;
+            if (item is null && !ReferenceEquals(e.OriginalSource, source)) return;
             if (item is not null)
             {
                 // The button normally captures the press. Take over the gesture,

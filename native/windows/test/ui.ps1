@@ -129,6 +129,25 @@ Check 'searching across dates, opening the result and hiding a calendar' {
     Wait-For 'the search to clear' { (Get-Text 'SearchBox') -eq '' -and -not (Find-Name 'No results') } | Out-Null
 }
 
+Check 'the date menu opens Agenda with the keyboard' {
+    Assert (-not (Find-Id 'AgendaItem')) 'just Week and Month in the grid switcher'
+    (Wait-Id 'ViewButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Agenda' $types::MenuItem | Out-Null
+    Send '{ESC}'
+    Wait-For 'focus back on calendar views' { $auto::FocusedElement.Current.AutomationId -eq 'ViewButton' } | Out-Null
+    Send '{ENTER}'
+    Wait-Name 'Agenda' $types::MenuItem | Out-Null
+    Send '{END}'
+    Assert ($auto::FocusedElement.Current.Name -eq 'Agenda') 'the last view is Agenda'
+    Send '{ENTER}'
+    Wait-Id 'AgendaItem' | Out-Null
+    Wait-Name 'Lisbon, All day, Familie' $types::Button | Out-Null
+    Send '^2'
+    Wait-Id 'WeekNumber' | Out-Null
+    Assert (-not (Find-Id 'AgendaItem')) 'the two grid choices again'
+}
+
 Check 'the week and the agenda' {
     (Wait-Id 'NewButton').SetFocus()
     Send '^2'
@@ -1065,7 +1084,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
         'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
-    Test-View 'Week' 'NewButton', 'WeekItem', 'Search events', 'Stand-up'
+    Test-View 'Week' 'NewButton', 'ViewButton', 'WeekItem', 'Search events', 'Stand-up'
     Open-Settings
     Test-View 'Settings' 'RemindersSwitch' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
     Close-Settings

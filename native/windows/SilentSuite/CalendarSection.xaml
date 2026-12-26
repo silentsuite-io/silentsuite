@@ -115,9 +115,21 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <TextBlock x:Name="PeriodTitle" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
-            AutomationProperties.LiveSetting="Polite" Style="{StaticResource SubtitleTextBlockStyle}"
-            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <TextBlock x:Name="PeriodTitle" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
+              AutomationProperties.LiveSetting="Polite" Style="{StaticResource SubtitleTextBlockStyle}"
+              TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+          <DropDownButton x:Name="ViewButton" Style="{StaticResource TinyButton}" Tag="chevron-down"
+              AutomationProperties.Name="Calendar views" ToolTipService.ToolTip="Calendar views">
+            <DropDownButton.Flyout>
+              <MenuFlyout x:Name="ViewMenu" AutomationProperties.Name="Calendar views" Placement="Bottom">
+                <local:MenuItem x:Name="WeekChoice" Symbol="calendar-days" Text="Week" />
+                <local:MenuItem x:Name="MonthChoice" Symbol="calendar" Text="Month" />
+                <local:MenuItem x:Name="AgendaChoice" Symbol="list" Text="Agenda" />
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
+        </StackPanel>
         <Border x:Name="Badge" Grid.Column="1" VerticalAlignment="Center" Padding="8,2"
             Background="{ThemeResource surface}" CornerRadius="6" ToolTipService.ToolTip="Calendar week">
           <TextBlock x:Name="WeekNumber" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource muted}" />
@@ -129,7 +141,7 @@
         <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Period}" />
           <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Period}" />
-          <RadioButton x:Name="AgendaItem" Content="Agenda" Style="{StaticResource Period}" />
+          <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Period}" />
         </StackPanel>
       </Border>
       <Button x:Name="NewButton" Grid.Column="5" MinHeight="32" Padding="11,0" AutomationProperties.Name="New event"

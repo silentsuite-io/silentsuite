@@ -70,10 +70,15 @@ public sealed partial class MonthView : UserControl
 
     private void FitWeeks()
     {
-        var rows = Weeks.Children.Cast<Grid>().ToArray();
-        if (rows.Length == 0) return;
-        var extra = Math.Max(0, Scroller.ActualHeight - rows.Sum(row => row.MinHeight)) / rows.Length;
-        foreach (var row in rows) row.Height = row.MinHeight + extra;
+        // Give dense weeks their minimum first, then split the rest equally.
+        var remaining = Scroller.ActualHeight;
+        var count = Weeks.Children.Count;
+        foreach (var row in Weeks.Children.Cast<Grid>().OrderByDescending(row => row.MinHeight))
+        {
+            row.Height = Math.Max(row.MinHeight, remaining / count);
+            remaining -= row.Height;
+            count--;
+        }
     }
 
     private Grid Week(DayEvents[] days, bool first, EventButtons buttons)
