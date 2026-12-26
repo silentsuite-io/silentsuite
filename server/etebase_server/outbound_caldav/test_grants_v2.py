@@ -16,7 +16,7 @@ from etebase_server.hosted_caldav import config as hosted_config, keys
 from etebase_server.hosted_caldav.models import Source
 from etebase_server.hosted_caldav.test_races import race
 
-from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_persistence as legacy
+from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_dav as dav_http, test_persistence as legacy
 from .models import DavMapping, DavReceipt, Grant, GrantSource, Journal, Reservation
 from .test_persistence import BASE, User, admin as admin, owner as owner, sharing as sharing
 
@@ -78,7 +78,6 @@ def activate(client, headers, grant):
 def test_upgrade_preserves_legacy_lease_and_database_defaults(owner):
     user, source, _ = owner
     before = ("outbound_caldav", "0004_agent_pairing")
-    after = ("hosted_caldav", "0003_renewal")
     until = timezone.now() + timedelta(seconds=60)
     try:
         MigrationExecutor(connection).migrate([before])
@@ -87,9 +86,9 @@ def test_upgrade_preserves_legacy_lease_and_database_defaults(owner):
                       salt=bytes(32), verifier=bytes(32), valid_until=until)
         old.objects.create(**values, username=_uid("grant"))
     finally:
-        MigrationExecutor(connection).migrate([after])
+        MigrationExecutor(connection).migrate(legacy.LATEST)
     old.objects.create(**values, username=_uid("grant"))
-    assert Grant.objects.filter(contract_version=1, valid_until=until).count() == 2
+    assert Grant.objects.filter(contract_version=1, valid_until=until, calendar_names=[]).count() == 2
     with pytest.raises(IntegrityError), transaction.atomic():
         Grant.objects.update(contract_version=2, expected_count=1)
 
@@ -216,9 +215,22 @@ def test_deactivate_before_hosted_trigger(sharing, owner, hosted):
 
 
 @pytest.mark.parametrize("state", ["paused", "unauthorized"])
-def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted, state):
+def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted, state, monkeypatch):
     _, source, headers = owner
-    issued = create(sharing, headers, selection(hosted, source))
+    names = ["Synthetic hosted 527", "Synthetic native 644"]
+    issued = create(sharing, headers, dict(selection(hosted, source), calendarNames=names))
+    assert "calendarNames" not in str(issued) and all(name not in str(issued) for name in names)
+    pending = issued["grant"]
+    target = f"{ROOT}/{pending['id']}"
+    for field in ("sources", "proposedSources"):
+        rows = pending[field]
+        injected = [dict(rows[0], calendarNames=names), rows[1]]
+        body = approval(pending) | {field: injected}
+        assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 400
+        body = approval(pending) | {field: rows[::-1]}
+        assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 409
+    body = dict(approval(pending), calendarNames=names)
+    assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 400
     grant = activate(sharing, headers, issued["grant"])
     url = f"{ROOT}/{grant.pk}/reconfirm"
     credentials = issued["username"], issued["password"]
@@ -240,8 +252,25 @@ def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted,
     hosted.save()
     assert sharing.post(url, headers=headers, json=approval(previous)).status_code == 409
     current = listed()
-    assert sharing.post(url, headers=headers, json=approval(current)).json()["grant"]["phase"] == "stale"
+    assert all(name not in str(current) for name in names)
+    assert sharing.post(url, headers=headers, json=dict(approval(current), calendarNames=names)).status_code == 400
+    confirmed = sharing.post(url, headers=headers, json=approval(current)).json()["grant"]
+    assert confirmed["phase"] == "stale"
     assert dav_store.authenticate(*credentials, version=2) == str(grant.pk)
+    identity = grants_v2.unseal(grant.grantsource_set.get(ordinal=0))
+    assert set(identity) == {"principal", "collection"}
+    publication = legacy.guard(confirmed) | {"projection": {"full": []}}
+    published = sharing.post(target + "/publish", headers=headers, json=publication)
+    assert published.status_code == 200
+    for result in (confirmed, published.json(), sharing.get(target + "/state", headers=headers).json()):
+        assert "calendarNames" not in str(result) and all(name not in str(result) for name in names)
+    sharing.app.include_router(dav_http.dav.router)
+    monkeypatch.setitem(dav_http.CREDENTIALS, "full", credentials)
+    home = f"{config.DAV_V2_BASE}calendars/{grant.pk}/"
+    rows = dav_http.rows(dav_http.propfind(sharing, home, "<d:displayname/>", depth="1", account="full"))
+    assert {path: dav_http.property_values(row)[dav_http.D + "displayname"].text for path, row in rows.items()} == {
+        home: "SilentSuite CalDAV", home + "events-1/": names[0], home + "events-2/": names[1],
+    }
     profile = keys.unseal(hosted)
     profile["candidate"]["principal"] = "https://example.test/other/"
     keys.seal(hosted, profile)
@@ -395,3 +424,16 @@ def test_rotation_keeps_mixed_share_and_pending_records_readable(sharing, owner,
     for row in rows:
         row.refresh_from_db()
         assert row.key_version == 2 and grants_v2.unseal(row) == {"test": str(row.pk)}
+
+
+def test_calendar_names_never_extend_v2_scope(sharing, owner, hosted):
+    _, source, headers = owner
+    full = selection(source, hosted)
+    for names in (None, ["Wrong count"], [None, None], ["Synthetic", "Invalid\n"]):
+        assert sharing.post(ROOT, headers=headers, json=dict(full, calendarNames=names)).status_code == 400
+    for body in (selection(source, hosted, destination=1), dict(full, mode="scheduler", accessLevel="read_only")):
+        for names in (None, ["Synthetic", None]):
+            assert sharing.post(ROOT, headers=headers, json=dict(body, calendarNames=names)).status_code == 400
+    issued = create(sharing, headers, full)
+    grant = activate(sharing, headers, issued["grant"])
+    assert grant.calendar_names == []
