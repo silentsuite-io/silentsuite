@@ -105,8 +105,24 @@ final class PictureTests: AppTestCase {
         let pages = [("tasks", "Tasks"), ("notes", "Notes"), ("contacts", "Contacts"), ("calendar", "Calendar")]
         for (name, page) in pages.dropLast() {
             app.buttons[page].click()
+            if name == "notes" {
+                XCTAssertTrue(text("Lisbon in December", in: app).waitForExistence(timeout: 5))
+            }
             take("\(name)-list")
             if name == "notes" {
+                text("Lisbon in December", in: app).click()
+                XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
+                take("notes-preview")
+                app.buttons["Edit"].firstMatch.click()
+                XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+                take("notes-editor")
+                app.buttons["Done"].firstMatch.click()
+                XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+                app.buttons["Work"].firstMatch.click()
+                XCTAssertTrue(text("Lisbon in December", in: app).waitForNonExistence(timeout: 5))
+                take("notes-notebook")
+                app.buttons["All notebooks"].click()
+                XCTAssertTrue(text("Lisbon in December", in: app).waitForExistence(timeout: 5))
                 let field = app.textFields["search"]
                 type("plan", into: field)
                 XCTAssertTrue(text("Empty page", in: app).waitForNonExistence(timeout: 5))
