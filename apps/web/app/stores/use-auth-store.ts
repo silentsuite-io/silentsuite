@@ -1365,6 +1365,7 @@ function accountStoreResets(
       events: [],
       syncStatus: 'synced',
       selectedEventId: null,
+      openEventDeleted: null,
       searchQuery: '',
     })),
     task && (() => task.useTaskStore.setState({ tasks: [], syncStatus: 'synced' })),

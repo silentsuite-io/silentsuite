@@ -1,3 +1,4 @@
+import messages from '@/messages/en.json'
 import { StrictMode, useState } from 'react'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, beforeEach, onTestFinished, vi } from 'vitest'
@@ -25,6 +26,9 @@ const mocks = vi.hoisted(() => ({
     defaultTimezone: 'UTC',
     dateFormat: 'system',
   },
+  /** The calendar as synced now, behind the open editor. */
+  events: [] as CalendarEvent[],
+  openEventDeleted: null as CalendarEvent | null,
   calendars: [
     { id: 'cal-a', name: 'Work', color: '#10b981', visible: true, accessLevel: 2 },
     { id: 'cal-b', name: 'Family', color: '#ef4444', visible: true, accessLevel: 1 },
@@ -32,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => ({
-  useCalendarStore: function useCalendarStore<T>(selector: (state: {
+  useCalendarStore: Object.assign(function useCalendarStore<T>(selector: (state: {
     createEvent: typeof mocks.createEvent
     updateEvent: typeof mocks.updateEvent
     deleteEvent: typeof mocks.deleteEvent
@@ -46,7 +50,7 @@ vi.mock('@/app/stores/use-calendar-store', () => ({
       updateRecurringEvent: mocks.updateRecurringEvent,
       deleteRecurringEvent: mocks.deleteRecurringEvent,
     })
-  },
+  }, { getState: () => ({ events: mocks.events, openEventDeleted: mocks.openEventDeleted }) }),
 }))
 
 vi.mock('@/app/stores/use-auth-store', () => ({
@@ -189,6 +193,8 @@ describe('EventDialog edit calendar selection', () => {
   beforeEach(() => {
     mocks.createEvent.mockReset()
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.deleteEvent.mockReset()
     mocks.updateRecurringEvent.mockReset().mockResolvedValue('saved')
     mocks.deleteRecurringEvent.mockReset()
@@ -633,6 +639,8 @@ describe('EventDialog anchor transitions (#886)', () => {
   beforeEach(() => {
     mocks.createEvent.mockReset()
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.updateRecurringEvent.mockReset().mockResolvedValue('saved')
     mocks.onClose.mockReset()
     mocks.preferences.timeFormat = '24h'
@@ -759,6 +767,8 @@ describe('EventDialog gap-start DTSTART (#886 F1)', () => {
   beforeEach(() => {
     mocks.createEvent.mockReset()
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.updateRecurringEvent.mockReset().mockResolvedValue('saved')
     mocks.onClose.mockReset()
     mocks.preferences.timeFormat = '24h'
@@ -786,6 +796,72 @@ describe('EventDialog gap-start DTSTART (#886 F1)', () => {
     await waitFor(() => expect(mocks.updateRecurringEvent).toHaveBeenCalledTimes(1))
     return mocks.updateRecurringEvent.mock.calls[0]! as [string, Partial<CalendarEvent>, string, Date]
   }
+
+  describe('an edit that was not saved', () => {
+    const editor = messages.CalendarEditor
+    const type = (value: string) => fireEvent.change(screen.getByLabelText('Event title'), { target: { value } })
+
+    it.each([['failed', editor.notSaved], ['conflict', editor.changedElsewhere]] as const)('keeps the editor and its text (%s)', async (outcome, message) => {
+      mocks.updateEvent.mockResolvedValueOnce(outcome)
+      renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+      type('Typed here')
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(screen.getByLabelText('Event title')).toHaveValue('Typed here')
+      expect(mocks.onClose).not.toHaveBeenCalled()
+    })
+
+    it.each(['failed', 'conflict'] as const)('keeps the editor and its text for all events of a series (%s)', async (outcome) => {
+      mocks.updateRecurringEvent.mockResolvedValueOnce(outcome)
+      const event = makeEvent({ recurrenceRule: 'FREQ=DAILY' })
+      mocks.events = [{ ...event, title: 'Existing event' }]
+      renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={event.startDate} onClose={mocks.onClose} />)
+      type('Typed here')
+      await savedRecurringPatch(/All events/)
+
+      expect(await screen.findByRole('alert')).toBeVisible()
+      expect(screen.getByLabelText('Event title')).toHaveValue('Typed here')
+      expect(mocks.onClose).not.toHaveBeenCalled()
+      // The series as listed now, so the store can put it back.
+      expect(mocks.updateRecurringEvent.mock.calls[0]![4]).toBe(mocks.events[0])
+    })
+
+    it('says that a sync changed the same field before it is replaced, once', async () => {
+      const event = makeEvent()
+      renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+      type('Typed here')
+      mocks.events = [{ ...event, title: 'From another device' }]
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(editor.changedElsewhere)
+      expect(mocks.updateEvent).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      await waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
+      expect(mocks.updateEvent).toHaveBeenCalledWith('event-item-1', expect.objectContaining({ title: 'Typed here' }))
+    })
+
+    it('saves without a question when a sync changed another field', async () => {
+      const event = makeEvent()
+      renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+      type('Typed here')
+      mocks.events = [{ ...event, description: 'From another device' }]
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      await waitFor(() => expect(mocks.onClose).toHaveBeenCalled())
+      expect(mocks.updateEvent).toHaveBeenCalledTimes(1)
+    })
+
+    it('says that the event was deleted on another device', async () => {
+      const event = makeEvent()
+      renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+      type('Typed here')
+      mocks.openEventDeleted = event
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(editor.deletedElsewhere)
+      expect(mocks.updateEvent).not.toHaveBeenCalled()
+      expect(screen.getByLabelText('Event title')).toHaveValue('Typed here')
+    })
+  })
 
   it('row 18: shows the original 02:30 start for a recurring gap-start event', () => {
     const event = G()
@@ -1004,6 +1080,8 @@ describe('EventDialog in a calendar shared read-only', () => {
   beforeEach(() => {
     mocks.createEvent.mockReset().mockResolvedValue(undefined)
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.deleteEvent.mockReset()
     mocks.onClose.mockReset()
     mocks.calendars.push(sharedReadOnly)
@@ -1082,6 +1160,8 @@ describe('EventDialog in a calendar shared read-only', () => {
 describe('EventDialog saved after a sync refreshed the event', () => {
   beforeEach(() => {
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.onClose.mockReset()
     mocks.preferences.timeFormat = '24h'
     mocks.preferences.defaultTimezone = 'UTC'
@@ -1592,6 +1672,8 @@ describe.each(['UTC', 'Europe/Berlin'])('EventDialog floating times with the dev
   beforeEach(() => {
     process.env.TZ = deviceZone
     mocks.updateEvent.mockReset().mockResolvedValue(undefined)
+    mocks.events = []
+    mocks.openEventDeleted = null
     mocks.onClose.mockReset()
     mocks.preferences.timeFormat = '24h'
     mocks.preferences.defaultTimezone = 'UTC'

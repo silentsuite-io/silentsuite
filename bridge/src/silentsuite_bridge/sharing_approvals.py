@@ -19,7 +19,9 @@ MODES = frozenset({"full", "scheduler"})
 ACCESS_LEVELS = frozenset({"read_only", "read_write"})
 MAX_RECORD_BYTES = 4096
 PAGE_SIZE = 64
-MAX_PAGES = 64
+MAX_COLLECTION_PAGES = 64
+# The web app reads the records with the same limits, so both accept the same listings.
+MAX_ITEM_PAGES = 32
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _RECORD_KEYS = {"v", "grantId", "mode", "accessLevel", "sources"}
 _SOURCE_KEYS = {"uid", "kind"}
@@ -47,14 +49,17 @@ class Approval:
     first: str | None = None
 
 
-def _pages(fetch, check):
+def _pages(fetch, check, max_pages):
     cursor = None
     seen = set()
-    for _ in range(MAX_PAGES):
+    for _ in range(max_pages):
         check()
         page = fetch(FetchOptions().stoken(cursor).limit(PAGE_SIZE))
         check()
-        yield from page.data
+        rows = list(page.data)
+        if len(rows) > PAGE_SIZE:
+            raise ApprovalsUnavailableError()
+        yield from rows
         if page.done:
             return
         cursor = page.stoken
@@ -70,7 +75,7 @@ def parse(raw):
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, ValueError):
+    except (UnicodeError, ValueError, RecursionError):
         return None
     # The same strict shape the web app accepts.
     if not isinstance(data, dict) or data.keys() != _RECORD_KEYS or type(data["v"]) is not int or data["v"] != 1:
@@ -100,14 +105,14 @@ def load(account, check=lambda: None):
     """
     manager = account.get_collection_manager()
     approvals = {}
-    for collection in _pages(lambda options: manager.list([COLLECTION_TYPE], options), check):
+    for collection in _pages(lambda options: manager.list([COLLECTION_TYPE], options), check, MAX_COLLECTION_PAGES):
         if (
             collection.deleted or collection.collection_type != COLLECTION_TYPE
             or collection.access_level != CollectionAccessLevel.Admin or not collection.verify()
         ):
             continue
         items = manager.get_item_manager(collection)
-        for item in _pages(items.list, check):
+        for item in _pages(items.list, check, MAX_ITEM_PAGES):
             if item.deleted or not item.verify():
                 continue
             if item.missing_content:

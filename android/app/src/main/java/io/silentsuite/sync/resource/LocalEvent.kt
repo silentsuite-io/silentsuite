@@ -116,7 +116,12 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
         this.eTag = eTag
     }
 
+    // Inspect import identities without loading every series and its exceptions into memory.
+    internal var providerUid: String? = null
+        private set
+
     protected constructor(calendar: AndroidCalendar<*>, baseInfo: ContentValues) : super(calendar, baseInfo) {
+        providerUid = baseInfo.getAsString(COLUMN_UID)
         linkedOrigin = baseInfo.getAsString(COLUMN_LINKED_ORIGIN)
         if ((calendar as? LocalCalendar)?.hosted == true) {
             hostedBase = baseInfo.getAsString(Events.SYNC_DATA4)

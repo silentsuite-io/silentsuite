@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { SharingTabs } from '@/app/lib/outbound-caldav/settings-entry'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
-import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -73,18 +73,25 @@ const grant = {
   id: 'share-1', label: 'Synthetic recipient', sourceUid: 'owned', sourceToken: 'source-token', mode: 'full', zone: 'UTC',
   generation: 1, phase: 'fresh', lastPublishedAt: '2026-12-01T10:00:00Z', coverageStart: null, coverageEnd: null,
 }
-const toggleName = 'External sharing'
 const COLLECTION_TYPES: Record<string, string> = {
   task: 'etebase.vtodo', book: 'etebase.vcard', note: 'etebase.md.note', replica: 'silentsuite.replica',
 }
-const preference = 'silentsuite-external-calendar-sharing-v1:fingerprint-a'
+
+const page = '/settings/external-sharing'
+/** The page as its tab links open it: apps and people with mode=dav, agents without a mode. */
+const agentTab = () => window.history.replaceState(null, '', page)
+const appsTab = () => window.history.replaceState(null, '', page + '?mode=dav')
+const settings = () => <><ExternalSharingPublisher /><ExternalSharingPage /></>
 
 function renderSettings() {
-  return render(<><ExternalSharingPublisher /><ExternalSharingSetting /><ExternalSharingPage /></>)
+  return render(settings())
 }
 
 beforeEach(() => {
+  useSyncStore.setState({ isOnline: true })
+  appsTab()
   localStorage.clear()
+  useOutboundStatusStore.setState({ current: null, viewers: 0, changes: 0 })
   fixture.reconcile.mockReset()
   approval.saveV2.mockReset()
   approval.deleteV2.mockReset()
@@ -112,20 +119,16 @@ beforeEach(() => {
   }))
 })
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { act(() => useAuthStore.setState({ hostedPlan: null })); vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it('keeps only explicit listing and revocation available after a downgrade with sharing enabled', async () => {
-  localStorage.setItem(preference, 'on')
+it('keeps only explicit listing and revocation available after a downgrade', async () => {
   const send = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => init?.method === 'DELETE'
     ? new Response(null, { status: 204 }) : Response.json({ grants: [grant] }))
   vi.stubGlobal('fetch', send)
-  const settings = render(<ExternalSharingSetting />)
+  useAuthStore.setState({ hostedPlan: 'free' })
+  const view = renderSettings()
   try {
-    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
-    const link = screen.getByRole('link', { name: 'Manage existing shares' })
-    expect(link).toHaveAttribute('href', '/settings/external-sharing')
-    expect(screen.queryByRole('switch', { name: toggleName })).toBeNull()
-    settings.rerender(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
+    expect(screen.getByText(/External shares are paused on Free/)).toBeVisible()
     expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
     await screen.findByText('Synthetic recipient')
@@ -138,27 +141,21 @@ it('keeps only explicit listing and revocation available after a downgrade with 
       ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
     ])
     expect(approval.write).not.toHaveBeenCalled()
-    expect(localStorage.getItem(preference)).toBe('on')
   } finally {
-    settings.unmount()
+    view.unmount()
     useAuthStore.setState({ hostedPlan: null })
   }
 })
 
-it('makes no automatic request while disabled in a read-only session, then lists and revokes an existing grant explicitly', async () => {
-  // A session that can write keeps scheduling shares current without the opt-in; a read-only one stays quiet.
+it('only asks for server support in a read-only session, then lists and revokes an existing grant explicitly', async () => {
   fixture.canWrite.mockReturnValue(false)
   const send = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => init?.method === 'DELETE'
     ? new Response(null, { status: 204 }) : Response.json({ grants: [grant] }))
   vi.stubGlobal('fetch', send)
   renderSettings()
-  const toggle = screen.getByRole('switch', { name: toggleName })
-  expect(toggle).not.toBeChecked()
-  expect(toggle).toHaveAccessibleDescription(expect.stringContaining(
-    'Share calendars, task lists, address books or notebooks with an app or AI agent. Shared items are not end-to-end encrypted.',
-  ))
+  expect(await screen.findByText('Creating shares requires an online connection and write access.')).toBeVisible()
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
   expect(screen.queryByRole('heading', { name: 'Create a share' })).not.toBeInTheDocument()
-  expect(send).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
   await screen.findByText('Synthetic recipient')
   expect(screen.getByText('Status at the last successful check.')).toBeInTheDocument()
@@ -166,12 +163,13 @@ it('makes no automatic request while disabled in a read-only session, then lists
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
   await screen.findByText('No shares.')
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
+    ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'],
     ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
   ])
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
 
-it('uses only verified calendars the account administers, requires consent, then discards credentials that arrive after toggle-off', async () => {
+it('uses only verified calendars the account administers, requires consent, then discards credentials that arrive after a downgrade', async () => {
   let finishCreate!: (result: Response) => void
   const pending = new Promise<Response>((resolve) => { finishCreate = resolve })
   const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
@@ -182,9 +180,6 @@ it('uses only verified calendars the account administers, requires consent, then
   })
   vi.stubGlobal('fetch', send)
   renderSettings()
-  const toggle = screen.getByRole('switch', { name: toggleName })
-  fireEvent.click(toggle)
-  expect(localStorage.getItem(preference)).toBe('on')
   const personal = await screen.findByRole('checkbox', { name: 'Personal calendar' })
   expect(screen.queryByRole('checkbox', { name: 'shared' })).not.toBeInTheDocument()
   expect(screen.queryByRole('checkbox', { name: 'birthdays' })).not.toBeInTheDocument()
@@ -216,16 +211,14 @@ it('uses only verified calendars the account administers, requires consent, then
   expect(JSON.parse(write.body as string)).toEqual({
     mode: 'full', label: 'Synthetic recipient', zone: 'UTC', accessLevel: 'read_write', sources: [{ uid: 'owned', kind: 'events' }],
   })
-  fireEvent.click(toggle)
+  act(() => useAuthStore.setState({ hostedPlan: 'free' }))
   expect(write.signal?.aborted).toBe(true)
   await act(async () => finishCreate(Response.json({ grant, username: 'test-user', password: 'synthetic-share-secret', davUrl: 'https://dav.fixture.invalid/caldav/' })))
   expect(screen.queryByDisplayValue('synthetic-share-secret')).not.toBeInTheDocument()
-  expect(screen.getByRole('switch', { name: toggleName })).not.toBeChecked()
   expect(screen.getByRole('button', { name: 'List shares' })).toBeVisible()
 })
 
 it('fences account switches while capability is in flight', async () => {
-  localStorage.setItem(preference, 'on')
   let finish!: (result: Response) => void
   const pending = new Promise<Response>((resolve) => { finish = resolve })
   const send = vi.fn<typeof fetch>().mockReturnValue(pending)
@@ -239,20 +232,17 @@ it('fences account switches while capability is in flight', async () => {
   expect(send.mock.calls[0]![1]?.signal?.aborted).toBe(true)
   await act(async () => finish(Response.json({ enabled: true, kinds: ['events'], availabilityOnly: true })))
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
-  // The new account is not opted in, so only its passive scheduling-share check runs, on a fresh request.
-  expect(send.mock.calls.map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(['/capability?kinds=1&availability=1&grantsV2=1', '/grants?kinds=1&availability=1'])
+  // The new account starts over with a request of its own.
+  expect(send.mock.calls.slice(0, 2).map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(Array(2).fill('/capability?kinds=1&availability=1&grantsV2=1'))
   expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(false)
-  expect(screen.getByRole('switch', { name: toggleName })).not.toBeChecked()
 })
 
 
 it('keeps the publisher and manual controls closed on an insecure web page', () => {
   vi.stubGlobal('isSecureContext', false)
-  localStorage.setItem(preference, 'on')
   const send = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', send)
   renderSettings()
-  expect(screen.getByRole('switch', { name: toggleName })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'List shares' })).not.toBeInTheDocument()
   expect(send).not.toHaveBeenCalled()
 })
@@ -278,7 +268,6 @@ function useCalendars(uids: string[]) {
 it('puts access first and builds a scheduling share from the ticked calendars', async () => {
   const send = useCalendars(['cal-a', 'cal-b', 'cal-c'])
   renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   const access = await screen.findByLabelText('Access', { exact: true })
   await screen.findByRole('checkbox', { name: 'cal-a' })
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
@@ -327,7 +316,6 @@ it('ticks nothing when more than 8 calendars are eligible and allows at most 8',
   const uids = Array.from({ length: 9 }, (_, index) => `cal-${index + 1}`)
   useCalendars(uids)
   renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   await screen.findByRole('checkbox', { name: 'cal-1' })
   fireEvent.change(screen.getByLabelText('Access', { exact: true }), { target: { value: 'scheduler' } })
   const boxes = uids.map((name) => screen.getByRole('checkbox', { name }))
@@ -347,9 +335,7 @@ it('creates an availability login for explicit picks and revokes it without copy
   useEtebaseStore.setState({ collections: { calendar: sources.map(({ uid }) => named(uid)) } } as never)
   routes['/capability'] = () => Response.json({ enabled: true, kinds: ['events'], agentPairing: true, availabilityOnly: true })
   routes['/sources'] = () => Response.json({ sourceUids: sources.map(({ uid }) => uid) })
-  localStorage.setItem(preference, 'on')
   renderSettings()
-  fireEvent.click(await screen.findByRole('button', { name: 'CalDAV app' }))
   await screen.findByRole('checkbox', { name: 'Work' })
   fireEvent.change(screen.getByLabelText('Access'), { target: { value: 'availability' } })
   expect(screen.getByRole('option', { name: 'Availability only', selected: true })).toBeInTheDocument()
@@ -512,7 +498,6 @@ function mixedFetch(listed: object[] = []) {
 
 async function openForm() {
   renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   await screen.findByRole('checkbox', { name: 'cal-a' })
 }
 
@@ -701,15 +686,22 @@ it('tells the owner to recreate a share whose collections no longer match the ap
   expect(screen.getByRole('button', { name: 'Revoke access for Claude agent' })).toBeEnabled()
 })
 
-it('names the new settings copy and the sharing page link', async () => {
+it.each([
+  ['?mode=dav', 'Apps and people'], ['?mode=agent', 'AI agents'], ['', 'AI agents'],
+])('opens the right tab for %s and says that it is not encrypted', async (search, current) => {
+  window.history.replaceState(null, '', page + search)
   mixedFetch()
-  localStorage.setItem(preference, 'on')
-  render(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
-  const tabs = await screen.findByRole('navigation', { name: 'Sharing with' })
-  expect(within(tabs).getByRole('link', { name: 'Apps and AI agents' })).toHaveAttribute('aria-current', 'page')
-  expect(within(tabs).getByRole('link', { name: 'SilentSuite users' })).toHaveAttribute('href', '/settings/sharing')
-  expect(screen.getByRole('heading', { name: 'External sharing', level: 2 })).toBeInTheDocument()
-  expect(screen.getByText('To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.')).toBeInTheDocument()
+  renderSettings()
+  const tabs = within(await screen.findByRole('navigation', { name: 'Sharing with' }))
+  expect(tabs.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['SilentSuite users', '/settings/sharing'],
+    ['Apps and people', '/settings/external-sharing?mode=dav'],
+    ['AI agents', '/settings/external-sharing'],
+  ])
+  expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(current)
+  expect(screen.getByRole('heading', { name: current, level: 2 })).toBeInTheDocument()
+  expect(screen.getByText('Not end-to-end encrypted')).toBeVisible()
+  expect(screen.queryByText('End-to-end encrypted')).toBeNull()
 })
 
 it('says when approvals could not be read and reads them again on List shares', async () => {
@@ -757,7 +749,6 @@ it('confirms only collections it can identify on this device', async () => {
 })
 
 it('identifies an unreadable event only while the owner session reports it', async () => {
-  localStorage.setItem(preference, 'on')
   render(<ExternalSharingPage />)
   const session = { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(),
     origin: 'https://native.fixture.invalid', userId: 'auth-user' }
@@ -773,7 +764,6 @@ it('identifies an unreadable event only while the owner session reports it', asy
 it('shows a share the publisher refused as changed, except for a refusal from before the owner confirmed it', async () => {
   useMixedCollections()
   mixedFetch([mixedGrant])
-  localStorage.setItem(preference, 'on')
   const report = (refused: Record<string, number>) => act(() => {
     useOutboundStatusStore.setState({ current: {
       session: { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(), origin: 'https://native.fixture.invalid', userId: 'auth-user' },
@@ -861,7 +851,6 @@ function unapprovedScheduler() {
 
 it('reports a published scheduling share without an approval unavailable and says it is still shared until the server stops serving it', async () => {
   const { report, reports } = unapprovedScheduler()
-  localStorage.setItem(preference, 'on')
   renderSettings()
   await waitFor(() => expect(reports()).toEqual([{ generation: 1, sourceToken: 'token-a' }]))
   await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · cal-a · Needs your confirmation · Still shared, not updated'))
@@ -873,7 +862,7 @@ it('reports a published scheduling share without an approval unavailable and say
   expect(new Set(generations).size).toBe(generations.length)
 })
 
-it('reports an unapproved published scheduling share in a session without the opt-in', async () => {
+it('reports an unapproved published scheduling share with no sharing page open', async () => {
   const { report, reports } = unapprovedScheduler()
   report()
   render(<ExternalSharingPublisher />)
@@ -1074,75 +1063,70 @@ function useAgentFetch() {
   return { request, send, paths, routes, state, waiting }
 }
 
-it.each(['dav', 'agent'])('opens only the %s view from a link after opt-in, without selecting or approving anything', async (mode) => {
+it.each(['dav', 'agent'])('opens only the %s view from a link, without selecting or approving anything', async (mode) => {
   const { paths } = useAgentFetch()
   window.history.replaceState(null, '', '?mode=' + mode + '&code=' + sampleCode + '&source=cal-a&consent=true')
-  try {
-    renderSettings()
-    expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Manage shares' })).toHaveAttribute('href', '#existing-shares')
-    fireEvent.click(screen.getByRole('switch', { name: toggleName }))
-    const dav = await screen.findByRole('button', { name: 'CalDAV app', pressed: mode === 'dav' })
-    const agent = screen.getByRole('button', { name: 'AI agent', pressed: mode === 'agent' })
-    if (mode === 'dav') {
-      expect(screen.queryByLabelText('Agent code')).toBeNull()
-      expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
-      expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
-    } else {
-      expect(screen.getByLabelText('Agent code')).toHaveValue('')
-      expect(screen.getByText(/remote AI provider.*local model/)).toBeVisible()
-      expect(screen.queryByLabelText('Recipient label')).toBeNull()
-    }
-    fireEvent.click(mode === 'dav' ? agent : dav)
-    expect(dav).toHaveAttribute('aria-pressed', String(mode !== 'dav'))
-    expect(paths).not.toContain('/pairings/lookup')
-    expect(paths).not.toContain('/pairings/prepare')
-  } finally {
-    window.history.replaceState(null, '', window.location.pathname)
+  renderSettings()
+  expect(screen.getByRole('link', { name: 'Manage shares' })).toHaveAttribute('href', '#existing-shares')
+  if (mode === 'dav') {
+    expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+    expect(screen.queryByLabelText('Agent code')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+  } else {
+    expect(await screen.findByLabelText('Agent code')).toHaveValue('')
+    expect(screen.getByText(/remote AI provider/)).toBeVisible()
+    expect(screen.queryByLabelText('Recipient label')).toBeNull()
   }
+  expect(paths).not.toContain('/pairings/lookup')
+  expect(paths).not.toContain('/pairings/prepare')
+})
+
+it('says so on the agent tab of a server without agent pairing', async () => {
+  agentTab()
+  mixedFetch()
+  renderSettings()
+  expect(await screen.findByText('This server doesn\u2019t support agent pairing.')).toBeVisible()
+  expect(screen.queryByLabelText('Recipient label')).toBeNull()
 })
 
 it.each([404, 503])('keeps new shares closed on a %s capability response even with a direct link', async (status) => {
   const { routes } = useAgentFetch()
   routes['/capability'] = () => new Response(null, { status })
-  localStorage.setItem(preference, 'on')
-  window.history.replaceState(null, '', '?mode=dav')
-  try {
-    renderSettings()
-    await screen.findByText(status === 404 ? /disabled on this server/ : /Could not check the current status/)
-    expect(screen.queryByLabelText('Recipient label')).toBeNull()
-    expect(screen.queryByLabelText('Agent code')).toBeNull()
-    expect(screen.getByRole('button', { name: 'List shares' })).toBeEnabled()
-  } finally {
-    window.history.replaceState(null, '', window.location.pathname)
-  }
+  renderSettings()
+  await screen.findByText(status === 404 ? /disabled on this server/ : /Could not check the current status/)
+  expect(screen.queryByLabelText('Recipient label')).toBeNull()
+  expect(screen.queryByLabelText('Agent code')).toBeNull()
+  expect(screen.getByRole('button', { name: 'List shares' })).toBeEnabled()
 })
 
-it('discards the pairing review when switching to CalDAV', async () => {
+it('discards the pairing review when switching tabs', async () => {
   const { paths } = useAgentFetch()
-  await reviewAgent()
+  const view = await reviewAgent()
   fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
-  fireEvent.click(screen.getByRole('button', { name: 'CalDAV app' }))
+  appsTab()
+  view.rerender(settings())
   expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
-  fireEvent.click(screen.getByRole('button', { name: 'AI agent' }))
+  agentTab()
+  view.rerender(settings())
   expect(screen.getByLabelText('Agent code')).toHaveValue('')
   expect(paths).not.toContain('/pairings/prepare')
 })
 
 async function reviewAgent() {
-  renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  agentTab()
+  const view = renderSettings()
   fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: sampleCode.replace('-', '').toLowerCase() } })
   fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
   await screen.findByRole('button', { name: 'Deny' })
+  return view
 }
 
 it('keeps the typed agent code for retry after a rate-limited lookup', async () => {
   const { routes } = useAgentFetch()
   const lookup = routes['/pairings/lookup']!
   routes['/pairings/lookup'] = () => new Response(null, { status: 429 })
+  agentTab()
   renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   const typed = sampleCode.toLowerCase()
   fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: typed } })
   const review = screen.getByRole('button', { name: 'Review request' })
@@ -1159,8 +1143,8 @@ it('looks up only a manually entered code and can deny a request without eligibl
   // Address books are requested but this server does not support them.
   request.kinds = ['contacts']
   request.accessLevel = 'read_only'
+  agentTab()
   renderSettings()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   await screen.findByLabelText('Agent code')
   expect(paths).not.toContain('/pairings/lookup')
   fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
@@ -1224,7 +1208,6 @@ it('limits agent approval to requested and supported collections without showing
 it('clears a stale cancellation action when the agent picked up access offline', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [waiting]
-  localStorage.setItem(preference, 'on')
   renderSettings()
   await screen.findByText('Waiting for your agent to collect access')
   act(() => useSyncStore.setState({ isOnline: false }))
@@ -1253,7 +1236,7 @@ it('recovers a waiting agent when the connection drops during approval', async (
   await screen.findByText('Waiting for your agent to collect access')
 })
 
-it('recovers a lost finish via both lists and cancels the waiting grant even after opt-out', async () => {
+it('recovers a lost finish via both lists and cancels the waiting grant even without write access', async () => {
   const { paths, routes } = useAgentFetch()
   const finish = routes['/pairings/finish']!
   routes['/pairings/finish'] = () => { finish(); throw new Error('lost response') }
@@ -1261,8 +1244,9 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   await screen.findByText('Waiting for your agent to collect access')
   const afterFinish = paths.slice(paths.indexOf('/pairings/finish') + 1)
   expect(afterFinish.indexOf('/pairings')).toBeGreaterThanOrEqual(0)
-  expect(afterFinish.indexOf('/grants')).toBeGreaterThan(afterFinish.indexOf('/pairings'))
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(afterFinish.lastIndexOf('/grants')).toBeGreaterThan(afterFinish.indexOf('/pairings'))
+  fixture.canWrite.mockReturnValue(false)
+  act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user! } }))
   expect(screen.queryByLabelText('Agent code')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel pairing for My desk' }))
   await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
@@ -1270,31 +1254,28 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
 })
 
-it('clears both automatic lists on toggle-off and still allows manual listing', async () => {
+it('lists both kinds of share without being asked, and again on request', async () => {
   const { routes, state } = useAgentFetch()
   routes['/capability'] = () => Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'], agentPairing: true })
   routes['/grants-v2'] = () => Response.json({ grants: [
     { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 },
   ] })
   state.grants = [pairedGrant]
-  localStorage.setItem(preference, 'on')
   renderSettings()
   await screen.findByText('My desk')
   await screen.findByText(/Unavailable share cfed0667/, undefined, { timeout: 4000 })
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
-  expect(screen.queryByText('My desk')).toBeNull()
-  expect(screen.queryByText(/Unavailable share cfed0667/)).toBeNull()
+  state.grants = []
   fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
-  await screen.findByText('My desk')
+  await waitFor(() => expect(screen.queryByText('My desk')).toBeNull())
   await screen.findByText(/Unavailable share cfed0667/)
 })
 
-it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
+it('recovers an abandoned preparation through List shares without write access', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [{ ...waiting, state: 'preparing' }]
   fixture.canWrite.mockReturnValue(false)
   renderSettings()
-  expect(paths).toEqual([])
+  await waitFor(() => expect(paths).toEqual(['/capability']))
   fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
   await screen.findByRole('button', { name: 'Cancel pairing for My desk' })
   expect(screen.queryByLabelText('Agent code')).toBeNull()
@@ -1305,7 +1286,6 @@ it.each(['active', 'absent', 'offline', 'clock behind'])('rechecks both lists wh
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const { routes, paths, state, waiting } = useAgentFetch()
   state.waiting = [{ ...waiting, expiresAt: new Date(Date.now() + 30_000).toISOString() }]
-  localStorage.setItem(preference, 'on')
   renderSettings()
   await screen.findByText('Waiting for your agent to collect access')
   state.waiting = []
@@ -1332,7 +1312,7 @@ it('leaves no approval or decision on screen when the account changes during an 
   expect(approval.remove).not.toHaveBeenCalled()
 })
 
-it('resets the review on a different code, opt-out and page navigation', async () => {
+it('resets the review on a different code, lost write access and page navigation', async () => {
   const { paths } = useAgentFetch()
   await reviewAgent()
   fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
@@ -1345,7 +1325,8 @@ it('resets the review on a different code, opt-out and page navigation', async (
   fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
   await screen.findByRole('button', { name: 'Deny' })
   expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
-  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  fixture.canWrite.mockReturnValue(false)
+  act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user! } }))
   expect(screen.queryByText(sampleCode)).toBeNull()
   expect(paths).not.toContain('/pairings/prepare')
 })
@@ -1376,9 +1357,7 @@ it('shows a completed pickup from the fresh list even before the next publisher 
 
 it('keeps manual sharing separate and holds the one-time password until Done', async () => {
   const { routes } = useAgentFetch()
-  localStorage.setItem(preference, 'on')
   renderSettings()
-  fireEvent.click(await screen.findByRole('button', { name: 'CalDAV app' }))
   fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'My desk' } })
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
@@ -1400,11 +1379,12 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   expect(screen.getByLabelText('Password')).toBe(password)
   act(() => useOutboundStatusStore.setState({ current }))
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
-  const agent = screen.getByRole('button', { name: 'AI agent' })
-  expect(agent).toBeDisabled()
+  // Another tab would take the password off the screen for good.
+  expect(screen.getByText('AI agents')).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.queryByRole('link', { name: 'AI agents' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByRole('link', { name: 'AI agents' })).toBeVisible()
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
-  expect(agent).toBeEnabled()
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 
@@ -1452,6 +1432,7 @@ it('polls waiting shares every five seconds until pickup and clears the review a
 
 
 it.each(['accepted', 'widened', 'failed approval'])('requires the exact connected calendar scope before activation (%s)', async (result) => {
+  localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
   const id = 'b243d2b8-2bf3-4f30-9ec8-294203523838'
   const uid = '19e6cb58-8112-46bb-8d72-724ca1ea3331'
   const selection = {
@@ -1489,8 +1470,6 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
   })
   vi.stubGlobal('fetch', send)
   useEtebaseStore.setState({ account: { ...fixture.account, authToken: 'x'.repeat(40) } } as never)
-  localStorage.setItem(preference, 'on')
-  localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
   renderSettings()
   fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
   const current = useOutboundStatusStore.getState().current!
@@ -1523,11 +1502,12 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
 })
 
 
-it('requires explicit discard when removing a blocked calendar share with changes after opt-out', async () => {
+it('requires explicit discard when removing a blocked calendar share with changes', async () => {
   const id = 'cfed0667-3aed-4b30-879f-7c0e0b59b280'
   const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname
     if (path.endsWith('/capability')) return Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'] })
+    if (path.endsWith('/sources')) return Response.json({ sourceUids: [] })
     if (path.endsWith('/grants-v2')) return Response.json({ grants: [{ id, contractVersion: 2, phase: 'blocked', pending: 2 }] })
     if (init?.method === 'DELETE') return new Response(null, { status: 204 })
     return Response.json({ grants: [] })
@@ -1572,17 +1552,18 @@ it('allows explicit calendar revocation on Free without starting approval or pub
   }
 })
 
-it.each([[404, false], [200, true]])('on the user\u2019s own server answering %s, shows the switch: %s', async (status, shown) => {
+it.each([[404, false], [200, true]])('on the user\u2019s own server answering %s, shows the tabs: %s', async (status, shown) => {
   const send = vi.fn<typeof fetch>().mockResolvedValue(status === 200 ? Response.json({ enabled: true }) : new Response(null, { status }))
   vi.stubGlobal('fetch', send)
   useAuthStore.setState({ user: { id: 'self-hosted' }, hostedPlan: null } as never)
   try {
-    render(<ExternalSharingSetting />)
-    expect(screen.queryByRole('switch', { name: toggleName })).toBeNull()
+    render(<SharingTabs current="people" />)
+    expect(screen.queryByRole('navigation', { name: 'Sharing with' })).toBeNull()
+    expect(screen.getByText('End-to-end encrypted')).toBeVisible()
     await waitFor(() => expect(send).toHaveBeenCalledOnce())
     await act(async () => { await new Promise((resolve) => setTimeout(resolve)) })
-    expect(!!screen.queryByRole('switch', { name: toggleName })).toBe(shown)
+    expect(!!screen.queryByRole('navigation', { name: 'Sharing with' })).toBe(shown)
   } finally {
-    useAuthStore.setState({ user: { id: 'auth-user' } } as never)
+    act(() => useAuthStore.setState({ user: { id: 'auth-user' } } as never))
   }
 })

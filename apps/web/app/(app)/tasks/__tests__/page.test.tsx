@@ -50,7 +50,10 @@ const storeMock = vi.hoisted(() => ({
 }))
 
 vi.mock('@/app/stores/use-task-store', () => ({
-  useTaskStore: (selector: (state: typeof storeMock.taskState) => unknown) => selector(storeMock.taskState),
+  useTaskStore: Object.assign(
+    (selector: (state: typeof storeMock.taskState) => unknown) => selector(storeMock.taskState),
+    { getState: () => storeMock.taskState },
+  ),
 }))
 
 vi.mock('@/app/stores/use-task-list-store', () => ({
@@ -834,6 +837,33 @@ describe('TasksPage search and mobile editor', () => {
     expect(patch.due_ical).toEqual({ kind: 'date', value: '20270905' })
   })
 
+  it('keeps the editor and its text when a task is not saved, and says when another device changed it', async () => {
+    visibleLists()
+    const task = taskFixture({ id: 'alpha', title: 'Alpha task' })
+    storeMock.taskState.tasks = [task]
+    storeMock.taskState.updateTask.mockResolvedValueOnce(false)
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Task' })
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Typed here' } })
+    const save = () => act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })) })
+
+    await save()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(messages.TasksPage.saveFailed)
+    expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('Typed here')
+
+    // The sync brought another device's title behind the open editor: said before it is replaced.
+    storeMock.taskState.tasks = [{ ...task, title: 'From another device' }]
+    await save()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(messages.TasksPage.changedElsewhere)
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledTimes(1)
+
+    storeMock.taskState.updateTask.mockResolvedValueOnce('remote')
+    await save()
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog', { name: 'Edit Task' })).toBeNull()
+  })
+
   describe('moving a task to another list from the editor', () => {
     const text = messages.TasksPage
 
@@ -904,7 +934,7 @@ describe('TasksPage search and mobile editor', () => {
       expect(pill(dialog, 'Work')).toHaveAttribute('aria-pressed', 'true')
       expect(pill(dialog, 'Secret')).toBeDisabled()
       fireEvent.click(pill(dialog, 'Save'))
-      expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'Alpha revised' })
+      expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'Alpha revised' }, expect.any(Function))
       expect(storeMock.taskState.moveTask).toHaveBeenCalledTimes(1)
     })
 
@@ -952,7 +982,7 @@ describe('TasksPage search and mobile editor', () => {
     const dialog = screen.getByRole('dialog', { name: 'Edit Task' })
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha renamed' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', expect.objectContaining({ title: 'Alpha renamed' }))
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', expect.objectContaining({ title: 'Alpha renamed' }), expect.any(Function))
   })
 
   it('uses mobile-only 44px classes on the complete toggle and primary task actions', () => {
@@ -1048,7 +1078,7 @@ describe('TasksPage overlays mount above the bottom nav', () => {
     await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'New title' })
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'New title' }, expect.any(Function))
 
     const overlayState = window.history.state
     const go = vi.spyOn(window.history, 'go')
@@ -1258,7 +1288,7 @@ describe('TasksPage mobile metadata line and dialog reachability', () => {
     expect(medium!.className).toBe(low!.className)
     fireEvent.change(dialog.getByPlaceholderText('Task title'), { target: { value: 'Beta task' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
-    expect(storeMock.taskState.updateTask.mock.calls).toEqual([['alpha', { title: 'Beta task' }]])
+    expect(storeMock.taskState.updateTask.mock.calls).toEqual([['alpha', { title: 'Beta task' }, expect.any(Function)]])
 
     fireEvent.click(screen.getByText('Alpha task'))
     fireEvent.click(screen.getByRole('button', { name: 'Priority' }))

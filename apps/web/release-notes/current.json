@@ -9,8 +9,7 @@
       "When you are offline, Calendar, Tasks and Contacts tell you whether changes sync later or need a connection."
     ],
     "experimental": [
-      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Turn on External sharing to get its own tab, “Apps and AI agents”, under Settings › Sharing. The server can read what you share there.", "href": "/settings/experimental#external-calendar-sharing" }
+      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" }
     ]
   },
   "it": {
@@ -22,8 +21,7 @@
       "Quando sei offline, Calendario, Attività e Contatti indicano se le modifiche si sincronizzano più tardi o richiedono una connessione."
     ],
     "experimental": [
-      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Attiva “External sharing” per avere la scheda “Apps and AI agents” in Impostazioni › Condivisione. Il server può leggere ciò che condividi lì.", "href": "/settings/experimental#external-calendar-sharing" }
+      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" }
     ]
   },
   "de": {
@@ -35,8 +33,7 @@
       "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, ob Änderungen später synchronisiert werden oder eine Verbindung brauchen."
     ],
     "experimental": [
-      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Schalte „External sharing“ ein, dann erscheint unter Einstellungen › Freigaben der Tab „Apps and AI agents“. Was du dort teilst, kann der Server lesen.", "href": "/settings/experimental#external-calendar-sharing" }
+      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" }
     ]
   }
 }

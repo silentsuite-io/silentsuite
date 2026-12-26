@@ -316,7 +316,7 @@ ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED=1
 Check that the authenticated `GET /api/v1/outbound-caldav/capability?kinds=1`
 response includes `"agentPairing": true`. The verification address should be
 `https://app.example.com/settings/external-sharing`, with no code in the URL.
-The owner still has to enable External sharing in the web app.
+The owner approves each request in the web app under **Settings → Sharing → AI agents**.
 
 To stop pairing, set `ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED=0`, restart
 all workers and drain in-flight requests. Pairing routes should return 404

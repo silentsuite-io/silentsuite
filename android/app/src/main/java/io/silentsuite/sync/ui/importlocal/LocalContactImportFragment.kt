@@ -1,7 +1,6 @@
 package io.silentsuite.sync.ui.importlocal
 
 import android.accounts.Account
-import android.app.Dialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -16,6 +15,7 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.silentsuite.sync.R
@@ -24,7 +24,6 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalAddressBook
-import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.webapp.WebTransfers
 import kotlinx.coroutines.Dispatchers
@@ -146,42 +145,38 @@ class LocalContactImportFragment : Fragment() {
         }
         if (importInProgress) return
         importInProgress = true
-        val progressDialog = ProgressDialogHelper.createHorizontal(
-            requireContext(),
-            R.string.import_dialog_title,
-            getString(R.string.import_dialog_adding_entries),
-            iconRes = R.drawable.ic_import_export_black
-        )
-        progressDialog.show()
+        val progress = DeviceImportProgress(this)
         val applicationContext = requireContext().applicationContext
         val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    doImportContacts(localAddressBook, progressDialog, identity, applicationContext, profile)
-                        .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
+                    val written = ResultFragment.ImportResult()
+                    try {
+                        doImportContacts(localAddressBook, progress, written, identity, applicationContext, profile)
+                    } finally {
+                        // Closing the activity can cancel the next row after earlier rows were saved.
+                        if (written.changed && identity.validate(applicationContext))
+                            ResultFragment.syncAfterImport(applicationContext, identity.account, written)
+                    }
                 }
+            } catch (_: ImportCancelled) {
+                return@launch
             } finally {
+                progress.close()
                 importInProgress = false
             }
-
-            val currentActivity = activity
-            if (currentActivity == null) {
-                Logger.log.warning("Activity is null on import.")
-                return@launch
+            lifecycle.withResumed {
+                if (activity?.isFinishing == false) onImportResult(result)
             }
-
-            if (progressDialog.isShowing && !currentActivity.isDestroyed && !currentActivity.isFinishing) {
-                progressDialog.dismiss()
-            }
-            onImportResult(result)
         }
     }
 
-    private fun doImportContacts(
+    private suspend fun doImportContacts(
         localAddressBook: LocalAddressBook,
-        progressDialog: Dialog,
+        progress: DeviceImportProgress,
+        written: ResultFragment.ImportResult,
         identity: CollectionLifecycleIdentity,
         applicationContext: Context,
         profile: String?,
@@ -200,21 +195,29 @@ class LocalContactImportFragment : Fragment() {
                         failureMessage = DeviceImportAccess.destinationProblem(destination)?.let { applicationContext.getString(it) }
                     }
                 }
+                val generation = addressBook.importGeneration(applicationContext)
                 val source = LocalAddressBook(applicationContext, localAddressBook.account, provider)
-                val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 val result = DeviceImporter.copyContacts(source, addressBook,
                     stillCurrent = current,
-                    progress = { done, total ->
-                        activity?.runOnUiThread {
-                            progressBar.max = total
-                            progressBar.progress = done
-                        }
-                    })
+                    choose = {
+                        val choice = chooseDuplicates()
+                        val checked = DeviceImporter.destinationAddressBook(applicationContext, account, provider, uid)
+                        if (checked !is DeviceImporter.Destination.Ready || checked.collection.account != addressBook.account ||
+                            checked.collection.importGeneration(applicationContext) != generation)
+                            throw DeviceImporter.StaleRoute()
+                        choice
+                    },
+                    result = written,
+                    progress = progress::update)
                 if (!current()) return staleImportResult()
                 return result
             } finally {
                 provider.release()
             }
+        } catch (e: ImportCancelled) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: DeviceImporter.StaleRoute) {
             return staleImportResult()
         } catch (e: SecurityException) {

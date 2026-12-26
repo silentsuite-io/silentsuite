@@ -29,6 +29,11 @@ import io.silentsuite.sync.ui.webapp.WebTransfers
 import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.utils.TaskProviderHandling
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
@@ -174,7 +179,8 @@ class ImportFragment : DialogFragment() {
                                 throw FileNotFoundException("Failed to open selected file.")
                             inputStream = requireActivity().contentResolver.openInputStream(uri)
 
-                            Thread(ImportEntriesLoader(requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE))).start()
+                            val loader = ImportEntriesLoader(requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE))
+                            lifecycleScope.launch { loader.run() }
                         } catch (e: Exception) {
                             activeProcessWork = false
                             Logger.log.severe("File select error: ${e.javaClass.name}")
@@ -218,21 +224,13 @@ class ImportFragment : DialogFragment() {
         it.failureMessage = context?.getString(messageResId) ?: fallbackMessage
     }
 
-    private inner class ImportEntriesLoader(private val profile: String?) : Runnable {
+    private inner class ImportEntriesLoader(private val profile: String?) {
         private fun finishParsingFile(length: Int) {
-            if (activity == null) {
-                return
-            }
-
-            requireActivity().runOnUiThread { dialog?.let { setDialogAddEntries(it, length) } }
+            activity?.runOnUiThread { dialog?.let { setDialogAddEntries(it, length) } }
         }
 
         private fun entryProcessed() {
-            if (activity == null) {
-                return
-            }
-
-            requireActivity().runOnUiThread {
+            activity?.runOnUiThread {
                 dialog?.let {
                     val progressBar = ProgressDialogHelper.getProgressBar(it)
                     progressBar.incrementProgressBy(1)
@@ -240,22 +238,26 @@ class ImportFragment : DialogFragment() {
             }
         }
 
-        override fun run() {
+        suspend fun run() {
             val result = try {
-                loadInBackground()
-            } catch (e: RuntimeException) {
+                withContext(Dispatchers.IO) { loadInBackground() }
+            } catch (_: ImportCancelled) {
+                activeProcessWork = false
+                dismissAllowingStateLoss()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 Logger.log.severe("Import failed unexpectedly: ${e.javaClass.name}")
                 safeFailureResult(
                         R.string.import_dialog_unexpected_failure,
                         "The import could not be completed. Please try again or report the problem."
                 )
             }
-
-            val importActivity = activity ?: return
-            importActivity.runOnUiThread { loadFinished(result) }
+            if (isAdded) loadFinished(result)
         }
 
-        fun loadInBackground(): ImportResult {
+        suspend fun loadInBackground(): ImportResult {
             val result = ImportResult()
 
             try {
@@ -272,8 +274,12 @@ class ImportFragment : DialogFragment() {
 
                 try {
                     val current = WebTransfers.importGuard(context, identity, profile)
+                    val missingUid = { entry: String ->
+                        DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
+                    }
+                    val progress = { _: Int, _: Int -> entryProcessed() }
                     if (enumType == CollectionInfo.Type.CALENDAR) {
-                        val events = Event.eventsFromReader(importReader, null)
+                        val events = Event.eventsFromReader(importReader, missingUid = missingUid)
 
                         if (events.isEmpty()) {
                             Logger.log.warning("No calendar events found in selected file.")
@@ -294,47 +300,27 @@ class ImportFragment : DialogFragment() {
                         }
 
                         try {
-                            val localCalendar: LocalCalendar?
-                            try {
-                                localCalendar = LocalCalendar.findByName(account, provider, LocalCalendar.Factory, uid)
-                                if (localCalendar == null) {
-                                    result.e = FileNotFoundException("Failed to load local resource.")
-                                    return result
-                                }
-                            } catch (e: CalendarStorageException) {
-                                Logger.log.info("Import lookup failed: ${e.javaClass.name}")
-                                result.e = e
-                                return result
-                            } catch (e: FileNotFoundException) {
-                                Logger.log.info("Import lookup failed: ${e.javaClass.name}")
-                                result.e = e
-                                return result
-                            }
-
-                            for (event in events) {
-                                if (!current())
-                                    return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                                try {
-                                    var localEvent = localCalendar.findByUid(event.uid!!)
-                                    if (localEvent != null) {
-                                        localEvent.updateAsDirty(event)
-                                        result.updated++
-                                    } else {
-                                        localEvent = LocalEvent(localCalendar, event, event.uid, null)
-                                        localEvent.addAsDirty()
-                                        result.added++
-                                    }
-                                } catch (e: CalendarStorageException) {
-                                    Logger.log.warning("Calendar import entry failed: ${e.javaClass.name}")
-                                }
-
-                                entryProcessed()
+                            fun destination() = DeviceImporter.destinationCalendar(account, provider, uid)
+                            val ready = destination()
+                            if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
+                            val calendar = ready.collection
+                            importBatch(events, result, { requireNotNull(it.uid) }, calendar::importMatches,
+                                choose = {
+                                    val choice = chooseDuplicates()
+                                    val checked = destination()
+                                    if (checked !is DeviceImporter.Destination.Ready || checked.collection.id != calendar.id)
+                                        throw DeviceImporter.StaleRoute()
+                                    choice
+                                }, stillCurrent = current, progress = progress) { event, target, existing ->
+                                event.uid = target
+                                if (existing != null) existing.updateAsDirty(event)
+                                else LocalEvent(calendar, event, target, null).addAsDirty()
                             }
                         } finally {
                             provider.release()
                         }
                     } else if (enumType == CollectionInfo.Type.TASKS) {
-                        val tasks = Task.tasksFromReader(importReader)
+                        val tasks = Task.tasksFromReader(importReader, missingUid)
 
                         if (tasks.isEmpty()) {
                             Logger.log.warning("No tasks found in selected file.")
@@ -361,37 +347,19 @@ class ImportFragment : DialogFragment() {
                         }
 
                         try {
-                            val localTaskList: LocalTaskList?
-                            try {
-                                localTaskList = LocalTaskList.findByName(account, provider, LocalTaskList.Factory, uid)
-                                if (localTaskList == null) {
-                                    result.e = FileNotFoundException("Failed to load local resource.")
-                                    return result
-                                }
-                            } catch (e: FileNotFoundException) {
-                                Logger.log.info("Import lookup failed: ${e.javaClass.name}")
-                                result.e = e
-                                return result
-                            }
-
-                            for (task in tasks) {
-                                if (!current())
-                                    return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                                try {
-                                    var localTask = localTaskList.findByUid(task.uid!!)
-                                    if (localTask != null) {
-                                        localTask.updateAsDirty(task)
-                                        result.updated++
-                                    } else {
-                                        localTask = LocalTask(localTaskList, task, task.uid, null)
-                                        localTask.addAsDirty()
-                                        result.added++
-                                    }
-                                } catch (e: CalendarStorageException) {
-                                    Logger.log.warning("Task import entry failed: ${e.javaClass.name}")
-                                }
-
-                                entryProcessed()
+                            fun destination() = LocalTaskList.findByName(account, provider, LocalTaskList.Factory, uid)
+                            val list = destination() ?: throw FileNotFoundException()
+                            importBatch(tasks, result, { requireNotNull(it.uid) }, list::importMatches,
+                                choose = {
+                                    val choice = chooseDuplicates()
+                                    if (TaskProviderHandling.getWantedTaskSyncProvider(context) != providerName ||
+                                        destination()?.id != list.id) throw DeviceImporter.StaleRoute()
+                                    choice
+                                }, stillCurrent = current, progress = progress,
+                                prepare = { it.remapTaskLinks(tasks) }) { task, target, existing ->
+                                task.uid = target
+                                if (existing != null) existing.updateAsDirty(task)
+                                else LocalTask(list, task, target, null).addAsDirty()
                             }
                         } finally {
                             provider.close()
@@ -399,7 +367,7 @@ class ImportFragment : DialogFragment() {
                     } else if (enumType == CollectionInfo.Type.ADDRESS_BOOK) {
                         val uidToLocalId = HashMap<String?, Long>()
                         val downloader = ContactsSyncManager.ResourceDownloader(context)
-                        val parseResult = Contact.fromReaderLenient(importReader, downloader)
+                        val parseResult = Contact.fromReaderLenient(importReader, downloader, missingUid)
                         val contacts = parseResult.contacts
                         result.failed = parseResult.failed.toLong()
 
@@ -422,69 +390,49 @@ class ImportFragment : DialogFragment() {
                         }
 
                         try {
-                            val localAddressBook = LocalAddressBook.findByUid(context, provider, account, uid)
-                            if (localAddressBook == null) {
-                                result.e = FileNotFoundException("Failed to load local address book.")
-                                return result
-                            }
-
-                            for (contact in contacts.filter { contact -> !contact.group }) {
-                                if (!current())
-                                    return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                                try {
-                                    var localContact = localAddressBook.findByUid(contact.uid!!) as LocalContact?
-                                    var addedContact = false
-
-                                    if (localContact != null) {
-                                        localContact.updateAsDirty(contact)
+                            fun destination() = DeviceImporter.destinationAddressBook(context, account, provider, uid)
+                            val ready = destination()
+                            if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
+                            val book = ready.collection
+                            val generation = book.importGeneration(context)
+                            // Groups refer to source UIDs even when a member was copied under a new UID.
+                            val ordered = contacts.sortedBy { it.group }
+                            val memberCounts = contacts.filterNot { it.group }.groupingBy { it.uid }.eachCount()
+                            importBatch(ordered, result, { requireNotNull(it.uid) }, book::importMatches,
+                                choose = {
+                                    val choice = chooseDuplicates()
+                                    val checked = destination()
+                                    if (checked !is DeviceImporter.Destination.Ready || checked.collection.account != book.account ||
+                                        checked.collection.importGeneration(context) != generation)
+                                        throw DeviceImporter.StaleRoute()
+                                    choice
+                                }, stillCurrent = current, progress = progress,
+                                skipped = { card, existing ->
+                                    if (!card.group && existing is LocalContact)
+                                        uidToLocalId[card.uid] = checkNotNull(existing.id)
+                                }) { card, target, existing ->
+                                val original = card.uid
+                                card.uid = target
+                                if (card.group) {
+                                    // Never partially replace a group's membership after a failed or ambiguous match.
+                                    val members = card.members.map { member ->
+                                        when (memberCounts[member]) {
+                                            null -> checkNotNull((book.importMatches(member).singleOrNull() as? LocalContact)?.id)
+                                            1 -> checkNotNull(uidToLocalId[member])
+                                            else -> error("Ambiguous group member")
+                                        }
+                                    }
+                                    if (existing != null) (existing as LocalGroup).updateAsDirty(card, members)
+                                    else LocalGroup(book, card, target, null).createAsDirty(members)
+                                } else {
+                                    val row = if (existing != null) {
+                                        (existing as LocalContact).apply { updateAsDirty(card) }
                                     } else {
-                                        localContact = LocalContact(localAddressBook, contact, contact.uid, null)
-                                        localContact.createAsDirty()
-                                        addedContact = true
+                                        LocalContact(book, card, target, null).apply { createAsDirty() }
                                     }
-
-                                    uidToLocalId[contact.uid] = localContact.id!!
-                                    // The contact's labels (CATEGORIES) are projected by createAsDirty/updateAsDirty.
-
-                                    if (addedContact)
-                                        result.added++
-                                    else
-                                        result.updated++
-                                } catch (e: ContactsStorageException) {
-                                    result.failed++
-                                    Logger.log.warning("Contact import entry failed: ${e.javaClass.name}")
+                                    uidToLocalId[original] = checkNotNull(row.id)
                                 }
-
-                                entryProcessed()
                             }
-
-                            for (contact in contacts.filter { contact -> contact.group }) {
-                                if (!current())
-                                    return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                                try {
-                                    val memberIds = contact.members.mapNotNull { memberUid ->
-                                        uidToLocalId[memberUid]
-                                    }
-
-                                    val group = contact
-                                    var localGroup: LocalGroup? = localAddressBook.findByUid(group.uid!!) as LocalGroup?
-
-                                    if (localGroup != null) {
-                                        localGroup.updateAsDirty(group, memberIds)
-                                        result.updated++
-                                    } else {
-                                        localGroup = LocalGroup(localAddressBook, group, group.uid, null)
-                                        localGroup.createAsDirty(memberIds)
-                                        result.added++
-                                    }
-                                } catch (e: ContactsStorageException) {
-                                    result.failed++
-                                    Logger.log.warning("Contact group import entry failed: ${e.javaClass.name}")
-                                }
-
-                                entryProcessed()
-                            }
-
                         } finally {
                             provider.release()
                         }
@@ -494,6 +442,9 @@ class ImportFragment : DialogFragment() {
                     inputStream = null
                 }
 
+                return result
+            } catch (e: DeviceImporter.StaleRoute) {
+                result.e = e
                 return result
             } catch (e: FileNotFoundException) {
                 result.e = e

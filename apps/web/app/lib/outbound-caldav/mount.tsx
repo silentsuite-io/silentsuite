@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useConnectedCalendars } from '@/app/stores/connected-calendars'
 import { useSyncStore } from '@/app/stores/use-sync-store'
-import type { Poller, PublisherStatus } from './poll'
+import type { Poller, PublisherStatus, ShareHints } from './poll'
 import { ControlError } from './control'
 import { openOwnerScope, useCanShare, useExternalSharingEnabled, useOutboundSession, useOutboundStatusStore } from './session'
 
@@ -42,17 +43,42 @@ function watchSourceWrites(poller: Poller, passive: boolean) {
   }
 }
 
+function watchForShares(poller: Poller) {
+  const unsubscribe = [
+    useOutboundStatusStore.subscribe((s, prior) => {
+      if (s.viewers !== prior.viewers || s.changes !== prior.changes) poller.look()
+    }),
+    useConnectedCalendars.subscribe((s, prior) => {
+      if (s.sharingApprovals && s.sharingApprovals !== prior.sharingApprovals) poller.look()
+    }),
+  ]
+  return () => { for (const remove of unsubscribe) remove() }
+}
+
 export function ExternalSharingPublisher() {
   const session = useOutboundSession()
+  const hints = useMemo((): ShareHints | undefined => {
+    if (!session) return
+    // A reconnect can precede the sync that reports a new approval. Keep the
+    // local creation signal for this session only, even after leaving Sharing.
+    const initial = useOutboundStatusStore.getState().changes
+    return {
+      viewed: () => useOutboundStatusStore.getState().viewers > 0,
+      approved: () => useOutboundStatusStore.getState().changes !== initial
+        || useConnectedCalendars.getState().sharingApprovals !== '',
+    }
+  }, [session])
   const enabled = useExternalSharingEnabled(session)
   const canShare = useCanShare(enabled)
-  // Every signed-in session that can write keeps existing scheduling shares current, opted in or not.
+  // Without sharing pages, a session that can write still keeps existing scheduling shares current.
   const canWrite = useAuthStore((s) => s.isAuthenticated && s.canWrite())
   const online = useSyncStore((s) => s.isOnline)
   const passive = !enabled && canWrite
+  // An account that cannot write has nothing to publish. Only a sharing page needs to know the server's support.
+  const viewedOnly = useOutboundStatusStore((s) => !canShare && s.viewers > 0)
 
   useEffect(() => {
-    if (!session || !online || (!enabled && !passive)) return
+    if (!session || !online || !(canShare || passive || viewedOnly)) return
     const scope = openOwnerScope(session, passive ? 'passive' : canShare ? 'write' : 'enabled')
     const saveStatus = (status: PublisherStatus) => {
       if (!passive && !scope.signal.aborted) useOutboundStatusStore.setState({ current: { session, status } })
@@ -61,9 +87,9 @@ export function ExternalSharingPublisher() {
     if (canShare || passive) {
       void Promise.all([import('./poll'), import('./projection')]).then(([{ startPolling }, projection]) => {
         scope.assertCurrent()
-        const poller = startPolling({ ...scope, projection }, scope.signal, saveStatus, passive)
-        const unwatch = watchSourceWrites(poller, passive)
-        stop = () => { unwatch(); poller.stop() }
+        const poller = startPolling({ ...scope, projection }, scope.signal, saveStatus, passive ? undefined : hints)
+        const unwatch = [watchSourceWrites(poller, passive), ...(passive ? [] : [watchForShares(poller)])]
+        stop = () => { for (const remove of unwatch) remove(); poller.stop() }
       }).catch(() => saveStatus({ availability: 'unavailable' }))
     } else {
       void scope.control.capability().then(() => saveStatus({ availability: 'ready' })).catch((error) => {
@@ -75,7 +101,7 @@ export function ExternalSharingPublisher() {
       stop?.()
       if (useOutboundStatusStore.getState().current?.session === session) useOutboundStatusStore.setState({ current: null })
     }
-  }, [session, enabled, online, canShare, passive])
+  }, [session, hints, enabled, online, canShare, passive, viewedOnly])
 
   return null
 }

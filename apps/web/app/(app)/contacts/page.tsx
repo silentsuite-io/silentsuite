@@ -247,6 +247,9 @@ function ContactListItem({
   const primaryEmail = contact.emails[0]?.value ?? ''
   const primaryPhone = contact.phones[0]?.value ?? ''
   const favoriteLabel = useFavoriteLabel()
+  const ct = useTranslations('ContactsPage')
+  // A refused edit is still shown here, so it is marked as in the open contact.
+  const notSaved = useContactStore((s) => s.contactSaveStates[contact.id] === 'refused')
 
   return (
     <div
@@ -262,9 +265,13 @@ function ContactListItem({
         <div className="line-clamp-2 break-words text-sm font-medium text-[rgb(var(--foreground))]">
           {contact.displayName}
         </div>
-        <div className="truncate text-xs text-[rgb(var(--muted))]">
-          {primaryEmail || primaryPhone || ''}
-        </div>
+        {notSaved ? (
+          <div className="text-xs text-red-700 dark:text-red-400">{ct('notSaved')}</div>
+        ) : (
+          <div className="truncate text-xs text-[rgb(var(--muted))]">
+            {primaryEmail || primaryPhone || ''}
+          </div>
+        )}
         </div>
       </button>
       <button
@@ -335,8 +342,11 @@ function ContactForm({
   const ct = useTranslations('ContactsPage')
   const workspace = useTranslations('ContactsWorkspace')
 
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const typed = useRef(false)
+
   // Focus trap: keep Tab cycling within the modal
-  useFocusTrap(modalRef)
+  useFocusTrap(modalRef, !confirmDiscard)
 
   useEffect(() => {
     mounted.current = true
@@ -346,15 +356,23 @@ function ContactForm({
   const close = useCallback(() => {
     if (!submitting.current) onClose()
   }, [onClose])
-  useAndroidOverlayBack(true, close, !saving)
+  // Escape, a click beside the form and Android Back are easily meant for something else.
+  const leave = useCallback(() => {
+    if (typed.current && !submitting.current) setConfirmDiscard(true)
+    else close()
+  }, [close])
+  useAndroidOverlayBack(true, leave, !saving)
+  useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
 
   useEffect(() => {
+    // The question handles its own Escape.
+    if (confirmDiscard) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') leave()
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [close])
+  }, [leave, confirmDiscard])
 
   // Only address books the account may write to are offered, and the default is one of them.
   const writableLists = useMemo(() => contactLists.filter(canWriteCollection), [contactLists])
@@ -390,6 +408,9 @@ function ContactForm({
   const [categories, setCategories] = useState<string[]>([])
   const displayName = personalDisplayName(given, family) || organization.trim()
   const hasDisplayName = Boolean(displayName)
+  typed.current = [given, additional, family, prefix, suffix, photoUrl, organization, title, birthday, notes].some(Boolean)
+    || [departments, categories, withoutEmptyProperties(unknownProperties)].some((list) => list.some(Boolean))
+    || phones.some(hasContactValue) || emails.some(hasContactValue) || addresses.some(hasContactValue)
 
   const handlePhotoChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -464,9 +485,10 @@ function ContactForm({
   // Rendered into the body: the page's `main` is its own stacking context, so
   // inside it the form painted under the bottom nav and the nav stayed tappable.
   return createPortal(
+    <>
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 md:items-start md:p-4 md:pt-16">
       {/* Backdrop */}
-      <div className="fixed inset-0" aria-hidden="true" onClick={close} />
+      <div className="fixed inset-0" aria-hidden="true" onClick={leave} />
       <div ref={modalRef} role="dialog" aria-modal="true" aria-label={workspace('newContact')} className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-8 pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
         {/* Drag indicator (mobile) */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[rgb(var(--border))] md:hidden" />
@@ -707,7 +729,17 @@ function ContactForm({
           </div>
         </form>
       </div>
-    </div>,
+    </div>
+    {confirmDiscard && (
+      <ConfirmDialog
+        title={ct('discardTitle')}
+        message={ct('discardMessage')}
+        confirmLabel={ct('discard')}
+        onConfirm={close}
+        onCancel={() => setConfirmDiscard(false)}
+      />
+    )}
+    </>,
     document.body,
   )
 }

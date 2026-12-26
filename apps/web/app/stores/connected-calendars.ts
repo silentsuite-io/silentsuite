@@ -16,8 +16,10 @@ export type Proposal = { uid: string; calendarId: string; body: ReplicaOperation
 export type UnrestoredDraft = { id: string; rev: number; calendarId: string }
 type LinkedEvent = CalendarEvent & { revision?: string; linked: { update: boolean; delete: boolean; scheduled: boolean; participants: string[] } }
 type Calendar = CalendarList & { control: ReplicaSnapshot['control'] }
-type State = { calendars: Calendar[]; events: LinkedEvent[]; proposals: Proposal[]; unrestoredDrafts: UnrestoredDraft[]; unavailable: boolean }
-const empty: State = { calendars: [], events: [], proposals: [], unrestoredDrafts: [], unavailable: false }
+type State = { calendars: Calendar[]; events: LinkedEvent[]; proposals: Proposal[]; unrestoredDrafts: UnrestoredDraft[]; unavailable: boolean
+  /** Revision of the account's encrypted sharing approvals, or empty when it has never shared outside SilentSuite. */
+  sharingApprovals: string }
+const empty: State = { calendars: [], events: [], proposals: [], unrestoredDrafts: [], unavailable: false, sharingApprovals: '' }
 export const useConnectedCalendars = create<State>(() => empty)
 
 let opened = new WeakMap<CalendarEvent, { epoch: number; snapshot: ReplicaSnapshot; record: ReplicaEvent }>()
@@ -178,9 +180,16 @@ export async function refreshConnectedCalendars() {
   let unavailable = false
   try {
     check()
-    const collections = await core.listCollections(account, core.EXTERNAL_CALDAV_TYPE)
+    // This request runs at every start and return anyway, so it also tells the share publisher about new shares.
+    const collections = await core.listCollections(account, [core.EXTERNAL_CALDAV_TYPE, core.COLLECTION_TYPE_SHARING_APPROVALS])
     check()
-    for (const collection of collections) {
+    const sharingApprovals = collections.get(core.COLLECTION_TYPE_SHARING_APPROVALS)!
+      .filter(collection => collection.getCollectionType() === core.COLLECTION_TYPE_SHARING_APPROVALS)
+      .map(collection => collection.uid + ':' + collection.stoken).sort().join()
+    if (ticket === generation && sharingApprovals !== useConnectedCalendars.getState().sharingApprovals) {
+      useConnectedCalendars.setState({ sharingApprovals })
+    }
+    for (const collection of collections.get(core.EXTERNAL_CALDAV_TYPE)!) {
       // The server also returns legacy null-type memberships when filtering by type.
       if (collection.getCollectionType() !== core.EXTERNAL_CALDAV_TYPE) continue
       const snapshot = await core.readReplicaCalendar(account, collection, check)

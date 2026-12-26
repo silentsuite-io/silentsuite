@@ -6,6 +6,7 @@ import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays
 import { useLocale, useTranslations } from 'next-intl'
 import { LabelEditor } from '@/app/components/LabelEditor'
 import { useCalendarStore, type CalendarSaveError, type CalendarSaveOutcome, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
+import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -622,6 +623,12 @@ export function EventDialog({
   const savingScope = useRef(false)
   // Keep the dialog and its input when a save needs the user to retry.
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Escape closes the dialog during a save; a failure is then said in a toast.
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => { closed.current = true }
+  }, [])
 
   // Scope dialog state (recurring edit/delete)
   const [scopeDialog, setScopeDialog] = useState<{
@@ -726,6 +733,26 @@ export function EventDialog({
    * (offline) save says so; the event is opened again to send once it has synced. A write that did
    * not happen is said, and the editor stays open with what was typed.
    */
+  /** The version of the event the person has seen: as opened, or as a message here pointed out. */
+  const seen = useRef(event)
+  const sayNotSaved = useCallback((outcome: CalendarSaveOutcome) => {
+    const { events, openEventDeleted } = useCalendarStore.getState()
+    const live = events.find((e) => e.id === event?.id)
+    if (live && outcome === 'conflict') seen.current = live
+    const message = te(!live && openEventDeleted?.id === event?.id ? 'deletedElsewhere'
+      : outcome === 'conflict' ? 'changedElsewhere' : 'notSaved')
+    setSaveError(message)
+    return message
+  }, [event, te])
+  /** Whether a sync changed what `patch` would replace, or deleted the event; it is then said. */
+  const overtaken = useCallback((patch: Partial<CalendarEvent>): boolean => {
+    const { events, openEventDeleted } = useCalendarStore.getState()
+    const live = events.find((e) => e.id === event?.id)
+    if (live ? !changedSinceOpened<CalendarEvent>(seen.current!, live, patch) : openEventDeleted?.id !== event?.id) return false
+    sayNotSaved('conflict')
+    return true
+  }, [event, sayNotSaved])
+
   const finishInvitation = useCallback((outcome: CalendarSaveOutcome, spec: DeliverySpec, detached = false) => {
     if (!isCurrentAccountEpoch(openedEpoch)) return
     if (outcome === 'conflict' || outcome === 'failed') {
@@ -917,7 +944,15 @@ export function EventDialog({
         }
 
         if (isConnected) await updateEvent(event.id, formPatch, event)
-        else await updateEvent(event.id, formPatch)
+        else {
+          if (overtaken(formPatch)) return
+          const outcome = await updateEvent(event.id, formPatch)
+          if (!isCurrentAccountEpoch(openedEpoch)) return
+          if (outcome === 'conflict' || outcome === 'failed') {
+            sayNotSaved(outcome)
+            return
+          }
+        }
       } else {
         const { start, effectiveEnd } = resolveTimes(undefined, initialInputs, typed)
         const invitingNew = inviting && guests.length > 0
@@ -1016,6 +1051,8 @@ export function EventDialog({
     organizer,
     openedInvitation,
     finishInvitation,
+    overtaken,
+    sayNotSaved,
     target,
   ])
 
@@ -1025,6 +1062,10 @@ export function EventDialog({
 
   const handleDelete = useCallback(async () => {
     if (!isEdit || !canDelete || !isCurrentAccountEpoch(openedEpoch)) return
+    if (useCalendarStore.getState().openEventDeleted?.id === event.id) {
+      onClose()
+      return
+    }
 
     const cancelling = inviteEligible && inviteAccess.kind === 'on' && isInvitedEvent(event)
     if (isRecurringNow) {
@@ -1189,8 +1230,27 @@ export function EventDialog({
         const chosenScope = seriesUntouched ? 'this' : scope
         setScopeDialog(null)
         if (chosenScope === 'all' && !isConnected) {
-          void updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate)
-          onClose()
+          if (overtaken(patch)) return
+          savingScope.current = true
+          setSaving(true)
+          setSaveError(null)
+          try {
+            // The series as listed now, so that a save that did not happen puts it back. Offline a
+            // move to another calendar is queued, which a save at one revision never is.
+            const listed = patch.calendarId !== undefined && !navigator.onLine
+              ? undefined : useCalendarStore.getState().events.find((e) => e.id === event.id)
+            const outcome = await updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate, listed)
+            if (!isCurrentAccountEpoch(openedEpoch)) return
+            if (outcome === 'conflict' || outcome === 'failed') {
+              const message = sayNotSaved(outcome)
+              if (closed.current) showErrorToast(message)
+            } else onClose()
+          } catch {
+            if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
+          } finally {
+            savingScope.current = false
+            setSaving(false)
+          }
           return
         }
 
@@ -1241,6 +1301,8 @@ export function EventDialog({
       ownOverride,
       inviteAccess.kind,
       finishInvitation,
+      overtaken,
+      sayNotSaved,
     ],
   )
 
@@ -1464,8 +1526,8 @@ export function EventDialog({
                 <p className="mt-2 text-center text-xs text-red-500" role="alert">
                   {saveError}
                 </p>
-                {/* Being offline is not a failure to report. */}
-                {saveError !== te('connectBeforeSaving') && (
+                {/* Being offline, or another device's change, is not a failure to report. */}
+                {!(['connectBeforeSaving', 'changedElsewhere', 'deletedElsewhere'] as const).some((key) => saveError === te(key)) && (
                   <div className="text-center"><ReportFailureLink code="event_save_failed" newTab /></div>
                 )}
               </>

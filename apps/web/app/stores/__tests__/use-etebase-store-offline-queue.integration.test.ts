@@ -62,6 +62,14 @@ vi.setConfig({ testTimeout: 15_000 })
 const offlineError = () => new TypeError('Failed to fetch')
 const collection = (uid: string) => ({ uid, accessLevel: 1, getMeta: vi.fn(() => ({})) })
 const cachedItem = (uid: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => 'OLD') })
+/** An item as the server saved it: events and tasks are written only at its revision. */
+const savedItem = (uid: string, content = 'OLD') => {
+  const item = {
+    ...cachedItem(uid), getContent: vi.fn(async () => content), setContent: vi.fn(async (_content: string) => {}),
+    etag: 'rev-1', encryptedItem: { lastEtag: 'rev-1' }, _clone: () => ({ ...item, encryptedItem: { ...item.encryptedItem } }),
+  }
+  return item
+}
 const remoteItem = (uid: string, content: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => content) })
 
 function setAccount(options: {
@@ -825,9 +833,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     ['updateItem', async () => useEtebaseStore.getState().updateItem('calendar', 'item-1', 'NEW'), 'update'],
     ['deleteItem', async () => useEtebaseStore.getState().deleteItem('calendar', 'item-1'), 'delete'],
   ] as const)('%s cached offline fallback enqueues with the captured owner', async (_name, mutate, expectedType) => {
-    setAccount({ items: [{ uid: 'item-1', collectionUid: 'col-1', item: cachedItem('item-1') }] })
-    coreMock.updateItem.mockRejectedValueOnce(offlineError())
-    coreMock.deleteItem.mockRejectedValueOnce(offlineError())
+    const manager = setAccount({ items: [{ uid: 'item-1', collectionUid: 'col-1', item: savedItem('item-1') }] })
+    Object.assign(manager, { transaction: vi.fn().mockRejectedValueOnce(offlineError()) })
     await mutate()
     await expectOwned([expectedType])
   })
@@ -836,9 +843,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     ['updateItem', async () => useEtebaseStore.getState().updateItem('calendar', 'item-1', 'NEW'), false],
     ['deleteItem', async () => useEtebaseStore.getState().deleteItem('calendar', 'item-1'), false],
   ] as const)('%s quietly cancels at its real queue put boundary', async (_name, mutate, expectedResult) => {
-    setAccount({ items: [{ uid: 'item-1', collectionUid: 'col-1', item: cachedItem('item-1') }] })
-    coreMock.updateItem.mockRejectedValueOnce(offlineError())
-    coreMock.deleteItem.mockRejectedValueOnce(offlineError())
+    const manager = setAccount({ items: [{ uid: 'item-1', collectionUid: 'col-1', item: savedItem('item-1') }] })
+    Object.assign(manager, { transaction: vi.fn().mockRejectedValueOnce(offlineError()) })
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const putSpy = changeAccountWhenQueuePutRuns(switchAccountAtBoundary)
     try {
@@ -955,7 +961,8 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
 
     await useSyncStore.getState().replayOfflineQueue()
 
-    expect(await getAll(queueGuard())).toEqual([original!])
+    // A complete listing without the event cannot take its edit: Retry and Discard are offered.
+    expect(await getAll(queueGuard())).toEqual([{ ...original!, ...(name === 'update item' ? { status: 'failed' } : {}) }])
     expect(coreMock.createItem).not.toHaveBeenCalled()
     expect(coreMock.updateItem).not.toHaveBeenCalled()
     expect(coreMock.deleteItem).not.toHaveBeenCalled()
@@ -985,8 +992,9 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
   it('fresh create publishes the returned item atomically, removes temp maps, and supports immediate update', async () => {
     const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:fresh-create\r\nEND:VEVENT\r\nEND:VCALENDAR'
     const temp = cachedItem('temp-1')
-    const created = remoteItem('server-fresh', content)
-    setAccount({ items: [{ uid: 'temp-1', collectionUid: 'col-1', item: temp }] })
+    const created = savedItem('server-fresh', content)
+    const transaction = vi.fn(async (_items: any[]) => {})
+    Object.assign(setAccount({ items: [{ uid: 'temp-1', collectionUid: 'col-1', item: temp }] }), { transaction })
     await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-1', content, tempId: 'temp-1' }, queueGuard())
     coreMock.createItem.mockResolvedValueOnce(created)
 
@@ -1001,9 +1009,9 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     expect(state.itemCollectionMap.has('temp-1')).toBe(false)
     expect(await getAll(queueGuard())).toEqual([])
 
-    coreMock.updateItem.mockResolvedValueOnce(created)
-    await useEtebaseStore.getState().updateItem('calendar', 'server-fresh', 'UPDATED')
-    expect(coreMock.updateItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'col-1' }), created, 'UPDATED', undefined)
+    expect(await useEtebaseStore.getState().updateItem('calendar', 'server-fresh', 'UPDATED')).toBe('remote')
+    expect(created.setContent).toHaveBeenCalledExactlyOnceWith('UPDATED')
+    expect(transaction).toHaveBeenCalledTimes(1)
   })
 
   it('account boundary inside create cache publication publishes nothing and leaves a reconciliable checkpoint', async () => {
@@ -1094,9 +1102,10 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
 
   it('response loss after server commit is reconciled by PIM UID without a second create', async () => {
     const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:response-loss-logical\r\nEND:VEVENT\r\nEND:VCALENDAR'
-    const created = remoteItem('server-contact', content)
+    const created = savedItem('server-contact', content)
     const remote: any[] = []
-    setAccount({ collections: [collection('col-1')] })
+    const transaction = vi.fn(async (_items: any[]) => {})
+    Object.assign(setAccount({ collections: [collection('col-1')] }), { transaction })
     await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-1', content, tempId: 'temp-1' }, queueGuard())
     coreMock.listItems.mockImplementation(async () => ({ items: remote, stoken: null, done: true }))
     coreMock.createItem.mockImplementationOnce(async () => { remote.push(created); throw offlineError() })
@@ -1111,14 +1120,12 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     expect(useEtebaseStore.getState().itemTypeMap.get('server-contact')).toBe('calendar')
     expect(useEtebaseStore.getState().itemCollectionMap.get('server-contact')).toBe('col-1')
 
-    const updated = remoteItem('server-contact', 'UPDATED')
-    coreMock.updateItem.mockResolvedValueOnce(updated)
-    await useEtebaseStore.getState().updateItem('calendar', 'server-contact', 'UPDATED')
-    expect(coreMock.updateItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'col-1' }), created, 'UPDATED', undefined)
+    expect(await useEtebaseStore.getState().updateItem('calendar', 'server-contact', 'UPDATED')).toBe('remote')
+    expect(created.setContent).toHaveBeenCalledExactlyOnceWith('UPDATED')
 
-    coreMock.deleteItem.mockResolvedValueOnce(undefined)
-    await useEtebaseStore.getState().deleteItem('calendar', 'server-contact')
-    expect(coreMock.deleteItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'col-1' }), updated)
+    expect(await useEtebaseStore.getState().deleteItem('calendar', 'server-contact')).toBe('remote')
+    expect(created.delete).toHaveBeenCalledTimes(1)
+    expect(transaction).toHaveBeenCalledTimes(2)
   })
 
   it('local queue removal abort after create checkpoint retains progress and retry does not duplicate', async () => {

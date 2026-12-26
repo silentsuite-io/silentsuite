@@ -395,7 +395,7 @@ it.each(['stale', 'fresh'] as const)('renews a %s scheduling share near its cove
     const signal = new AbortController().signal
     const context: PublisherContext = { account, assertCurrent: release, projection, assertSourcesIdle: async () => undefined,
       control: createOwnerControl({ account, signal, assertCurrent: release }, send) }
-    const poller = startPolling(context, signal, () => undefined, true)
+    const poller = startPolling(context, signal, () => undefined)
     await vi.advanceTimersByTimeAsync(5_000)
     const paths = () => send.mock.calls.map(([url]) => path(url))
     expect(paths()).toEqual(['/grants', '/grants/owner-grant/state', '/grants/owner-grant/state', '/grants/owner-grant/publish', '/grants'])
@@ -1079,7 +1079,7 @@ describe('owner approvals', () => {
         control: createOwnerControl({ account, signal, assertCurrent: release }, send) }
       let listFails = false
       const statuses: PublisherStatus[] = []
-      const poller = startPolling(context, signal, (status) => statuses.push(status))
+      const poller = startPolling(context, signal, (status) => statuses.push(status), { viewed: () => false, approved: () => false })
       await vi.advanceTimersByTimeAsync(5_000)
       expect(Object.keys(statuses.at(-1)!.refused ?? {})).toEqual(['owner-grant'])
       // A failed list keeps the last grants, and with them the refusals already known.
@@ -1223,7 +1223,7 @@ it.each([
     const signal = new AbortController().signal
     const context: PublisherContext = { account, assertCurrent: release, projection, assertSourcesIdle: async () => undefined,
       control: createOwnerControl({ account, signal, assertCurrent: release }, send) }
-    const poller = startPolling(context, signal, release)
+    const poller = startPolling(context, signal, release, { viewed: () => false, approved: () => false })
     await vi.advanceTimersByTimeAsync(29_999)
     poller.stop()
     for (const grant of grants) {
@@ -1263,7 +1263,7 @@ it('handles a recipient write and republishes on worker ticks while page timers 
       }
       return Response.json({ grant: legacyGrant(state.grant) })
     })
-    const poller = startPolling(publisherContext(send), new AbortController().signal, release)
+    const poller = startPolling(publisherContext(send), new AbortController().signal, release, { viewed: () => false, approved: () => false })
     await vi.advanceTimersByTimeAsync(0)
     state.work = [offered('create', newICS)]
     send.mockClear()

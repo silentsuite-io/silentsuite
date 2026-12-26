@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -627,7 +628,9 @@ function TaskDialog({
     url: task?.url ?? '',
     categories: [...(task?.categories ?? [])],
   })
-  // Keep the submitted draft open until a create or bundled edit settles.
+  /** The version of the task the person has seen: as opened, or as a message here pointed out. */
+  const seen = useRef(task)
+  // Keep the submitted draft open until it is saved.
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
@@ -733,23 +736,34 @@ function TaskDialog({
         return
       }
       if (Object.keys(patch).length > 0) {
-        if (isAndroidBundle) {
-          dialogRef.current?.focus()
-          setSaving(true)
-          setSaveError(null)
-          let saved = false
-          try {
-            saved = Boolean(await updateTask(task.id, patch))
-          } catch {
-            // Access or the session can change before the save starts.
-          }
-          if (!saved) {
-            setSaving(false)
-            setSaveError(tp('saveFailed'))
-            return
-          }
-        } else {
-          void updateTask(task.id, patch)
+        const live = () => useTaskStore.getState().tasks.find((entry) => entry.id === task.id)
+        const current = live()
+        // Adding or clearing a due time also converts the synced start between a
+        // date and midnight. Ignore that format change only if the start stays put.
+        const edited = { ...patch }
+        if (startDate === was.start && current?.start_date && patch.start_date?.getTime() === current.start_date.getTime()) {
+          delete edited.start_ical
+        }
+        if (current && changedSinceOpened(seen.current ?? task, current, edited)) {
+          seen.current = current
+          setSaveError(tp('changedElsewhere'))
+          return
+        }
+        dialogRef.current?.focus()
+        setSaving(true)
+        setSaveError(null)
+        let saved = false
+        let changed = false
+        try {
+          saved = Boolean(await updateTask(task.id, patch, () => { changed = true }))
+        } catch {
+          // Access or the session can change before the save starts.
+        }
+        if (!saved) {
+          setSaving(false)
+          if (changed) seen.current = live() ?? seen.current
+          setSaveError(tp(!live() ? 'deletedElsewhere' : changed ? 'changedElsewhere' : 'saveFailed'))
+          return
         }
       }
     }

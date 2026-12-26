@@ -50,6 +50,7 @@ const coreMock = vi.hoisted(() => ({
   deleteItem: vi.fn(),
   updateCollectionMeta: vi.fn(),
   updateItem: vi.fn(),
+  updateItemIfUnchanged: vi.fn(),
   listIncomingInvitations: vi.fn(),
   listOutgoingInvitations: vi.fn(),
   cancelOutgoingInvitation: vi.fn(),
@@ -1758,8 +1759,8 @@ describe('useEtebaseStore.createItemsBatch', () => {
 describe('useEtebaseStore.updateItem account boundary', () => {
   it('does not publish or cache an update that resolves after the account epoch changes', async () => {
     let releaseUpdate!: (item: unknown) => void
-    coreMock.updateItem.mockImplementationOnce(() => new Promise((resolve) => { releaseUpdate = resolve }))
-    const oldItem = { uid: 'item-old' }
+    coreMock.updateItemIfUnchanged.mockImplementationOnce(() => new Promise((resolve) => { releaseUpdate = resolve }))
+    const oldItem = { uid: 'item-old', etag: 'rev-1', encryptedItem: { lastEtag: 'rev-1' } }
     useEtebaseStore.setState({
       account: { id: 'old-account' } as any,
       collections: { calendar: [{ uid: 'col-1' }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
@@ -1769,10 +1770,10 @@ describe('useEtebaseStore.updateItem account boundary', () => {
     })
 
     const mutation = useEtebaseStore.getState().updateItem('calendar', 'item-old', 'OLD CONTENT')
-    await vi.waitFor(() => expect(coreMock.updateItem).toHaveBeenCalled())
+    await vi.waitFor(() => expect(coreMock.updateItemIfUnchanged).toHaveBeenCalled())
     bumpAccountEpoch()
     useEtebaseStore.setState({ itemCache: new Map(), itemTypeMap: new Map(), itemCollectionMap: new Map() })
-    releaseUpdate({ uid: 'item-old', oldAccount: true })
+    releaseUpdate({ kind: 'saved', etag: 'rev-2', item: { uid: 'item-old', oldAccount: true } })
     await mutation
 
     expect(useEtebaseStore.getState().itemCache.size).toBe(0)

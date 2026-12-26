@@ -590,6 +590,18 @@ describe('Task due time and reminder', () => {
     expect(lines).toContain(`DTSTART:${utc(2026, 5, 28)}`)
   })
 
+  it('warns before replacing a synced start day the user also edited', async () => {
+    const task = seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-05-27' } })
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, start_date: new Date(2026, 4, 28), start_ical: { kind: 'date', value: '20260528' } }]))
+    type(dialog, '18:00')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByText(/changed on another device/i)).toBeInTheDocument()
+    expect(updateItem).not.toHaveBeenCalled()
+  })
+
   it('removes the time, its reminder and the midnight start', async () => {
     seedTask([`DTSTART:${utc(2026, 5, 30)}`, `DUE:${utc(2026, 6, 1, 18)}`, ...alarm('TRIGGER;RELATED=END:-PT15M')])
     renderWithIntl(<TasksPage />)

@@ -79,16 +79,18 @@ class Task: ICalendar() {
          * @throws IOException on I/O errors
          */
         @UsesThreadContextClassLoader
-        fun tasksFromReader(reader: Reader): List<Task> {
+        fun tasksFromReader(reader: Reader, missingUid: ((String) -> String)? = null): List<Task> {
             val ical = fromReader(reader)
             val vToDos = ical.getComponents<VToDo>(Component.VTODO)
-            return vToDos.mapTo(LinkedList()) { this.fromVToDo(it) }
+            return vToDos.mapTo(LinkedList()) { this.fromVToDo(it, missingUid) }
         }
 
-        private fun fromVToDo(todo: VToDo): Task {
+        private fun fromVToDo(todo: VToDo, missingUid: ((String) -> String)?): Task {
             val t = Task()
 
-            if (todo.uid != null)
+            if (missingUid != null && todo.uid?.value.isNullOrBlank())
+                t.uid = missingUid(todo.toString())
+            else if (todo.uid != null)
                 t.uid = todo.uid.value
             else {
                 Ical4Android.log.warning("Received VTODO without UID, generating new one")
