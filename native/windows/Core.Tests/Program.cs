@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Checks the boundary between C# and the Rust core with the core's made-up account: text, typed
+// errors, callbacks and object lifetimes. What the core itself does is tested in native/core.
+// Also the pieces of the app that are not screen.
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using SilentSuite.Core;
+
+var today = new CivilDate(2026, 12, 24);
+var failed = 0;
+
+await Check("text and lists arrive intact", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var calendars = await core.Calendars();
+    Equal("Personal,Work,Familie,Team holidays", string.Join(',', calendars.Select(c => c.Name)));
+    Equal(false, calendars.Single(c => c.Id == "holidays").CanWrite);
+    var days = await core.Days(new CivilDate(2026, 11, 30), 42, "Europe/Berlin");
+    Equal(42, days.Length);
+    var titles = days.SelectMany(d => d.Occurrences).Select(o => o.Title).ToHashSet();
+    foreach (var title in new[] { "Zahnarzt Müller", "日本語レッスン", "🎂 Zoë" })
+    {
+        True(titles.Contains(title), title);
+    }
+});
+
+await Check("text goes both ways", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    foreach (var title in new[]
+    {
+        "Grüße 日本語 👩‍👩‍👧 é", "עברית العربية", "a\0b", "line\r\nline", new string('ü', 1_000_000),
+    })
+    {
+        Equal(title, await SaveAndRead(core, title));
+    }
+    // Half of a surrogate pair is not valid Unicode, so it cannot arrive as it was.
+    Equal("a�b", await SaveAndRead(core, "a\uD83Db"));
+});
+
+await Check("errors keep their type and fields", async () =>
+{
+    Throws<CoreException.InvalidInput>(() => CoreClient.Fake(new CivilDate(2026, 13, 1)));
+    using var core = CoreClient.Fake(today);
+    var error = await ThrowsAsync<CoreException.InvalidInput>(core.Days(today, 0, "Europe/Berlin"));
+    True(error.detail.Length > 0, "the detail text");
+    await ThrowsAsync<CoreException.NotFound>(core.EventDetails("missing"));
+    await core.SignOut(discardWaitingChanges: true);
+    await ThrowsAsync<CoreException.NotSignedIn>(core.Calendars());
+    // The core still works after an error.
+    Equal(SignInStep.TwoFactorNeeded,
+        await core.SignIn(new ServerChoice.Hosted(), "two-factor", "synthetic", remember: false));
+    await ThrowsAsync<CoreException.WrongTwoFactorCode>(
+        core.ConfirmTwoFactor(TwoFactorMethod.AuthenticatorCode, "000000"));
+    await core.ConfirmTwoFactor(TwoFactorMethod.AuthenticatorCode, "123456");
+    True((await core.Calendars()).Length > 0, "calendars after signing in");
+});
+
+await Check("each save result arrives", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    True(await core.CreateEvent(Draft("plain")) is SaveResult.Saved, "saved");
+    True(await core.CreateEvent(Draft("conflict")) is SaveResult.Conflict, "conflict");
+    True(await core.CreateEvent(Draft("refused")) is SaveResult.Refused { Detail.Length: > 0 }, "refused");
+    var result = await core.CreateEvent(Draft("unconfirmed"));
+    True(result is SaveResult.Unconfirmed, "unconfirmed");
+    Equal("unconfirmed", (await core.UnconfirmedSaves()).Single().Title);
+    True(await core.RetrySave(((SaveResult.Unconfirmed)result).SaveId) is SaveResult.Saved, "retried");
+});
+
+await Check("a callback runs on another thread and can call the core", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var caller = Environment.CurrentManagedThreadId;
+    var heard = Signal<(int Thread, int Calendars)>();
+    core.SetListener(new Listener(change =>
+    {
+        if (change != CoreChange.Events) return;
+        // Waiting here is on purpose: the core must be able to answer during a callback.
+        heard.TrySetResult((Environment.CurrentManagedThreadId, core.Calendars().Result.Length));
+    }));
+    await core.CreateEvent(Draft("heard"));
+    var (thread, calendars) = await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    True(thread != caller, "another thread");
+    Equal(4, calendars);
+
+    var phases = new List<SyncPhase>();
+    var idle = Signal<bool>();
+    core.SetListener(new Listener(change =>
+    {
+        if (change != CoreChange.Sync) return;
+        phases.Add(core.SyncStatus().Result.Phase);
+        if (phases[^1] == SyncPhase.Idle) idle.TrySetResult(true);
+    }));
+    await core.SyncNow();
+    await idle.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    core.ClearListener();
+});
+
+await Check("a listener that throws does not end the callbacks", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var threw = Signal<bool>();
+    core.SetListener(new Listener(_ =>
+    {
+        threw.TrySetResult(true);
+        throw new InvalidOperationException("synthetic");
+    }));
+    await core.CreateEvent(Draft("throws"));
+    await threw.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    var heard = Signal<bool>();
+    core.SetListener(new Listener(_ => heard.TrySetResult(true)));
+    await core.CreateEvent(Draft("heard"));
+    await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
+});
+
+await Check("many calls at once", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var answers = await Task.WhenAll(Enumerable.Range(0, 500)
+        .Select(i => Task.Run(() => core.Days(today, 1 + i % 42, "Asia/Tokyo"))));
+    for (var i = 0; i < answers.Length; i++) Equal(1 + i % 42, answers[i].Length);
+});
+
+await Check("closed objects are refused and freed", async () =>
+{
+    var core = CoreClient.Fake(today);
+    var listener = Listen(core);
+    core.Dispose();
+    core.Dispose();
+    await ThrowsAsync<ObjectDisposedException>(Task.Run(core.Calendars));
+    await Eventually("the listener is freed with the core", () =>
+    {
+        Collect();
+        return !listener.IsAlive;
+    });
+
+    using var process = Process.GetCurrentProcess();
+    var before = process.Threads.Count;
+    for (var i = 0; i < 300; i++)
+    {
+        using var closed = CoreClient.Fake(today);
+        await closed.Calendars();
+        Forget(today);
+    }
+    // Each core has two threads. The ones that were not closed end with garbage collection.
+    await Eventually("the threads of 600 cores end", () =>
+    {
+        Collect();
+        process.Refresh();
+        return process.Threads.Count < before + 40;
+    });
+});
+
+await Check("overlapping events share the width of the day", () =>
+{
+    // Two that overlap, a third that fits below the first, one alone, then two that only touch.
+    var places = SilentSuite.DayLayout.Arrange(
+        [(540, 600), (570, 720), (600, 660), (780, 840), (900, 930), (930, 960)]);
+    Equal("0/2 1/2 0/2 0/1 0/1 0/1", string.Join(' ', places.Select(p => $"{p.Lane}/{p.Lanes}")));
+    Equal(0, SilentSuite.DayLayout.Arrange([]).Length);
+    return Task.CompletedTask;
+});
+
+await Check("a real client starts signed out if its store fails", async () =>
+{
+    var folder = Directory.CreateTempSubdirectory("client-").FullName;
+    var store = new FailingStore();
+    using (var client = CoreClient.Open(folder, store))
+    {
+        var state = await client.SessionState();
+        for (var wait = 0; state is SessionState.Opening && wait < 100; wait++)
+        {
+            await Task.Delay(100);
+            state = await client.SessionState();
+        }
+        True(state is SessionState.SignedOut, "signed out");
+        Equal(1, store.Loads);
+    }
+    Directory.Delete(folder, recursive: true);
+});
+
+await Check("the session file keeps a session that only Windows can read", () =>
+{
+    var folder = Directory.CreateTempSubdirectory("session-").FullName;
+    try
+    {
+        var store = new SilentSuite.SessionFile(folder);
+        Equal(true, store.Load() is null);
+        store.Delete(); // Nothing to delete is no error.
+        var secret = "synthetic session"u8.ToArray();
+        store.Save([.. secret, 1]);
+        store.Save(secret);
+        True(secret.SequenceEqual(new SilentSuite.SessionFile(folder).Load() ?? []), "the last one saved");
+        var file = Directory.GetFiles(folder).Single();
+        var stored = File.ReadAllBytes(file);
+        True(stored.AsSpan().IndexOf("synthetic"u8) < 0, "not readable in the file");
+
+        stored[stored.Length / 2] ^= 1;
+        File.WriteAllBytes(file, stored);
+        try
+        {
+            store.Load();
+            throw new InvalidOperationException("a damaged file was accepted");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+        True(store.IsUnreadable, "known as unreadable");
+
+        // A folder in the place of the new file, so that nothing can be written.
+        var blocked = Directory.CreateDirectory(Path.Combine(folder, "session.new"));
+        try
+        {
+            store.Save(secret);
+            throw new InvalidOperationException("a blocked file was written");
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        True(store.IsNotStored && !store.IsUnreadable, "known as not stored");
+        blocked.Delete();
+        store.Save(secret);
+        True(!store.IsNotStored, "stored again");
+
+        // No folder, and one that cannot be made because a file has its name.
+        foreach (var nowhere in new[] { Path.Combine(folder, "missing"), Path.Combine(folder, "session") })
+        {
+            var none = new SilentSuite.SessionFile(nowhere);
+            True(none.Load() is null && !none.IsUnreadable, "nothing stored without a folder");
+            none.Delete();
+        }
+        store.Delete();
+        Equal(0, Directory.GetFiles(folder).Length);
+    }
+    finally
+    {
+        Directory.Delete(folder, recursive: true);
+    }
+    return Task.CompletedTask;
+});
+
+return failed == 0 ? 0 : 1;
+
+async Task Check(string name, Func<Task> test)
+{
+    try
+    {
+        // A lost wake-up at the boundary would otherwise wait forever.
+        await test().WaitAsync(TimeSpan.FromMinutes(1));
+        Console.WriteLine($"ok - {name}");
+    }
+    catch (Exception error)
+    {
+        failed++;
+        Console.WriteLine($"FAILED - {name}\n{error}");
+    }
+}
+
+EventDraft Draft(string title) => new(
+    CalendarId: "personal", Title: title, Location: "", Description: "",
+    Span: new EventSpan.AllDay(today, today), Repeat: new RepeatRule.Never());
+
+async Task<string> SaveAndRead(CoreClient core, string title)
+{
+    var before = (await core.Days(today, 1, "Europe/Berlin"))[0].Occurrences.Select(o => o.Id).ToHashSet();
+    True(await core.CreateEvent(Draft(title)) is SaveResult.Saved, "saved");
+    var after = (await core.Days(today, 1, "Europe/Berlin"))[0].Occurrences;
+    return after.Single(o => !before.Contains(o.Id)).Title;
+}
+
+// Set from a callback. The waiting test must not go on inside that callback, on the core's thread.
+static TaskCompletionSource<T> Signal<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+// In methods of their own, so that no local variable keeps the object alive.
+[MethodImpl(MethodImplOptions.NoInlining)]
+static WeakReference Listen(CoreClient core)
+{
+    var listener = new Listener(_ => { });
+    core.SetListener(listener);
+    return new WeakReference(listener);
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static void Forget(CivilDate today) => CoreClient.Fake(today).ClearListener();
+
+static void Collect()
+{
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    GC.Collect();
+}
+
+static async Task Eventually(string what, Func<bool> test)
+{
+    for (var i = 0; i < 100; i++)
+    {
+        if (test()) return;
+        await Task.Delay(100);
+    }
+    throw new InvalidOperationException($"Never happened: {what}");
+}
+
+static void True(bool value, string what)
+{
+    if (!value) throw new InvalidOperationException($"Expected: {what}");
+}
+
+static void Equal<T>(T expected, T actual)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+    {
+        throw new InvalidOperationException($"Expected {expected}, got {actual}");
+    }
+}
+
+static T Throws<T>(Func<object> action) where T : Exception
+{
+    try
+    {
+        action();
+    }
+    catch (T error)
+    {
+        return error;
+    }
+    throw new InvalidOperationException($"Expected {typeof(T)}");
+}
+
+static async Task<T> ThrowsAsync<T>(Task call) where T : Exception
+{
+    try
+    {
+        await call;
+    }
+    catch (T error)
+    {
+        return error;
+    }
+    throw new InvalidOperationException($"Expected {typeof(T)}");
+}
+
+internal sealed class Listener(Action<CoreChange> changed) : ChangeListener
+{
+    public void Changed(CoreChange change) => changed(change);
+}
+
+internal sealed class FailingStore : SecretStore
+{
+    public int Loads { get; private set; }
+
+    public byte[]? Load()
+    {
+        Loads++;
+        throw new IOException("synthetic");
+    }
+
+    public void Save(byte[] secret) => throw new IOException("synthetic");
+
+    public void Delete() => throw new IOException("synthetic");
+}

@@ -521,7 +521,7 @@ REVIEWED_RELEASE_STEP_ENVIRONMENTS: dict[str, dict[str, str]] = {
 }
 # Covers the whole reviewed signing job: the explicit literal checks state the
 # intent, this digest makes any other edit to the job fail closed as well.
-EXPECTED_RELEASE_JOB_SHA256 = "97c4b717570a2e6e50156f1fc2e5589c88e6b6e7ac737259acd661957a2f0da4"
+EXPECTED_RELEASE_JOB_SHA256 = "5118ccfc2b99bcd66bb5f1fa8b6cfdd14e02d18453d188b19faa502f2fce2577"
 # The Android caller is the only controller job allowed to grant secrets. Pin
 # its entire semantic job after reviewing the exact three-name capability map.
 EXPECTED_CONTROLLER_ANDROID_JOB_SHA256 = "8caa709d1d1680daff0e2e53438072c113c265cfdd8fcb6064f9f2cc808df237"
@@ -531,7 +531,7 @@ EXPECTED_CONTROLLER_ANDROID_JOB_SHA256 = "8caa709d1d1680daff0e2e53438072c113c265
 EXPECTED_CONTROLLER_READINESS_JOB_SHA256 = "b1ebaab82df3634d071533f54a6ea43c510ad608b93ec940c9eeb17364f9f7f0"
 EXPECTED_READINESS_WORKFLOW_SHA256 = "f3331dd191728bb497a0df8b88df9cc4426da9fba40b8d0a1c20b912f50c0d4f"
 EXPECTED_READINESS_JOB_SHA256 = "debdf8eab733402d4ebb98b30ab5c3b5e93c7f78f14aa959669fe6308f9510bb"
-EXPECTED_UNSIGNED_JOB_SHA256 = "e09964cf2f091b60f877279f0f4aa5d19270ce1346fcea0f709b12443b5c288b"
+EXPECTED_UNSIGNED_JOB_SHA256 = "086e6245658ae44b791aa6ece2c2973a96077f9346784b090cc9d3817feb8c9c"
 # Same treatment for the one job that can write a release. It carries the write
 # credential, the attachment helper and the umbrella lock, so every byte of it
 # is reviewed.

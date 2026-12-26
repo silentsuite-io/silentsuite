@@ -443,6 +443,8 @@ fn changes_reach_the_other_client() {
     assert!(app.shows(&[]));
     assert!(stored().is_empty());
 
+    dates_without_a_rule_are_read_only(&app);
+
     // The access token is too old. The session is renewed and the change saved, once.
     assert_eq!(other_client(WRITER, &["renewals"], ""), "0");
     other_client(WRITER, &["expire"], "");
@@ -473,6 +475,33 @@ fn changes_reach_the_other_client() {
     other_client(WRITER, &["birthdays", "active"], "");
     app.sync_until("the birthdays again", has_birthdays);
     block_on(app.client.sign_out(false)).unwrap();
+}
+
+fn dates_without_a_rule_are_read_only(app: &Writer) {
+    let content = event("Extra date", "RDATE;TZID=Europe/Berlin:20260605T100000\r\n");
+    let uid = other_client(WRITER, &["add"], &content);
+    app.sync_until("the first date", || app.shows(&[(2, "Extra date")]));
+    let opened = app.open("Extra date", 2);
+    let client = &app.client;
+    for scope in [EditScope::ThisOccurrence, EditScope::AllOccurrences] {
+        let id = opened.occurrence_id.clone();
+        let rev = opened.revision.clone();
+        let mut moved = opened.draft.clone();
+        moved.span = draft(&app.calendar, "Extra date", 2).span;
+        let update = client.update_event(id.clone(), rev.clone(), moved, scope);
+        assert!(matches!(
+            block_on(update),
+            Err(CoreError::Unsupported { .. })
+        ));
+        let delete = client.delete_event(id, rev, scope);
+        assert!(matches!(
+            block_on(delete),
+            Err(CoreError::Unsupported { .. })
+        ));
+    }
+    assert_eq!(stored_with("SUMMARY:Extra date")["content"], content);
+    other_client(WRITER, &["delete", &uid], "");
+    app.sync_until("the deletion", || app.shows(&[]));
 }
 
 /// Starts and ends with one event on the first day.

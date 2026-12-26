@@ -1,16 +1,73 @@
 .month-cell {
   border-top: 1px solid @borders;
   border-right: 1px solid @borders;
-  padding: 4px;
 }
 
-.month-day {
+.month-cell.other-month {
+  opacity: 0.5;
+}
+
+.weekday {
+  padding: 6px;
+}
+
+.day {
+  margin: 3px;
   padding: 1px 7px;
 }
 
-.month-day.today {
-  background: @accent_bg_color;
+.day.today {
+  background: #047857;
   border-radius: 99px;
-  color: @accent_fg_color;
+  color: white;
   font-weight: bold;
+}
+
+.event-line,
+.event-block {
+  border-radius: 4px;
+  font-size: 0.82em;
+  font-weight: normal;
+  min-height: 0;
+  min-width: 0;
+}
+
+.event-line {
+  margin: 0 3px 2px;
+  padding: 0 4px;
+}
+
+.event-block {
+  border-left-style: solid;
+  border-left-width: 3px;
+  padding: 0 4px;
+}
+
+.agenda {
+  background: none;
+}
+
+.agenda-day {
+  padding: 18px 12px 6px;
+}
+
+.agenda-event {
+  padding: 8px 6px;
+}
+
+.calendars {
+  padding: 0 12px;
+}
+
+.calendars checkbutton {
+  padding: 4px 0;
+}
+
+.logo {
+  border-radius: 16px;
+}
+
+.notes,
+.notes text {
+  background-color: transparent;
 }

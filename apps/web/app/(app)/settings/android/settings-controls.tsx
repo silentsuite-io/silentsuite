@@ -566,6 +566,8 @@ export function AndroidSettingsControls({ topic, plan }: {
           {!loading && birthdays?.enabled == null && !birthdays?.blockedBy && <div role="status"><NoticeRow>{t('birthdaysUnavailable')}</NoticeRow></div>}
           <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
             checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
+          <SwitchRow label={t('newSync')} note={account?.newSync === 'paused' ? t('newSyncPaused') : undefined}
+            checked={!!account && account.newSync !== 'off'} onChange={enabled => void run({ operation: 'setNewSync', args: { enabled } })} />
         </Group>
       </>
     )

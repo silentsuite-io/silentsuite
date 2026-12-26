@@ -577,9 +577,11 @@ impl RealAccount {
                 let content = with_stamp(|stamp| edit::exclude(&content, key, stamp))?;
                 set_content(&mut item, &content)?;
             }
-            _ => item
-                .delete()
-                .map_err(|_| internal("the event cannot be marked as deleted"))?,
+            _ => {
+                edit::read_for_write(&content)?;
+                item.delete()
+                    .map_err(|_| internal("the event cannot be marked as deleted"))?;
+            }
         }
         self.save(Change {
             calendar: calendar.to_owned(),

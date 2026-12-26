@@ -19,7 +19,7 @@ You can create multiple calendars. Each calendar is a separate encrypted collect
 
 To block time for a task in the week view, see [Plan Time for a Task](./tasks.md#plan-time-for-a-task-experimental) (experimental).
 
-Each event can be all-day or have a start and end time. New events use your calendar's time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
+Each event can be all-day or have a start and end time. New events use your calendar's time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. For an all-day event, choose the day and the time, such as 1 day before at 18:00. Imported events can also have fixed-time reminders.
 
 ## Edit an Event
 

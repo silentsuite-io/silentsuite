@@ -17,6 +17,7 @@ import {
 } from '@/app/lib/outbound-caldav/control'
 import { SOURCE_FORMAT, SOURCE_KINDS, type SourceKind } from '@/app/lib/outbound-caldav/kinds'
 import { openOwnerScope, useCanShare, useExternalSharingEnabled, useOutboundSession, useOutboundStatus } from '@/app/lib/outbound-caldav/session'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
@@ -614,10 +615,17 @@ type PairingRefresh = { approved?: Pick<WaitingPairing, 'grantId' | 'expiresAt'>
 // Keep staged grants out of the publisher and the ordinary confirmation flow. Only this page polls for pickup.
 function useWaitingPairings(session: Session, supported: boolean, refresh: PairingRefresh | undefined, round: number,
   setManual: (grants: Grant[]) => void) {
+  const online = useSyncStore((s) => s.isOnline)
   const [waiting, setWaiting] = useState<WaitingPairing[]>([])
   const [failed, setFailed] = useState(false)
   const known = useRef(new Map<string, number>())
   useEffect(() => {
+    // Going offline aborts this scope even when the form retains pairing support.
+    // Hide stale Cancel actions until we know which agents collected access.
+    if (!online) {
+      setWaiting([])
+      return
+    }
     if (!supported && !known.current.size) return
     const scope = openOwnerScope(session, 'manual')
     const deadlines = known.current
@@ -658,7 +666,7 @@ function useWaitingPairings(session: Session, supported: boolean, refresh: Pairi
     }
     void check()
     return () => { clearTimeout(timer); scope.close() }
-  }, [session, supported, refresh, round, setManual])
+  }, [session, online, supported, refresh, round, setManual])
   return { waiting, failed }
 }
 

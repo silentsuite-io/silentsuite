@@ -73,7 +73,7 @@ function hasNonCanonicalAuthoritySyntax(raw: string): boolean {
 }
 
 // IP addresses and names that only exist inside a private network do not match.
-const SITE_REFERRER = /^https:\/\/(?!.*\.(?:local|localdomain|lan|internal|home|home\.arpa)\/$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
+const SITE_REFERRER = /^https:\/\/(?!.*\.(?:local|localhost|localdomain|lan|internal|corp|private|home|home\.arpa)\/$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
 const APP_REFERRER = /^android-app:\/\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\/?$/
 
 // The site or Android app a visit came from: a bare origin or package, never a path, query,

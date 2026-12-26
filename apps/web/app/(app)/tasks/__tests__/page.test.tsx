@@ -1673,7 +1673,7 @@ describe('TasksPage due-date headings', () => {
     expect(dueLabel('Day one')).toBe('Tomorrow')
     expect(dueLabel('Day six')).toBe('In 6d')
     expect(dueLabel('Day seven')).toBe(formatDate(new Date(2026, 11, 12), 'system', { month: 'short', day: 'numeric' }))
-    expect(dueLabel('Last night')).toBe('Yesterday')
+    expect(dueLabel('Last night')).toBe('Yesterday 11:59 PM')
     expect(dueLabel('Old')).toBe('15d overdue')
     // A cancelled task is never overdue.
     expect(dueLabel('Dropped')).toBe(formatDate(new Date(2026, 10, 20), 'system', { month: 'short', day: 'numeric' }))

@@ -40,6 +40,7 @@ import at.bitfire.vcard4android.ContactsStorageException
 import io.silentsuite.sync.*
 import io.silentsuite.sync.Constants.KEY_ACCOUNT
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.syncadapter.NewSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncStops
 import io.silentsuite.sync.ui.notes.SensitiveClip
@@ -185,6 +186,7 @@ class DebugInfoActivity : BaseActivity() {
                         report.append(", SSID configured: yes")
                     report.append("\n  [CardDAV] Contact group method: ").append(settings.groupMethod)
                             .append("\n           Manage calendar colors: ").append(settings.manageCalendarColors)
+                            .append("\n  New calendar sync: ").append(NewSync.state(accountManager, acct).name.lowercase())
                             .append("\n")
                     report.append(optional { syncHistory(context, acct, now) })
                 } catch (e: InvalidAccountException) {

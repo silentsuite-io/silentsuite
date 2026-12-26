@@ -12,7 +12,7 @@ Tasks are organized into task lists (also called collections). You can create mu
 
 1. Open the Tasks view.
 2. Tap or click "Add Task."
-3. Enter the task details: title, due date, priority (low, medium, high or urgent), and notes.
+3. Enter the task details: title, due date, priority (low, medium, high or urgent), and notes. Once a due date is set you can add a time, and a reminder for that time.
 4. Save. The task is encrypted on your device and synced.
 
 ## Complete a Task
@@ -115,5 +115,8 @@ Tasks use the VTODO standard (part of the iCalendar specification). SilentSuite 
 
 ## Limits
 
-- Start and due dates are shown and edited as calendar days. Times and time zones (`TZID`) set in other apps or imported from `.ics` files are kept when you rename, complete or otherwise edit a task, but picking a new date in SilentSuite saves it as a date without a time.
+- A start date has no time field. Times and time zones (`TZID`) set in other apps or imported from `.ics` files are kept, also when you pick another day.
+- A repeating task from another app keeps its form: you can change its due time if it has one, but not add or remove it.
+- Several reminders on one task, or reminders tied to its start date, are kept but can only be changed in the app that set them.
+- Reminders appear as browser notifications once you allow them, like [event reminders](./calendar.md).
 - You can't create or see subtasks or dependencies in SilentSuite: each task list is flat. Links between tasks made in other apps are kept.

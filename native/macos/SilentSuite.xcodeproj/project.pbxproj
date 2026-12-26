@@ -1,0 +1,116 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = D00000000000000000000001;
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = A00000000000000000000004;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A00000000000000000000005;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000002, A00000000000000000000003);
+		};
+		A00000000000000000000002 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D00000000000000000000002;
+			buildPhases = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (B00000000000000000000001);
+			name = SilentSuite;
+			productName = SilentSuite;
+			productReference = B00000000000000000000003;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000003 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D00000000000000000000003;
+			buildPhases = (C00000000000000000000004);
+			buildRules = ();
+			dependencies = (A00000000000000000000006);
+			fileSystemSynchronizedGroups = (B00000000000000000000002);
+			name = SilentSuiteUITests;
+			productName = SilentSuiteUITests;
+			productReference = B00000000000000000000004;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A00000000000000000000004 = {
+			isa = PBXGroup;
+			children = (B00000000000000000000001, B00000000000000000000002, B00000000000000000000005, A00000000000000000000005);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000005 = {isa = PBXGroup; children = (B00000000000000000000003, B00000000000000000000004); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000006 = {isa = PBXTargetDependency; target = A00000000000000000000002; targetProxy = A00000000000000000000007; };
+		A00000000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000002; remoteInfo = SilentSuite; };
+
+		// Xcode compiles every file in these two folders; there is no file list to maintain.
+		B00000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = SilentSuite; sourceTree = "<group>"; };
+		B00000000000000000000002 = {isa = PBXFileSystemSynchronizedRootGroup; path = SilentSuiteUITests; sourceTree = "<group>"; };
+		B00000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SilentSuite.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = SilentSuiteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000003 = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../../apps/web/public/icon-512.png");
+			name = "App icon";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AppIcon.icns");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "sips -s format icns \"$SCRIPT_INPUT_FILE_0\" --out \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		C00000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+
+		D00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000005); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000006); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000004 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				// Ad-hoc signature: Apple Silicon does not run unsigned code.
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+		};
+		D00000000000000000000005 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				INFOPLIST_FILE = Info.plist;
+				// The shared core, from build-core.sh.
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core";
+				OTHER_LDFLAGS = "-lsilentsuite_core -framework CoreFoundation -framework Security -framework SystemConfiguration";
+				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
+			};
+		};
+		D00000000000000000000006 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos.uitests;
+				TEST_TARGET_NAME = SilentSuite;
+			};
+		};
+	};
+	rootObject = A00000000000000000000001;
+}

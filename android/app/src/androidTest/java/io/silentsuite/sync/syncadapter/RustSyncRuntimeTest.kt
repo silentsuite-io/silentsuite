@@ -2,6 +2,7 @@ package io.silentsuite.sync.syncadapter
 
 import android.Manifest
 import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentProviderClient
@@ -27,17 +28,22 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.R
 import io.silentsuite.sync.birthdays.BirthdayCalendar
+import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.IOException
 import java.io.StringReader
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -412,6 +418,88 @@ class RustSyncRuntimeTest {
         assertEquals(complete.server, sync().server)
     }
 
+    @Test fun theSwitchChoosesTheSyncAndAFailureOfTheNewOneFallsBack() {
+        val manager = AccountManager.get(context)
+        val side = Side(false).apply { bySwitch = true }
+        val engine = NewSync.engine
+        var titles = 0
+        /** Syncs one more event and tells whether Rust did it. */
+        fun rustSyncs(): Boolean {
+            add(timed("Event ${++titles}"))
+            val runs = RustSync.runs
+            val state = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, state.outcome)
+            assertEquals(titles, state.rows.size)
+            return RustSync.runs > runs
+        }
+        try {
+            assertEquals(NewSync.State.OFF, NewSync.state(manager, side.account))
+            assertFalse("off by default", rustSyncs())
+            assertTrue(NewSync.set(manager, side.account, true))
+            assertTrue("on", rustSyncs())
+
+            NewSync.engine = { null }
+            assertFalse("a library that does not load", rustSyncs())
+            NewSync.engine = { { throw IOException("offline") } }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+            assertEquals("neither pauses it", NewSync.State.ON, NewSync.state(manager, side.account))
+
+            NewSync.engine = { { throw RustSyncException("test") } }
+            assertEquals(SyncManager.ProviderOutcome.CANCELLED, side.sync().outcome)
+            assertTrue("Android repeats the sync", side.lastResult.fullSyncRequested)
+            assertEquals("and shows no failure", 0L, side.lastResult.stats.numParseExceptions)
+            NewSync.engine = engine
+            assertEquals(NewSync.State.PAUSED, NewSync.state(manager, side.account))
+            assertFalse("paused", rustSyncs())
+
+            assertTrue(NewSync.set(manager, side.account, true))
+            assertTrue("on again", rustSyncs())
+            assertTrue(NewSync.set(manager, side.account, false))
+            assertFalse("off again", rustSyncs())
+        } finally {
+            NewSync.engine = engine
+        }
+    }
+
+    @Test fun onlyACalendarThatEndsTheAppThreeTimesInARowPausesTheNewSync() {
+        val manager = AccountManager.get(context)
+        val account = fixture.newAccount()
+        assertTrue(NewSync.set(manager, account, true))
+        /** Stops in the middle of a run and returns what was stored at that moment. */
+        fun run(calendar: String, type: CollectionInfo.Type = CollectionInfo.Type.CALENDAR): String? {
+            var stored: String? = null
+            runCatching {
+                NewSync.run(context, account, type, calendar) {
+                    stored = manager.getUserData(account, NewSync.KEY_UNFINISHED)
+                    throw IOException("stopped")
+                }
+            }
+            return stored
+        }
+        // Nothing after that moment happens when the app dies.
+        fun dies(calendar: String) = manager.setUserData(account, NewSync.KEY_UNFINISHED, checkNotNull(run(calendar)))
+
+        assertNull("tasks stay with the app's own sync", run("a", CollectionInfo.Type.TASKS))
+        repeat(2) { dies("b") }
+        assertNotNull("a run that comes back starts the count again", run("b"))
+        repeat(3) {
+            assertNotNull("another calendar does not", run("a"))
+            dies("b")
+        }
+        assertEquals(NewSync.State.ON, NewSync.state(manager, account))
+        assertNull("the fourth run is not started", run("b"))
+        assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
+        assertNull(run("a"))
+        assertTrue(NewSync.set(manager, account, true))
+        assertNotNull("turning it on again starts afresh", run("b"))
+
+        repeat(3) {
+            runCatching { NewSync.run(context, account, CollectionInfo.Type.CALENDAR, "b") { throw UnsatisfiedLinkError("test") } }
+        }
+        assertNull("an Error ends the app as well", run("b"))
+        assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = ownCalendars(timed("First"))
         upload(kotlin, rust)
@@ -428,6 +516,30 @@ class RustSyncRuntimeTest {
         val next = upload(kotlin, rust)
         assertEquals(listOf("From another device", "Third"), next.titles)
         assertTrue(next.rows.all { it.dirty == 0L })
+    }
+
+    /** In a listing from the start, Rust learns with each page which events have changes on the phone. These come after that. */
+    @Test fun editsAfterThePageWasReadAreKept() {
+        val (kotlin, rust) = ownCalendars(timed("First"), timed("Edited"), timed("Edited and gone"))
+        upload(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.onServer("First") { setContent(timed("First from the server")) }
+            side.onServer("Edited") { setContent(timed("Edited on the server")) }
+            side.onServer("Edited and gone") { delete() }
+            side.forgetTimeZoneReread()
+        }
+        val kept = listOf(kotlin, rust).map { side ->
+            fixture.atLog("Updating local event resource", 1, {
+                side.rename("Edited", "Edited meanwhile")
+                side.rename("Edited and gone", "Still wanted")
+            }) { side.upload(mirrored = false) }
+        }
+        assertEquals(kept[0], kept[1])
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(listOf("Edited meanwhile", "Still wanted"), kept[0].rows.filter { it.dirty != 0L }.map { it.title }.sortedBy { it })
+        val next = upload(kotlin, rust)
+        assertEquals(listOf("Edited meanwhile", "First from the server", "Still wanted"), next.titles)
+        assertTrue(next.rows.none { it.dirty != 0L })
     }
 
     @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {
@@ -495,6 +607,10 @@ class RustSyncRuntimeTest {
         val calendar: LocalCalendar
         var lastMs = 0L
             private set
+        var lastResult = SyncResult()
+            private set
+        /** Leaves the choice to the account's own switch, as in the app. */
+        var bySwitch = false
 
         init {
             fixture.refreshCollections(account, settings)
@@ -607,10 +723,12 @@ class RustSyncRuntimeTest {
             fixture.refreshCollections(account, settings)
             before()
             val started = SystemClock.elapsedRealtime()
-            val outcome = fixture.run(rust) {
-                CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, SyncResult(),
+            lastResult = SyncResult()
+            val run = {
+                CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, lastResult,
                     calendar, fake.baseUrl.toHttpUrl()).use { it.performSync() }
             }
+            val outcome = if (bySwitch) run() else fixture.run(rust, run)
             lastMs = SystemClock.elapsedRealtime() - started
             return synchronized(cache) {
                 State(outcome, rows(calendar), cache.failedItems(remote.uid),

@@ -1189,3 +1189,101 @@ it('confirms native v2 proposals only with an exact encrypted base and preserves
   expect(JSON.parse(String(send.mock.calls[3]![1]!.body)).result).toEqual({ conflict: true })
   expect(send.mock.calls.every(([url]) => path(url).startsWith('/grants-v2/') && !path(url).endsWith('/publish'))).toBe(true)
 })
+
+it.each([
+  { count: 1, latency: 'fast' },
+  { count: 10, latency: 'fast' },
+  { count: 10, latency: 'mixed' },
+  { count: 10, latency: 'slow' },
+])('staggered checks keep $count writable shares responsive over 30 seconds ($latency)', async ({ count, latency }) => {
+  vi.useFakeTimers({ now: now() })
+  try {
+    const { account, collection } = native
+    const grants = Array.from({ length: count }, (_, i) => ({ ...view(collection.uid, 'full').grant, id: 'grant-' + i }))
+    for (const grant of grants) await native.approve(grant)
+    const delay = (grant: Grant) => {
+      if (latency === 'slow') return 2_100
+      if (latency === 'mixed' && [0, 2, 4, 6].includes(grants.indexOf(grant))) return 5_500
+      return 20
+    }
+    const reads = new Map<string, number[]>()
+    let active = 0
+    let peak = 0
+    const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const endpoint = path(url)
+      if (endpoint === '/capability') return Response.json({ enabled: true })
+      if (endpoint === '/grants') return Response.json({ grants: grants.map(legacyGrant) })
+      const grant = grants.find((g) => endpoint === '/grants/' + g.id + '/state')!
+      reads.set(grant.id, [...(reads.get(grant.id) ?? []), Date.now()])
+      peak = Math.max(peak, ++active)
+      await new Promise((resolve) => setTimeout(resolve, delay(grant)))
+      active--
+      return Response.json(legacyState({ grant, full: [], busy: [], work: [] }))
+    })
+    const signal = new AbortController().signal
+    const context: PublisherContext = { account, assertCurrent: release, projection, assertSourcesIdle: async () => undefined,
+      control: createOwnerControl({ account, signal, assertCurrent: release }, send) }
+    const poller = startPolling(context, signal, release)
+    await vi.advanceTimersByTimeAsync(29_999)
+    poller.stop()
+    for (const grant of grants) {
+      // Include startup and the last partial interval. Even the slowest share
+      // should only miss its own next probe while a state read is in flight.
+      const samples = [now(), ...(reads.get(grant.id) ?? []), Date.now()]
+      const gaps = samples.slice(1).map((time, i) => time - samples[i]!)
+      expect(Math.max(...gaps), grant.id).toBeLessThanOrEqual(delay(grant) > 3_000 ? 6_000 : 3_000)
+    }
+    if (latency === 'fast') {
+      expect(send.mock.calls.length).toBe(21 + count * 10)
+      expect(peak).toBeLessThanOrEqual(2)
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('handles a recipient write and republishes on worker ticks while page timers are paused', async () => {
+  vi.useFakeTimers({ now: now() })
+  const worker = { onmessage: release, postMessage: vi.fn(), terminate: vi.fn() }
+  vi.stubGlobal('Worker', class { constructor() { return worker } })
+  try {
+    const state = view(native.collection.uid, 'full')
+    await native.approve(state.grant)
+    listSource(native)
+    const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const endpoint = path(url)
+      if (endpoint === '/capability') return Response.json({ enabled: true })
+      if (endpoint === '/grants') return Response.json({ grants: [legacyGrant(state.grant)] })
+      if (endpoint.endsWith('/state')) return Response.json(legacyState(state))
+      if (endpoint.endsWith('/commit')) {
+        state.grant.phase = 'stale'
+        state.grant.generation++
+        state.work = []
+        return Response.json({ committed: true })
+      }
+      return Response.json({ grant: legacyGrant(state.grant) })
+    })
+    const poller = startPolling(publisherContext(send), new AbortController().signal, release)
+    await vi.advanceTimersByTimeAsync(0)
+    state.work = [offered('create', newICS)]
+    send.mockClear()
+    // A delayed callback must trigger a list immediately, without waiting for
+    // missed timer messages. Only the worker fires, page timers stay paused.
+    const clock = vi.spyOn(performance, 'now')
+    clock.mockReturnValue(5_000)
+    worker.onmessage()
+    await vi.advanceTimersByTimeAsync(0)
+    clock.mockReturnValue(6_500)
+    worker.onmessage()
+    await vi.advanceTimersByTimeAsync(0)
+    clock.mockRestore()
+    expect(send.mock.calls.map(([url]) => path(url).split('/').at(-1))).toEqual([
+      'grants', 'grants', 'state', 'commit', 'state', 'state', 'publish',
+    ])
+    poller.stop()
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
