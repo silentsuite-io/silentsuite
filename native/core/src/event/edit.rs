@@ -593,9 +593,8 @@ mod tests {
             now: NOW,
             uid: "new",
         };
-        let content = item(
-            "DTSTART;VALUE=DATE:20260829\nDTEND;VALUE=DATE:20260830\nRRULE:FREQ=WEEKLY",
-        );
+        let content =
+            item("DTSTART;VALUE=DATE:20260829\nDTEND;VALUE=DATE:20260830\nRRULE:FREQ=WEEKLY");
         let key = civil_at(2026, 8, 5);
         let event = Event::read(&content).unwrap();
         let mut draft = event.occurrence(key, &host).unwrap().draft("home", &host);
