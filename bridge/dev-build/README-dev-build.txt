@@ -172,8 +172,8 @@ in ~/.config/autostart. On systems with AppArmor 4 it
 also installs a small profile, so the browser sandbox works fully. The package
 isn't signed.
 
-The macOS browser component (QtWebEngineCore) contains small excerpts of
-Apple's configd, libmalloc and CF source. Their source code is available under
-the Apple Public Source License 2.0: it is in the qtwebengine-everywhere-src
-archive listed in SOURCE.txt, in the two folders named third_party/apple_apsl. The
-licence text is in NOTICES/shared/qtwebengine-6.140.0/0692.
+The macOS browser component (QtWebEngineCore) uses an excerpt from Apple's
+configd header dnsinfo.h under the Apple Public Source License 2.0. You can
+find the source in the qtwebengine-everywhere-src archive listed in SOURCE.txt,
+under src/3rdparty/chromium/third_party/apple_apsl. The licence text is in
+NOTICES/shared/qtwebengine-6.140.0/0692.
