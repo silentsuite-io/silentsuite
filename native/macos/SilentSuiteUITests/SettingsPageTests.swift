@@ -11,6 +11,8 @@ final class SettingsPageTests: AppTestCase {
         app.buttons["Security"].click()
         XCTAssertTrue(text("Account fingerprint", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(text("Profile", in: app).exists)
+        XCTAssertTrue(text("Fingerprint unavailable", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Copy fingerprint"].exists)
         app.buttons["Desktop bridge"].click()
         XCTAssertTrue(text("Download the bridge", in: app).waitForExistence(timeout: 5))
         app.typeKey(",", modifierFlags: .command)
@@ -21,12 +23,63 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(text("Profile", in: app).waitForExistence(timeout: 5))
     }
 
+    func testPreferencesChangeTheWeekAndSendOnlyOnRequest() {
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Berlin"
+        app.launchArguments = ["--demo"]
+        app.launch()
+        XCTAssertTrue(event("Planning", in: app).waitForExistence(timeout: 30))
+        app.typeKey(",", modifierFlags: .command)
+        let sunday = app.buttons["Sunday"]
+        XCTAssertTrue(sunday.waitForExistence(timeout: 10), app.debugDescription)
+        sunday.click()
+        XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
+        app.buttons["24-hour"].click()
+        let send = app.buttons["send-settings"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.click()
+        XCTAssertTrue(text("Preferences sent", in: app).waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        let planning = event("Planning", in: app)
+        XCTAssertTrue(planning.waitForExistence(timeout: 5))
+        XCTAssertTrue(planning.label.contains("14:00"), planning.label)
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'week-day','week-today'}")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.label.contains("Sunday") || (first.value as? String ?? "").contains("Sunday"))
+        screenshot(app, "settings-week-applied")
+    }
+
+    func testDefaultReminderCanBeRemovedAndUnsentChangesBlockSignOut() {
+        let app = launchDemo()
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
+        pick("1 day before", from: "default-reminder", in: app)
+        XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
+        signOut(app)
+        let discard = app.windows.buttons["Discard and Sign Out"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        create("No reminder", in: app)
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "1 day before")
+        pick("None", from: "event-reminder", in: app)
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "None")
+        save(in: app)
+        signOut(app)
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.click()
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5))
+    }
+
     func testSubscriptionOnlyForHostedAccount() {
         let app = launchDemo()
         changeAccount(to: "hosted", in: app)
         app.typeKey(",", modifierFlags: .command)
         let subscription = app.buttons["Subscription"]
         XCTAssertTrue(subscription.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["send-settings"].exists)
         subscription.click()
         XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
     }

@@ -51,21 +51,14 @@ extension CivilDateTime {
     }
 
     var gmtDate: Date { date.gmtDate(hour: hour, minute: minute, second: second) }
-
-    /// The clock time in the user's format.
-    var timeText: String {
-        var style = Date.FormatStyle(date: .omitted, time: .shortened)
-        style.timeZone = .gmt
-        return gmtDate.formatted(style)
-    }
 }
 
 /// Editors store wall clocks in GMT. Resolve the displayed local time before changing
 /// zones. A skipped or repeated clock time cannot safely identify one instant.
-func eventClock(_ displayed: Date, zone: String?) -> Date? {
+func eventClock(_ displayed: Date, from display: CalendarDisplay, zone: String?) -> Date? {
     guard let zone else { return displayed }
     guard let target = TimeZone(identifier: zone) else { return nil }
-    let local = SystemCalendar(identifier: .gregorian)
+    let local = display.clock
     let parts: Set<SystemCalendar.Component> = [.year, .month, .day, .hour, .minute, .second]
     let wall = SystemCalendar.gmt.dateComponents(parts, from: displayed)
     guard let instant = local.date(from: wall),

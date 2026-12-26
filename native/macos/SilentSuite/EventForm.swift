@@ -29,11 +29,11 @@ struct EventForm {
     var count: Int32 = 10
     var lastDay: Date
 
-    init(newOn day: Date, minutes: Range<Int>?, calendarID: String) {
-        let calendar = SystemCalendar.current
+    init(newOn day: Date, minutes: Range<Int>?, calendarID: String, display: CalendarDisplay) {
+        let calendar = display.clock
         let now = Clock.now
         let time = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
-        let snapped = calendar.isDate(day, inSameDayAs: now) ? min(1410, (time + 15) / 30 * 30) : 540
+        let snapped = SystemCalendar.current.isDate(day, inSameDayAs: display.today) ? min(1410, (time + 15) / 30 * 30) : 540
         let slot = minutes ?? (snapped..<(snapped + 60))
         title = ""
         location = ""
@@ -42,7 +42,7 @@ struct EventForm {
         isAllDay = false
         start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound) * 60)
         end = start.addingTimeInterval(Double(slot.count) * 60)
-        zone = deviceZone()
+        zone = display.zone
         lastDay = start
     }
 

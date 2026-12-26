@@ -24,10 +24,10 @@ struct TaskForm {
         }
 
         /// The time it keeps.
-        var timeText: String? {
+        func timeText(in display: CalendarDisplay) -> String? {
             guard case .timed(let at, let zone)? = date else { return nil }
-            guard let zone, zone != deviceZone() else { return at.timeText }
-            return at.timeText + " " + zone
+            guard let zone, zone != display.zone else { return display.time(at) }
+            return display.time(at) + " " + zone
         }
     }
 
@@ -82,7 +82,7 @@ extension TaskDate {
     }
 
     /// For the list: today and its neighbours by name, and the time if there is one.
-    var text: String {
+    func text(in display: CalendarDisplay) -> String {
         // At noon, which exists on every day in every zone.
         let noon = SystemCalendar(identifier: .gregorian).date(from: DateComponents(
             year: Int(day.year), month: Int(day.month), day: Int(day.day), hour: 12)) ?? Clock.now
@@ -90,7 +90,8 @@ extension TaskDate {
         days.dateStyle = .medium
         days.timeStyle = .none
         days.doesRelativeDateFormatting = true
-        guard case .timed(let at, _) = self else { return days.string(from: noon) }
-        return days.string(from: noon) + ", " + at.timeText
+        let date = display.date(day, fallback: days.string(from: noon))
+        guard case .timed(let at, _) = self else { return date }
+        return date + ", " + display.time(at)
     }
 }

@@ -84,8 +84,15 @@ try {
   clearInterval(watch)
   process.exitCode = status ?? 1
   if (status === 0) {
-    const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
+    const events = JSON.parse(otherClient('show'))
+    const titles = events.map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
     assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')
+
+    const alarms = title => events.find(({ content }) => content.includes('SUMMARY:' + title + '\r\n'))
+      .content.match(/^TRIGGER:.*$/gm) ?? []
+    assert.deepEqual(alarms('Changed'), [], 'editing an event must not add an alarm')
+    assert.deepEqual(alarms('Third'), ['TRIGGER:-PT30M'], 'the new event has its chosen alarm')
+    assert.deepEqual(alarms('Picnic'), ['TRIGGER:PT9H'], 'the queued all-day event has one alarm at 09:00')
 
     const tasks = items('tasks', 'SUMMARY')
     assert.deepEqual(tasks.map(one => one.name), ['Buy soil', 'Mow the lawn', 'Water the trees'])

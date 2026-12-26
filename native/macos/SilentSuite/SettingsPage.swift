@@ -40,6 +40,8 @@ struct SettingsPage: View {
     let state: WindowState
     let contentFocused: FocusState<Bool>.Binding
     @State private var hovered: SettingsTopic?
+    @State private var details: DesktopAccount?
+    @State private var loading = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -61,6 +63,7 @@ struct SettingsPage: View {
                             }
                             .buttonStyle(Bare())
                             .accessibilityLabel("Back to Settings")
+                            .focused(contentFocused)
                         } else {
                             Text("Settings").line(.lg, .semibold).accessibilityAddTraits(.isHeader)
                         }
@@ -71,7 +74,7 @@ struct SettingsPage: View {
                                     .focusSection()
                             }
                             if wide || state.settingsTopic != nil {
-                                SettingsDetail(model: model, state: state, topic: topic)
+                                SettingsDetail(model: model, state: state, topic: topic, details: details, loading: loading)
                                     .id(topic)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .focusSection()
@@ -86,6 +89,13 @@ struct SettingsPage: View {
                 }
                 .onChange(of: state.settingsTopic) { reader.scrollTo("settings-top", anchor: .top) }
             }
+        }
+        .task {
+            defer { loading = false }
+            guard !model.hasEnded, !model.isLocked, let owner = model.account else { return }
+            let account = try? await model.client.accountDetails()
+            guard !Task.isCancelled, owner == model.account, !model.hasEnded, !model.isLocked else { return }
+            details = account
         }
         .background(Look.background)
         .foregroundStyle(Look.foreground)
@@ -117,8 +127,14 @@ struct SettingsPage: View {
                     Button { state.settingsTopic = topic } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(topic.title).line(.sm, selected || !wide ? .medium : .normal)
-                                    .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
+                                HStack(spacing: 4) {
+                                    Text(topic.title).line(.sm, selected || !wide ? .medium : .normal)
+                                        .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
+                                    if topic == .subscription, let days = details?.trialDaysLeft {
+                                        Text(days == 1 ? "· 1 day left" : "· \(days) days left")
+                                            .line(.xs).foregroundStyle(Look.Shade.amber500)
+                                    }
+                                }
                                 if !wide { Text(topic.hint).paragraph(.xs).foregroundStyle(Look.muted) }
                             }
                             Spacer(minLength: 0)

@@ -48,16 +48,29 @@ struct CalendarWindow: View {
         .background(ScrollBars(page: state.area))
         .layered(layers)
         .navigationTitle("\(String(localized: state.area.title)) | \(AppInfo.name)")
-        .task(id: state.sixWeeks) { await model.show(state.sixWeeks) }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
-            state.today = Clock.now
+        .task(id: GridRequest(days: state.sixWeeks, zone: state.display.zone)) { await model.show(state.sixWeeks) }
+        .task(id: state.display.zone) {
+            // Midnight in the selected zone can differ from midnight on this Mac.
+            while !Task.isCancelled {
+                let clock = state.display.clock
+                state.today = state.display.today
+                guard let next = clock.dateInterval(of: .day, for: Clock.now)?.end else { break }
+                do { try await Task.sleep(for: .seconds(max(1, next.timeIntervalSince(Clock.now)))) }
+                catch { break }
+            }
         }
         .sheet(item: $state.editor) { target in editor(target) }
         .sheet(isPresented: $state.isSigningInAgain) {
-            SignInView(client: model.client, session: model.session, isCovered: state.isAskingToQuit) {
+            SignInView(client: model.client, session: model.session, editing: model.preferences.value?.unsent == true,
+                       isCovered: state.isAskingToQuit) {
                 state.isSigningInAgain = false
             }
         }
+    }
+
+    private struct GridRequest: Equatable {
+        let days: [Date]
+        let zone: String
     }
 
     private func skipToContent() {
@@ -97,7 +110,10 @@ struct CalendarWindow: View {
                 .focused($contentFocused)
                 .focusMark(focused: contentFocused, gap: -4)
         case .settings:
-            SettingsPage(model: model, state: state, contentFocused: $contentFocused)
+            if !model.isLocked {
+                SettingsPage(model: model, state: state, contentFocused: $contentFocused)
+                    .id(model.session)
+            }
         }
     }
 
@@ -226,7 +242,7 @@ private struct PageTools: View {
 
     private var steps: some View {
         HStack(spacing: 8) {
-            Button("Today") { state.date = Clock.now }
+            Button("Today") { state.date = state.display.today }
                 .focused(contentFocused)
                 .buttonStyle(WebButton(isSmall: true, radius: Look.Radius.md))
             IconButton(icon: .chevronLeft, name: "Previous", kind: .quiet, size: 20) { state.move(by: -1) }
@@ -323,7 +339,7 @@ private struct EventResults: View {
             do {
                 try await Task.sleep(for: .milliseconds(150))
                 let matches = try await model.client.searchEvents(
-                    search: query, today: CivilDate(Clock.now), displayZone: deviceZone())
+                    search: query, today: CivilDate(state.today), displayZone: state.display.zone)
                 if !Task.isCancelled { found = matches }
             } catch {
                 if !Task.isCancelled { failed = true }
@@ -343,10 +359,10 @@ private struct EventResult: View {
         case .allDay(let day, _): day
         case .timed(let start, _, _): start.date
         }
-        let event = DayEvent(occurrence: occurrence, calendar: calendar, day: first)
+        let event = DayEvent(occurrence: occurrence, calendar: calendar, day: first, display: state.display)
         let day = SystemCalendar.gmt.dateComponents([.year, .month, .day], from: first.gmtDate())
         let date = SystemCalendar(identifier: .gregorian).date(from: day) ?? state.date
-        let when = [date.formatted(date: .abbreviated, time: .omitted), event.startText]
+        let when = [state.display.date(first, fallback: date.formatted(date: .abbreviated, time: .omitted)), event.startText]
             .compactMap { $0 }.joined(separator: ", ")
         let detail = [calendar?.name, when].compactMap { $0 }.joined(separator: " · ")
         Button {

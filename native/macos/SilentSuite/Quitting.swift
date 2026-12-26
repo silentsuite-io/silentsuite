@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Command-H, or the yellow button.
         NSApp.unhideWithoutActivation()
         if window.isMiniaturized { window.deminiaturize(nil) }
-        state?.today = Clock.now
+        if let state { state.today = state.display.today }
         // The settings stay in front, with the keys.
         if let settings = NSApp.windows.first(where: { $0 != window && $0.isVisible && $0.canBecomeMain }) {
             return window.order(.below, relativeTo: settings.windowNumber)

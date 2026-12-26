@@ -158,7 +158,7 @@ private struct NoteBrowser: View {
             ScrollViewReader { proxy in
                 List(shown, id: \.id, selection: $selection) { note in
                     let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
-                    NoteRow(note: note, book: book, selected: opened == note.id)
+                    NoteRow(note: note, book: book, display: state.display, selected: opened == note.id)
                         .contentShape(.rect)
                         .onTapGesture {
                             selection = note.id
@@ -189,6 +189,7 @@ private struct NoteBrowser: View {
 private struct NoteRow: View {
     let note: NoteEntry
     let book: ItemList?
+    let display: CalendarDisplay
     let selected: Bool
     @State private var hovered = false
 
@@ -199,14 +200,14 @@ private struct NoteRow: View {
 
     private var date: String {
         let edited = Date(timeIntervalSince1970: Double(note.editedMs) / 1000)
-        let calendar = SystemCalendar.current
+        let calendar = display.clock
+        let wall = edited.addingTimeInterval(Double(calendar.timeZone.secondsFromGMT(for: edited)))
         if calendar.isDate(edited, inSameDayAs: Clock.now) {
-            return edited.formatted(date: .omitted, time: .shortened)
+            return display.time(CivilDateTime(gmt: wall))
         }
-        if calendar.isDate(edited, equalTo: Clock.now, toGranularity: .year) {
-            return edited.formatted(.dateTime.month(.abbreviated).day())
-        }
-        return edited.formatted(date: .abbreviated, time: .omitted)
+        let short = calendar.isDate(edited, equalTo: Clock.now, toGranularity: .year)
+        let style = Date.FormatStyle(timeZone: .gmt).month(.abbreviated).day()
+        return display.date(CivilDate(gmt: wall), fallback: wall.formatted(short ? style : style.year()))
     }
 
     var body: some View {

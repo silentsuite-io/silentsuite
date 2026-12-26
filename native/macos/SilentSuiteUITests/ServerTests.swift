@@ -128,6 +128,8 @@ final class ServerTests: AppTestCase {
         app.launch()
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         create("Picnic", in: app)
+        app.descendants(matching: .any)["eventAllDay"].firstMatch.click()
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "On the day at 9:00 AM")
         saveWithoutAnswer(in: app)
         app.terminate()
         app.launch()
@@ -211,6 +213,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Second", in: app).waitForExistence(timeout: 90), app.debugDescription)
 
         create("Third", in: app)
+        pick("30 minutes before", from: "event-reminder", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(event("Third", in: app).waitForExistence(timeout: 30), app.debugDescription)
@@ -230,6 +233,29 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Second", in: app).waitForNonExistence(timeout: 30), app.debugDescription)
         screenshot(app, "server-month")
 
+        // Sign-out clears local preferences. A second login has to read the server's value.
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["24-hour"].waitForExistence(timeout: 30))
+        app.buttons["24-hour"].click()
+        XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 10))
+        app.buttons["send-settings"].click()
+        XCTAssertTrue(text("Preferences sent", in: app).waitForExistence(timeout: 30))
+        app.buttons["Security"].click()
+        let reveal = app.buttons["Reveal fingerprint"]
+        let copy = app.buttons["Copy fingerprint"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 30))
+        XCTAssertFalse(copy.isEnabled)
+        reveal.click()
+        XCTAssertTrue(copy.isEnabled)
+        copy.click()
+        let copied = text("Copied", in: app).waitForExistence(timeout: 5)
+        app.buttons["Hide fingerprint"].click()
+        XCTAssertTrue(copied)
+        XCTAssertFalse(copy.isEnabled)
+        XCTAssertFalse(app.staticTexts["account-fingerprint"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
+
         // The keychain has the session.
         app.terminate()
         app.launch()
@@ -248,6 +274,14 @@ final class ServerTests: AppTestCase {
         app.descendants(matching: .any)["Keep me signed in"].firstMatch.click()
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        app.typeKey(",", modifierFlags: .command)
+        let selected = app.buttons["24-hour"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 30))
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: selected)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 30), .completed, app.debugDescription)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
 
         app.terminate()
         app.launch()

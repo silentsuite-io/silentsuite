@@ -12,7 +12,7 @@ struct WeekView: View {
         let bars = EventBar.arrange(events.map { $0.filter(\.isAllDay) })
         let columns = events.map(WeekBlock.arrange)
         GeometryReader { proxy in
-            let hours = Hours(columns: columns, space: proxy.size.height)
+            let hours = Hours(columns: columns, space: proxy.size.height, display: state.display)
             let gutter: CGFloat = proxy.size.width < 700 ? 52 : 75
             ScrollView {
                 VStack(spacing: 0) {
@@ -38,6 +38,7 @@ struct WeekView: View {
                 .padding(.horizontal, 1)
             }
             .id(days.first)
+            .id(state.display.zone)
         }
     }
 
@@ -94,19 +95,21 @@ private struct Hours {
     let count: Int
     let height: CGFloat
 
-    init(columns: [[WeekBlock]], space: CGFloat) {
+    let display: CalendarDisplay
+
+    init(columns: [[WeekBlock]], space: CGFloat, display: CalendarDisplay) {
+        self.display = display
         let blocks = columns.flatMap { $0 }
-        let start = min(7, (blocks.map(\.start).min() ?? 420) / 60)
-        let end = max(23, ((blocks.map(\.end).max() ?? 1380) + 59) / 60)
+        let start = min(display.startHour, (blocks.map(\.start).min() ?? 1440) / 60)
+        let end = max(display.endHour, ((blocks.map(\.end).max() ?? 0) + 59) / 60)
         count = min(24, max(end - start, Int(ceil(space / 72))))
         first = max(0, min(24 - count, start - (count - (end - start)) / 2))
         height = min(72, max(48, space / CGFloat(count)))
     }
 
     func label(_ hour: Int) -> String {
-        let style = Date.FormatStyle(timeZone: .gmt).hour()
         let date = Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)
-        return date.formatted(style)
+        return display.time(CivilDateTime(gmt: date), hourOnly: true)
     }
 
     func y(_ minute: Int) -> CGFloat { CGFloat(minute - first * 60) * height / 60 }
@@ -239,7 +242,8 @@ private struct WeekColumn: View {
                     : midnight.addingTimeInterval(Double(proposal.minutes.lowerBound) * 60)
                 let end = proposal.resizing ? midnight.addingTimeInterval(Double(proposal.minutes.upperBound) * 60)
                     : start.addingTimeInterval(oldEnd.gmtDate.timeIntervalSince(oldStart.gmtDate))
-                state.editor = .reschedule(id: proposal.id, revision: proposal.revision, start: start, end: end)
+                state.editor = .reschedule(id: proposal.id, revision: proposal.revision, start: start, end: end,
+                                           display: block.event.display)
             }
     }
 
@@ -251,7 +255,7 @@ private struct WeekColumn: View {
             if !proposal.resizing && proposal.minutes.count >= 45 {
                 Text(proposal.title).line(.px11, .semibold)
             }
-            Text(CivilDateTime(gmt: start).timeText + " – " + CivilDateTime(gmt: end).timeText)
+            Text(state.display.time(CivilDateTime(gmt: start)) + " – " + state.display.time(CivilDateTime(gmt: end)))
                 .line(.px10, .medium)
         }
         .foregroundStyle(proposal.resizing ? Color(light: 0x2563eb, dark: 0x60a5fa) : Look.primaryText)
@@ -270,7 +274,7 @@ private struct WeekColumn: View {
 
     private var nowLine: some View {
         TimelineView(.everyMinute) { _ in
-            let time = SystemCalendar.current.dateComponents([.hour, .minute], from: Clock.now)
+            let time = state.display.clock.dateComponents([.hour, .minute], from: Clock.now)
             let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
             if minute >= hours.first * 60 && minute < (hours.first + hours.count) * 60 {
                 Look.primaryText.frame(height: 2)
@@ -284,8 +288,8 @@ private struct WeekColumn: View {
         let start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound) * 60)
         let end = start.addingTimeInterval(Double(slot.count) * 60)
         return VStack(spacing: 0) {
-            Text(CivilDateTime(gmt: start).timeText).frame(maxWidth: .infinity, alignment: .leading)
-            Text(CivilDateTime(gmt: end).timeText).frame(maxWidth: .infinity, alignment: .trailing)
+            Text(state.display.time(CivilDateTime(gmt: start))).frame(maxWidth: .infinity, alignment: .leading)
+            Text(state.display.time(CivilDateTime(gmt: end))).frame(maxWidth: .infinity, alignment: .trailing)
         }
         .inter(.px11, .medium)
         .foregroundStyle(Look.primaryText)
@@ -304,8 +308,8 @@ private struct BlockLabel: View {
 
     var body: some View {
         let event = block.event
-        let start = CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.start) * 60)).timeText
-        let end = CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.end) * 60)).timeText
+        let start = event.display.time(CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.start) * 60)))
+        let end = event.display.time(CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.end) * 60)))
         Group {
             if height < 36 {
                 HStack(spacing: 6) {

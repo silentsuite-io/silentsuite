@@ -68,20 +68,20 @@ private struct AgendaCard: View {
         case .allDay(let day, _): day
         case .timed(let start, _, _): start.date
         }
-        return first.gmtDate().formatted(Date.FormatStyle(timeZone: .gmt).weekday(.abbreviated).month().day())
+        return event.display.date(first, fallback: first.gmtDate().formatted(Date.FormatStyle(timeZone: .gmt).weekday(.abbreviated).month().day()))
     }
 
     private var time: String {
         guard case .timed(let start, let end, _) = event.occurrence.span else { return String(localized: "All day") }
-        return start.timeText + " – " + end.timeText
+        return event.display.time(start) + " – " + event.display.time(end)
     }
 
     private var ownTime: String? {
-        guard let zone = event.occurrence.ownZone, zone != deviceZone(),
+        guard let zone = event.occurrence.ownZone, zone != event.display.zone,
               case .timed(let start, let end, _) = event.occurrence.span else { return nil }
-        guard let from = eventClock(start.gmtDate, zone: zone), let to = eventClock(end.gmtDate, zone: zone)
+        guard let from = eventClock(start.gmtDate, from: event.display, zone: zone), let to = eventClock(end.gmtDate, from: event.display, zone: zone)
         else { return zone }
-        return CivilDateTime(gmt: from).timeText + " – " + CivilDateTime(gmt: to).timeText + " " + zone
+        return event.display.time(CivilDateTime(gmt: from)) + " – " + event.display.time(CivilDateTime(gmt: to)) + " " + zone
     }
 
     var body: some View {

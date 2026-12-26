@@ -41,7 +41,7 @@ struct PageBar: View {
                     state.area = .settings
                     state.settingsTopic = .account
                 },
-                .init(icon: .logOut, title: "Log out") { Task { await state.signOut(model.client) } },
+                .init(icon: .logOut, title: "Log out") { Task { await state.signOut(model) } },
             ]
         } label: {
             HStack(spacing: 4) {

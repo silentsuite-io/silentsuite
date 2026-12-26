@@ -11,6 +11,9 @@ struct EventEditor: View {
     @State private var form: EventForm?
     /// What the fields were filled with.
     @State private var filled: EventDraft?
+    // Only a fresh event has a choice here. Existing and kept events retain their own alarms.
+    @State private var reminder: String?
+    @State private var initialReminder: String?
     /// The date and the rule in a kept draft are not the ones the user chose.
     @State private var isScheduleReset = false
     /// Those a new event can be in. Taken once: when the session ends, none can be changed.
@@ -27,11 +30,11 @@ struct EventEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, hasTyped: form.map { $0.draft != filled } ?? false,
+        EditorFrame(editor: editor, isFilled: form != nil, hasTyped: (form.map { $0.draft != filled } ?? false) || reminder != initialReminder,
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved) {
             if let form = Binding($form) {
-                EventFields(form: form, calendars: calendars, fixedCalendar: fixedCalendar,
+                EventFields(form: form, reminder: $reminder, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
@@ -62,13 +65,17 @@ struct EventEditor: View {
             calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day, let minutes):
+                await editor.model.preferences.pending?.value
+                guard !Task.isCancelled else { return }
+                initialReminder = editor.model.preferences.value?.defaultReminder ?? "15"
+                reminder = initialReminder
                 let preferred = editor.model.listChoices.defaults[.calendar]
                 guard let calendar = calendars.first(where: { $0.id == preferred }) ?? calendars.first else { return editor.close() }
-                fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id))
+                fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id, display: editor.model.display))
                 isTitleFocused = true
             case .existing(let id):
                 await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
-            case .reschedule(let id, let revision, let start, let end):
+            case .reschedule(let id, let revision, let start, let end, let display):
                 await editor.load {
                     let current = try await client.eventDetails(occurrenceId: id)
                     show(current)
@@ -78,7 +85,8 @@ struct EventEditor: View {
                         editor.problem = .other(String(localized: "The event changed. Check its times before moving it."))
                         return
                     }
-                    guard let from = eventClock(start, zone: zone), let to = eventClock(end, zone: zone), to > from else {
+                    guard let from = eventClock(start, from: display, zone: zone),
+                          let to = eventClock(end, from: display, zone: zone), to > from else {
                         editor.problem = .other(String(localized: "Check the times in the event’s time zone."))
                         return
                     }
@@ -159,9 +167,9 @@ struct EventEditor: View {
         case .allDay(let firstDay, _): firstDay
         case .timed(let start, _, _): start.date
         }
-        // In this Mac's time zone it can be on the day before or after.
+        // In the displayed time zone it can be on the day before or after.
         let before = CivilDate(gmt: first.gmtDate().addingTimeInterval(-24 * 3600))
-        let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: deviceZone())
+        let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: editor.window.display.zone)
         for event in (days ?? []).flatMap(\.occurrences)
         where event.calendarId == saved.calendarId && event.title == saved.title {
             guard let now = try? await client.eventDetails(occurrenceId: event.id), now.canWrite,
@@ -191,14 +199,22 @@ struct EventEditor: View {
 
     private func save(_ scope: EditScope) {
         guard let draft = form?.draft else { return }
+        let selection = reminder
         editor.run {
             if let details {
-                try await client.updateEvent(
+                return try await client.updateEvent(
                     occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, draft: draft,
                     scope: scope, replaces: editor.keptID)
-            } else {
-                try await client.createEvent(draft: draft, replaces: editor.keptID)
             }
+            guard let selection, editor.keptID == nil else {
+                return try await client.createEvent(draft: draft, replaces: editor.keptID)
+            }
+            var minutes = Int32(selection)
+            if case .allDay = draft.span, let offset = minutes {
+                // All-day dates start at midnight. A negative offset means after the start.
+                minutes = offset / 1440 * 1440 - 540
+            }
+            return try await client.createEventWithReminder(draft: draft, replaces: nil, minutes: minutes)
         }
     }
 
@@ -214,6 +230,7 @@ struct EventEditor: View {
 
 private struct EventFields: View {
     @Binding var form: EventForm
+    @Binding var reminder: String?
     let calendars: [Calendar]
     /// Set if the event stays in the calendar it is in.
     let fixedCalendar: String?
@@ -248,6 +265,30 @@ private struct EventFields: View {
                 DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
                 if !form.isAllDay && form.zone != deviceZone() {
                     LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
+                }
+            }
+            if let choice = Binding($reminder) {
+                Section {
+                    if form.isAllDay {
+                        Picker("Reminder", selection: Binding(get: {
+                            switch choice.wrappedValue {
+                            case "none": "none"
+                            case "1440": "1440"
+                            default: "0"
+                            }
+                        }, set: { choice.wrappedValue = $0 })) {
+                            Text("None").tag("none")
+                            Text("On the day at 9:00 AM").tag("0")
+                            Text("1 day before at 9:00 AM").tag("1440")
+                        }
+                        .accessibilityIdentifier("event-reminder")
+                    } else {
+                        Picker("Reminder", selection: choice) {
+                            if choice.wrappedValue == "0" { Text("At start").tag("0") }
+                            ReminderOptions.timed
+                        }
+                        .accessibilityIdentifier("event-reminder")
+                    }
                 }
             }
             Section { repeatFields }

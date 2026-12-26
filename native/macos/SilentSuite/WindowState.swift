@@ -63,7 +63,7 @@ enum SaveProblem: Hashable {
 enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
-    case reschedule(id: String, revision: String, start: Date, end: Date)
+    case reschedule(id: String, revision: String, start: Date, end: Date, display: CalendarDisplay)
     case newNote
     case note(NoteDetails)
     case newTask
@@ -149,7 +149,12 @@ final class WindowState {
         settings.set(isCollapsed, forKey: Self.collapsedKey)
     }
 
-    private var calendar: SystemCalendar { .current }
+    var display = CalendarDisplay()
+    private var calendar: SystemCalendar {
+        var calendar = SystemCalendar.current
+        calendar.firstWeekday = display.firstWeekday
+        return calendar
+    }
 
     /// The six weeks of the small calendar. Every view shows days of these.
     var sixWeeks: [Date] {
@@ -187,11 +192,11 @@ final class WindowState {
     }
 
     var timeZoneNote: String {
-        let offset = TimeZone.current.secondsFromGMT(for: date) / 60
+        let offset = display.clock.timeZone.secondsFromGMT(for: date) / 60
         let minutes = abs(offset) % 60
         let fraction = minutes == 0 ? "" : String(format: ":%02d", minutes)
         let sign = offset < 0 ? "-" : "+"
-        return String(localized: "Times in \(deviceZone()) (GMT\(sign)\(abs(offset) / 60)\(fraction))")
+        return String(localized: "Times in \(display.zone) (GMT\(sign)\(abs(offset) / 60)\(fraction))")
     }
 
     /// Today if it is on screen, otherwise the first day that belongs to the view.
@@ -353,7 +358,27 @@ final class WindowState {
         return false
     }
 
-    func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {
+    func signOut(_ model: AppModel) async {
+        let preferences = model.preferences
+        guard !preferences.signingOut else { return }
+        preferences.signingOut = true
+        defer { preferences.signingOut = false }
+        await preferences.pending?.value
+        guard model.preferences === preferences else { return }
+        if preferences.value?.unsent == true {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Discard unsent preferences?")
+            alert.informativeText = String(localized: "Signing out removes preferences saved only on this Mac.")
+            let discard = alert.addButton(withTitle: String(localized: "Discard and Sign Out"))
+            discard.hasDestructiveAction = true
+            discard.keyEquivalent = ""
+            alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+            guard await alert.ask() == discard, model.preferences === preferences else { return }
+        }
+        await signOut(model.client)
+    }
+
+    private func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {
         do {
             try await client.signOut(discardWaitingChanges: discardingChanges)
             notebook = nil

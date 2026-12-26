@@ -5,6 +5,8 @@ struct SettingsDetail: View {
     let model: AppModel
     let state: WindowState
     let topic: SettingsTopic
+    let details: DesktopAccount?
+    let loading: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -14,26 +16,31 @@ struct SettingsDetail: View {
                     VStack(alignment: .leading, spacing: 12) {
                         value("Email address", model.username)
                         value("Member since", nil)
-                        value("Status", model.isHosted ? nil : String(localized: "Self-Hosted"))
+                        value("Status", status)
                         value("Connected server", model.isHosted ? "silentsuite.io" : model.account?.server)
                     }
                 }
                 card("Preferences") {
                     value("Language", Bundle.main.preferredLocalizations.first.flatMap { Locale.current.localizedString(forIdentifier: $0) })
-                    value("First day of week", SystemCalendar.current.weekdaySymbols[SystemCalendar.current.firstWeekday - 1])
-                    value("Default timezone", deviceZone())
-                    value("Appearance", String(localized: state.theme.title))
+                    PreferencesForm(model: model)
                     SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
                 }
             case .security:
                 card("Account fingerprint") {
-                    help("Compare your account fingerprint in the web app with the one on your other device to verify that both use the same encrypted account.")
+                    detailText("Compare the fingerprint with another device to verify that both use the same encrypted account. Share it only over a separate, trusted channel.")
+                    if let fingerprint = details?.fingerprint, !fingerprint.isEmpty {
+                        Fingerprint(fingerprint: fingerprint)
+                    } else if loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        detailText("Fingerprint unavailable")
+                    }
                 }
                 card("Two-factor authentication") {
-                    help("Manage authenticator codes and recovery codes in the web app.")
+                    detailText("Manage authenticator codes and recovery codes in the web app.")
                 }
                 card("Change Password") {
-                    help("Use the web app to change your password.")
+                    detailText("Use the web app to change your password.")
                     webLink()
                 }
                 card("This Mac") {
@@ -45,7 +52,12 @@ struct SettingsDetail: View {
             case .subscription:
                 card("Subscription") {
                     value("Account access", access)
-                    help("Check your current plan and manage billing in the web app.")
+                    value("Plan", status)
+                    if let percent = details?.storagePercent {
+                        value("Storage used", "\(percent)%")
+                        ProgressView(value: Double(percent), total: 100).accessibilityLabel("Storage used")
+                    }
+                    detailText("Check your current plan and manage billing in the web app.")
                     webLink()
                 }
             case .sharing:
@@ -67,15 +79,15 @@ struct SettingsDetail: View {
                 heading("Experimental", "Try optional features that are still being developed.")
                 card("Appearance", surface: true) {
                     value("Theme on this Mac", String(localized: state.theme.title))
-                    help("Use Theme options in the toolbar to change the theme on this Mac.")
+                    detailText("Use Theme options in the toolbar to change the theme on this Mac.")
                 }
                 card("Calendar views", surface: true) {
-                    help("In Calendar, open the View menu to choose Week, Month or Agenda.")
+                    detailText("In Calendar, open the View menu to choose Week, Month or Agenda.")
                 }
                 webLink()
             case .report:
                 card("Report a problem") {
-                    help("Use the web app to report a problem or request a feature. Include the steps to reproduce it. Keep passwords, recovery codes and private entries out of the report.")
+                    detailText("Use the web app to report a problem or request a feature. Include the steps to reproduce it. Keep passwords, recovery codes and private entries out of the report.")
                     value("App version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
                     value("Operating system", ProcessInfo.processInfo.operatingSystemVersionString)
                     webLink()
@@ -83,6 +95,16 @@ struct SettingsDetail: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var status: String? {
+        if !model.isHosted { return String(localized: "Self-Hosted") }
+        if details?.trialDaysLeft != nil { return String(localized: "Free trial") }
+        switch details?.plan {
+        case "free": return String(localized: "Free")
+        case "premium": return String(localized: "Premium")
+        default: return nil
+        }
     }
 
     private var access: String? {
@@ -119,7 +141,7 @@ struct SettingsDetail: View {
         }
     }
 
-    private func help(_ text: LocalizedStringResource) -> some View {
+    private func detailText(_ text: LocalizedStringResource) -> some View {
         Text(text).paragraph(.xs).foregroundStyle(Look.muted)
     }
 
@@ -177,7 +199,7 @@ struct SettingsDetail: View {
                 Icon(.shieldCheck, 20).foregroundStyle(Look.primaryText)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Stays end-to-end encrypted").line(.sm, .medium)
-                    help("The bridge runs locally on localhost:37358. Plain DAV stays on this device. The bridge encrypts data before sending it to the server.")
+                    detailText("The bridge runs locally on localhost:37358. Plain DAV stays on this device. The bridge encrypts data before sending it to the server.")
                 }
             }
             .padding(17)
@@ -214,7 +236,7 @@ struct SettingsDetail: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).line(.sm, .semibold)
-                    help(detail)
+                    detailText(detail)
                 }
                 Spacer(minLength: 0)
                 Icon(.externalLink, 16).foregroundStyle(Look.muted)
@@ -225,5 +247,46 @@ struct SettingsDetail: View {
             .focusMark()
         }
         .buttonStyle(Bare())
+    }
+}
+
+private struct Fingerprint: View {
+    let fingerprint: String
+    @State private var revealed = false
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if revealed {
+                Text(verbatim: fingerprint)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .privacySensitive()
+                    .accessibilityIdentifier("account-fingerprint")
+            } else {
+                Text("Hidden until revealed").font(.system(size: 12, design: .monospaced))
+            }
+            HStack {
+                Button(revealed ? "Hide fingerprint" : "Reveal fingerprint") {
+                    revealed.toggle()
+                    copied = false
+                }
+                Button("Copy fingerprint") {
+                    guard revealed else { return }
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(fingerprint, forType: .string)
+                }
+                .disabled(!revealed)
+                if copied { Text("Copied").line(.xs).foregroundStyle(Look.primaryText) }
+            }
+            .buttonStyle(WebButton(isSmall: true))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .panel(Look.surface, radius: 6)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            revealed = false
+            copied = false
+        }
     }
 }

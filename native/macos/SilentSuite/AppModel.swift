@@ -24,6 +24,8 @@ final class AppModel {
     /// Those the search finds, which are all without one.
     private(set) var contacts: [ContactEntry] = []
     private(set) var contactsFailed = false
+    private(set) var preferences = AccountPreferences()
+    var display: CalendarDisplay { CalendarDisplay(preferences.value) }
     private(set) var listChoices = ListChoices()
     private(set) var listGeneration = 0
     private(set) var notebooks: [ItemList] = []
@@ -45,6 +47,7 @@ final class AppModel {
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
     private(set) var latestRequest = 0
+    private var requestedZone: String?
     @ObservationIgnored private var taskSearch = ""
     @ObservationIgnored private var contactSearch = ""
 
@@ -139,7 +142,9 @@ final class AppModel {
                 listGeneration += 1
                 await readCalendar()
             case .sync:
+                let last = sync?.lastSynced
                 await readSync()
+                if sync?.lastSynced != last { preferences.read(self) }
                 if !listChoices.failed { await listChoices.load(self) }
                 comeUp()
             case .tasks:
@@ -171,8 +176,12 @@ final class AppModel {
             notesGeneration += 1
             let previous = account
             self.session = session
-            if account != previous { listChoices = ListChoices() }
+            if account != previous {
+                listChoices = ListChoices()
+                preferences = AccountPreferences()
+            }
             await listChoices.load(self)
+            if account != nil { preferences.read(self) }
             reminders.follow(session)
             comeUp()
         } catch {
@@ -226,16 +235,17 @@ final class AppModel {
             return
         }
         let search = taskSearch
+        let requestDisplay = display
         do {
             let lists = try await client.taskLists()
-            let found = try await client.tasks(search: search, today: CivilDate(Clock.now), displayZone: deviceZone())
+            let found = try await client.tasks(search: search, today: CivilDate(display.today), displayZone: display.zone)
             // The user may have typed on meanwhile.
-            guard search == taskSearch else { return }
+            guard requestDisplay.zone == display.zone, search == taskSearch else { return }
             taskLists = lists
             tasks = found
             tasksFailed = false
         } catch {
-            if search == taskSearch { tasksFailed = true }
+            if requestDisplay.zone == display.zone && search == taskSearch { tasksFailed = true }
         }
     }
 
@@ -277,12 +287,17 @@ final class AppModel {
             return
         }
         guard let shownDays else { return }
+        let zone = display.zone
+        if requestedZone != zone {
+            occurrences = [:]
+            requestedZone = zone
+        }
         do {
             let calendars = try await client.calendars()
             let days = try await client.days(
-                firstDay: shownDays.first, dayCount: shownDays.count, displayZone: deviceZone())
+                firstDay: shownDays.first, dayCount: shownDays.count, displayZone: zone)
             // The user may have moved on to other days meanwhile.
-            guard request == latestRequest else { return }
+            guard request == latestRequest, display.zone == zone else { return }
             self.calendars = calendars
             occurrences = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.occurrences) })
             failed = false

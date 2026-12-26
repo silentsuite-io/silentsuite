@@ -6,6 +6,7 @@ struct DayEvent: Identifiable {
     let occurrence: Occurrence
     let calendar: Calendar?
     let day: CivilDate
+    let display: CalendarDisplay
 
     var id: String { occurrence.id }
     var title: String { occurrence.title.isEmpty ? String(localized: "Untitled") : occurrence.title }
@@ -18,7 +19,7 @@ struct DayEvent: Identifiable {
     /// Nothing for an all-day event, and nothing on the later days of one that runs past midnight.
     var startText: String? {
         guard case .timed(let start, _, _) = occurrence.span, start.date == day else { return nil }
-        return start.timeText
+        return display.time(start)
     }
 
     var spokenText: String {
@@ -46,7 +47,7 @@ extension AppModel {
     func events(on day: Date, hiding hidden: Set<String>) -> [DayEvent] {
         let day = CivilDate(day)
         return (occurrences[day] ?? []).filter { !hidden.contains($0.calendarId) }.map { occurrence in
-            DayEvent(occurrence: occurrence, calendar: calendars.first { $0.id == occurrence.calendarId }, day: day)
+            DayEvent(occurrence: occurrence, calendar: calendars.first { $0.id == occurrence.calendarId }, day: day, display: display)
         }
     }
 }

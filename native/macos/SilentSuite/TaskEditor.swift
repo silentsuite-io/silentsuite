@@ -116,7 +116,7 @@ struct TaskEditor: View {
         LabeledContent(title) {
             HStack {
                 if day.wrappedValue.isSet {
-                    if let time = day.wrappedValue.timeText {
+                    if let time = day.wrappedValue.timeText(in: editor.window.display) {
                         Text(time).foregroundStyle(.secondary)
                     }
                     DatePicker(title, selection: day.day, displayedComponents: .date)

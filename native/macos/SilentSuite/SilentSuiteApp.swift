@@ -70,6 +70,13 @@ private struct RootView: View {
                 }
             }
         }
+        .onChange(of: model.display, initial: true) { _, display in
+            let followingToday = state.isToday(state.date)
+            state.display = display
+            model.reminders.display = display
+            state.today = display.today
+            if followingToday { state.date = state.today }
+        }
         .onChange(of: model.account) { previous, _ in
             guard previous != nil else { return }
             state.settingsTopic = nil
@@ -181,7 +188,7 @@ private struct MenuCommands: Commands {
                 modeItem(.week, "2")
                 modeItem(.agenda, "3")
                 Divider()
-                Button("Today") { state.date = Clock.now }
+                Button("Today") { state.date = state.display.today }
                     .keyboardShortcut("t")
                 Button("Previous") { state.move(by: -1) }
                     .keyboardShortcut(.leftArrow)
@@ -199,7 +206,7 @@ private struct MenuCommands: Commands {
                 .keyboardShortcut("r")
                 .disabled(isOff)
             Divider()
-            Button("Sign Out") { Task { await state.signOut(model.client) } }
+            Button("Sign Out") { Task { await state.signOut(model) } }
                 .disabled(isOff)
         }
     }

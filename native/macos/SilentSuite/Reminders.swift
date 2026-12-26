@@ -46,6 +46,7 @@ final class Reminders {
     }
 
     /// Whether there is an account to turn them on for.
+    var display = CalendarDisplay()
     var canBeOn: Bool { account != nil }
 
     var isOn: Bool { account != nil && account == onFor }
@@ -94,7 +95,7 @@ final class Reminders {
     func showDue() async {
         isBlocked = await !Self.mayShow()
         guard areShown else { return }
-        let due = (try? await client.takeDueReminders(displayZone: deviceZone())) ?? []
+        let due = (try? await client.takeDueReminders(displayZone: display.zone)) ?? []
         // They may have been turned off meanwhile.
         guard isOn else { return }
         if dropsNext {
@@ -128,13 +129,13 @@ final class Reminders {
     }
 
     private func words(for reminder: Reminder) -> (String, String) {
-        let when = reminder.when?.text ?? ""
+        let when = reminder.when?.text(in: display) ?? ""
         if showsTitles && !reminder.title.isEmpty { return (reminder.title, when) }
         switch (reminder.target, reminder.when) {
         case (.forTask, _): return (String(localized: "Task due"), when)
         case (.forEvent, .timed(let at, _)?):
-            let day = at.date == CivilDate(Clock.now) ? "" : TaskDate.day(on: at.date).text
-            return (String(localized: "Event at \(at.timeText)"), day)
+            let day = at.date == CivilDate(display.today) ? "" : TaskDate.day(on: at.date).text(in: display)
+            return (String(localized: "Event at \(display.time(at))"), day)
         case (.forEvent, _): return (String(localized: "Event"), when)
         }
     }

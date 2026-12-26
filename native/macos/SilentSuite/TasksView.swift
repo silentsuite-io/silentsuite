@@ -6,7 +6,12 @@ struct TasksView: View {
     let model: AppModel
     let state: WindowState
     @State private var selection: String?
-    @State private var opened: Set<TaskGroup> = []
+    private var opened: Set<TaskGroup> {
+        var groups = Set<TaskGroup>()
+        if model.preferences.value?.tasksCompletedExpanded == true { groups.insert(.completed) }
+        if model.preferences.value?.tasksCancelledExpanded == true { groups.insert(.cancelled) }
+        return groups
+    }
 
     private struct Heading: Identifiable {
         let id: TaskGroup
@@ -56,6 +61,7 @@ struct TasksView: View {
         }
         // The headings depend on the day.
         .task(id: state.today) { await model.readTasks() }
+        .onChange(of: state.display.zone) { Task { await model.readTasks() } }
         .task(id: state.search) { await model.findTasks(state.search) }
     }
 
@@ -72,8 +78,10 @@ struct TasksView: View {
     }
 
     private func isOpen(_ group: TaskGroup) -> Binding<Bool> {
-        Binding(get: { opened.contains(group) },
-                set: { if $0 { opened.insert(group) } else { opened.remove(group) } })
+        Binding(get: { opened.contains(group) }, set: { expanded in
+            let key = group == .completed ? "tasksCompletedExpanded" : "tasksCancelledExpanded"
+            model.preferences.change(key, String(expanded), model: model)
+        })
     }
 
     private func open(_ id: String?) {
@@ -118,7 +126,7 @@ struct TasksView: View {
                     .background(Look.primary.opacity(0.1), in: .capsule)
             }
             if let due = task.due {
-                Text(due.text).foregroundStyle(task.group == .overdue ? AnyShapeStyle(Look.dangerText) : AnyShapeStyle(.secondary))
+                Text(due.text(in: state.display)).foregroundStyle(task.group == .overdue ? AnyShapeStyle(Look.dangerText) : AnyShapeStyle(.secondary))
             }
             if let priority = task.priority {
                 Image(systemName: "flag.fill")
