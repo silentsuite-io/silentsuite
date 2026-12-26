@@ -415,6 +415,10 @@ Share a notebook from **Settings → Sharing**: select **+ Share**, enter the ot
 
 Read-only members can read notes but cannot change them. For text a member typed before the change, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). Only an admin can delete a shared notebook; a self-hosted SilentSuite server enforces this from v0.5.22-beta (see [Delete a Notebook](#delete-a-notebook)). See also [what happens when you remove a member](./collections.md#removing-a-member).
 
+## Import
+
+In the web app, you can [import Markdown notes](./import-notes.md) from files or a folder. Turn it on under **Settings → Experimental**.
+
 ## Export
 
 In the web app, **Settings → Export** saves notes as Markdown files in a `.zip`, with one folder per notebook and one `.md` file per note. Pick one notebook or **All notebooks**, which includes hidden notebooks. **Export All Data (.zip)** puts the same folders under `silentsuite-notes/`, next to your calendars, tasks, and contacts. Notes are included whenever your account has a notebook. The Android app does not export notebooks yet.
@@ -445,7 +449,7 @@ In the web app:
 
 ## Not Available Yet
 
-Attachments, importing notes, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are not part of the export.
+Attachments, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are not part of the export.
 
 ## What the Server Can See
 
