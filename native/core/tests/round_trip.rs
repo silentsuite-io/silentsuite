@@ -551,6 +551,10 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the removed populated notebook", || {
         books().iter().all(|book| book.id != id)
     });
+    let details = block_on(client.account_details()).unwrap();
+    let expected = other_client(LISTER, &["fingerprint"], "");
+    assert!(!expected.is_empty() && details.fingerprint.as_deref() == Some(expected.as_str()));
+    assert!(details.plan.is_none() && details.storage_percent.is_none());
     let settings = block_on(client.settings()).unwrap();
     assert!(settings.loaded && !settings.unsent);
     let first = client.change_setting("firstDayOfWeek".into(), "sunday".into());

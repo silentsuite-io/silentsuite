@@ -108,7 +108,9 @@ if (command === 'signup') {
   console.log(database(opened => opened.prepare('SELECT max(generation) AS most FROM token_auth_authtoken').get().most))
 } else {
   const account = await Etebase.Account.restore(readFileSync(session, 'utf8'))
-  if (command === 'share') {
+  if (command === 'fingerprint') {
+    console.log(Etebase.getPrettyFingerprint(account.getInvitationManager().pubkey))
+  } else if (command === 'share') {
     const { account: friend, collection } = await signUp(`friend-${user}`, 'Shared')
     const invitations = friend.getInvitationManager()
     const { pubkey } = await invitations.fetchUserProfile(user)

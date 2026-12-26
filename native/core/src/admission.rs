@@ -20,6 +20,34 @@ const SHORT_WAIT: u32 = 60;
 pub(crate) struct Admission {
     account_id: u64,
     pub(crate) read_only: bool,
+    #[serde(default)]
+    pub(crate) plan: Plan,
+    #[serde(default)]
+    pub(crate) trial: Option<(i64, u32)>,
+}
+
+/// A stored session from before plan support needs a fresh summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Plan {
+    #[default]
+    Unknown,
+    Legacy,
+    Free,
+    Premium,
+}
+
+fn trial(notice: &serde_json::Value) -> Option<(i64, u32)> {
+    let fields = notice.as_object()?;
+    if fields.len() != 3 || notice["kind"] != "trial_days_left" {
+        return None;
+    }
+    let days = u32::try_from(notice["daysRemaining"].as_u64()?).ok()?;
+    let date = notice["trialEndsAt"].as_str()?;
+    if !date.ends_with('Z') || days == 0 {
+        return None;
+    }
+    let end = date.parse::<jiff::Timestamp>().ok()?.as_millisecond();
+    Some((end, days))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -156,6 +184,10 @@ fn read_summary(body: &[u8], account_id: u64) -> Verdict {
         #[serde(deserialize_with = "Option::deserialize")]
         hosted_access: Option<String>,
         read_only: Option<bool>,
+        #[serde(default)]
+        hosted_plan: serde_json::Value,
+        #[serde(default)]
+        notice: serde_json::Value,
     }
     const STATUSES: [&str; 6] = [
         "none",
@@ -181,6 +213,14 @@ fn read_summary(body: &[u8], account_id: u64) -> Verdict {
             Verdict::Admitted(Admission {
                 account_id,
                 read_only,
+                // planId is not evidence of a quota. Only hostedPlan is.
+                plan: match summary.hosted_plan.as_str() {
+                    Some("free") => Plan::Free,
+                    Some("premium") => Plan::Premium,
+                    None if summary.hosted_plan.is_null() => Plan::Legacy,
+                    _ => Plan::Unknown,
+                },
+                trial: trial(&summary.notice),
             })
         }
         _ => Verdict::Refused,
@@ -228,6 +268,28 @@ pub(crate) mod tests {
         Admission {
             account_id: 7,
             read_only,
+            plan: Plan::Legacy,
+            trial: None,
+        }
+    }
+
+    #[test]
+    fn only_a_hosted_plan_names_the_quota_and_bad_notices_do_not_deny_access() {
+        for (extra, plan) in [
+            (r#""planId":"free""#, Plan::Legacy),
+            (r#""hostedPlan":"premium""#, Plan::Premium),
+            (r#""hostedPlan":"free""#, Plan::Free),
+            (r#""hostedPlan":7"#, Plan::Unknown),
+        ] {
+            let body = format!(
+                r#"{{"contractVersion":2,"signup":"complete","status":"active",
+                    "hostedAccess":"entitled","readOnly":false,"notice":true,{extra}}}"#
+            );
+            let expected = Admission {
+                plan,
+                ..admission(false)
+            };
+            assert_eq!(read_summary(body.as_bytes(), 7), Verdict::Admitted(expected));
         }
     }
 
@@ -386,7 +448,7 @@ pub(crate) mod tests {
         let before = |account_id| {
             Some(Admission {
                 account_id,
-                read_only: false,
+                ..admission(false)
             })
         };
         let answers = [whoami(), proof(), summary(true)];
