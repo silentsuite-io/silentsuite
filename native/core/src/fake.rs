@@ -172,6 +172,11 @@ impl FakeAccount {
         Ok(())
     }
 
+    pub(crate) fn check_server(&self) -> Result<bool> {
+        self.require_session()?;
+        Ok(self.is_online)
+    }
+
     pub(crate) fn device(&mut self) -> Result<&mut BTreeMap<String, String>> {
         self.require_session()?;
         if self.is_locked() {

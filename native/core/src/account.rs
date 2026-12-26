@@ -1515,6 +1515,18 @@ mod tests {
         assert_eq!(step, Ok(SignInStep::Done));
     }
 
+    #[test]
+    fn checking_the_server_root_sends_no_session() {
+        let http = Script::new([challenge(&SALT), login(), json(404, "")]);
+        let store = Arc::default();
+        let mut account = account(&http, &store);
+        sign_in(&mut account, false);
+        assert_eq!(account.check_server(), Ok(true));
+        let requests = http.asked.borrow();
+        assert_eq!(requests[2].1, "/");
+        assert!(requests[2].2.is_empty());
+    }
+
     fn signed_in(lists: impl IntoIterator<Item = Reply>) -> RealAccount {
         let http = Script::new([challenge(&SALT), login()].into_iter().chain(lists));
         let mut account = account(&http, &Arc::default());

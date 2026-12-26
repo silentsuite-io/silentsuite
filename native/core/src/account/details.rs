@@ -1,8 +1,31 @@
 use super::*;
 use crate::admission::Plan;
-use crate::transport::Method;
+use crate::transport::{Method, Request};
 
 impl RealAccount {
+    /// The self-hosted dashboard checks reachability, not the user's access.
+    pub(crate) fn check_server(&self) -> Result<bool> {
+        let open = self.opened()?;
+        if open.due.is_none() {
+            return Err(CoreError::SessionEnded);
+        }
+        let server = open.kept.signed_in.borrow().server.clone();
+        if server.hosted {
+            return Err(CoreError::Unsupported {
+                detail: "only available on a self-hosted server".into(),
+            });
+        }
+        let request = Request {
+            method: Method::Get,
+            url: server.url,
+            authorization: None,
+            body: &[],
+            json: true,
+            timeout: Duration::from_secs(10),
+        };
+        Ok(self.http.send(&request).is_ok())
+    }
+
     pub(crate) fn account_details(&mut self) -> Result<DesktopAccount> {
         let open = self.opened()?;
         if open.due.is_none() {
