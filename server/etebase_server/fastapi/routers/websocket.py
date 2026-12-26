@@ -201,15 +201,9 @@ async def send_item_updates(
     stoken: t.Optional[str],
     ticket_model: TicketInner,
 ) -> bool:
-    from .collection import InlineLimitReached
-
     done = False
     while not done:
-        try:
-            response = await read_item_page(websocket, ticket_model, collection, user, stoken)
-        except InlineLimitReached:
-            await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
-            return False
+        response = await read_item_page(websocket, ticket_model, collection, user, stoken)
         if response is None:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return False

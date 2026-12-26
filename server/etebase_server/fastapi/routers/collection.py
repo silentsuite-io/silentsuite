@@ -83,7 +83,8 @@ class CollectionItemRevisionInOut(BaseModel):
         # A self-hosted server can accept a single item larger than the normal
         # page budget. Give it a page of its own, still bounded by the write limit.
         remaining = context.inline_chunk_bytes_left
-        if context.first_revision:
+        first = context.first_revision
+        if first:
             remaining = max(remaining, settings.ETEBASE_MAX_REQUEST_BYTES)
             context.first_revision = False
         for chunk_relation in obj.chunks_relation.all():
@@ -111,6 +112,14 @@ class CollectionItemRevisionInOut(BaseModel):
                                     raise InlineLimitReached()
                                 if not uncharged and len(content) > context.repeated_chunk_bytes_left:
                                     content = None
+                    except InlineLimitReached:
+                        # Only an oversized first entry may advance with missing bodies.
+                        # Later entries get a fresh budget on the next page.
+                        if not first or context.inline_mode == "batch":
+                            raise
+                        if context.inline_mode == "single" and uncharged:
+                            raise
+                        content = None
                     except FileNotFoundError:
                         # A restored database can be older than its files. A deletion must not block the
                         # whole listing then. If it was replaced during this read, fail so a retry gets the new one.
@@ -304,17 +313,24 @@ async def report_items_changed(col_uid: str, stoken: str, items: t.List[Collecti
     await redis.publish(f"col.{col_uid}", content)
 
 
-def _complete_page(rows, page_token, done, serialize):
+def _complete_page(rows, page_token, done, context, serialize):
     data = []
     for row in rows:
         try:
-            data.append(serialize(row))
+            candidate = serialize(row)
         except InlineLimitReached:
             if not data:
                 raise
-            # The annotated token follows the reader's memberships. A collection's
-            # own token can include changes visible only to another member.
-            return data, get_queryset_stoken(rows[: len(data)]), False
+            break
+        if context.chunk_budget_omitted:
+            if not data:
+                data.append(candidate)
+            break
+        data.append(candidate)
+    if len(data) < len(rows):
+        # The annotated token follows the reader's memberships. A collection's
+        # own token can include changes visible only to another member.
+        return data, get_queryset_stoken(rows[: len(data)]), False
     return data, page_token, done
 
 
@@ -331,7 +347,7 @@ def collection_list_common(
         queryset.filter(items__revisions__current=True),
         models.Collection.stoken_annotation,
     )
-    context = Context(user, prefetch)
+    context = Context(user, prefetch, inline_mode="page")
     prefetch_related_objects(
         result,
         OrmPrefetch(
@@ -342,7 +358,7 @@ def collection_list_common(
         current_revision_prefetch("main_item__revisions"),
     )
     data, new_stoken_obj, done = _complete_page(
-        result, new_stoken_obj, done,
+        result, new_stoken_obj, done, context,
         lambda item: CollectionOut.from_orm_context(item, context, item.request_memberships[0]),
     )
     new_stoken = new_stoken_obj and new_stoken_obj.uid
@@ -639,9 +655,9 @@ def item_list_common(
         queryset.filter(revisions__current=True),
         models.CollectionItem.stoken_annotation,
     )
-    context = Context(user, prefetch)
+    context = Context(user, prefetch, inline_mode="page")
     data, new_stoken_obj, done = _complete_page(
-        result, new_stoken_obj, done, lambda item: CollectionItemOut.from_orm_context(item, context)
+        result, new_stoken_obj, done, context, lambda item: CollectionItemOut.from_orm_context(item, context)
     )
     new_stoken = new_stoken_obj and new_stoken_obj.uid
     return CollectionItemListResponse(data=data, stoken=new_stoken, done=done)
@@ -753,7 +769,7 @@ def item_revisions(
         done = False
         result = result[:-1]
 
-    context = Context(user, prefetch)
+    context = Context(user, prefetch, inline_mode="page")
     ret_data = []
     for revision in result:
         try:
@@ -812,7 +828,7 @@ def fetch_updates(
     stoken_rev_uid = stoken_rev and getattr(stoken_rev, "uid", None)
     new_stoken = new_stoken or stoken_rev_uid
 
-    context = Context(user, prefetch)
+    context = Context(user, prefetch, inline_mode="batch")
     return MsgpackResponse(
         CollectionItemListResponse(
             data=[CollectionItemOut.from_orm_context(item, context) for item in queryset],

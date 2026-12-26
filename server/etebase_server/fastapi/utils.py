@@ -46,6 +46,7 @@ class Context:
     prefetched_chunks: t.Dict[int, t.Tuple[int, bool]] = dataclasses.field(default_factory=dict)
     chunk_budget_omitted: bool = False
     first_revision: bool = True
+    inline_mode: Literal["single", "page", "batch"] = "single"
 
 
 def get_object_or_404(queryset: QuerySet[T], **kwargs) -> T:

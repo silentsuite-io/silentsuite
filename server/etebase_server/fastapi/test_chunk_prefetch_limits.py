@@ -269,10 +269,11 @@ def test_catch_up_frame_shares_budget(stored):
 
     ticket = TicketInner(user=stored.user.pk, req=TicketRequest(collection=stored.col.uid), token_id=stored.token.pk)
     asyncio.run(send_item_updates(Socket(), stored.col, stored.user, None, ticket))
-    assert len(frames) == 1
-    actual = [body for item in frames[0]["data"] for body in bodies(item["content"])]
-    assert sum(len(body) for body in actual if body is not None) <= 3 * len(BODY)
-    assert None in actual
+    assert [frame["done"] for frame in frames] == [False, True]
+    for frame, expected in zip(frames, [stored.item, other]):
+        [entry] = frame["data"]
+        assert entry["uid"] == expected.uid
+        assert bodies(entry["content"]) == [BODY, BODY, BODY, None, None, None]
 
 
 def test_first_item_can_exceed_page_budget(client, stored, monkeypatch):
@@ -389,9 +390,87 @@ def test_collection_byte_cut_defers_later_removals(client, stored, monkeypatch):
     assert second["removedMemberships"] == [{"uid": removed.uid}]
 
 
+def equal_budgets(monkeypatch, settings):
+    from etebase_server.fastapi import utils
+
+    budget = 3 * len(BODY)
+    monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", budget)
+    monkeypatch.setattr(utils, "MAX_REPEATED_CHUNK_BYTES", budget)
+    settings.ETEBASE_MAX_REQUEST_BYTES = budget
+
+
+@pytest.mark.parametrize("collections", [False, True])
+@pytest.mark.parametrize("repeated", [False, True])
+def test_oversized_first_entry_has_its_own_page(client, stored, monkeypatch, settings, collections, repeated):
+    other = distinct_pair(stored, monkeypatch, collections=collections)
+    equal_budgets(monkeypatch, settings)
+    for _ in range(3):
+        chunk = stored.chunk
+        if not repeated:
+            chunk = models.CollectionItemChunk(uid=uid(), collection=stored.col)
+            chunk.chunkFile.save("IGNORED", ContentFile(BODY))
+        models.RevisionChunkRelation.objects.create(chunk=chunk, revision=stored.rev)
+
+    path = API + "/" if collections else f"{API}/{stored.col.uid}/item/"
+
+    def page(**params):
+        reply = client.get(path, params={"withCollection": True, **params}, headers=headers(stored))
+        assert reply.status_code == 200
+        return msgpack_decode(reply.content)
+
+    first = page()
+    assert not first["done"]
+    assert first["stoken"] == stored.rev.stoken.uid
+    [entry] = first["data"]
+    content = entry.get("item", entry)["content"]
+    assert bodies(content) == [BODY, BODY, BODY, None]
+    assert content["chunks"][-1][0] == chunk.uid
+    second = page(stoken=first["stoken"])
+    assert second["done"]
+    [entry] = second["data"]
+    item = entry.get("item", entry)
+    assert item["uid"] == other.uid
+    assert bodies(item["content"]) == [BODY]
+
+
+def test_equal_budgets_allow_history_and_websocket_to_continue(client, stored, monkeypatch, settings):
+    from etebase_server.fastapi.routers.websocket import TicketInner, TicketRequest, send_item_updates
+
+    equal_budgets(monkeypatch, settings)
+    models.RevisionChunkRelation.objects.filter(revision=stored.rev).delete()
+    models.RevisionChunkRelation.objects.create(chunk=stored.chunk, revision=stored.rev)
+    stored.rev.current = None
+    stored.rev.save(update_fields=["current"])
+    latest = revision(stored.item, stored.chunk, copies=5)
+    path = f"{API}/{stored.col.uid}/item/{stored.item.uid}/revision/"
+    first = msgpack_decode(client.get(path, headers=headers(stored)).content)
+    assert not first["done"] and first["iterator"] == latest.uid
+    assert bodies(first["data"][0]) == [BODY] * 3 + [None] * 2
+    second = msgpack_decode(client.get(path, params={"iterator": latest.uid}, headers=headers(stored)).content)
+    assert second["done"] and second["data"][0]["uid"] == stored.rev.uid
+    assert bodies(second["data"][0]) == [BODY]
+
+    other = models.CollectionItem.objects.create(uid=uid(), collection=stored.col, version=1)
+    revision(other, stored.chunk)
+    frames = []
+
+    class Socket:
+        path_params = {}
+
+        async def send_bytes(self, data):
+            frames.append(msgpack_decode(data))
+
+    ticket = TicketInner(user=stored.user.pk, req=TicketRequest(collection=stored.col.uid), token_id=stored.token.pk)
+    assert asyncio.run(send_item_updates(Socket(), stored.col, stored.user, None, ticket))
+    assert [frame["done"] for frame in frames] == [False, True]
+    assert frames[0]["stoken"] == latest.stoken.uid
+    assert bodies(frames[0]["data"][0]["content"]) == [BODY] * 3 + [None] * 2
+    assert frames[1]["data"][0]["uid"] == other.uid
+    assert bodies(frames[1]["data"][0]["content"]) == [BODY]
+
+
 def test_oversized_single_answer_fails_without_a_cursor(client, stored, monkeypatch, settings):
     from etebase_server.fastapi import utils
-    from etebase_server.fastapi.routers.websocket import TicketInner, TicketRequest, send_item_updates
 
     monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", len(BODY) - 1)
     settings.ETEBASE_MAX_REQUEST_BYTES = len(BODY) - 1
@@ -399,14 +478,3 @@ def test_oversized_single_answer_fails_without_a_cursor(client, stored, monkeypa
     reply = client.get(path, headers=headers(stored))
     assert reply.status_code == 413
     assert msgpack_decode(reply.content)["code"] == "response_too_large"
-
-    class Socket:
-        path_params = {}
-
-        async def close(self, code):
-            self.code = code
-
-    socket = Socket()
-    ticket = TicketInner(user=stored.user.pk, req=TicketRequest(collection=stored.col.uid), token_id=stored.token.pk)
-    assert not asyncio.run(send_item_updates(socket, stored.col, stored.user, None, ticket))
-    assert socket.code == 1009
