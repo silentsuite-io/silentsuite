@@ -142,6 +142,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     private var blocked = emptySet<String>()
     private val unresolved = mutableSetOf<String>()
     protected val retryingItems get() = blocked.isNotEmpty()
+    protected fun retrying(item: Item) = item.uid in blocked
     private var retryOnly = false
         private set
 
@@ -541,7 +542,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (uploads.keepPending(item.uid, item.etag))
                 continue
 
-            if (item.uid in blocked && hasLocalChange(item)) continue
+            if (item.isDeleted && item.uid in blocked && hasLocalChange(item)) continue
             if (keepsLocalChange(item)) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
@@ -655,17 +656,21 @@ constructor(protected val context: Context, protected val account: Account, prot
         } else {
             base = UploadBase.None
             val uid = local.uuid ?: UUID.randomUUID().toString()
-            val meta = ItemMetadata()
-            meta.name = uid
-            meta.mtime = System.currentTimeMillis()
-            item = itemMgr.create(meta, "")
-
-            // Kept before the row names the item, so a row that names it always has it to upload again.
-            etebaseLocalCache.pendingCreateSave(colUid, item.uid, itemMgr.cacheSave(item))
+            item = reserveCreate(uid)
             local.prepareForUpload(item.uid, uid)
         }
 
         return item to base
+    }
+
+    /** Save the create before any provider row names it, including a detached series and its exceptions. */
+    protected fun reserveCreate(uid: String): Item = synchronized(etebaseLocalCache) {
+        val meta = ItemMetadata()
+        meta.name = uid
+        meta.mtime = System.currentTimeMillis()
+        val item = itemMgr.create(meta, "")
+        etebaseLocalCache.pendingCreateSave(cachedCollection.col.uid, item.uid, itemMgr.cacheSave(item))
+        item
     }
 
     private fun createPushItems(): List<PushItem> {
