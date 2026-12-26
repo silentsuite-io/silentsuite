@@ -145,6 +145,7 @@ foreach ($theme in 'light', 'dark') {
         $pages = 'Tasks', 'Notes', 'Contacts', 'Calendar'
         foreach ($page in $pages[0..2]) {
             Click-On $page $types::RadioButton
+            if ($page -eq 'Notes') { Wait-Line 'Lisbon in December' | Out-Null }
             Take "$($page.ToLower())-list"
         }
         Click-On 'Settings' $types::RadioButton

@@ -1,0 +1,108 @@
+<local:Section
+    x:Class="SilentSuite.NoteSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite"
+    KeyboardAcceleratorPlacementMode="Hidden"
+    SizeChanged="OnSizeChanged">
+  <local:Section.KeyboardAccelerators>
+    <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
+  </local:Section.KeyboardAccelerators>
+  <Grid RowSpacing="12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="40" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <TextBlock Text="Notes" VerticalAlignment="Center" Style="{StaticResource text-lg}"
+        FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1" />
+    <TextBlock Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
+        Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition x:Name="ListWidth" Width="320" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <Grid x:Name="Browser" RowSpacing="12" BorderBrush="{ThemeResource border}">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TextBox x:Name="SearchBox" Style="{StaticResource SearchField}" TextChanged="OnSearch"
+            AutomationProperties.Name="Search notes" PlaceholderText="Search notes" />
+        <ListView x:Name="List" Grid.Row="1" AutomationProperties.Name="Notes"
+            SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnOpen">
+          <ListView.ItemContainerStyle>
+            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="Margin" Value="0,0,0,6" />
+            </Style>
+          </ListView.ItemContainerStyle>
+          <ListView.ItemTemplate>
+            <DataTemplate x:DataType="local:NoteLine">
+              <Grid Background="{ThemeResource surface}" BorderBrush="{ThemeResource border}"
+                  BorderThickness="1" CornerRadius="8" Padding="12,9" RowSpacing="4" ColumnSpacing="8">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="16" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <local:Icon Symbol="sticky-note" FontSize="16" Foreground="{ThemeResource muted}" />
+                <TextBlock Grid.Column="1" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis"
+                    Style="{StaticResource text-sm}" FontWeight="Medium" />
+                <TextBlock Grid.Column="2" Text="{x:Bind Edited}" Foreground="{ThemeResource muted}"
+                    FontSize="11" VerticalAlignment="Center" />
+                <Grid Grid.Row="1" Grid.ColumnSpan="3" ColumnSpacing="6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind ShowBook}">
+                    <Ellipse Width="8" Height="8" Fill="{x:Bind Color}" />
+                    <TextBlock Text="{x:Bind Book}" MaxWidth="110" TextTrimming="CharacterEllipsis"
+                        Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
+                    <TextBlock Text="·" Foreground="{ThemeResource muted}" Style="{StaticResource text-xs}" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{x:Bind Excerpt}" TextTrimming="CharacterEllipsis"
+                      Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
+                </Grid>
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+        <TextBlock Grid.Row="1" x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
+            Foreground="{ThemeResource muted}" />
+      </Grid>
+      <TextBlock x:Name="Prompt" Grid.Column="1" Text="Select a note to preview."
+          VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource muted}" />
+      <Grid x:Name="Preview" Grid.Column="1" Visibility="Collapsed" RowSpacing="16">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock x:Name="NoteTitle" AutomationProperties.HeadingLevel="Level2"
+              Style="{StaticResource text-lg}" FontWeight="SemiBold" VerticalAlignment="Center"
+              TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+          <Button x:Name="ClosePreview" Grid.Column="1" Content="Close" Click="OnClose"
+              AutomationProperties.Name="Close note preview" Style="{StaticResource QuietButton}">
+            <Button.KeyboardAccelerators>
+              <KeyboardAccelerator Key="Escape" />
+            </Button.KeyboardAccelerators>
+          </Button>
+        </Grid>
+        <ScrollViewer x:Name="Reader" Grid.Row="1">
+          <TextBlock x:Name="NoteBody" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+  </Grid>
+</local:Section>

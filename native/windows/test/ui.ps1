@@ -704,6 +704,26 @@ Check 'a task that was not saved' {
     Close-Losing 'The open task is not saved.'
 }
 
+Check 'read notes from visible notebooks with the keyboard' {
+    Open-Section 'Notes'
+    Wait-Line 'Lisbon in December' | Out-Null
+    Open-Line 'Planning' 'NoteBody'
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('## Agenda')) 'Markdown stays plain text'
+    Save-Screenshot 'note-preview'
+    Send '{ESC}'
+    Wait-For 'focus restored to the note' { (Wait-Line 'Planning').Current.HasKeyboardFocus } | Out-Null
+    Send '^f'
+    Send 'muskat'
+    Wait-Line 'Grießnockerl' | Out-Null
+    Wait-NoLine 'Planning'
+    Send '^a{DEL}'
+    Wait-Line 'Planning' | Out-Null
+    Hide-List 'Work'
+    Wait-NoLine 'Planning'
+    Hide-List 'Personal Notes'
+    Wait-Name 'No visible notes' | Out-Null
+}
+
 Check 'the contact list' {
     Open-Section 'Contacts'
     foreach ($name in 'Ada Lovelace', 'Zoë Müller', 'Beispiel Sanitär GmbH', 'Choir', 'Front Desk') { Wait-Line $name | Out-Null }

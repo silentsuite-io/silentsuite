@@ -48,6 +48,7 @@ public sealed partial class MainPage : UserControl
         {
             [Place.Calendar] = calendar,
             [Place.Tasks] = new TaskSection(core, this),
+            [Place.Notes] = new NoteSection(core, this),
             [Place.Contacts] = new ContactSection(core, this),
         };
         ShowSidebar(calendar);
