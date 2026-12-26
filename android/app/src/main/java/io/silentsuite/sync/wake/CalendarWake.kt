@@ -21,7 +21,6 @@ import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.internal.MessagingReceiverImpl
 import org.unifiedpush.android.connector.internal.RaiseToForegroundService
-import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -160,7 +159,8 @@ internal object CalendarWake {
     /** App start and account removal: drops gone accounts and continues what a killed process left. */
     fun sweep(context: Context) {
         val app = context.applicationContext
-        if (!File(app.dataDir, "shared_prefs/${CalendarWakePreferences.FILE}.xml").exists()) return
+        // SharedPreferences can temporarily rename the XML during a commit. Read through the
+        // store on the worker so account removal cannot miss a registration being saved.
         onWorker("check") {
             val store = store(app)
             for (record in store.records()) {

@@ -6,6 +6,8 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
@@ -32,6 +34,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 
@@ -257,7 +260,13 @@ class CalendarWakeRuntimeTest {
             CalendarWake.sweep(context)
             awaitSystemSync("the enrolment to continue") { fixture.record?.enrollment?.endpoint != null }
             check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement"))
-            CalendarWake.sweep(context)
+            // During a preferences commit the XML path can disappear while the store still has the record.
+            // Hide only the raw path. AccountManager and SharedPreferences still use the real app.
+            val duringWrite = object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+                override fun getDataDir(): File = File(cacheDir, "missing-wake-data")
+            }
+            CalendarWake.sweep(duringWrite)
             fixture.settle()
             assertNull(fixture.record)
             assertFalse(fixture.connectorEnabled())
