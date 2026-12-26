@@ -159,7 +159,10 @@ impl RealAccount {
         };
         let content = match key.filter(|_| scope == EditScope::ThisOccurrence) {
             Some(key) => Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?),
-            None => None,
+            None => {
+                edit::read_for_write(&opened.text)?;
+                None
+            }
         };
         self.save(Change {
             calendar: calendar.to_owned(),
