@@ -153,7 +153,7 @@ export function startPolling(
   let looks = 0
   let grantLook = 0
   let pairingLook = 0
-  let waitingForPickup = false
+  let waitingUntil = 0
   let pairingFailed = false
   let calendarLook = 0
   let nextList = 0
@@ -255,7 +255,7 @@ export function startPolling(
     if (stopped) return
     ensureTimer()
     if (!hints || hints.viewed() || grantLook !== looks || grants?.length !== 0) return
-    if (agentPairing && (pairingLook !== looks || waitingForPickup || pairingFailed)) return
+    if (agentPairing && (pairingLook !== looks || waitingUntil > 0 || pairingFailed)) return
     if (grantsV2 && (calendarLook !== looks || calendarGrants?.length !== 0)) return
     stopTimer?.()
     stopTimer = undefined
@@ -270,12 +270,13 @@ export function startPolling(
       await readCapability()
       // Pending pairings are absent from the grant list until pickup. Check them
       // first so a pickup that removes the last pairing is visible in the list below.
-      if (agentPairing && !hints?.viewed() && !grants?.length && (pairingLook !== asked || waitingForPickup || pairingFailed)) {
+      if (agentPairing && !hints?.viewed() && !grants?.length && (pairingLook !== asked || waitingUntil > 0 || pairingFailed)) {
         const waiting = await control.pairings().catch(() => undefined)
         assertCurrent()
         // The server omits expired requests. A failed check cannot prove the list is empty.
         pairingFailed = !waiting
-        if (waiting) waitingForPickup = waiting.length > 0
+        // Use the deadline only for retry speed. Clock skew must not hide a pickup.
+        if (waiting) waitingUntil = Math.max(0, ...waiting.map(row => Date.parse(row.expiresAt)))
         pairingLook = asked
       }
       const listed = await control.list()
@@ -287,7 +288,7 @@ export function startPolling(
       // A successful grant list does not mean the other lists recovered.
       // Keep checks prompt for active shares, a waiting agent or a visible form.
       const backOff = hints && !hints.viewed() && !listed.length && !calendarGrants?.length
-        && !waitingForPickup && (pairingFailed || (grantsV2 && !calendarGrants))
+        && waitingUntil <= Date.now() && (pairingFailed || (grantsV2 && !calendarGrants))
       if (hints && !listed.length) nextList = asked === looks ? Date.now() + (backOff ? retry : EMPTY_INTERVAL_MS) : 0
       retry = backOff ? Math.min(retry * 2, MAX_RETRY_MS) : REFRESH_RETRY_MS
       if (grantsV2 || manageGrantsV2) void calendars()

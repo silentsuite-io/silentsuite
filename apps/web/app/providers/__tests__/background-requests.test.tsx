@@ -23,7 +23,7 @@ const grant = {
   generation: 1, phase: 'stale', lastPublishedAt: null, coverageStart: null, coverageEnd: null,
 }
 const calendarShare = { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 }
-let server: { grants: object[]; calendarShares: object[]; status: number; waiting?: boolean; outage?: string }
+let server: { grants: object[]; calendarShares: object[]; status: number; waiting?: boolean; expiresAt?: string; outage?: string }
 let requests: string[]
 let canWrite: boolean
 
@@ -62,7 +62,7 @@ beforeEach(() => {
     if (server.status !== 200) return new Response(null, { status: server.status })
     if (server.outage && path.endsWith(server.outage)) return new Response(null, { status: 503 })
     if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, agentPairing: server.waiting !== undefined, kinds: ['events'] })
-    if (path.endsWith('/pairings')) return Response.json({ pairings: server.waiting ? [{ grantId: calendarShare.id, label: 'Agent', state: 'ready', expiresAt: new Date(Date.now() + MINUTE).toISOString() }] : [] })
+    if (path.endsWith('/pairings')) return Response.json({ pairings: server.waiting ? [{ grantId: calendarShare.id, label: 'Agent', state: 'ready', expiresAt: server.expiresAt ?? new Date(Date.now() + MINUTE).toISOString() }] : [] })
     if (path.endsWith('/state')) return Response.json({ grant: server.grants[0], full: [], busy: [], work: [] })
     if (path.endsWith('/grants-v2')) return Response.json({ grants: server.calendarShares })
     return Response.json({ grants: server.grants })
@@ -249,4 +249,21 @@ it.each(['/grants-v2', '/pairings'])('backs off when only %s is unavailable and 
   requests = []
   await wait(30 * MINUTE)
   expect(requests).toEqual([])
+})
+
+it('backs off after the last known pairing expires during an outage without missing pickup', async () => {
+  server.waiting = true
+  server.expiresAt = new Date(Date.now() + MINUTE).toISOString()
+  await approvals('first approval')
+  await openApp()
+  expect(count('/outbound-caldav/pairings')).toBe(1)
+  server.outage = '/pairings'
+  await wait(50_000)
+  expect(count('/outbound-caldav/grants')).toBeGreaterThanOrEqual(5)
+  requests = []
+  await wait(60 * MINUTE)
+  expect(requests.length).toBeLessThan(50)
+  server.grants = [{ ...grant, id: calendarShare.id, sourceToken: 'approved' }]
+  await wait(16 * MINUTE)
+  expect(publish).toHaveBeenCalled()
 })
