@@ -137,7 +137,9 @@ public sealed partial class MainPage : UserControl
 
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
+        var wasSignedIn = session is SessionState.SignedIn;
         (session, isStored) = (newSession, isNowStored);
+        if (place == Place.Admin && wasSignedIn != (session is SessionState.SignedIn)) Show(place);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
         Side.AllowListCreation(CanManageLists);
         if (SectionArea.Content is SettingsPage settings) settings.SetSession(session);
@@ -435,6 +437,8 @@ public sealed partial class MainPage : UserControl
         place = chosen;
         Problem.IsOpen = false;
         SectionArea.Content = Current is { } section ? section
+            : place == Place.Admin && session is SessionState.SignedIn { Hosted: false } account
+                ? new AdminPage(core, this, account.ServerUrl)
             : place == Place.Settings ? new SettingsPage(core, this, session, OpenReminders) : new NotYetView(place);
         Top.Title = place.Title;
         ShowLists();

@@ -1211,6 +1211,16 @@ Check 'hosted accounts that may not do everything' {
     Wait-Closed
 }
 
+Check 'admin checks the self-hosted server without opening links' {
+    Choose-Page 'Admin'
+    Wait-Name 'Server responded' | Out-Null
+    (Wait-Id 'CheckButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Server responded' | Out-Null
+    Assert ((Wait-Id 'OpenPanel').Current.IsEnabled) 'the admin panel link'
+    Wait-Name 'Setup guide' | Out-Null
+}
+
 Check 'keyboard navigation in Settings' {
     Choose-Page 'Settings'
     if (Find-Name 'Profile') {

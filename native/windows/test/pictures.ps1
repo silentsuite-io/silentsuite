@@ -160,6 +160,9 @@ foreach ($theme in 'light', 'dark') {
                 Invoke-Element (Wait-Name 'Close note preview' $types::Button)
             }
         }
+        Click-On 'Admin' $types::RadioButton
+        Wait-Name 'Server responded' | Out-Null
+        Take 'admin-page'
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'
         Take 'settings-account'
