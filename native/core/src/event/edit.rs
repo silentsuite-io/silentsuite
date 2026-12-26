@@ -586,6 +586,29 @@ mod tests {
     }
 
     #[test]
+    fn renaming_one_date_keeps_its_end_when_midnight_is_skipped() {
+        let host = TimeZone::get("America/Santiago").unwrap();
+        let stamp = Stamp {
+            host: &host,
+            now: NOW,
+            uid: "new",
+        };
+        let content = item(
+            "DTSTART;VALUE=DATE:20260829\nDTEND;VALUE=DATE:20260830\nRRULE:FREQ=WEEKLY",
+        );
+        let key = civil_at(2026, 8, 5);
+        let event = Event::read(&content).unwrap();
+        let mut draft = event.occurrence(key, &host).unwrap().draft("home", &host);
+        draft.title = "Renamed".to_owned();
+        match update(&content, key, &draft, EditScope::ThisOccurrence, &stamp) {
+            Ok(Edited::Content(_, Some(own))) => {
+                assert!(own.contains("DTEND;VALUE=DATE:20260906"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn a_new_event_is_read_as_it_was_drafted() {
         let host = berlin();
         let zoned = |name: Option<&str>| match timed(2, 9) {

@@ -210,6 +210,9 @@ impl Event {
     fn first_times(&self, host: &TimeZone) -> (i64, i64) {
         let zone = self.repeat_zone().map(known_zone);
         let start = self.start.civil().expect("checked when it was read");
+        if let Some(end) = self.end.as_ref().filter(|end| self.all_day && end.is_date()) {
+            return (start, end.civil().expect("checked when it was read").max(start));
+        }
         let end = self.end_from(self.start_at(host), host);
         let end = wall_time_in_zone(zone.as_ref().unwrap_or(host), end);
         (start, end.max(start))
@@ -276,6 +279,10 @@ impl Event {
         if changed.end.is_some() || changed.duration.is_some() || (changed.all_day && !self.all_day)
         {
             changed.end_from(start, host)
+        } else if self.all_day && !changed.all_day && self.end.is_some() {
+            // A timed override inherits the original elapsed length, including its start hour.
+            let first = self.start_at(host);
+            start + (self.end_from(first, host) - first)
         } else {
             self.end_from(start, host)
         }
@@ -418,19 +425,20 @@ impl Shown<'_> {
 
     /// Seen in `host`, which is called `name`.
     pub(crate) fn span(&self, host: &TimeZone, name: &str) -> EventSpan {
-        let start = wall_time_in_zone(host, self.start);
-        let end = wall_time_in_zone(host, self.end);
-        self.span_from(start, end, || Some(name.to_owned()))
+        self.span_from(host, || Some(name.to_owned()))
     }
 
-    fn span_from(&self, start: i64, end: i64, zone: impl FnOnce() -> Option<String>) -> EventSpan {
+    fn span_from(&self, host: &TimeZone, zone: impl FnOnce() -> Option<String>) -> EventSpan {
+        let start = wall_time_in_zone(host, self.start);
         if self.event.all_day {
+            // Subtract before converting. An exclusive end at a skipped midnight reads as 01:00.
+            let last = (self.end - 1).max(self.start);
             EventSpan::AllDay {
                 first_day: day_of(start),
-                // The end is the first day after the event.
-                last_day: day_of((end - 1).max(start)),
+                last_day: day_of(wall_time_in_zone(host, last)),
             }
         } else {
+            let end = wall_time_in_zone(host, self.end);
             EventSpan::Timed {
                 start: time_of(start),
                 end: time_of(end.max(start)),
@@ -443,9 +451,7 @@ impl Shown<'_> {
     pub(crate) fn draft(&self, calendar_id: &str, host: &TimeZone) -> EventDraft {
         let zone = self.event.repeat_zone().map(known_zone);
         let own = zone.as_ref().unwrap_or(host);
-        let start = wall_time_in_zone(own, self.start);
-        let end = wall_time_in_zone(own, self.end);
-        let span = self.span_from(start, end, || {
+        let span = self.span_from(own, || {
             let zone = zone.as_ref()?;
             // An offset has no name, so it is given as it was written. So is UTC, which has two.
             let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
@@ -872,6 +878,28 @@ mod tests {
             let shown = event.shown_in(&(start..end), &host);
             assert_eq!(shown.len(), 1);
             assert_eq!(shown[0].end, end);
+        }
+    }
+
+    #[test]
+    fn a_skipped_midnight_still_excludes_the_end_date() {
+        let host = TimeZone::get("America/Santiago").unwrap();
+        let date = civil_at(2026, 8, 5).unwrap();
+        let start = wall_time_to_instant(&host, date);
+        let end = wall_time_to_instant(&host, date + DAY_MS);
+        let expected = EventSpan::AllDay {
+            first_day: day_of(date),
+            last_day: day_of(date),
+        };
+        for lines in [
+            "DTSTART;VALUE=DATE:20260905\nDTEND;VALUE=DATE:20260906",
+            "DTSTART;VALUE=DATE:20260829\nDTEND;VALUE=DATE:20260830\nRRULE:FREQ=WEEKLY",
+        ] {
+            let event = event(lines);
+            let shown = event.shown_in(&(start..end), &host);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].span(&host, "America/Santiago"), expected);
+            assert_eq!(shown[0].draft("home", &host).span, expected);
         }
     }
 
