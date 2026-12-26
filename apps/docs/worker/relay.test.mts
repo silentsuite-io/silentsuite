@@ -169,6 +169,8 @@ test('never forwards client-supplied domain, url, referrer, name, or property in
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/user-guide/faq#secret' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/user-guide/faq/' },
     // Referrers that are not a bare site origin.
+    { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://dev.localhost/' },
+    { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://wiki.corp/' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://evil.example/campaign' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://www.google.com/search?q=private' },
     { domain: 'docs.silentsuite.io', name: 'pageview', url: 'https://docs.silentsuite.io/', referrer: 'https://x.com/' },
