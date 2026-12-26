@@ -139,6 +139,7 @@ public sealed partial class MainPage : UserControl
         (session, isStored) = (newSession, isNowStored);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
         Side.AllowListCreation(CanManageLists);
+        if (SectionArea.Content is SettingsPage settings) settings.SetSession(session);
         ShowAccount();
         if (session is SessionState.SignedIn) Editor?.OnSignedIn();
     }
@@ -414,7 +415,7 @@ public sealed partial class MainPage : UserControl
         place = chosen;
         Problem.IsOpen = false;
         SectionArea.Content = Current is { } section ? section
-            : new NotYetView(place, place == Place.Settings ? OpenReminders : null);
+            : place == Place.Settings ? new SettingsPage(session, OpenReminders) : new NotYetView(place);
         Top.Title = place.Title;
         ShowLists();
         ShowAccount();

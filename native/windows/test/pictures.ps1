@@ -162,6 +162,7 @@ foreach ($theme in 'light', 'dark') {
         }
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'
+        Take 'settings-account'
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
         Wait-Id 'ListName' | Out-Null

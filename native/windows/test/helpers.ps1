@@ -269,6 +269,7 @@ function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
 
 function Open-Settings {
     Choose-Account 'Account settings'
+    if (-not (Find-Id 'RemindersButton')) { Invoke-Element (Wait-Id 'SettingsAccount') }
     Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
 }

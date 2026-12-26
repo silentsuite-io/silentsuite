@@ -1209,6 +1209,24 @@ Check 'hosted accounts that may not do everything' {
     Wait-Closed
 }
 
+Check 'keyboard navigation in Settings' {
+    Choose-Page 'Settings'
+    if (Find-Name 'Profile') {
+        (Wait-Id 'SettingsSecurity').SetFocus()
+        Send '{ENTER}'
+        Wait-For 'Security instead of the profile' { -not (Find-Name 'Profile') } | Out-Null
+        Invoke-Element (Wait-Id 'SettingsAccount')
+    } else {
+        Invoke-Element (Wait-Id 'SettingsAccount')
+    }
+    Wait-Name 'Profile' | Out-Null
+    Wait-Name 'Preferences' | Out-Null
+    Assert (-not (Find-Id 'SettingsSubscription')) 'self-hosted settings omit subscription'
+    Invoke-Element (Wait-Id 'RemindersButton')
+    Wait-Id 'RemindersSwitch' | Out-Null
+    Close-Settings
+}
+
 Check 'keyboard navigation in the header and sidebar' {
     (Wait-Name 'Previous month').SetFocus()
     Send '+{TAB}'
