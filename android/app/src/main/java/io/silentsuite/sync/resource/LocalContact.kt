@@ -13,6 +13,7 @@ import android.content.ContentValues
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.GroupMembership
+import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.RawContacts
 import android.provider.ContactsContract.RawContacts.Data
 import android.text.TextUtils
@@ -136,6 +137,53 @@ class LocalContact : AndroidContact, LocalAddress {
         addressBook.provider?.update(rawContactSyncURI(), values, null, null)
 
         this.eTag = eTag
+    }
+
+    /** Keep the raw contact, including its data and memberships, as one pending create.
+     * The version guard covers name edits between reading the provider and committing the batch. */
+    internal fun detachForRepair(itemUid: String) {
+        val provider = addressBook.requireProvider()
+        val raw = addressBook.rawContactsSyncUri()
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val sameRevision = if (revision == null) "${AndroidContact.COLUMN_ETAG} IS NULL" else "${AndroidContact.COLUMN_ETAG}=?"
+        val where = "${RawContacts._ID}=? AND ${AndroidContact.COLUMN_FILENAME}=? AND $sameRevision"
+        val identity = arrayOf(row, itemUid)
+        val args = if (revision == null) identity else identity + revision
+        val (deleted, version) = provider.query(raw, arrayOf(RawContacts.DELETED, RawContacts.VERSION), where, args, null)?.use {
+            if (it.moveToFirst()) (it.getInt(0) != 0) to it.getLong(1) else null
+        } ?: throw ContactsStorageException("The contact changed during repair")
+        val ops = arrayListOf<ContentProviderOperation>()
+        val detach = if (deleted) ContentProviderOperation.newDelete(raw) else
+            ContentProviderOperation.newUpdate(raw)
+                .withValue(AndroidContact.COLUMN_FILENAME, null)
+                .withValue(AndroidContact.COLUMN_ETAG, null)
+                .withValue(COLUMN_UPLOAD, null)
+                .withValue(AndroidContact.COLUMN_UID, UUID.randomUUID().toString())
+                .withValue(RawContacts.DIRTY, 1)
+        ops += detach.withSelection("$where AND ${RawContacts.VERSION}=?", args + version.toString())
+            .withExpectedCount(1).build()
+        if (!deleted) {
+            val data = dataSyncURI()
+            val name = "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?"
+            val nameArgs = arrayOf(row, StructuredName.CONTENT_ITEM_TYPE)
+            val rename = provider.query(data, arrayOf(StructuredName.DISPLAY_NAME, StructuredName.GIVEN_NAME),
+                name, nameArgs, null)?.use {
+                if (it.moveToFirst()) {
+                    // Supplying a structured field keeps ContactsProvider from splitting FN again.
+                    ContentProviderOperation.newUpdate(data).withSelection(name, nameArgs).withExpectedCount(1)
+                        .withValue(StructuredName.GIVEN_NAME, it.getString(1))
+                        .withValue(StructuredName.DISPLAY_NAME, it.getString(0).orEmpty() + " (conflict copy)")
+                } else {
+                    ContentProviderOperation.newInsert(data)
+                        .withValue(Data.RAW_CONTACT_ID, row)
+                        .withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+                        .withValue(StructuredName.DISPLAY_NAME, "(conflict copy)")
+                }
+            } ?: throw ContactsStorageException("Couldn't read the contact name during repair")
+            ops += rename.build()
+        }
+        provider.applyBatch(ops)
     }
 
     override fun prepareForUpload(fileName: String, uid: String) {

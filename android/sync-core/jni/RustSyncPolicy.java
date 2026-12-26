@@ -86,13 +86,13 @@ public final class RustSyncPolicy {
         expect("current contact deleted, pending", ADDRESS_BOOK,
                 CONTACT_CURRENT | DELETED | PENDING, APPLY);
 
-        // A failed item is reapplied, but never over a local change (hasLocalChange).
+        // A live repair needs provider validation even when a local edit is pending.
         expect("retry blocked live", retrying, ITEM_BLOCKED, APPLY);
         expect("retry blocked live among others", retrying, ITEM_BLOCKED | OTHER_BLOCKED, APPLY);
         expect("retry blocked deleted", retrying, ITEM_BLOCKED | DELETED, APPLY);
-        expect("retry blocked live, pending", retrying, ITEM_BLOCKED | PENDING, SKIP);
+        expect("retry blocked live, pending", retrying, ITEM_BLOCKED | PENDING, APPLY);
         expect("retry blocked deleted, pending", retrying, ITEM_BLOCKED | DELETED | PENDING, SKIP);
-        expect("rebuild blocked, pending", retrying, REBUILD | ITEM_BLOCKED | PENDING, SKIP);
+        expect("rebuild blocked, pending", retrying, REBUILD | ITEM_BLOCKED | PENDING, APPLY);
 
         // canReuse: other live items during a retry that is not also a rebuild.
         expect("retry other live", retrying, OTHER_BLOCKED, APPLY_MAY_REUSE);
