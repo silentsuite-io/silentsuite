@@ -43,16 +43,16 @@ final class Layers {
         let text: String
     }
 
-    fileprivate(set) var menu: (menu: WebMenu, frame: CGRect, owner: UUID, closed: () -> Void)?
+    fileprivate(set) var menu: (menu: WebMenu, frame: CGRect, owner: UUID)?
     var hint: Hint?
     private(set) var toasts: [Toast] = []
 
     func isOpen(_ owner: UUID) -> Bool { menu?.owner == owner }
 
     fileprivate func closeMenu() {
-        let closed = menu?.closed
+        // The opener keeps keyboard focus while the menu handles keys. Refocusing it
+        // here races Tab and sends focus back after the window has advanced it.
         menu = nil
-        closed?()
     }
 
     /// At most three. The same text again takes the place of the first one.
@@ -99,7 +99,7 @@ struct MenuButton<Label: View>: View {
     private func open() {
         let menu = WebMenu(name: name, width: width, isSmall: isSmall, head: head, items: items(), hint: hint)
         isFocused = true
-        layers.menu = (menu, around?.frame ?? frame, around?.owner ?? owner, { isFocused = true })
+        layers.menu = (menu, around?.frame ?? frame, around?.owner ?? owner)
     }
 }
 
