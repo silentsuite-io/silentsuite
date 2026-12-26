@@ -113,6 +113,26 @@ class RustTaskSyncRuntimeTest {
         }
     }
 
+    private fun aLaterListingOfOurUploadKeepsTaskEditsAndDeletions() {
+        val (kotlin, rust) = pair(todo("Edit"), todo("Remove"))
+        both(kotlin, rust)
+        val sent = both(kotlin, rust) {
+            it.edit("Edit") { summary = "Uploaded" }
+            it.edit("Remove") { summary = "Also uploaded" }
+        }
+        assertEquals(listOf("Also uploaded", "Uploaded"), sent.titles)
+        val kept = during(kotlin, rust, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.edit("Uploaded") { summary = "Later" }
+            it.remove("Also uploaded")
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.rows.single { title(it.text) == "Later" }.pending)
+        assertTrue(kept.rows.single { title(it.text) == "Also uploaded" }.deleted)
+        val next = both(kotlin, rust)
+        assertEquals(listOf("Later"), next.titles)
+        assertTrue(next.rows.none { it.pending })
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = pair(todo("First"))
         both(kotlin, rust)
@@ -124,6 +144,8 @@ class RustTaskSyncRuntimeTest {
         val next = both(kotlin, rust)
         assertEquals(listOf("Third"), next.titles)
         assertTrue(next.rows.none { it.pending })
+
+        aLaterListingOfOurUploadKeepsTaskEditsAndDeletions()
     }
 
     @Test fun editsDuringAListingFromTheStartAreKept() {

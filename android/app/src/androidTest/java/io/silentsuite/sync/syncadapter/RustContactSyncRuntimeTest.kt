@@ -135,6 +135,35 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun aLaterListingOfOurUploadKeepsGroupChangesAndLabelDeletion() {
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"),
+            group("Team"), group("Other", "Grace"), group("Old"))
+        both(kotlin, rust)
+        val sent = both(kotlin, rust) {
+            it.edit("Ada") { note = "Sent" }
+            it.renameGroup("Team", "Uploaded")
+            it.renameGroup("Other", "Members")
+            it.renameGroup("Old", "Remove")
+        }
+        assertTrue("CATEGORIES:Home" in sent.card("Ada"))
+        assertEquals(listOf("MEMBER:Grace"), sent.members("Members"))
+        val kept = during(kotlin, rust, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
+            it.renameGroup("Uploaded", "Later")
+            it.leave("Grace", "Members")
+            it.removeGroup("Remove")
+            it.removeGroup("Home")
+        }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertTrue(kept.rows.single { name(it.text) == "Later" }.pending)
+        assertTrue(kept.rows.single { name(it.text) == "Remove" }.deleted)
+        assertTrue(kept.labels.isEmpty())
+        val next = both(kotlin, rust)
+        assertEquals(listOf("Ada", "Grace", "Later", "Members"), next.names)
+        assertTrue(next.members("Members").isEmpty())
+        assertTrue(next.card("Ada").none { it.startsWith("CATEGORIES:") })
+        assertTrue(next.rows.none { it.pending })
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = pair(card("Ada"))
         both(kotlin, rust)
@@ -146,6 +175,8 @@ class RustContactSyncRuntimeTest {
         val next = both(kotlin, rust)
         assertTrue("NOTE:Third" in next.card("Ada"))
         assertTrue(next.rows.none { it.pending })
+
+        aLaterListingOfOurUploadKeepsGroupChangesAndLabelDeletion()
     }
 
     @Test fun editsDuringAListingFromTheStartAreMergedWithTheServer() {
@@ -465,6 +496,9 @@ class RustContactSyncRuntimeTest {
                 put(Groups.TITLE, title)
             }))
         }
+
+        fun removeGroup(title: String) = assertEquals(1, provider.delete(
+            ContentUris.withAppendedId(Groups.CONTENT_URI, groupId(title)), null, null))
 
         fun renameGroup(title: String, newTitle: String) = assertEquals(1, provider.update(
             ContentUris.withAppendedId(Groups.CONTENT_URI, groupId(title)),

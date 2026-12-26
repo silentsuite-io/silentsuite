@@ -129,6 +129,8 @@ class TasksSyncManager(
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        if (isUnchangedListing(item, local?.eTag) && local?.id?.let { localTaskList().hasPendingChange(it) } == true)
+            return
         if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             return
