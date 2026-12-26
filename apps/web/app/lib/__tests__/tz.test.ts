@@ -53,6 +53,7 @@ describe('tz helpers', () => {
   it('falls back to browser-local when the preferred TZ is invalid', () => {
     const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
     expect(resolveUserTimezone(undefined)).toBe(browser)
+    expect(resolveUserTimezone('system')).toBe(browser)
     expect(resolveUserTimezone('Not/A_Real_Zone')).toBe(browser)
     expect(resolveUserTimezone('Europe/Berlin')).toBe('Europe/Berlin')
   })

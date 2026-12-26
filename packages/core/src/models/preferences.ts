@@ -22,10 +22,14 @@ export type DefaultReminder = 'none' | '5' | '15' | '30' | '60' | '1440';
 export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'DD.MM.YYYY' | 'YYYY/MM/DD' | 'YYYY-MM-DD' | 'system'
 export type DayBoundaryHour = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24;
 
+/** `defaultTimezone` value for "use whatever zone this device is in". */
+export const SYSTEM_TIMEZONE = 'system';
+
 export interface SyncedPreferenceValues {
   timeFormat: TimeFormat;
   firstDayOfWeek: FirstDayOfWeek;
   defaultReminder: DefaultReminder;
+  /** IANA zone, or SYSTEM_TIMEZONE. */
   defaultTimezone: string;
   dateFormat: DateFormat;
   /** When this account first ran a client with the feedback card (ms), 0 if never. */
@@ -76,7 +80,7 @@ export const DEFAULT_SYNCED_PREFERENCES: SyncedPreferenceValues = {
   timeFormat: '12h',
   firstDayOfWeek: 'monday',
   defaultReminder: '15',
-  defaultTimezone: 'UTC',
+  defaultTimezone: SYSTEM_TIMEZONE,
   dateFormat: 'system',
   feedbackPromptFirstSeenAt: 0,
   feedbackPromptLastShownAt: 0,
@@ -219,7 +223,12 @@ export function createSyncedPreferences(
       timeFormat: { value: normalizedValues.timeFormat, updatedAt: normalizedTimestamps.timeFormat },
       firstDayOfWeek: { value: normalizedValues.firstDayOfWeek, updatedAt: normalizedTimestamps.firstDayOfWeek },
       defaultReminder: { value: normalizedValues.defaultReminder, updatedAt: normalizedTimestamps.defaultReminder },
-      defaultTimezone: { value: normalizedValues.defaultTimezone, updatedAt: normalizedTimestamps.defaultTimezone },
+      // Older clients saved the first browser's own zone without anyone choosing it (timestamp 0),
+      // and it then replaced the device zone everywhere else. Only a dated value is a choice.
+      defaultTimezone: {
+        value: normalizedTimestamps.defaultTimezone > 0 ? normalizedValues.defaultTimezone : SYSTEM_TIMEZONE,
+        updatedAt: normalizedTimestamps.defaultTimezone,
+      },
       dateFormat: { value: normalizedValues.dateFormat, updatedAt: normalizedTimestamps.dateFormat },
       feedbackPromptFirstSeenAt: { value: normalizedValues.feedbackPromptFirstSeenAt, updatedAt: normalizedTimestamps.feedbackPromptFirstSeenAt },
       feedbackPromptLastShownAt: { value: normalizedValues.feedbackPromptLastShownAt, updatedAt: normalizedTimestamps.feedbackPromptLastShownAt },

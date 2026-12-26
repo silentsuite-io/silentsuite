@@ -2,16 +2,20 @@
 
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Button, Input } from '@silentsuite/ui'
+import { useTheme } from 'next-themes'
+import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
+import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
+import type { AndroidSettingsTopic } from './settings-list'
 import {
   AndroidSettingsError,
   connectAndroidSettings,
@@ -28,43 +32,7 @@ import {
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
 
-const inputClass = 'min-h-11 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-sm disabled:opacity-60'
-
-function SettingsGroup({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
-  return (
-    <fieldset id={id} className="min-w-0 space-y-3 rounded-2xl bg-[rgb(var(--surface))] p-4 [&_button:hover]:bg-[rgb(var(--background))] [&_button:focus]:bg-[rgb(var(--background))] [&_button.bg-transparent]:text-[rgb(var(--foreground))] [&_button]:min-h-11">
-      <legend className="float-left w-full pb-2 text-base font-semibold text-[rgb(var(--foreground))]">{title}</legend>
-      <div className="clear-both space-y-3">{children}</div>
-    </fieldset>
-  )
-}
-
-function Toggle({ label, checked, disabled, describedBy, onChange }: { label: string; checked?: boolean; disabled?: boolean; describedBy?: string; onChange: (enabled: boolean) => void }) {
-  return (
-    <label className="flex min-h-11 items-center justify-between gap-4 text-sm">
-      {label}
-      <input type="checkbox" disabled={disabled} aria-describedby={describedBy} checked={checked ?? false} onChange={event => onChange(event.target.checked)} className="h-5 w-5 accent-emerald-500" />
-    </label>
-  )
-}
-
-function Choice<T extends string | number>({ label, value, options, labels, onChange }: {
-  label: string; value?: T; options: readonly T[]; labels: Record<T, string>; onChange: (value: T) => void
-}) {
-  const t = useTranslations('AndroidSettings')
-  return (
-    <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
-      {label}
-      <select className={inputClass + ' max-w-full'} value={value ?? ''} onChange={event => {
-        const selected = options.find(option => String(option) === event.target.value)
-        if (selected !== undefined) onChange(selected)
-      }}>
-        <option value="" disabled>{t('unavailable')}</option>
-        {options.map(option => <option key={option} value={option}>{labels[option]}</option>)}
-      </select>
-    </label>
-  )
-}
+const notesEditors = ['web', 'native'] as const
 
 interface SettingsSnapshot { device: AndroidDeviceSettings; account: AndroidAccountSettings }
 
@@ -87,12 +55,11 @@ async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnap
   return { device, account }
 }
 
-export function AndroidSettingsHeading() {
-  const t = useTranslations('AndroidSettings')
-  return <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
-}
-
-export function AndroidSettingsControls({ experimental = false }: { experimental?: boolean }) {
+/** The controls of one topic. Every topic reads the same native snapshot and shares the write rules in `run`. */
+export function AndroidSettingsControls({ topic, plan }: {
+  topic: Exclude<AndroidSettingsTopic, 'calendar'> | 'account' | 'experimental'; plan?: string
+}) {
+  const experimental = topic === 'experimental'
   const t = useTranslations('AndroidSettings')
   const navigation = useTranslations('Navigation')
   const report = useTranslations('SettingsReport')
@@ -108,9 +75,6 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     14400: t('hours', { count: 4 }),
     86400: t('hours', { count: 24 }),
   }
-  const availabilityLabels = {
-    ready: t('ready'), waiting: t('waiting'), permissionRequired: t('permissionRequired'), unavailable: t('unavailable'),
-  }
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const tBirthdays = useTranslations('SettingsExperimental.BirthdaysContacts')
   const clientRef = useRef<AndroidSettingsClient | null>(null)
@@ -118,7 +82,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const readSequence = useRef(0)
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
   const [showAdvancedSync, setShowAdvancedSync] = useState(false)
-  const [readFailed, setReadFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const transfer = useTranslations('AndroidTransfers')
@@ -138,10 +102,20 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [proxyHost, setProxyHost] = useState('')
   const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>()
   const [proxyPort, setProxyPort] = useState('')
+  const [proxyOpen, setProxyOpen] = useState(false)
+  const { theme, setTheme } = useTheme()
+  useEffect(() => {
+    // Earlier versions linked the Notes choice here.
+    if (experimental && window.location.hash === '#notes') router.replace(androidNotesSettingsHref)
+  }, [experimental, router])
+  useEffect(() => { setError('') }, [topic])
 
   useEffect(() => {
     const client = connectAndroidSettings()
-    if (!client) return
+    if (!client) {
+      setLoading(false)
+      return
+    }
     clientRef.current = client
     const refresh = async (): Promise<void> => {
       if (changing.current) {
@@ -165,14 +139,14 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       try {
         const next = await readSettings(client)
         if (currentRead() && !changing.current) {
-          setReadFailed(false)
+          setLoading(false)
           if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
           setSnapshot(next)
         }
       } catch {
         if (currentRead() && !changing.current) {
           setSnapshot(null)
-          setReadFailed(true)
+          setLoading(false)
         }
       }
     }
@@ -207,7 +181,6 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       return next
     }
     try {
-      setTransfers(null)
       if (command.operation === 'readTransfers') {
         const page = await client.request(command)
         if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
@@ -296,290 +269,336 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     }
   }
 
-  const action = (label: string, command: AndroidSettingsCommand, disabled = false) => (
-    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(command)}>{label}</Button>
-  )
+  const open = (command: AndroidSettingsCommand) => () => void run(command)
+  const retry = () => window.dispatchEvent(new Event('focus'))
   const account = snapshot?.account
-  const blocked = (['calendar', 'tasks'] as const).filter(type =>
-    account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
-  const reminderStatus = !reminders?.enabled ? null
-    : reminders.retrying ? t('remindersRetrying')
-    : !reminders.permitted ? t('notificationsOff')
-    : blocked.length === 2 ? t('remindersBothBlocked')
-    : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
-    : !reminders.exact ? t('remindersLate')
-    : reminders.limited ? t('remindersLimited') : null
-  const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
-  const modeLabels = repairs
-    ? { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
-    : { both: t('both'), androidOnly: t('androidOnly'), webOnly: t('webOnly') }
-  const missing = integrationTypes.filter(type => !transfers?.ready.includes(type))
   const device = snapshot?.device
-  const repair = (message: string, button: ReactNode) => (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{message}</span>{button}</div>
-  )
-  const taskApps = repairs && (
-    <div className="flex flex-wrap gap-2">
-      {repairs.installTasksOrg && action(t('installTasksOrg'), { operation: 'installTasksOrg', args: {} })}
-      {repairs.installOpenTasks && action(t('installOpenTasks'), { operation: 'installOpenTasks', args: {} })}
-    </div>
-  )
-  const port = Number(proxyPort)
-  const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
+  const placeholder = loading ? '' : t('unavailable')
+
+  // The import and export page needs a list from Android. A new snapshot (also after returning from a
+  // file picker) asks once; a failed read waits for the next one instead of repeating itself.
+  const runRef = useRef(run)
+  runRef.current = run
+  useEffect(() => {
+    if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
+  }, [topic, account])
+
+  const signOut = async () => {
+    if (await reviewDeviceSignOut() !== 'opened') setError(t('controlUnavailable'))
+  }
+  // Android draws its own screens, so one choice sets both. The app's part works without Android.
+  const chooseTheme = (mode: typeof themeModes[number]) => {
+    setTheme(mode)
+    void run({ operation: 'setTheme', args: { mode } })
+  }
+
+  function accountRows() {
+    return (
+      <>
+        <Group>
+          <Row label={t('subscription')} value={plan} onClick={open({ operation: 'openSubscription', args: {} })} />
+          <Row label={t('switchAccount')} onClick={open({ operation: 'openAccountPicker', args: {} })} />
+          <Row label={t('addAccount')} onClick={open({ operation: 'addAccount', args: {} })} />
+        </Group>
+        <Group>
+          <Row danger label={t('signOut')} onClick={() => void signOut()} />
+        </Group>
+      </>
+    )
+  }
+
+  function syncRows() {
+    const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
+    if (repairs?.unreadable) return (
+      <Group>
+        <NoticeRow action={<TextButton onClick={open({ operation: 'resetSyncModes', args: {} })}>{t('resetModes')}</TextButton>}>{t('unreadable')}</NoticeRow>
+      </Group>
+    )
+    const modeLabels = { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
+    const tasksOnAndroid = !!account && account.integrations.tasks.mode !== 'webOnly'
+    const missingTaskApp = tasksOnAndroid && repairs?.taskProvider === 'none'
+    const taskApp = !tasksOnAndroid || !repairs || missingTaskApp ? null : repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks'
+    const canInstallTaskApp = tasksOnAndroid && !!repairs && (repairs.installTasksOrg || repairs.installOpenTasks)
+    const installTaskApps = canInstallTaskApp && <>
+      {repairs.installTasksOrg && <Row label={t('installTasksOrg')} onClick={open({ operation: 'installTasksOrg', args: {} })} />}
+      {repairs.installOpenTasks && <Row label={t('installOpenTasks')} onClick={open({ operation: 'installOpenTasks', args: {} })} />}
+    </>
+    return (
+      <>
+        {(repairs?.masterPaused || repairs?.batteryRestricted) && (
+          <Group>
+            {repairs.masterPaused && <NoticeRow action={<TextButton onClick={open({ operation: 'enableMasterSync', args: {} })}>{t('enableSync')}</TextButton>}>{t('syncPaused')}</NoticeRow>}
+            {repairs.batteryRestricted && <NoticeRow action={<TextButton onClick={open({ operation: 'openBatterySettings', args: {} })}>{t('batterySettings')}</TextButton>}>{t('batteryRestricted')}</NoticeRow>}
+          </Group>
+        )}
+        <Group>
+          {integrationTypes.map(type => {
+            const current = account?.integrations[type]
+            const onAndroid = !!current && current.mode !== 'webOnly'
+            return (
+              <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined}>
+                <ChoiceRow label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
+                  value={current?.mode} placeholder={placeholder}
+                  // Existing dual-mode selections must always show their real saved value.
+                  options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
+                  labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                {type === 'tasks' && missingTaskApp ? (
+                  <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
+                    {repairs?.taskReminder ? t('taskAppNeeded') : t('unavailable')}
+                  </NoticeRow>
+                ) : current?.availability === 'waiting' ? (
+                  <NoticeRow>{t('waiting')}</NoticeRow>
+                ) : onAndroid && current.availability === 'permissionRequired' ? (
+                  <NoticeRow action={<TextButton onClick={open({ operation: 'openIntegrationPermissions', args: { type } })}>{t('reviewPermission')}</TextButton>}>{t('permissionRequired')}</NoticeRow>
+                ) : onAndroid && current.availability === 'unavailable' && <NoticeRow>{t('unavailable')}</NoticeRow>}
+              </div>
+            )
+          })}
+          {missingTaskApp && installTaskApps}
+        </Group>
+        <Group>
+          <ChoiceRow label={t('syncInterval')} value={account?.syncInterval} placeholder={placeholder} options={syncIntervals} labels={intervalLabels}
+            onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
+          <SwitchRow label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
+          {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
+          <Row label={t('syncOverview')} onClick={open({ operation: 'openSyncOverview', args: {} })} />
+        </Group>
+        <Group>
+          <SwitchRow label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
+          {!missingTaskApp && installTaskApps}
+          {(!repairs || (taskApp && !canInstallTaskApp)) &&
+            <SwitchRow label={t('preferTasksOrg')} checked={device?.preferTasksOrg} onChange={enabled => void run({ operation: 'setPreferTasksOrg', args: { enabled } })} />}
+        </Group>
+      </>
+    )
+  }
+
+  function notesRows() {
+    const editor = account?.notesEditor
+    return (
+      <>
+        <Group>
+          <ChoiceRow label={notes('editor')} value={editor === 'transition' ? undefined : editor} disabled={editor === 'transition'} placeholder={placeholder}
+            options={notesEditors} labels={{ web: notes('editorWeb'), native: notes('editorAndroid') }}
+            onChange={owner => void run({ operation: 'beginNotesHandoff', args: { owner } })} />
+          {checkingNotes ? <div role="status"><NoticeRow>{notes('checking')}</NoticeRow></div>
+            : editor === 'transition' && <div role="status"><NoticeRow>{notes('checkFailed')}</NoticeRow></div>}
+          {blockedNotes && <div role="alert"><NoticeRow>{notes(blockedNotes === 'native' ? 'nativeBlocked' : 'webBlocked')}</NoticeRow></div>}
+          {blockedNotes === 'native' && account?.notesEnabled &&
+            <Row label={notes('syncNow')} onClick={open({ operation: 'syncNativeNotesForHandoff', args: {} })} />}
+        </Group>
+        {/* Android refuses these while the web editor owns Notes. */}
+        {editor !== 'web' && (
+          <Group>
+            <SwitchRow label={t('enableNativeNotes')} checked={account?.notesEnabled} onChange={enabled => void run({ operation: 'setNotesEnabled', args: { enabled } })} />
+            {account?.notesEnabled && <>
+              <ChoiceRow label={t('notesAutomaticNetwork')} value={account.notesAutomaticNetwork} options={notesNetworkPolicies} labels={networkLabels}
+                onChange={policy => void run({ operation: 'setNotesAutomaticNetwork', args: { policy } })} />
+              <ChoiceRow label={t('notesSyncNowNetwork')} value={account.notesSyncNowNetwork} options={notesNetworkPolicies} labels={networkLabels}
+                onChange={policy => void run({ operation: 'setNotesSyncNowNetwork', args: { policy } })} />
+            </>}
+          </Group>
+        )}
+        {account?.hasUnsyncedNotes && (
+          <Group><Row label={notes('unsyncedNotes')} onClick={open({ operation: 'openUnsyncedNotes', args: {} })} /></Group>
+        )}
+      </>
+    )
+  }
+
+  function appearanceRows() {
+    return (
+      <Group>
+        <Row label={t('notifications')} value={device && !device.notificationsAllowed ? navigation('off') : undefined}
+          onClick={open({ operation: 'openNotificationSettings', args: {} })} />
+        <SwitchRow label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
+      </Group>
+    )
+  }
+
+  function transferRows() {
+    if (!account) return null
+    if (!account.useWebHome) return <p className="px-4 text-sm text-[rgb(var(--muted))]">{t('unavailable')}</p>
+    if (!transfers) return busy || !error ? null : <TextButton onClick={retry}>{t('retryRead')}</TextButton>
+    const missing = integrationTypes.filter(type => !transfers.ready.includes(type))
+    const page = (offset: number) => open({ operation: 'readTransfers', args: { offset } })
+    return (
+      <>
+        <div className="space-y-2">
+          <Group label={transfer('export')}>
+            {!missing.length && <Row label={transfer('zip')} onClick={open({ operation: 'exportData', args: { type: 'zip' } })} />}
+            {transfers.ready.map(type => (
+              <Row key={type} label={transfer('exportType', { type: integrationLabels[type], format: type === 'contacts' ? 'VCF' : 'ICS' })}
+                onClick={open({ operation: 'exportData', args: { type } })} />
+            ))}
+          </Group>
+          {missing.length > 0 && <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}</p>}
+          <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('warning')}</p>
+        </div>
+        <Group label={transfer('collections')}>
+          {transfers.collections.map(({ uid, name, type, writable }) => (
+            <div key={uid} role="group" aria-label={name || transfer('unnamed')}>
+              <NoticeRow action={<>
+                {writable && <TextButton onClick={open({ operation: 'importCollection', args: { type, uid } })}>{transfer('import')}</TextButton>}
+                <TextButton onClick={open({ operation: 'exportData', args: { type, uid } })}>{transfer('export')}</TextButton>
+              </>}>
+                <span className="block text-[rgb(var(--foreground))] [overflow-wrap:anywhere]">{name || transfer('unnamed')}</span>
+                <span className="block text-xs text-[rgb(var(--muted))]">{integrationLabels[type]}</span>
+              </NoticeRow>
+            </div>
+          ))}
+        </Group>
+        {(transfers.offset > 0 || transfers.more) && (
+          <div className="flex justify-between px-2 text-sm">
+            {transfers.offset > 0 && <TextButton onClick={page(transfers.offset - 6)}>{transfer('previous')}</TextButton>}
+            {transfers.more && <span className="ml-auto"><TextButton onClick={page(transfers.offset + 6)}>{transfer('next')}</TextButton></span>}
+          </div>
+        )}
+      </>
+    )
+  }
+
+  function helpRows() {
+    return (
+      <>
+        <Group>
+          <Row label={report('title')} onClick={open({ operation: 'reportProblem', args: {} })} />
+          <Row label={report('kindFeature')} onClick={open({ operation: 'requestFeature', args: {} })} />
+        </Group>
+        <Group>
+          <Row label={t('licenses')} onClick={open({ operation: 'openLicenses', args: {} })} />
+          <Row label={t('version')} value={device?.appVersion} />
+        </Group>
+      </>
+    )
+  }
+
+  function advancedRows() {
+    const port = Number(proxyPort)
+    const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
+    return (
+      <>
+        <Group>
+          <SwitchRow label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => {
+            // Android has nothing to turn on until an address is saved.
+            if (enabled && !device?.proxyConfigured) setProxyOpen(true)
+            else void run({ operation: 'setNativeProxy', args: { enabled } })
+          }} />
+          <Row label={t('proxyAddress')} value={device?.proxyConfigured ? t('proxySaved') : undefined} expanded={proxyOpen} onClick={() => setProxyOpen(!proxyOpen)} />
+          {proxyOpen && (
+            <div className="space-y-3 px-4 py-3 text-sm">
+              <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+                <label>{t('proxyHost')}<Input value={proxyHost} maxLength={253} autoCapitalize="none" onChange={event => setProxyHost(event.target.value)} /></label>
+                <label>{t('proxyPort')}<Input value={proxyPort} inputMode="numeric" maxLength={5} onChange={event => setProxyPort(event.target.value)} /></label>
+              </div>
+              <div className="text-right">
+                <TextButton disabled={!validEndpoint} onClick={open({ operation: 'setNativeProxy', args: { enabled: true, endpoint: { host: proxyHost.trim(), port } } })}>{t('setProxy')}</TextButton>
+              </div>
+            </div>
+          )}
+          <SwitchRow label={t('distrustSystemCertificates')} checked={device?.distrustSystemCertificates} onChange={enabled => void run({ operation: 'setDistrustSystemCertificates', args: { enabled } })} />
+        </Group>
+        <Group>
+          <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
+          <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
+          <Row label={t('debugInfo')} onClick={open({ operation: 'openDebugInfo', args: {} })} />
+          <Row label={t('schedulingDiagnostics')} onClick={open({ operation: 'openSchedulingDiagnostics', args: {} })} />
+        </Group>
+        <Group>
+          <Row label={t('recoverContacts')} disabled={account?.canRecoverDeletedContacts === false} onClick={open({ operation: 'recoverDeletedContacts', args: {} })} />
+          <Row label={t('resetHints')} onClick={open({ operation: 'resetHints', args: {} })} />
+          {device?.canResetCertificates && <Row danger label={t('resetCertificates')} onClick={open({ operation: 'resetCertificates', args: {} })} />}
+        </Group>
+      </>
+    )
+  }
+
+  function experimentalRows() {
+    const blocked = (['calendar', 'tasks'] as const).filter(type =>
+      account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
+    const reminderStatus = !reminders?.enabled ? null
+      : reminders.retrying ? t('remindersRetrying')
+      : !reminders.permitted ? t('notificationsOff')
+      : blocked.length === 2 ? t('remindersBothBlocked')
+      : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
+      : !reminders.exact ? t('remindersLate')
+      : reminders.limited ? t('remindersLimited') : null
+    return (
+      <>
+        <Group>
+          <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
+          {account?.useWebHome && account.backgroundRefresh !== undefined && (
+            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+          )}
+          <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData} onClick={open({ operation: 'reviewWebAppData', args: {} })} />
+        </Group>
+        {account?.useWebHome && reminders === null && (
+          <Group>
+            <NoticeRow action={<>
+              <TextButton onClick={retry}>{t('retryRead')}</TextButton>
+              <TextButton onClick={open({ operation: 'setReminders', args: { enabled: false } })}>{t('disableReminders')}</TextButton>
+            </>}>{t('reminders')}</NoticeRow>
+          </Group>
+        )}
+        {account?.useWebHome && reminders && (
+          <Group>
+            <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+            {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
+            {reminders.enabled && !reminders.permitted && <Row label={t('notifications')} onClick={open({ operation: 'openNotificationSettings', args: {} })} />}
+            {reminders.enabled && !reminders.exact && <Row label={t('exactAlarmSettings')} onClick={open({ operation: 'openExactAlarms', args: {} })} />}
+          </Group>
+        )}
+        <Group id="connected-calendars">
+          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
+            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
+            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
+        </Group>
+        <Group>
+          <SwitchRow label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null}
+            describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
+          {free && <NoticeRow><PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt></NoticeRow>}
+          {birthdays?.blockedBy && (
+            <div className="px-4 py-2 text-sm">
+              <p id="birthdays-contacts-reason" role="status" className="text-[rgb(var(--muted))]">{tBirthdays(birthdays.blockedBy)}</p>
+              <Link href="/settings/android/#contacts-sync" className="touch-target text-[rgb(var(--primary-text))] underline">{tBirthdays('openContactsSync')}</Link>
+            </div>
+          )}
+          {!loading && birthdays?.enabled == null && !birthdays?.blockedBy && <div role="status"><NoticeRow>{t('birthdaysUnavailable')}</NoticeRow></div>}
+          <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
+            checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
+        </Group>
+      </>
+    )
+  }
+
+  const rows = {
+    account: accountRows, sync: syncRows, notes: notesRows, appearance: appearanceRows, transfers: transferRows,
+    help: helpRows, advanced: advancedRows, experimental: experimentalRows,
+  }[topic]
 
   return (
-    <div className="space-y-3">
-      {!snapshot && <div role="status" className="text-sm text-[rgb(var(--muted))]">
-        <p>{t('controlsUnavailable')}</p>
-        {readFailed && <Button type="button" size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('focus'))}>{t('retryRead')}</Button>}
-      </div>}
-      {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+    <div className="space-y-4">
+      {!snapshot && !loading && (
+        <div role="status" className="flex items-center justify-between gap-2 px-4 text-sm text-[rgb(var(--muted))]">
+          {t('controlsUnavailable')}<TextButton onClick={retry}>{t('retryRead')}</TextButton>
+        </div>
+      )}
+      {error && <p role="alert" className="px-4 text-sm text-[rgb(var(--danger-text))]">{error}</p>}
+      {topic === 'help' && (
+        <Group>
+          <Row label={t('guide')} href="https://docs.silentsuite.io/user-guide/apps/android" />
+          <Row label={t('faq')} href="https://docs.silentsuite.io/user-guide/faq" />
+          <Row label={t('source')} href="https://github.com/silentsuite-io/silentsuite" />
+        </Group>
+      )}
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
-        {experimental ? (
-          <>
-            <SettingsGroup title={t('androidHome')}>
-              <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
-              {account?.useWebHome && account.backgroundRefresh !== undefined && (
-                <Toggle label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
-              )}
-              {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
-            </SettingsGroup>
-            {account?.useWebHome && reminders === null && (
-              <SettingsGroup title={t('reminders')}>
-                <Button type="button" size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('focus'))}>{t('retryRead')}</Button>
-                {action(t('disableReminders'), { operation: 'setReminders', args: { enabled: false } })}
-              </SettingsGroup>
-            )}
-            {account?.useWebHome && reminders && (
-              <SettingsGroup title={t('reminders')}>
-                <Toggle label={t('enableReminders')} checked={reminders.enabled}
-                  onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
-                {reminderStatus && <p className="text-sm text-[rgb(var(--muted))]" role="status">{reminderStatus}</p>}
-                {reminders.enabled && !reminders.permitted && action(t('notificationSettings'), { operation: 'openNotificationSettings', args: {} })}
-                {reminders.enabled && !reminders.exact && action(t('exactAlarmSettings'), { operation: 'openExactAlarms', args: {} })}
-              </SettingsGroup>
-            )}
-            <SettingsGroup title="CalDAV" id="connected-calendars">
-              <Toggle label="Connected calendars" checked={account?.connectedCalendarsEnabled}
-                disabled={account?.connectedCalendarsEnabled === undefined}
-                onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-              <p className="text-sm">Calendar system sync also copies these calendars to Android. Turning this off clears local copies. Server sync continues until you pause or disconnect.</p>
-            </SettingsGroup>
-            <SettingsGroup title={navigation('notes')} id="notes">
-              {checkingNotes && <p role="status">{notes('checking')}</p>}
-              {account?.notesEditor === 'web' ? (
-                <>
-                  <p className="text-sm text-[rgb(var(--muted))]">{notes('webOwns')}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Link className="touch-target underline" href="/notes/">{notes('openNotes')}</Link>
-                    {action(notes('useAndroid'), { operation: 'beginNotesHandoff', args: { owner: 'native' } })}
-                  </div>
-                </>
-              ) : (
-                <>
-                  {account?.notesEditor === 'native' && <p className="text-sm text-[rgb(var(--muted))]">{notes('nativeOwns')}</p>}
-                  {account?.notesEditor === 'transition' && <p role="status">{notes('checkFailed')}</p>}
-                  {action(notes('useWeb'), { operation: 'beginNotesHandoff', args: { owner: 'web' } }, account?.notesEditor !== 'native')}
-                </>
-              )}
-              {blockedNotes === 'native' && (
-                <>
-                  <p role="alert">{notes('nativeBlocked')}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {account?.notesEnabled && action(notes('syncNow'), { operation: 'syncNativeNotesForHandoff', args: {} })}
-                    {account?.hasUnsyncedNotes && action(notes('unsyncedNotes'), { operation: 'openUnsyncedNotes', args: {} })}
-                  </div>
-                </>
-              )}
-              {blockedNotes === 'web' && <p role="alert">{notes('webBlocked')}</p>}
-            </SettingsGroup>
-            <SettingsGroup title={t('calendarExtras')}>
-              {free && <PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt>}
-              <Toggle label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null} describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
-              {birthdays?.blockedBy && (
-                <div className="text-sm">
-                  <p id="birthdays-contacts-reason" role="status" className="text-[rgb(var(--muted))]">{tBirthdays(birthdays.blockedBy)}</p>
-                  <Link href="/settings/android/#contacts-sync" className="text-[rgb(var(--primary-text))] underline">{tBirthdays('openContactsSync')}</Link>
-                </div>
-              )}
-              {birthdays?.enabled == null && !birthdays?.blockedBy && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('birthdaysUnavailable')}</p>}
-              <Toggle label={t('widgets')} checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
-              {account && !account.calendarWidgetsAvailable && <p className="text-sm text-[rgb(var(--muted))]">{t('widgetsUnavailable')}</p>}
-            </SettingsGroup>
-          </>
-        ) : (
-          <>
-            <SettingsGroup title={t('account')} id="account">
-              {action(t('openSyncOverview'), { operation: 'openSyncOverview', args: {} })}
-              <div className="grid gap-2 sm:grid-cols-2">
-                {action(t('switchAccount'), { operation: 'openAccountPicker', args: {} })}
-                {action(t('addAccount'), { operation: 'addAccount', args: {} })}
-                {action(t('manageSubscription'), { operation: 'openSubscription', args: {} })}
-                <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal"
-                  onClick={() => void reviewDeviceSignOut()}>
-                  {t('signOut')}
-                </Button>
-              </div>
-            </SettingsGroup>
-            {account?.useWebHome && (
-              <SettingsGroup title={transfer('title')} id="transfers">
-                {!transfers ? action(transfer('show'), { operation: 'readTransfers', args: { offset: 0 } }) : (
-                  <>
-                    <p className="text-sm text-[rgb(var(--muted))]">{transfer('warning')}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {transfers.ready.map(type => (
-                        <span key={type}>
-                          {action(transfer('exportType', { type: integrationLabels[type], format: type === 'contacts' ? 'VCF' : 'ICS' }),
-                            { operation: 'exportData', args: { type } })}
-                        </span>
-                      ))}
-                      {!missing.length && (
-                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal"
-                          onClick={() => void run({ operation: 'exportData', args: { type: 'zip' } })}>
-                          {transfer('zip')}
-                        </Button>
-                      )}
-                    </div>
-                    {missing.length > 0 && (
-                      <p className="text-sm text-[rgb(var(--muted))]">
-                        {transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}
-                      </p>
-                    )}
-                    {transfers.collections.map(({ uid, name, type, writable }) => (
-                      <div key={uid} role="group" aria-label={name || transfer('unnamed')} className="space-y-2 border-t border-[rgb(var(--border))] pt-3">
-                        <p className="break-words text-sm">{name || transfer('unnamed')} · {integrationLabels[type]}</p>
-                        <div className="flex flex-wrap gap-2">
-                          {writable && action(transfer('import'), { operation: 'importCollection', args: { type, uid } })}
-                          {action(transfer('export'), { operation: 'exportData', args: { type, uid } })}
-                        </div>
-                      </div>
-                    ))}
-                    <div className="flex flex-wrap gap-2">
-                      {transfers.offset > 0 && action(transfer('previous'), { operation: 'readTransfers', args: { offset: transfers.offset - 6 } })}
-                      {transfers.more && action(transfer('next'), { operation: 'readTransfers', args: { offset: transfers.offset + 6 } })}
-                    </div>
-                  </>
-                )}
-              </SettingsGroup>
-            )}
-            <SettingsGroup title={t('systemSync')} id="system-sync">
-              {repairs?.unreadable ? repair(t('unreadable'), action(t('resetModes'), { operation: 'resetSyncModes', args: {} })) : (
-                <>
-                  {repairs?.masterPaused && repair(t('syncPaused'), action(t('enableSync'), { operation: 'enableMasterSync', args: {} }))}
-                  {repairs?.batteryRestricted && repair(t('batteryRestricted'), action(t('batterySettings'), { operation: 'openBatterySettings', args: {} }))}
-                  <Toggle label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
-                  {integrationTypes.map(type => {
-                    const current = account?.integrations[type]
-                    const showTasks = repairs && type === 'tasks' && current?.mode !== 'webOnly'
-                    const missing = showTasks && repairs.taskProvider === 'none'
-                    const selected = showTasks && !missing && !repairs.installTasksOrg && !repairs.installOpenTasks
-                      ? (repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks') : null
-                    return (
-                      <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
-                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode}
-                          // Existing dual-mode selections must always show their real saved value.
-                          options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
-                          labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
-                        {!repairs ? (
-                          <>
-                            {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}
-                            {action(t(`permissions.${type}`), { operation: 'openIntegrationPermissions', args: { type } }, current?.mode === 'webOnly')}
-                          </>
-                        ) : missing ? (
-                          <>
-                            {repairs.taskReminder
-                              ? repair(t('taskAppNeeded'), action(t('hideReminder'), { operation: 'hideTaskReminder', args: {} }))
-                              : <p className="text-sm">{t('unavailable')}</p>}
-                            {taskApps}
-                          </>
-                        ) : (
-                          <>
-                            {current?.availability === 'waiting' && <p className="text-sm">{t('waiting')}</p>}
-                            {current?.mode !== 'webOnly' && current?.availability === 'permissionRequired' &&
-                              repair(t('permissionRequired'), action(t('reviewPermission'), { operation: 'openIntegrationPermissions', args: { type } }))}
-                            {current?.mode !== 'webOnly' && current?.availability === 'unavailable' && <p className="text-sm">{t('unavailable')}</p>}
-                            {showTasks && (repairs.installTasksOrg || repairs.installOpenTasks) && (
-                              <details className="text-sm">
-                                <summary className="cursor-pointer py-2">{repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks'}</summary>
-                                {taskApps}
-                              </details>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )
-                  })}
-                  {repairs ? (
-                    <details className="text-sm">
-                      <summary className="cursor-pointer py-2">{t('modeHelp')}</summary>
-                      <p>{t('integrationVisibility')}</p>
-                      <p>{t('integrationCopies')}</p>
-                    </details>
-                  ) : (
-                    <>
-                      <p className="text-sm text-[rgb(var(--muted))]">{t('integrationVisibility')}</p>
-                      <p className="text-sm text-[rgb(var(--muted))]">{t('integrationCopies')}</p>
-                    </>
-                  )}
-                  <Choice label={repairs ? t('allInterval') : t('syncInterval')} value={account?.syncInterval} options={syncIntervals} labels={intervalLabels} onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
-                  <Toggle label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
-                  {account?.hasLegacyWifiNetwork && action(t('removeSavedWifi'), { operation: 'clearLegacyWifiNetwork', args: {} })}
-                  {(!repairs || (account?.integrations.tasks.mode !== 'webOnly' && repairs.taskProvider !== 'none' && !repairs.installTasksOrg && !repairs.installOpenTasks)) &&
-                    <Toggle label={t('preferTasksOrg')} checked={device?.preferTasksOrg} onChange={enabled => void run({ operation: 'setPreferTasksOrg', args: { enabled } })} />}
-                </>
-              )}
-            </SettingsGroup>
-            <SettingsGroup title={t('nativeNotes')}>
-              <Toggle label={t('enableNativeNotes')} checked={account?.notesEnabled} onChange={enabled => void run({ operation: 'setNotesEnabled', args: { enabled } })} />
-              <Choice label={t('notesAutomaticNetwork')} value={account?.notesAutomaticNetwork} options={notesNetworkPolicies} labels={networkLabels} onChange={policy => void run({ operation: 'setNotesAutomaticNetwork', args: { policy } })} />
-              <Choice label={t('notesSyncNowNetwork')} value={account?.notesSyncNowNetwork} options={notesNetworkPolicies} labels={networkLabels} onChange={policy => void run({ operation: 'setNotesSyncNowNetwork', args: { policy } })} />
-            </SettingsGroup>
-            <SettingsGroup title={t('notificationsAppearance')}>
-              {device && !device.notificationsAllowed && <p className="text-sm text-[rgb(var(--muted))]">{t('notificationsOff')}</p>}
-              {action(t('notificationSettings'), { operation: 'openNotificationSettings', args: {} })}
-              <Toggle label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
-              <Choice label={t('theme')} value={device?.theme} options={themeModes} labels={themeLabels} onChange={mode => void run({ operation: 'setTheme', args: { mode } })} />
-              {action(t('resetHints'), { operation: 'resetHints', args: {} })}
-            </SettingsGroup>
-            <SettingsGroup title={t('privacyRecovery')}>
-              <p className="text-sm text-[rgb(var(--muted))]">{t('recoveryDescription')}</p>
-              <div className="flex flex-wrap gap-2">
-                {action(t('recoverContacts'), { operation: 'recoverDeletedContacts', args: {} }, account?.canRecoverDeletedContacts === false)}
-                {action(t('reviewUnsyncedNotes'), { operation: 'openUnsyncedNotes', args: {} }, account?.hasUnsyncedNotes === false)}
-              </div>
-            </SettingsGroup>
-            <SettingsGroup title={t('helpAbout')}>
-              {device && <p className="text-sm">SilentSuite {device.appVersion}</p>}
-              <div className="flex flex-wrap gap-x-4 text-sm text-[rgb(var(--primary-text))] underline">
-                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/apps/android" rel="noreferrer">{t('guide')}</a>
-                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/faq" rel="noreferrer">{t('faq')}</a>
-                <a className="touch-target" href="https://github.com/silentsuite-io/silentsuite">{t('source')}</a>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {action(report('title'), { operation: 'reportProblem', args: {} })}
-                {action(report('kindFeature'), { operation: 'requestFeature', args: {} })}
-                {action(t('debugInfo'), { operation: 'openDebugInfo', args: {} })}
-                {action(t('licenses'), { operation: 'openLicenses', args: {} })}
-              </div>
-            </SettingsGroup>
-            <SettingsGroup title={t('advanced')}>
-              <Toggle label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => void run({ operation: 'setNativeProxy', args: { enabled } })} />
-              {device?.proxyConfigured && <p className="text-sm text-[rgb(var(--muted))]">{t('proxySaved')}</p>}
-              <label className="block text-sm">{t('proxyHost')}<Input value={proxyHost} maxLength={253} onChange={event => setProxyHost(event.target.value)} /></label>
-              <label className="block text-sm">{t('proxyPort')}<Input value={proxyPort} inputMode="numeric" maxLength={5} onChange={event => setProxyPort(event.target.value)} /></label>
-              {action(t('setProxy'), { operation: 'setNativeProxy', args: { enabled: true, endpoint: { host: proxyHost.trim(), port } } }, !validEndpoint)}
-              <Toggle label={t('distrustSystemCertificates')} checked={device?.distrustSystemCertificates} onChange={enabled => void run({ operation: 'setDistrustSystemCertificates', args: { enabled } })} />
-              {device?.canResetCertificates && action(t('resetCertificates'), { operation: 'resetCertificates', args: {} })}
-              <Toggle label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
-              <Toggle label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
-              <div className="flex flex-wrap gap-2">
-                {action(t('schedulingDiagnostics'), { operation: 'openSchedulingDiagnostics', args: {} })}
-              </div>
-            </SettingsGroup>
-          </>
-        )}
+        {rows()}
       </fieldset>
-      {!experimental && <Link href="/settings/experimental/" className="text-sm text-[rgb(var(--primary-text))] underline">{t('experimentalFeatures')}</Link>}
+      {topic === 'appearance' && (
+        <Group>
+          <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
+        </Group>
+      )}
     </div>
   )
 }

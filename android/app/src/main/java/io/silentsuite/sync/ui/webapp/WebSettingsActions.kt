@@ -339,8 +339,9 @@ internal class WebSettingsActions(
                     if (!current.readable) return unavailable()
                     val summary = JSONObject()
                     current.types.forEach { (type, state) ->
-                        val entry = JSONObject().put("mode", state.mode.wireName())
-                        if (state.mode.allowsAndroid) {
+                        val inApp = current.onlyInApp(type)
+                        val entry = JSONObject().put("mode", (if (inApp) SystemSyncPolicy.Mode.WEB_ONLY else state.mode).wireName())
+                        if (!inApp) {
                             val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
                             entry.put("label", page.label(type, state))
                         }

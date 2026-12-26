@@ -694,7 +694,7 @@ describe('TasksPage search and mobile editor', () => {
     window.history.back()
     await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull())
     expect(window.location.pathname).toBe('/tasks/')
-    fireEvent.click(screen.getByRole('checkbox', { name: /Search all/ }))
+    fireEvent.click(screen.getByRole('switch', { name: /Search all/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     const search = within(screen.getByRole('dialog', { name: 'Search' }))
     fireEvent.change(search.getByRole('searchbox'), { target: { value: 'koln' } })

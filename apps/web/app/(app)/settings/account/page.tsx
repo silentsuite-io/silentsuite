@@ -9,15 +9,16 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate } from '@/app/lib/date'
-import { timezoneOptions } from '@/app/lib/tz'
+import { deviceTimezone, timezoneOptions } from '@/app/lib/tz'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
-import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
+import { SYSTEM_TIMEZONE, type DayBoundaryHour, type DefaultReminder } from '@silentsuite/core'
 import { ChangeLoginEmail } from '@/app/(app)/settings/account/change-login-email'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { AndroidAccount } from '../android/account'
 import { ContactsMapSetting } from './contacts-map-setting'
 import { LanguageSetting } from './language-setting'
 import { BirthdaysSetting } from './birthdays-setting'
@@ -57,7 +58,7 @@ export default function AccountPage() {
 
   const hourOptions = useMemo(() => Array.from({ length: 25 }, (_, hour) => hour as DayBoundaryHour), [])
 
-  const allTimezones = useMemo(() => timezoneOptions(defaultTimezone), [defaultTimezone])
+  const allTimezones = useMemo(() => timezoneOptions(defaultTimezone === SYSTEM_TIMEZONE ? undefined : defaultTimezone), [defaultTimezone])
 
   useEffect(() => {
     if (ownServer) {
@@ -109,9 +110,14 @@ export default function AccountPage() {
     }
   }
 
+  if (isAndroidBundle) return (
+    <AndroidAccount email={email} plan={loading ? '' : status.replace(/_/g, ' ')} createdAt={createdAt} server={connectedServer}
+      freePlan={hostedPlan === 'free' && <FreePlanDetails />} />
+  )
+
   return (
     <div className="space-y-6">
-      {hostedPlan === 'free' && (isAndroidBundle || isIOSStore || isDesktopBundle) && <FreePlanDetails />}
+      {hostedPlan === 'free' && (isIOSStore || isDesktopBundle) && <FreePlanDetails />}
       {loading ? (
         <p className="text-sm text-[rgb(var(--muted))]">Loading account details...</p>
       ) : (
@@ -124,7 +130,7 @@ export default function AccountPage() {
                 <p className="text-xs text-[rgb(var(--muted))]">Email address</p>
                 <p className="text-sm text-[rgb(var(--foreground))]">{email}</p>
                 <div className="mt-2">
-                  {!isAndroidBundle && <ChangeLoginEmail />}
+                  <ChangeLoginEmail />
                 </div>
               </div>
 
@@ -150,7 +156,7 @@ export default function AccountPage() {
             <h2 className="text-sm font-semibold text-[rgb(var(--foreground))]">Preferences</h2>
 
             <div className="space-y-4">
-              {!isAndroidBundle && <LanguageSetting />}
+              <LanguageSetting />
 
               {/* Time Format */}
               <div className="space-y-2">
@@ -263,17 +269,18 @@ export default function AccountPage() {
                   <option value="60">1 hour before</option>
                   <option value="1440">1 day before</option>
                 </select>
-                {isAndroidBundle && <p className="text-xs text-[rgb(var(--muted))]">{android('reminderDelivery')}</p>}
               </div>
 
               {/* Default Timezone */}
               <div className="space-y-2">
                 <p className="text-xs text-[rgb(var(--muted))]">Default timezone</p>
                 <select
+                  aria-label="Default timezone"
                   value={defaultTimezone}
                   onChange={(e) => setDefaultTimezone(e.target.value)}
                   className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
+                  <option value={SYSTEM_TIMEZONE}>System default ({deviceTimezone().replace(/_/g, ' ')})</option>
                   {allTimezones.map((tz) => (
                     <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>
                   ))}
@@ -297,7 +304,7 @@ export default function AccountPage() {
                 </select>
               </div>
 
-              {!isAndroidBundle && <div className="space-y-2">
+              <div className="space-y-2">
                 <p className="text-xs text-[rgb(var(--muted))]">Notification sound</p>
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm text-[rgb(var(--foreground))]">
@@ -310,13 +317,13 @@ export default function AccountPage() {
                     className="h-4 w-4 rounded border-[rgb(var(--border))] accent-emerald-500"
                   />
                 </label>
-              </div>}
+              </div>
 
               <div className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 space-y-3">
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-[rgb(var(--foreground))]">Account preference sync</p>
                   <p className="text-xs text-[rgb(var(--muted))]">
-                    Save these account preferences to your encrypted vault so your other SilentSuite web sessions can use them.{!isAndroidBundle && ' Notification sound stays local to this device.'}
+                    Save these account preferences to your encrypted vault so your other SilentSuite web sessions can use them. Notification sound stays local to this device.
                   </p>
                 </div>
                 <button
@@ -338,9 +345,9 @@ export default function AccountPage() {
           </section>
 
           <ContactsMapSetting />
-          {!isAndroidBundle && <section className="rounded-lg border border-[rgb(var(--border))] p-4">
+          <section className="rounded-lg border border-[rgb(var(--border))] p-4">
             <BirthdaysSetting />
-          </section>}
+          </section>
         </>
       )}
     </div>

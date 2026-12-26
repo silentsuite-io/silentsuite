@@ -22,7 +22,8 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
 import { isInvitedEvent } from '@silentsuite/core'
-import { resolveUserTimezone, instantFromWallClock } from '@/app/lib/tz'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
+import { instantFromWallClock } from '@/app/lib/tz'
 import { startOfWeek, endOfWeek } from '@/app/lib/date'
 import {
   expandGridEventsForRange,
@@ -311,8 +312,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const use12h = timeFormat !== '24h'
-  const defaultTimezone = usePreferencesStore((s) => s.defaultTimezone)
-  const userTz = useMemo(() => resolveUserTimezone(defaultTimezone), [defaultTimezone])
+  const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const dayStartHour = usePreferencesStore((s) => s.dayStartHour ?? DEFAULT_DAY_START_HOUR)
   const dayEndHour = usePreferencesStore((s) => s.dayEndHour ?? DEFAULT_DAY_END_HOUR)

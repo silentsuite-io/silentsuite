@@ -97,7 +97,7 @@ describe('Notes in the Android bundle', () => {
     const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }
     await enqueue({ type: 'delete', collectionType: 'notes', collectionUid: notebook.uid, itemUid: item.uid }, guard)
     bundle()
-    await screen.findByText('Notes opens in the Android editor on this device. To use Notes here, switch to the web editor.')
+    await screen.findByText('Notes opens in the Android editor on this device. To use Notes here, change the Notes editor.')
     expect(screen.queryByRole('button', { name: 'New note' })).toBeNull()
     await expect(useEtebaseStore.getState().fetchAllItems('notes')).resolves.toEqual([])
     await expect(useEtebaseStore.getState().refreshCollection('notes')).resolves.toEqual([])
@@ -190,13 +190,13 @@ describe('Notes in the Android bundle', () => {
   it('requires the authenticated bound profile and its exact fingerprint', async () => {
     useAuthStore.setState({ isAuthenticated: false })
     bundle()
-    await screen.findByRole('link', { name: 'Open Experimental settings' })
+    await screen.findByRole('link', { name: 'Open settings' })
     expect(androidDomainVisible('notes')).toBe(false)
     cleanup()
     useAuthStore.setState({ isAuthenticated: true })
     localStorage.setItem('silentsuite-android-account', 'other@example.test')
     bundle()
-    await screen.findByRole('link', { name: 'Open Experimental settings' })
+    await screen.findByRole('link', { name: 'Open settings' })
     expect(androidDomainVisible('notes')).toBe(false)
     cleanup()
 
