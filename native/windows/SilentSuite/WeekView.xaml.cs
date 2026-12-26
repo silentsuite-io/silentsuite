@@ -135,14 +135,29 @@ public sealed partial class WeekView : UserControl
         };
         button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Place(bar, label, 0, 1);
-        if (before) Place(bar, new Microsoft.UI.Xaml.Shapes.Path { Style = StyleFor("FromPrevious") }, 0, 0);
+        if (before) Place(bar, Continuation(left: true), 0, 0);
         else
         {
             label.Style = StyleFor("StartStripe");
             label.BorderThickness = new Thickness(4, 0, 0, 0);
         }
-        if (after) Place(bar, new Microsoft.UI.Xaml.Shapes.Path { Style = StyleFor("IntoNext") }, 0, 2);
+        if (after) Place(bar, Continuation(left: false), 0, 2);
         return button;
+    }
+
+    // Keep all three points inside the reserved 10 by 20 continuation column.
+    private Microsoft.UI.Xaml.Shapes.Polygon Continuation(bool left)
+    {
+        var edge = left ? 10 : 0;
+        return new Microsoft.UI.Xaml.Shapes.Polygon
+        {
+            Style = StyleFor("Continuation"),
+            Points = new Microsoft.UI.Xaml.Media.PointCollection
+            {
+                new Windows.Foundation.Point(edge, 0), new Windows.Foundation.Point(10 - edge, 10),
+                new Windows.Foundation.Point(edge, 20),
+            },
+        };
     }
 
     private void ShowTime()
