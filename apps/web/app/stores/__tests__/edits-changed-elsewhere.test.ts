@@ -115,7 +115,7 @@ async function bothDevicesShow(kind: Kind, alter = (text: string) => text) {
     other: {
       save: async (title: string, description = 'Base text') => {
         const fresh = await core.fetchItemFresh(account, collection, id)
-        await core.updateItem(account, collection, fresh!, lines(component, title, description))
+        await core.updateItem(account, collection, fresh!, alter(lines(component, title, description)))
       },
       remove: async () => core.deleteItem(account, collection, (await core.fetchItemFresh(account, collection, id))!),
     },
@@ -128,6 +128,34 @@ async function bothDevicesShow(kind: Kind, alter = (text: string) => text) {
 
 const NOT_SAVED = { event: 'conflict', task: false } as const
 const NOT_DELETED = { event: 'failed', task: false } as const
+
+const daily = (text: string) => text.replace('END:VEVENT', 'RRULE:FREQ=DAILY\r\nEND:VEVENT')
+const occurrence = new Date('2026-06-03T09:00:00Z')
+
+it('shows the changed series before another attempt to delete all occurrences', async () => {
+  const item = await bothDevicesShow('event', daily)
+  await item.other.save('Changed on A')
+  const remove = () => useCalendarStore.getState().deleteRecurringEvent(item.id, 'all', occurrence)
+
+  expect(await remove()).toBe('failed')
+  expect(item.shown()).toEqual([{ title: 'Changed on A', description: 'Base text' }])
+  expect(await item.read()).toEqual(item.shown()[0])
+  expect(await remove()).toBe('saved')
+  expect(await item.read()).toBeNull()
+})
+
+it('waits for a local series edit before deleting all occurrences', async () => {
+  const item = await bothDevicesShow('event', daily)
+  const write = server.holdNextWrite()
+  const saving = item.save({ title: 'Local' })
+  await write.arrived
+  const removing = useCalendarStore.getState().deleteRecurringEvent(item.id, 'all', occurrence)
+  write.release()
+
+  expect(await Promise.all([saving, removing])).toEqual(['saved', 'saved'])
+  expect(await item.read()).toBeNull()
+  expect(showErrorToast).not.toHaveBeenCalled()
+})
 
 describe.each(['event', 'task'] as const)('an %s another device changed', (kind) => {
   it('is not overwritten by a save made on the older version, and the next save keeps both', async () => {

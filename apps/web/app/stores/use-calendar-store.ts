@@ -1078,77 +1078,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         // Sync to Etebase
         return persistEventUpdate(updatedMaster, targetId)
       }
-      case 'all': {
-        // Delete the master event entirely
-        set({ events: events.filter((e) => e.id !== id) })
-        // A delete that did not happen (a full disk, a server error) shows the series again.
-        const showSeriesAgain = (shownId: string) => {
-          set((state) => (state.events.some((e) => e.id === shownId) ? state : { events: [...state.events, { ...master, id: shownId }] }))
-        }
-        // The queue did not take the delete: the series stays and the failure is said.
-        const keepSeries = (queueError: unknown, shownId: string) => {
-          console.error('[calendar-store] Failed to queue recurring event deletion', getSafeErrorDetails(queueError))
-          showSeriesAgain(shownId)
-          showErrorToast('Failed to delete event. Please try again.')
-        }
-
-        // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
-        const accountEpoch = getAccountEpoch()
-        const target = syncTargetId(id)
-        const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
-        // Sync to Etebase
-        const etebase = useEtebaseStore.getState()
-        if (etebase.account) {
-          const guard = captureOfflineQueueAccountGuard(etebase)
-          if (!guard) break
-          const itemInCache = etebase.itemCache.has(targetId)
-          if (itemInCache) {
-            try {
-              const expected = expectedDelete(openedMaster)
-              const deleted = await etebase.deleteItem('calendar', targetId, expected)
-              // Neither sent nor queued; deleteItem, or the caller of a conditional delete, says why.
-              if (deleted === false) {
-                try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
-                showSeriesAgain(targetId)
-                if (expected) await refreshAfterConflict(master.calendarId)
-              }
-              return isCurrentAccountEpoch(accountEpoch) ? deleteOutcome(deleted) : 'failed'
-            } catch (err) {
-              const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
-              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
-              if (isOfflineError(err)) {
-                try {
-                  await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: etebase.itemCollectionMap.get(targetId), itemUid: targetId }, guard)
-                  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-                  return 'queued'
-                } catch (queueError) {
-                  if (isOfflineQueueBoundaryCancellation(queueError)) break
-                  throw queueError
-                }
-              } else {
-                showErrorToast('Failed to delete event. Please try again.')
-              }
-              console.error('[calendar-store] Failed to delete recurring event in Etebase', getSafeErrorDetails(err))
-            }
-          } else {
-            const { enqueue } = await import('@/app/lib/offline-queue')
-            try {
-              assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-              await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: master.calendarId, tempId: id }, guard)
-              assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-              return 'queued'
-            } catch (queueError) {
-              if (isOfflineQueueBoundaryCancellation(queueError)) break
-              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
-              keepSeries(queueError, id)
-            }
-          }
-        }
-        break
-      }
+      case 'all':
+        return get().deleteEvent(id, openedMaster)
     }
-    return 'failed'
   },
 
   setCurrentView: (view: CalendarView) => set({ currentView: view }),

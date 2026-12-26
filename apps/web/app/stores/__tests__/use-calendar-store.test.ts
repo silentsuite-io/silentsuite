@@ -2393,7 +2393,7 @@ describe('useCalendarStore shows an event again when its delete neither reached 
 
     await useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))
 
-    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-series', undefined)
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledExactlyOnceWith('calendar', 'remote-series', { onRefused: expect.any(Function) })
     expect(useCalendarStore.getState().events.map((e) => [e.id, e.recurrenceRule])).toEqual([['remote-series', 'FREQ=DAILY']])
   })
 
