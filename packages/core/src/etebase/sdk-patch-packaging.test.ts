@@ -52,9 +52,18 @@ describe('etebase SDK patch packaging contract', () => {
     }
   });
 
+  it('patches every shipped SDK build with signCloudBackupConnect', () => {
+    const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
+    for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, build), 'utf8');
+      expect(source.match(/signCloudBackupConnect\(/g)?.length, build).toBe(1);
+      expect(source, build).toContain('"cloudBackupConnect"');
+    }
+  });
+
   // Two-factor sign-in and step-up: every build hands a mfa_required login to the caller's
-  // callback, signs the factor into changePassword/signLoginEmailChange/signMfaAction, and
-  // keeps Retry-After on HTTP errors.
+  // callback, signs the factor into changePassword/signLoginEmailChange/signMfaAction/
+  // signCloudBackupConnect, and keeps Retry-After on HTTP errors.
   it('patches every shipped SDK build with the 2FA additions', () => {
     const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
     for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {
@@ -63,7 +72,7 @@ describe('etebase SDK patch packaging contract', () => {
       expect(source.match(/\.onMfaRequired\(/g)?.length, build).toBe(1);
       expect(source.match(/signMfaAction\(/g)?.length, build).toBe(1);
       expect(source.includes("mfaWebauthnRemove") && source.includes("keyId"), build).toBe(true);
-      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(3);
+      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(4);
     }
     for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
       const source = readFileSync(resolve(sdkRoot, build), 'utf8');
