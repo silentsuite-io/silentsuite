@@ -110,7 +110,7 @@
                       VerticalAlignment="Center"
                       FontSize="14"
                       Foreground="{ThemeResource muted}"
-                      Text="Collapse" />
+                      Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" />
                 </Grid>
               </ControlTemplate>
             </Button.Template>

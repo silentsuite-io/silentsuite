@@ -14,16 +14,60 @@ internal sealed class WindowChoices
     private readonly string key;
     private ElementTheme theme; // Default is that of Windows.
     private bool? isCollapsed;
+    private string language;
 
     public WindowChoices(string id)
     {
         key = $@"Software\{id}";
         using var entry = Registry.CurrentUser.OpenSubKey(key);
+        language = entry?.GetValue("Language") as string ?? "en";
         _ = Enum.TryParse(entry?.GetValue(ThemeName) as string, out theme);
         if (entry?.GetValue(CollapsedName) is int stored) isCollapsed = stored != 0;
     }
 
     public event Action? ThemeChanged;
+
+    public string Language
+    {
+        get => language;
+        set
+        {
+            language = value;
+            Store("Language", value);
+        }
+    }
+
+    // Navigation and Settings strings shared with apps/web/messages.
+    public string Translate(string text)
+    {
+        if (language is not ("de" or "it")) return text;
+        var german = language == "de";
+        return text switch
+        {
+            "Calendar" => german ? "Kalender" : "Calendario",
+            "Tasks" => german ? "Aufgaben" : "Attività",
+            "Contacts" => german ? "Kontakte" : "Contatti",
+            "Notes" => german ? "Notizen" : "Note",
+            "Admin" => german ? "Admin" : "Amministratore",
+            "Settings" => german ? "Einstellungen" : "Impostazioni",
+            "Collapse" => german ? "Einklappen" : "Riduci",
+            "Collapse sidebar" => german ? "Seitenleiste einklappen" : "Riduci la barra laterale",
+            "Expand sidebar" => german ? "Seitenleiste ausklappen" : "Espandi la barra laterale",
+            "Skip to content" => german ? "Zum Inhalt springen" : "Passa al contenuto",
+            "Security" => german ? "Sicherheit" : "Sicurezza",
+            "Profile, language, date & time, reminders" => german ? "Profil, Sprache, Datum und Uhrzeit, Erinnerungen" : "Profilo, lingua, data e ora, promemoria",
+            "Password & account fingerprint" => german ? "Passwort und Konto-Fingerabdruck" : "Password e impronta dell’account",
+            "Data" => german ? "Daten" : "Dati",
+            "Sharing" => german ? "Freigaben" : "Condivisione",
+            "Invitations & members" => german ? "Einladungen und Mitglieder" : "Inviti e membri",
+            "Advanced" => german ? "Erweitert" : "Avanzate",
+            "Experimental" => german ? "Experimentell" : "Sperimentali",
+            "Optional features in development" => german ? "Optionale Funktionen in Entwicklung" : "Funzionalità facoltative in sviluppo",
+            "Language" => german ? "Sprache" : "Lingua",
+            "German and Italian are partial; some screens stay in English. Saved in this app." => german ? "Die Übersetzungen ins Deutsche und Italienische sind unvollständig. Einige Ansichten bleiben auf Englisch. Die Auswahl wird in dieser App gespeichert." : "Le traduzioni in tedesco e in italiano sono parziali. Alcune schermate restano in inglese. La scelta viene salvata in questa app.",
+            _ => text,
+        };
+    }
 
     public ElementTheme Theme
     {

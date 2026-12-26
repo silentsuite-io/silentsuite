@@ -1221,6 +1221,19 @@ Check 'admin checks the self-hosted server without opening links' {
     Wait-Name 'Setup guide' | Out-Null
 }
 
+Check 'changing language updates navigation and keeps a local choice' {
+    Open-Preferences
+    try {
+        Choose-Page 'Deutsch'
+        Wait-Name 'Kalender' $types::RadioButton | Out-Null
+        Wait-Name 'Sprache' | Out-Null
+        Choose-Page 'Italiano'
+        Wait-Name 'Calendario' $types::RadioButton | Out-Null
+        Wait-Name 'Lingua' | Out-Null
+    } finally { Choose-Page 'English' }
+    Wait-Name 'Calendar' $types::RadioButton | Out-Null
+}
+
 Check 'keyboard navigation in Settings' {
     Choose-Page 'Settings'
     if (Find-Name 'Profile') {
@@ -1376,8 +1389,8 @@ $culture = Get-Culture
 Set-Culture de-DE
 Check 'weeks that start on Monday and 24-hour times' {
     Open-Preferences
-    Wait-For 'loaded preferences' { (Find-Id 'timeFormat').Current.IsEnabled } | Out-Null
-    Select-Item 'timeFormat' '24-hour'
+    Wait-For 'loaded preferences' { (Find-Id 'timeFormat-24h').Current.IsEnabled } | Out-Null
+    Choose-Page '24-hour'
     Wait-Name 'Changes saved on this device only.' | Out-Null
     Choose-Page 'Calendar'
     (Wait-Id 'NewButton').SetFocus()

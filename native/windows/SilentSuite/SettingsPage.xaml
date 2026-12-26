@@ -5,6 +5,11 @@
     xmlns:local="using:SilentSuite"
     SizeChanged="OnSizeChanged">
   <UserControl.Resources>
+    <Style x:Key="ChoiceBorder" TargetType="Grid">
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
     <Style x:Key="Card" TargetType="StackPanel">
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
       <Setter Property="BorderThickness" Value="1" />
@@ -41,7 +46,7 @@
   </UserControl.Resources>
   <ScrollViewer x:Name="Scroll">
     <StackPanel MaxWidth="896" Margin="0,28,10,24" Spacing="24">
-      <TextBlock Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" Height="28" />
+      <TextBlock x:Name="Heading" Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" Height="28" />
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition x:Name="NavWidth" Width="232" />
@@ -53,7 +58,7 @@
               MinHeight="44" AutomationProperties.Name="Back to Settings">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <local:Icon Symbol="chevron-left" FontSize="16" Foreground="{ThemeResource muted}" />
-              <TextBlock Text="Settings" />
+              <TextBlock x:Name="BackLabel" Text="Settings" />
             </StackPanel>
           </Button>
           <StackPanel x:Name="Profile" Style="{StaticResource Card}">

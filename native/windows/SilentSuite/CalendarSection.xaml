@@ -43,35 +43,6 @@
         </Setter.Value>
       </Setter>
     </Style>
-    <Style x:Key="Period" TargetType="RadioButton">
-      <Setter Property="GroupName" Value="CalendarPeriod" />
-      <Setter Property="MinWidth" Value="0" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="Height" Value="32" />
-      <Setter Property="UseSystemFocusVisuals" Value="True" />
-      <Setter Property="FocusVisualMargin" Value="2" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Fill" Padding="12,0" Background="{ThemeResource surface}">
-              <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup x:Name="CheckStates">
-                  <VisualState x:Name="Unchecked" />
-                  <VisualState x:Name="Checked">
-                    <VisualState.Setters>
-                      <Setter Target="Fill.Background" Value="{ThemeResource primary-strong}" />
-                      <Setter Target="Label.Foreground" Value="White" />
-                    </VisualState.Setters>
-                  </VisualState>
-                </VisualStateGroup>
-              </VisualStateManager.VisualStateGroups>
-              <TextBlock x:Name="Label" VerticalAlignment="Center" FontWeight="Medium"
-                  Foreground="{ThemeResource muted}" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" />
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
   </local:Section.Resources>
   <Grid Margin="0,4,0,0" RowSpacing="12" SizeChanged="OnLayoutChanged">
     <Grid.RowDefinitions>
@@ -143,9 +114,9 @@
       </Grid>
       <Border Grid.Column="4" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
         <StackPanel Orientation="Horizontal">
-          <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Period}" />
-          <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Period}" />
-          <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Period}" />
+          <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+          <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+          <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
         </StackPanel>
       </Border>
       <Button x:Name="NewButton" Grid.Column="5" MinHeight="32" Padding="11,0" AutomationProperties.Name="New event"

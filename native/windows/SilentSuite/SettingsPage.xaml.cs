@@ -21,6 +21,8 @@ public sealed partial class SettingsPage : UserControl
     private readonly Dictionary<string, ComboBox> fields = [];
     private readonly Button send = new() { Content = "Send settings" };
     private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Dictionary<string, List<RadioButton>> segments = [];
+    private readonly Dictionary<TextBlock, string> translated = [];
     private bool filling;
     private bool signedIn;
     private bool busy;
@@ -51,9 +53,12 @@ public sealed partial class SettingsPage : UserControl
         Value(Profile, "Member since", "—");
         status = Value(Profile, "Status", "");
         Value(Profile, "Connected server", server);
-        Value(Preferences, "Language", "English");
-        AddChoice("timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
-        AddChoice("firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
+        AddSegments("language", "Language", [("en", "English"), ("de", "Deutsch"), ("it", "Italiano")]);
+        var hint = new TextBlock { Style = (Style)Resources["Label"], TextWrapping = TextWrapping.Wrap };
+        translated.Add(hint, "German and Italian are partial; some screens stay in English. Saved in this app.");
+        Preferences.Children.Add(hint);
+        AddSegments("timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
+        AddSegments("firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
         AddChoice("defaultReminder", "Default reminder", EventForm.ReminderOptions);
         AddChoice("defaultTimezone", "Time zone", [("system", "System default")]);
         string[] formats = ["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"];
@@ -82,6 +87,41 @@ public sealed partial class SettingsPage : UserControl
 
     private static IEnumerable<(string, string)> Hours(int start) =>
         Enumerable.Range(start, 24).Select(h => (h.ToString(CultureInfo.InvariantCulture), $"{h:00}:00"));
+
+    private void AddSegments(string key, string label, (string Value, string Label)[] choices)
+    {
+        var title = new TextBlock { Text = label, Style = (Style)Resources["Label"] };
+        translated.Add(title, label);
+        Preferences.Children.Add(title);
+        var row = new Grid { Style = (Style)Resources["ChoiceBorder"] };
+        segments.Add(key, []);
+        foreach (var (value, text) in choices)
+        {
+            var button = new RadioButton
+            {
+                Content = text, GroupName = key, Tag = value, Style = (Style)Application.Current.Resources["Segment"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(button, key + "-" + value);
+            AutomationProperties.SetLabeledBy(button, title);
+            AutomationProperties.SetName(button, text);
+            Grid.SetColumn(button, row.ColumnDefinitions.Count);
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.Children.Add(button);
+            segments[key].Add(button);
+            button.Checked += (_, _) =>
+            {
+                if (filling) return;
+                if (key == "language")
+                {
+                    page.Language = value;
+                    Show();
+                }
+                else page.ChangeSetting(key, value);
+            };
+        }
+        Preferences.Children.Add(row);
+    }
 
     private void AddChoice(string key, string label, IEnumerable<(string Value, string Label)> choices)
     {
@@ -114,6 +154,20 @@ public sealed partial class SettingsPage : UserControl
         notice.Text = settings is null ? "Settings unavailable." : settings.Unsent
             ? "Changes saved on this device only." : settings.Loaded ? "" : "Showing local settings.";
         filling = true;
+        foreach (var (key, buttons) in segments)
+        {
+            var value = key switch
+            {
+                "language" => page.Language,
+                "timeFormat" => settings?.TimeFormat,
+                _ => settings?.FirstDayOfWeek,
+            };
+            foreach (var button in buttons)
+            {
+                button.IsEnabled = key == "language" || enabled;
+                if (!busy && value is not null) button.IsChecked = Equals(button.Tag, value);
+            }
+        }
         foreach (var (key, box) in fields)
         {
             var bounds = key is "dayStartHour" or "dayEndHour";
@@ -121,8 +175,6 @@ public sealed partial class SettingsPage : UserControl
             if (settings is null) continue;
             var value = key switch
             {
-                "timeFormat" => settings.TimeFormat,
-                "firstDayOfWeek" => settings.FirstDayOfWeek,
                 "defaultReminder" => settings.DefaultReminder,
                 "defaultTimezone" => settings.DefaultTimezone,
                 "dateFormat" => settings.DateFormat,
@@ -221,7 +273,9 @@ public sealed partial class SettingsPage : UserControl
     private void Group(string name, params (string Title, string Hint)[] pages)
     {
         var group = new StackPanel { Spacing = 4 };
-        group.Children.Add(new TextBlock { Text = name.ToUpperInvariant(), Style = (Style)Resources["GroupTitle"] });
+        var heading = new TextBlock { Style = (Style)Resources["GroupTitle"] };
+        group.Children.Add(heading);
+        translated.Add(heading, name);
         foreach (var (title, hint) in pages)
         {
             if (title == "") continue;
@@ -267,23 +321,29 @@ public sealed partial class SettingsPage : UserControl
         Sections.Visibility = !narrow || overview ? Visibility.Visible : Visibility.Collapsed;
         Detail.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
         Back.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        Heading.Text = BackLabel.Text = page.Translate("Settings");
+        AutomationProperties.SetName(Back, page.Language == "en" ? "Back to Settings" : page.Translate("Settings"));
+        foreach (var (block, text) in translated)
+            block.Text = block.Style == (Style)Resources["GroupTitle"] ? page.Translate(text).ToUpperInvariant() : page.Translate(text);
         foreach (var (title, button) in links)
         {
             var active = !narrow && title == selected;
             button.Style = (Style)Resources[active ? "Selected" : "Option"];
             AutomationProperties.SetItemStatus(button, active ? "Selected" : "");
-            if (!narrow) button.Content = title;
+            AutomationProperties.SetName(button, page.Translate(title));
+            AutomationProperties.SetHelpText(button, page.Translate((string)button.Tag));
+            if (!narrow) button.Content = page.Translate(title);
             else
             {
                 var text = new StackPanel { Spacing = 2 };
-                text.Children.Add(new TextBlock { Text = title });
-                text.Children.Add(new TextBlock { Text = (string)button.Tag, Style = (Style)Resources["Label"] });
+                text.Children.Add(new TextBlock { Text = page.Translate(title) });
+                text.Children.Add(new TextBlock { Text = page.Translate((string)button.Tag), Style = (Style)Resources["Label"] });
                 button.Content = text;
             }
         }
         Profile.Visibility = Preferences.Visibility = selected == "Account" ? Visibility.Visible : Visibility.Collapsed;
         Other.Visibility = selected == "Account" ? Visibility.Collapsed : Visibility.Visible;
-        SectionTitle.Text = selected;
+        SectionTitle.Text = page.Translate(selected);
         Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();

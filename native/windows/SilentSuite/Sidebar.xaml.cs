@@ -14,6 +14,15 @@ public sealed partial class Sidebar : UserControl
     private readonly Dictionary<Place, RadioButton> buttons = [];
     private readonly RadioButton admin;
     private bool isCollapsed;
+    private Func<string, string> translate = text => text;
+
+    internal void Translate(Func<string, string> label)
+    {
+        translate = label;
+        foreach (var (place, button) in buttons) button.Content = label(place.Title);
+        CollapseButton.Content = label("Collapse");
+        SetCollapsed(isCollapsed);
+    }
     private Grid? nameEditor;
     private Place? editingPlace;
     private Action? deferredLists;
@@ -53,7 +62,7 @@ public sealed partial class Sidebar : UserControl
         };
         AutomationProperties.SetAutomationId(button, $"{place.Title}Item");
         button.Checked += (_, _) => PlaceChosen?.Invoke(place);
-        Hint.Add(button, PlacementMode.Right, 8, null, () => isCollapsed ? place.Title : null);
+        Hint.Add(button, PlacementMode.Right, 8, null, () => isCollapsed ? translate(place.Title) : null);
         buttons.Add(place, button);
         return button;
     }
@@ -173,7 +182,7 @@ public sealed partial class Sidebar : UserControl
         Width = collapsed ? CollapsedWidth : OpenWidth;
         Brand.Visibility = Block.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         CollapseButton.Tag = collapsed ? "chevron-right" : "chevron-left";
-        AutomationProperties.SetName(CollapseButton, collapsed ? "Expand sidebar" : "Collapse sidebar");
+        AutomationProperties.SetName(CollapseButton, translate(collapsed ? "Expand sidebar" : "Collapse sidebar"));
     }
 
     private void OnCollapse(object sender, RoutedEventArgs e)

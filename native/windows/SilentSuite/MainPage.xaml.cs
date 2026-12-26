@@ -51,6 +51,8 @@ public sealed partial class MainPage : UserControl
             [Place.Notes] = new NoteSection(core, this),
             [Place.Contacts] = new ContactSection(core, this),
         };
+        Side.Translate(choices.Translate);
+        Skip.Content = choices.Translate("Skip to content");
         ShowSidebar(calendar);
         Loaded += (_, _) => ReadSettings();
         Top.SyncRequested += () => Try(core.SyncNow);
@@ -100,7 +102,21 @@ public sealed partial class MainPage : UserControl
     // The page on screen has another name.
     internal event Action? Renamed;
 
-    internal string Title => place.Title;
+    internal string Title => choices.Translate(place.Title);
+    internal string Translate(string text) => choices.Translate(text);
+
+    internal string Language
+    {
+        get => choices.Language;
+        set
+        {
+            choices.Language = value;
+            Side.Translate(choices.Translate);
+            Skip.Content = Translate("Skip to content");
+            Top.Title = Title;
+            Renamed?.Invoke();
+        }
+    }
 
     private Section? Current => sections.GetValueOrDefault(place);
 
@@ -440,7 +456,7 @@ public sealed partial class MainPage : UserControl
             : place == Place.Admin && session is SessionState.SignedIn { Hosted: false } account
                 ? new AdminPage(core, this, account.ServerUrl)
             : place == Place.Settings ? new SettingsPage(core, this, session, OpenReminders) : new NotYetView(place);
-        Top.Title = place.Title;
+        Top.Title = Title;
         ShowLists();
         ShowAccount();
         Current?.Start();
