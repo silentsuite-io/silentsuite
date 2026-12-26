@@ -493,14 +493,15 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
-        // A label rename or deletion can leave the contact clean until the next upload pass.
-        // Leave its settled projection alone, but still fill in labels awaiting recovery.
-        if (local is LocalContact && isUnchangedListing(item, local.eTag) && local.id?.let { it in awaitingLabels } != true)
+        // A phone edit can arrive after the last dirty check. Don't rewrite a settled
+        // contact even on the first full listing of a new upload. Label recovery and
+        // failed items still need the server contents, as do groups during a full replay.
+        if (local is LocalContact && !item.isDeleted && local.eTag == item.etag &&
+            local.id?.let { it in awaitingLabels || it in heldIds } == false &&
+            !discardsLocalChanges() && !retryingItems && cachedRevisionMatches(item))
             return
-        // Membership changes can also precede the group's DIRTY flag. Don't stage the old
-        // members here: an ordinary listing would replace the local memberships at completion.
         if (local is LocalGroup && isUnchangedListing(item, local.eTag) &&
-            (isDirty(local) || local.hasPendingMemberships()))
+            (cachedRevisionMatches(item) || isDirty(local) || local.hasPendingMemberships()))
             return
 
         if (canReuse(item) && local is LocalContact && local.eTag == item.etag &&
