@@ -261,7 +261,10 @@ mod tests {
         let fields = &merged["fields"];
         assert_eq!(fields.as_object().unwrap().len(), 14);
         assert_eq!(merged["updatedAt"], 50);
-        assert_eq!(fields["timeFormat"], json!({"value": "24h", "updatedAt": 50}));
+        assert_eq!(
+            fields["timeFormat"],
+            json!({"value": "24h", "updatedAt": 50})
+        );
         assert_eq!(fields["defaultTimezone"]["value"], "system");
         assert_eq!(fields["firstDayOfWeek"]["value"], "monday");
         assert_eq!(fields[START]["value"], 7);
@@ -344,10 +347,9 @@ mod tests {
 
     #[test]
     fn only_destination_extensions_survive() {
-        let target = parse(
-            r#"{"extra":42,"fields":{"future":{"value":[1]},"timeFormat":{"unit":"h"}}}"#,
-        )
-        .unwrap();
+        let target =
+            parse(r#"{"extra":42,"fields":{"future":{"value":[1]},"timeFormat":{"unit":"h"}}}"#)
+                .unwrap();
         let mut other = json!({"fields": {"future": false, "other": true}});
         assert!(change(&mut other, "timeFormat", json!("24h"), 8));
         let result = overlay(&target, &merge(&[other]));

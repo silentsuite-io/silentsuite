@@ -1009,5 +1009,7 @@ fn desktop_settings_validate_before_saving_and_keep_the_pending_indicator() {
     assert_eq!(read().first_day_of_week, "sunday");
     assert_eq!(block_on(app.0.send_settings()), Ok(ListStatus::Done));
     assert!(!read().unsent);
-    assert!(block_on(app.0.time_zones()).unwrap().contains(&BERLIN.into()));
+    assert!(block_on(app.0.time_zones())
+        .unwrap()
+        .contains(&BERLIN.into()));
 }
