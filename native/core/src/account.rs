@@ -40,6 +40,7 @@ use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
+mod details;
 mod device;
 mod list_edit;
 mod reminders;

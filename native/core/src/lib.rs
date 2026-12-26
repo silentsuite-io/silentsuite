@@ -379,6 +379,22 @@ impl CoreClient {
         .await
     }
 
+    pub async fn account_details(&self) -> Result<DesktopAccount> {
+        self.save(|account| match account {
+            Account::Real(account) => account.account_details(),
+            Account::Fake(account) => {
+                account.device()?;
+                Ok(DesktopAccount {
+                    fingerprint: None,
+                    plan: None,
+                    storage_percent: None,
+                    trial_days_left: None,
+                })
+            }
+        })
+        .await
+    }
+
     pub async fn time_zones(&self) -> Result<Vec<String>> {
         let mut names: Vec<_> = jiff::tz::db()
             .available()
