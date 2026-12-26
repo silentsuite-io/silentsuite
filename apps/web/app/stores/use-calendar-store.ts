@@ -173,6 +173,12 @@ function mergeEventPatch(base: CalendarEvent, patch: Partial<CalendarEvent>): Ca
   return { ...merged, ...overridesInForm(base, merged) }
 }
 
+// Privacy and links still apply to the event even when a scoped edit gives it a new UID.
+function scopedProperties(master: CalendarEvent, laterDates?: string[]) {
+  const fields = master.unknownProperties?.filter((line) => /^(CLASS|URL|CONFERENCE|X-GOOGLE-CONFERENCE)[;:]/i.test(line))
+  return fields?.length ? [...fields, ...(laterDates ?? [])] : laterDates
+}
+
 /**
  * A scoped copy (this / this and future) takes the selected occurrence as its DTSTART. Its wall
  * clock comes from the series itself; it is kept only when that wall time lies in a DST gap, and
@@ -860,7 +866,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             endDate: occurrenceEnd(master, instanceDate),
           }, master, instanceDate)
         const standaloneEvent: StoredCalendarEvent = {
-          ...mergeEventPatch(standaloneBase, patch),
+          ...mergeEventPatch({ ...standaloneBase, unknownProperties: scopedProperties(master) }, patch),
           revision: undefined,
           created: now,
           updated: now,
@@ -897,7 +903,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           uid: newTempId,
           ...WITHOUT_RETAINED_CONTENT,
           // The new series takes over the original's later retained RDATEs.
-          unknownProperties: retainedDates.from,
+          unknownProperties: scopedProperties(master, retainedDates.from),
           // So do its later changed and cancelled dates, unless it no longer repeats.
           ...(patch.recurrenceRule === null ? {} : overridesAfter(master, instanceDate, newTempId)),
           // A COUNT keeps only the occurrences still to come, so the two series add up to the original.

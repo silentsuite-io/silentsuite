@@ -1324,6 +1324,12 @@ describe('WEB-05 calendar update refused by the production queue', () => {
 })
 
 describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
+  const sharedFields = [
+    'CLASS:PRIVATE',
+    'URL:https://example.invalid/event',
+    'CONFERENCE;VALUE=URI;FEATURE=VIDEO:https://example.invalid/video',
+    'X-GOOGLE-CONFERENCE:https://meet.example.invalid/abc',
+  ]
   const SERIES = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -1335,6 +1341,7 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     'RRULE:FREQ=WEEKLY;COUNT=6',
     'RDATE:20270420T100000Z',
     'SUMMARY:Weekly',
+    ...sharedFields,
     'TRANSP:TRANSPARENT',
     'ATTENDEE;CN=Guest:mailto:guest@example.invalid',
     'X-EXAMPLE-PROP:keep-me',
@@ -1358,12 +1365,13 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     expect(uploaded).toMatch(/^RDATE:20270420T100000Z$/m)
   })
 
-  it('a "this" copy gets a new item without the series\' retained lines; the master keeps them', async () => {
+  it('a "this" copy gets a new item with its privacy and links; the master keeps them', async () => {
     const master = seedRemote(SERIES)
     await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Copy' }, 'this', new Date('2027-03-08T10:00:00Z'))
 
     const copy = lastScoped().copyContent
     expect(copy).toMatch(/^SUMMARY:Copy$/m)
+    expect(copy.split('\r\n')).toEqual(expect.arrayContaining(sharedFields))
     expect(copy).not.toMatch(/^(RDATE|ATTENDEE|X-EXAMPLE-PROP)[;:]/m)
     const masterIcs = lastScoped().masterContent
     expect(masterIcs).toMatch(/^RDATE:20270420T100000Z$/m)
@@ -1375,6 +1383,7 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Split' }, 'this_and_future', new Date('2027-03-15T10:00:00Z'))
 
     const series = lastScoped().copyContent
+    expect(series.split('\r\n')).toEqual(expect.arrayContaining(sharedFields))
     expect(series).toMatch(/^RDATE:20270420T100000Z$/m)
     expect(series).not.toMatch(/^(ATTENDEE|X-EXAMPLE-PROP)[;:]/m)
     const masterIcs = lastScoped().masterContent
