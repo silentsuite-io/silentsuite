@@ -220,6 +220,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        if (isUnchangedListing(item, local?.eTag) && local?.id?.let { localCalendar().hasPendingUpload(it) } == true)
+            return
         if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this re-read for the next upload")
             return

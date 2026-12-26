@@ -179,7 +179,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
         }
     }
 
-    private fun hasPendingMemberships(): Boolean =
+    internal fun hasPendingMemberships(): Boolean =
         memberRawIds(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID) !=
             memberRawIds(CachedGroupMembership.CONTENT_ITEM_TYPE, CachedGroupMembership.GROUP_ID)
 

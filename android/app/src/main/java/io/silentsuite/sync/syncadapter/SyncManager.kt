@@ -570,6 +570,11 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     protected open fun hasLocalChange(item: Item): Boolean = false
 
+    // A previous upload can first appear in a later incremental listing. Both engines check
+    // the provider revision in processItem, after any page snapshot Rust took before applying it.
+    protected fun isUnchangedListing(item: Item, localETag: String?): Boolean =
+        !replaying && !item.isDeleted && localETag != null && localETag == item.etag && !discardsLocalChanges()
+
     protected fun canReuse(item: Item): Boolean = retryOnly && !item.isDeleted && item.uid !in blocked
 
     private fun pushItems(chunk: List<PushItem>) {

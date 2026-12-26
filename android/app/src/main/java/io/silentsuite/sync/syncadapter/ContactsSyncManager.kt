@@ -493,6 +493,16 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        // A label rename or deletion can leave the contact clean until the next upload pass.
+        // Leave its settled projection alone, but still fill in labels awaiting recovery.
+        if (local is LocalContact && isUnchangedListing(item, local.eTag) && local.id?.let { it in awaitingLabels } != true)
+            return
+        // Membership changes can also precede the group's DIRTY flag. Don't stage the old
+        // members here: an ordinary listing would replace the local memberships at completion.
+        if (local is LocalGroup && isUnchangedListing(item, local.eTag) &&
+            (isDirty(local) || local.hasPendingMemberships()))
+            return
+
         if (canReuse(item) && local is LocalContact && local.eTag == item.etag &&
             local.id?.let { it in awaitingLabels } != true && !isDirty(local)) return
         val contact = if (item.isDeleted) null else {

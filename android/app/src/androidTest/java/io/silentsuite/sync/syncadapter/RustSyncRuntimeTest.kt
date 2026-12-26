@@ -500,6 +500,32 @@ class RustSyncRuntimeTest {
         assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
     }
 
+    private fun aLaterListingOfOurUploadKeepsChangesMadeAfterReadingThePage() {
+        val (kotlin, rust) = ownCalendars(timed("First"), timed("Edit"), timed("Remove"))
+        upload(kotlin, rust)
+        // After the collection refresh, change an unrelated event first on the same page.
+        // This upload skips listing, so the next run sees both its own revisions.
+        val sent = upload(kotlin, rust, mirrored = false) {
+            it.onServer("First") { setContent(timed("Changed elsewhere")) }
+            it.rename("Edit", "Uploaded")
+            it.rename("Remove", "Also uploaded")
+        }
+        assertFalse(sent.upToDate)
+        val kept = listOf(kotlin, rust).map { side ->
+            fixture.atLog("Updating local event resource", 1, {
+                side.rename("Uploaded", "Later")
+                side.remove("Also uploaded")
+            }) { side.upload() }
+        }
+        assertEquals(kept[0], kept[1])
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(1L, kept[0].rows.single { it.title == "Later" }.dirty)
+        assertEquals(1, kept[0].rows.single { it.title == "Also uploaded" }.deleted)
+        val next = upload(kotlin, rust)
+        assertEquals(listOf("Changed elsewhere", "Later", null), next.titles)
+        assertTrue(next.rows.none { it.dirty != 0L })
+    }
+
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
         val (kotlin, rust) = ownCalendars(timed("First"))
         upload(kotlin, rust)
@@ -516,6 +542,8 @@ class RustSyncRuntimeTest {
         val next = upload(kotlin, rust)
         assertEquals(listOf("From another device", "Third"), next.titles)
         assertTrue(next.rows.all { it.dirty == 0L })
+
+        aLaterListingOfOurUploadKeepsChangesMadeAfterReadingThePage()
     }
 
     /** In a listing from the start, Rust learns with each page which events have changes on the phone. These come after that. */
