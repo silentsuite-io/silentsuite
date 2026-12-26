@@ -529,6 +529,13 @@ const MOVE_ERRORS: Record<Exclude<TaskMoveOutcome, 'moved' | 'kept-both'>, strin
   'copy-unknown': 'moveUnconfirmed',
 }
 
+// Adding DTSTART changes the recurrence anchor. Even copying the due time can move the
+// series to another weekday and leave its exclusions and moved occurrences behind.
+function replacesTimedDueAnchor(task: Task | undefined, start: string | null, original: string) {
+  return !!start && start !== original && !task?.start_date && isRepeatingTask(task)
+    && !!taskTime(task?.due_date, task?.due_ical)
+}
+
 function TaskDialog({
   mode,
   task,
@@ -657,6 +664,7 @@ function TaskDialog({
     if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || (dueDate && dueTime === null)) return
 
     const was = opened.current
+    if (replacesTimedDueAnchor(current, startDate, was.start)) return
     const time = dueDate ? dueTime ?? '' : ''
     const dates = taskDatesPatch({ start: startDate, due: dueDate, dueTime: time }, was, mode === 'edit' ? current : undefined)
     // A reminder follows the due time, so it goes when the time is removed. A task that had no time
@@ -750,6 +758,7 @@ function TaskDialog({
     onClose()
   }, [title, saving, canWrite, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
+  const invalidSeriesStart = replacesTimedDueAnchor(current, startDate, opened.current.start)
   if (typeof document === 'undefined') return null
 
   // Rendered into the body: the page's `main` is its own stacking context, so
@@ -776,7 +785,7 @@ function TaskDialog({
             </span>
             <button
               onClick={handleSave}
-              disabled={!title.trim() || saving || !canWrite || !datesValid}
+              disabled={!title.trim() || saving || !canWrite || !datesValid || invalidSeriesStart}
               className="shrink-0 rounded-md bg-emerald-700 px-3 py-1 max-md:min-h-[44px] text-sm font-medium text-white hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               title={!canWrite ? readOnlyTitle : undefined}
             >
@@ -860,6 +869,9 @@ function TaskDialog({
                 </div>
               </div>
             </div>
+            {invalidSeriesStart && (
+              <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{tp('seriesStartConflict')}</p>
+            )}
 
             {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null ? (
               <div className="flex items-center gap-3 text-sm text-[rgb(var(--muted))]">

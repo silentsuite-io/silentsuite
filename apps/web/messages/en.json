@@ -1290,6 +1290,7 @@
     "reminder": "Reminder",
     "atDueTime": "At due time",
     "noReminder": "No reminder",
+    "seriesStartConflict": "Clear the start date to save. This task repeats from its due date. Adding a start date could change the series.",
     "reminderKept": "Reminder set in another app",
     "listReadOnly": "This task list is read-only",
     "subscriptionRequired": "Subscription required",

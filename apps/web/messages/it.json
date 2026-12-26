@@ -1290,6 +1290,7 @@
     "reminder": "Promemoria",
     "atDueTime": "Alla scadenza",
     "noReminder": "Nessun promemoria",
+    "seriesStartConflict": "Rimuovi la data di inizio per salvare. Questa attività si ripete a partire dalla data di scadenza. Aggiungere una data di inizio potrebbe modificare la serie.",
     "reminderKept": "Promemoria impostato in un’altra app",
     "listReadOnly": "Questo elenco attività è di sola lettura",
     "subscriptionRequired": "Abbonamento richiesto",

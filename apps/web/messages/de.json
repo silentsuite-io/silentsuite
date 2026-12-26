@@ -1290,6 +1290,7 @@
     "reminder": "Erinnerung",
     "atDueTime": "Zur Fälligkeit",
     "noReminder": "Keine Erinnerung",
+    "seriesStartConflict": "Lösche das Startdatum, um zu speichern. Diese Aufgabe wiederholt sich ab dem Fälligkeitsdatum. Ein Startdatum könnte die Serie ändern.",
     "reminderKept": "Erinnerung in einer anderen App festgelegt",
     "listReadOnly": "Diese Aufgabenliste ist schreibgeschützt",
     "subscriptionRequired": "Abonnement erforderlich",

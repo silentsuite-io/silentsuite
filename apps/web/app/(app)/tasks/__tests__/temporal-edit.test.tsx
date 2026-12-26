@@ -511,6 +511,31 @@ describe('Task due time and reminder', () => {
     expect(content.replace(/\r\n[ \t]/g, '')).toContain(kept.join('\r\n'))
   })
 
+  it('protects the rule and moved occurrence when adding a start would replace the timed due anchor', async () => {
+    const rule = 'RRULE:FREQ=WEEKLY;UNTIL=20261220T090000Z'
+    const skip = 'EXDATE:20260615T090000Z'
+    const moved = ['BEGIN:VTODO', 'UID:timed-task', 'RECURRENCE-ID:20260608T090000Z',
+      'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO']
+    const original = vcalendar(['DUE:20260601T090000Z', rule, skip])
+      .replace('END:VCALENDAR', [...moved, 'END:VCALENDAR'].join('\r\n'))
+    const task = { ...deserializeTask(original), listId: 'tasks-a' }
+    useTaskStore.setState({ tasks: [task], syncStatus: 'synced' })
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-05-30' } })
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Clear the start date')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(updateItem).not.toHaveBeenCalled()
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '' } })
+    const { lines, saved } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain(rule)
+    expect(lines).toContain(skip)
+    expect(saved.overrides).toHaveLength(1)
+    expect(saved.overrides).toEqual(task.overrides)
+    expect(saved.title).toBe('New title')
+  })
+
   it('keeps the form of a repeating task', async () => {
     const start = 'DTSTART;TZID=Europe/Berlin:20260601T080000'
     seedTask([start, 'DUE;TZID=Europe/Berlin:20260601T090000', 'RRULE:FREQ=WEEKLY;UNTIL=20270601T000000Z', 'EXDATE;TZID=Europe/Berlin:20260608T080000'])
