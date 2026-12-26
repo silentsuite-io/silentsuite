@@ -246,6 +246,8 @@ private struct NotePreview: View {
     let edit: (NoteDetails) -> Void
     let back: () -> Void
     @State private var details: NoteDetails?
+    @State private var preview: AttributedString?
+    @State private var source = false
     @State private var failed = false
 
     var body: some View {
@@ -254,15 +256,25 @@ private struct NotePreview: View {
                 if !wide { IconButton(icon: .arrowLeft, name: "Back to notes", kind: .quiet, size: 20, action: back) }
                 Text(verbatim: note.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
                 Spacer()
+                if preview != nil {
+                    Button(source ? "Preview" : "Show source") { source.toggle() }.buttonStyle(WebButton())
+                }
                 if let details, details.canWrite, model.allowsNoteWrites {
                     Button("Edit") { edit(details) }.buttonStyle(WebButton())
                 }
             }
             if let text = details?.draft.text {
+                if preview == nil && !text.isEmpty {
+                    Text("Shown as plain text: this note is too complex to format.").line(.xs).foregroundStyle(Look.muted)
+                }
                 ScrollView {
-                    // Show the stored source without resolving Markdown links or fetching remote images.
-                    Text(verbatim: text.isEmpty ? String(localized: "Empty note") : text)
-                        .inter(.sm).foregroundStyle(Look.foreground)
+                    let literal = AttributedString(text.isEmpty ? String(localized: "Empty note") : text)
+                    Text(source ? literal : (preview ?? literal))
+                        .font(Inter.font(15, .normal)).foregroundStyle(Look.foreground)
+                        .tint(Look.primaryText)
+                        .environment(\.openURL, OpenURLAction { url in
+                            NotePreviewText.allowed(url) ? .systemAction : .discarded
+                        })
                         .textSelection(.enabled)
                         .accessibilityIdentifier("note-text")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,6 +297,7 @@ private struct NotePreview: View {
                     failed = true
                     return
                 }
+                preview = details.draft.text.isEmpty ? nil : NotePreviewText.format(details.draft.text)
                 self.details = details
             } catch {
                 if !Task.isCancelled { failed = true }

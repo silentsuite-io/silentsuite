@@ -20,6 +20,9 @@ final class NoteTests: AppTestCase {
         trip.click()
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue((note.value as? String ?? note.label).contains("☑ Passport"))
+        screenshot(app, "notes-formatted")
+        app.buttons["Show source"].click()
         XCTAssertTrue((note.value as? String ?? note.label).contains("[example.org](https://example.org/lisbon)"))
         app.checkBoxes["Personal Notes"].click()
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
@@ -93,6 +96,53 @@ final class NoteTests: AppTestCase {
         row.click()
         XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
         XCTAssertTrue(text("Last edit", in: app).exists)
+    }
+
+    func testQueuedConflictOnlyMakesOneCopy() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let trip = text("Lisbon in December", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        trip.click()
+        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Edit"].firstMatch.click()
+        replaceTitle("unconfirmed conflict", in: app)
+        XCTAssertTrue(text("Saved on this device. Waiting for a connection.", in: app).waitForExistence(timeout: 6))
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        app.buttons["Check Again"].click()
+        let edit = app.windows.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let copy = app.buttons["Save as a copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        copy.click()
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict (conflicted copy)")
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
+    }
+
+    func testPreviewDoesNotResolveImagesOrRawHTML() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        create("Preview safety", in: app)
+        type("![Map](https://example.org/map.png)\n<b>HTML</b>\n[Unsafe](file:///tmp/x)",
+             into: app.textViews["note-body"])
+        app.buttons["Done"].firstMatch.click()
+        let row = text("Preview safety", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let note = app.staticTexts["note-text"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        let shown = note.value as? String ?? note.label
+        XCTAssertTrue(shown.contains("Image not shown: Map"))
+        XCTAssertTrue(shown.contains("<b>HTML</b>"))
+        XCTAssertFalse(shown.contains("map.png"))
+        XCTAssertFalse(app.links["Unsafe"].exists)
     }
 
     func testErrorAndExpiredSessionKeepDraft() {
