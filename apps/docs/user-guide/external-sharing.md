@@ -1,6 +1,6 @@
-# External Sharing (Experimental)
+# External Sharing
 
-External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Availability + bookings** if they also need to add bookings. External sharing is experimental and off by default.
+External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Availability + bookings** if they also need to add bookings. Nothing is shared until you create a share.
 
 ::: warning Shared collections are not end-to-end encrypted
 SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Availability + bookings, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
@@ -8,12 +8,15 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
 
-## Turn It On
+## Choose Who to Share With {#turn-it-on}
 
-1. In the web app, open **Settings → Experimental** and turn on **External sharing**. The setting applies to this account in this browser.
-2. Open **Settings → Sharing** and choose the **Apps and AI agents** tab. Pick **CalDAV app** to create a login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing. For an end-to-end encrypted invitation, use the **SilentSuite users** tab.
+In the web app, open **Settings → Sharing** and choose who to share with. On hosted SilentSuite, sharing with apps, people outside SilentSuite or AI agents requires Premium.
 
-Existing logins are listed on the same tab under **Existing shares**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
+- **SilentSuite users** sends an end-to-end encrypted invitation.
+- **Apps and people** creates a login for an app, a service or another person. It is not end-to-end encrypted.
+- **AI agents** reviews a pairing code, on servers that support pairing. It is not end-to-end encrypted.
+
+Existing logins are listed under **Existing shares** on the last two tabs. Both show the same list. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
 
 You can share collections you own and collections shared with you as **Admin**. With **Read/write** or **Read-only** access, ask an admin to change your access or create the share. If you lose Admin access, the server deletes your shares of that collection. A Scheduling or Availability only share that only counted it as busy stops updating instead; revoke it and create it again.
 
@@ -23,7 +26,7 @@ If the page says External sharing is disabled on this server, the server your ac
 
 This option requires a server that supports calendar shares after sign-out. It is off by default.
 
-1. Choose **CalDAV app → Share connected or always-on calendars**.
+1. Under **Settings → Sharing → Apps and people**, choose **Share connected or always-on calendars**.
 2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Availability + bookings** only if you also want it to create bookings. Select one writable destination for those bookings.
 3. Enter a recipient label and check the time zone, selected calendars and permissions. Confirm and select **Create calendar share**.
 4. Copy the CalDAV address, username and one-time password to the recipient. Try an event with a distinctive test title. Check that the time is blocked and the title is absent in the receiving calendar.
@@ -34,13 +37,11 @@ For a connected booking destination, the provider receives a plain booking event
 
 ## Stop Sharing
 
-Turning off **External sharing** stops this browser from updating Full access and Read only shares. Signed-in browsers with write access keep Scheduling and Availability only shares current. Existing shares stay active.
-
-Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop. Revoke your shares before you use **Delete my account**, which does not revoke them.
+Under **Settings → Sharing → Apps and people**, find the share under **Existing shares**. If the list is empty, select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop. Revoke your shares before you use **Delete my account**, which does not revoke them.
 
 ## Create a Share
 
-Select **CalDAV app** if you see the choice between an app and an agent. Then choose **Access**.
+Open **Settings → Sharing → Apps and people** and choose **Access**.
 
 - **Full access**: the recipient can read, add, change and delete items.
 - **Read only**: the recipient can see everything in these collections but can't add, change or delete anything. The server refuses any write.
@@ -117,7 +118,7 @@ To create one:
 
 The server keeps the combined busy times and accepts or refuses each booking itself, so a Scheduling share keeps working while none of your apps is open. When a web app updates the share, busy times cover the period from the day before to about a year ahead; time outside it shows as busy. That period doesn't move forward every day. It moves with the next update, for example after a calendar change, or when a web app that can make changes is open and 30 days or less are left. A new booking counts as busy at once in every Scheduling share that covers its calendar, including shares created by another admin. The server keeps a readable copy of each booking, and it can stay readable after the booking ends. Once one of your apps has added the booking to your encrypted calendar and the booking ended more than a day ago, the server removes the readable copy the next time the share is used or checked. Up to 64 bookings can wait to be added.
 
-If a covered calendar changes and no app updates the share, **Busy** shows every slot as busy until one does, and new or changed bookings get `503 Service Unavailable`. Any signed-in web app that is online and can make changes updates Scheduling shares, even with External sharing turned off in that browser. The Bridge doesn't republish them, but after it saves a one-off (not recurring) event into a covered calendar, it reports that event's busy time to the share where the server allows it.
+If a covered calendar changes and no app updates the share, **Busy** shows every slot as busy until one does, and new or changed bookings get `503 Service Unavailable`. Any signed-in web app that is online and can make changes updates Scheduling shares. The Bridge doesn't republish them, but after it saves a one-off (not recurring) event into a covered calendar, it reports that event's busy time to the share where the server allows it.
 
 When you revoke a Scheduling share, the web app first tries to add waiting bookings to your calendar. If some can't be added, it warns you, with the number when it is available, and asks whether to revoke anyway. Revoking anyway deletes those bookings. Events already added to your calendar stay there.
 
@@ -125,7 +126,7 @@ When you revoke a Scheduling share, the web app first tries to add waiting booki
 
 Only your own apps hold the keys to your data, so for Full access and Read only shares one of them has to publish the readable copy and save the recipient's changes into your encrypted collections. Either works, and both can run at once:
 
-- an open, signed-in SilentSuite web tab with External sharing turned on, while it is online and your account can make changes, or
+- an open, signed-in SilentSuite web tab, while it is online and your account can make changes, or
 - the [SilentSuite Bridge](./apps/dav-bridge.md#external-sharing) with **Keep my shares up to date from this computer** turned on.
 
 When neither is running, the server doesn't serve an old copy. The copy counts as current for about 90 seconds after an app last confirmed it, and stops counting as soon as a shared collection changes. After that the recipient gets `503 Service Unavailable` with a `Retry-After` header until a publisher is back. A change from the recipient waits up to 10 seconds for your app to save it, and fails if none does.
@@ -148,7 +149,7 @@ Shared content can also contain instructions aimed at the agent. Text written by
 
 ### Pair an Agent
 
-Pairing is experimental. A remote AI provider may receive the data your agent reads. Running the model locally still leaves a readable copy on the SilentSuite server. It needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
+A remote AI provider may receive the data your agent reads. Running the model locally still leaves a readable copy on the SilentSuite server. Pairing needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
 
 1. Start a request on the agent's machine. Use a separate operating system account that can't read your own Bridge files. With a [Bridge build that supports pairing](./apps/dav-bridge.md#request-access-as-an-agent), run the following command and leave it running.
 
@@ -157,13 +158,13 @@ Pairing is experimental. A remote AI provider may receive the data your agent re
    ```
 
 2. Have the agent pass you only the settings address, the separate code and the deadline over a trusted channel. You have ten minutes, including the time it takes the agent to collect the login.
-3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Apps and AI agents → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
+3. Sign in to your usual SilentSuite web app and check the account and address. Open **Settings → Sharing → AI agents** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
 4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Availability + bookings or manage your account.
 5. Check the selection and warnings, tick the confirmation box and choose **Approve agent**. Choose **Cancel pairing** to stop a waiting share before pickup. An unclaimed request expires automatically.
 
 After pickup the agent has its own DAV login. Your account password and encryption keys stay with you. Keep [a publisher online](#keep-shares-up-to-date). The first request may get `503` while it publishes the share.
 
-The ten-minute deadline applies to pickup only. To stop access, **revoke the share** in External sharing. Deleting a local file or disabling pairing leaves an active login working. Revocation can't recall downloaded copies. If pickup or saving fails and you can't tell whether the agent received the login, check for the share and revoke it before pairing again. The server delivers the password once.
+The ten-minute deadline applies to pickup only. To stop access, **revoke the share** under **Existing shares**. Deleting a local file or disabling pairing leaves an active login working. Revocation can't recall downloaded copies. If pickup or saving fails and you can't tell whether the agent received the login, check for the share and revoke it before pairing again. The server delivers the password once.
 
 ### Pair Without the Bridge
 
@@ -287,10 +288,12 @@ CALDAV="${DAV}calendars/<share ID>/"
 # List the shared calendars and task lists.
 dav -X PROPFIND -H 'Depth: 1' "$CALDAV"
 
+# Use the calendar folder returned by PROPFIND. For a single shared calendar
+# this is full/. For the first calendar in a mixed share it can be events-1/.
 # Events in December 2026, with their ETags. Date ranges work for events only.
 dav -X REPORT -H 'Depth: 1' \
   -H 'Content-Type: application/xml; charset=utf-8' \
-  --data-binary @- "${CALDAV}events-1/" <<'EOF'
+  --data-binary @- "${CALDAV}full/" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop><d:getetag/><c:calendar-data/></d:prop>

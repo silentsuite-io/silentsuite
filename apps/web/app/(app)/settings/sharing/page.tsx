@@ -627,15 +627,17 @@ export default function SharingSettingsPage() {
   ))
 
   const nothingShared = sharedRows.length === 0
+  // The Android and iOS apps share with SilentSuite users only.
+  const tabs = !isAndroidBundle && !isIOSStore
 
   return (
     <div className="space-y-6">
-      {!isAndroidBundle && !isIOSStore && <SharingTabs current="people" />}
+      {tabs && <SharingTabs current="people" />}
       <div className="space-y-2">
         {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>}
-        <p className="text-sm text-[rgb(var(--muted))]">
+        {!tabs && <p className="text-sm text-[rgb(var(--muted))]">
           Sharing with another SilentSuite account is end-to-end encrypted.
-        </p>
+        </p>}
         <p className="text-xs text-[rgb(var(--muted))]">
           Your own fingerprint is under{' '}
           <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">{isAndroidBundle ? 'Security' : 'Settings → Security'}</DesktopBrowserLink>.
@@ -645,7 +647,7 @@ export default function SharingSettingsPage() {
       <div className="flex flex-wrap items-center gap-2">
         {free ? <>
           <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
-          {!isAndroidBundle && !isIOSStore && <DesktopBrowserLink href="/settings/external-sharing" className={secondaryButton}>Manage existing shares</DesktopBrowserLink>}
+          {tabs && <DesktopBrowserLink href="/settings/external-sharing?mode=dav" className={secondaryButton}>Manage existing shares</DesktopBrowserLink>}
         </> : <button type="button" onClick={openShare} className={primaryButton}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           Share
