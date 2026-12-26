@@ -846,7 +846,7 @@ Check 'signing out and in again' {
     Wait-Event 'Stand-up' | Out-Null
 }
 
-Check 'signing in to an own server' {
+Check 'signing in to an own server and recovering the same task' {
     Log-Out
     Set-Text 'NameField' 'someone'
     (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
@@ -854,9 +854,36 @@ Check 'signing in to an own server' {
     (Wait-Id 'PasswordField').SetFocus()
     Send 'synthetic{ENTER}'
     Wait-Name 'Check the address. It starts with https://.' | Out-Null
-    Set-Text 'ServerField' 'https://sync.example.org'
+    Set-Text 'ServerField' 'https://sync.example.org/Team'
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Event 'Stand-up' | Out-Null
+
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Set-Text 'TitleBox' 'ended'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Your session ended. Sign in to save.' | Out-Null
+    # Undo the edit. The open task still belongs to this server.
+    Set-Text 'TitleBox' 'Tax return'
+    $guard = 'Use the same account and server to continue editing. Close the editor to switch accounts.'
+    Invoke-Element (Wait-Name 'Sign in' $types::Button)
+    Set-Text 'ServerField' 'https://sync.example.org/team'
+    Invoke-Element (Wait-Id 'SignInButton')
+    Wait-Name $guard | Out-Null
+    Invoke-Element (Wait-Id 'CancelButton')
+    Assert ((Get-Text 'TitleBox') -eq 'Tax return') 'the unchanged task after cancel'
+
+    Invoke-Element (Wait-Name 'Sign in' $types::Button)
+    Toggle-Element (Wait-Id 'OwnServer')
+    Invoke-Element (Wait-Id 'SignInButton')
+    Wait-Name $guard | Out-Null
+    Toggle-Element (Wait-Id 'OwnServer')
+    Assert ((Get-Text 'ServerField') -ceq 'https://sync.example.org/Team') 'the original server path'
+    (Wait-Id 'PasswordField').SetFocus()
+    Send 'synthetic{ENTER}'
+    Assert ((Get-Text 'TitleBox') -eq 'Tax return') 'the same task after sign-in'
+    Send '{ESC}'
+    Wait-Closed
 }
 
 function Get-Key($Element) { $Element.GetRuntimeId() -join '.' }

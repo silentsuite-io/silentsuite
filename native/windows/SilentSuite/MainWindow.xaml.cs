@@ -180,8 +180,11 @@ public sealed partial class MainWindow : Window
         await reminders.Look();
     }
 
-    private void SignInAgain() => Body.Content = new SignInView(
-        core, session as SessionState.Ended, () => Body.Content = main, () => main?.HasUnsavedText == true);
+    private void SignInAgain()
+    {
+        if (session is not SessionState.Ended ended || main is null) return;
+        Body.Content = new SignInView(core, ended, () => Body.Content = main, editorOpen: main.IsEditing);
+    }
 
     private void OpenReminder(ReminderTarget target)
     {

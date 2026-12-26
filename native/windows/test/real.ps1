@@ -651,10 +651,8 @@ Check 'another account gets nothing of the one before' {
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
     Set-Text 'NameField' $other
     Send-Password $env:SS_FIXTURE_PASSWORD
-    Wait-Name 'If this is another account, what you typed is lost.' | Out-Null
-    Save-Screenshot 'sign-in-lose-text'
-    Send '{ESC}'
-    Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
+    Wait-Name 'Use the same account and server to continue editing. Close the editor to switch accounts.' | Out-Null
+    Save-Screenshot 'sign-in-editor-account'
     Invoke-Element (Wait-Id 'CancelButton')
     Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
     Send '{ESC}'

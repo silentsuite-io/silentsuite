@@ -11,21 +11,19 @@ namespace SilentSuite;
 public sealed partial class SignInView : UserControl
 {
     private readonly CoreClient core;
-    private readonly SessionState.Ended? ended;
+    private readonly SessionState.Ended? editorSession;
     private readonly Action? cancel;
-    private readonly Func<bool>? hasUnsavedText;
     private TwoFactorMethod method = TwoFactorMethod.AuthenticatorCode;
 
     // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar, where
     // an editor may still have text.
     internal SignInView(
-        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, Func<bool>? hasUnsavedText = null,
+        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, bool editorOpen = false,
         bool isUnreadable = false)
     {
         this.core = core;
-        this.ended = ended;
+        editorSession = editorOpen ? ended : null;
         this.cancel = cancel;
-        this.hasUnsavedText = hasUnsavedText;
         InitializeComponent();
         CancelButton.Visibility = VisibleIf(cancel is not null);
         Problem.Message = "Your session could not be read. Sign in again.";
@@ -41,16 +39,19 @@ public sealed partial class SignInView : UserControl
 
     private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>
     {
-        // Not refused, because the same account can have a name and an email address. Then the page
-        // stays, and nothing is lost. Only the core knows, and only once it is signed in.
-        if (IsOtherAccount && hasUnsavedText?.Invoke() == true
-            && !await Messages.Confirm(
-                XamlRoot, "Lose unsaved changes?", "If this is another account, what you typed is lost.", "Sign in")) return;
-        ServerChoice server = OwnServer.IsChecked == true
-            ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
-            : new ServerChoice.Hosted();
+        var username = NameField.Text.Trim();
+        var ownServer = OwnServer.IsChecked == true;
+        var url = ServerField.Text.Trim();
+        // Even an unchanged editor holds account-specific items. Server paths are case-sensitive.
+        if (editorSession is { } previous && (username != previous.Username || ownServer == previous.Hosted
+            || (ownServer && url != previous.ServerUrl)))
+        {
+            Tell("Use the same account and server to continue editing. Close the editor to switch accounts.");
+            return;
+        }
+        ServerChoice server = ownServer ? new ServerChoice.SelfHosted(url) : new ServerChoice.Hosted();
         var step = await core.SignIn(
-            server, NameField.Text.Trim(), PasswordField.Password, remember: RememberBox.IsChecked == true);
+            server, username, PasswordField.Password, remember: RememberBox.IsChecked == true);
         PasswordField.Password = "";
         if (step == SignInStep.TwoFactorNeeded) ShowCodeStep(true);
     });
@@ -89,13 +90,6 @@ public sealed partial class SignInView : UserControl
         Problem.Message = problem;
         Problem.IsOpen = true;
     }
-
-    private bool IsOtherAccount => ended is not null
-        && (!IsSame(NameField.Text, ended.Username)
-            || (OwnServer.IsChecked == true ? ended.Hosted || !IsSame(ServerField.Text, ended.ServerUrl) : !ended.Hosted));
-
-    private static bool IsSame(string typed, string known) =>
-        string.Equals(typed.Trim().TrimEnd('/'), known.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     private void SetBusy(bool busy)
     {
