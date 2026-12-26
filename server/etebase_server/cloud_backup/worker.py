@@ -342,10 +342,13 @@ def _prune(job, damaged):
     complete = [file for file in files if not file.damaged]
     candidates = incomplete if damaged else incomplete + complete
     remove = candidates[:max(0, len(candidates) - keep)]
-    # Unchanged days produce no new file. Keep the latest verified copy even after a quiet week.
+    # An old upload can still be yesterday’s state. Age it from the next version, not its upload.
     if (interval, keep) == (1, 7):
         cutoff = timezone.now() - timedelta(days=7)
-        remove.extend(file for file in candidates[len(remove):-1] if file.created_at <= cutoff)
+        remaining = candidates[len(remove):]
+        for file, newer in zip(remaining, remaining[1:]):
+            if newer.created_at <= cutoff and file.created_at <= cutoff:
+                remove.append(file)
     _clean_up(job, remove)
 
 

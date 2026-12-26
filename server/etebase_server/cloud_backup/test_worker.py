@@ -188,6 +188,19 @@ def test_unchanged_data_is_not_uploaded_again(connected):
     assert len(connected.files) == 2
 
 
+@pytest.mark.parametrize("versions", [1, 7])
+def test_daily_week_preserves_the_last_state_after_a_gap(connected, versions):
+    assert connected.account.send("PATCH", body={"keep": 7}).status_code == 204
+    connected.step()
+    for _ in range(versions - 1):
+        connected.backup()
+    previous = connected.row.files.latest("pk")
+    connected.row.files.update(created_at=timezone.now() - timedelta(days=20))
+    connected.backup()
+    assert connected.row.files.count() == 2
+    assert connected.row.files.filter(pk=previous.pk).exists()
+
+
 def test_daily_week_expires_old_versions_but_keeps_the_latest(connected):
     assert connected.account.send("PATCH", body={"keep": 7}).status_code == 204
     connected.step()
