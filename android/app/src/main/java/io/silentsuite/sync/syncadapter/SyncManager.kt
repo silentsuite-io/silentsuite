@@ -148,6 +148,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     private var localDeleted: List<T> = emptyList()
     private var uploads = UploadRun()
+    private val replayUploads = HashMap<String, String>()
     private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
 
     private class PushItem(
@@ -190,6 +191,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     fun performSync(): ProviderOutcome {
         uploads = UploadRun()
+        replayUploads.clear()
         uploaded = CalendarUploadReport(serviceType)
         syncItemsTotal = 0
         syncItemsDeleted = 0
@@ -420,6 +422,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
         fun hasPendingChange(item: Item) = hasLocalChange(item)
+        fun persistUpload(item: Item) = synchronized(etebaseLocalCache) { cacheUpload(item) }
 
         /** False for an item that cannot be stored. */
         fun apply(item: Item) = applyRemoteItem(item)
@@ -576,6 +579,27 @@ constructor(protected val context: Context, protected val account: Account, prot
     protected fun isUnchangedListing(item: Item, localETag: String?): Boolean =
         !replaying && !item.isDeleted && localETag != null && localETag == item.etag && !discardsLocalChanges()
 
+    // A split provider batch can store the parent revision before its children. The cache
+    // advances only after the whole download succeeds, or before acknowledging an upload.
+    protected fun cachedRevisionMatches(item: Item): Boolean = synchronized(etebaseLocalCache) {
+        etebaseLocalCache.itemEtag(itemMgr, cachedCollection.col.uid, item.uid) == item.etag
+    }
+
+    // A clean row can change between a pending check and the provider write. Avoid the write
+    // altogether for confirmed echoes. A time-zone rebuild must still reapply older revisions.
+    protected fun keepStoredRevision(item: Item, localETag: String?, pending: () -> Boolean): Boolean {
+        if (replaying)
+            return !item.isDeleted && localETag != null && localETag == item.etag &&
+                replayUploads[item.uid] == localETag
+        return isUnchangedListing(item, localETag) && (cachedRevisionMatches(item) || pending())
+    }
+
+    private fun cacheUpload(item: Item) {
+        etebaseLocalCache.itemSet(itemMgr, cachedCollection.col.uid, item)
+        if (replaying && serviceType != CollectionInfo.Type.ADDRESS_BOOK && !item.isDeleted)
+            replayUploads[item.uid] = item.etag
+    }
+
     protected fun canReuse(item: Item): Boolean = retryOnly && !item.isDeleted && item.uid !in blocked
 
     private fun pushItems(chunk: List<PushItem>) {
@@ -590,7 +614,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val colUid = cachedCollection.col.uid
             for (pushed in chunk) {
                 val item = pushed.item
-                etebaseLocalCache.itemSet(itemMgr, colUid, item)
+                cacheUpload(item)
                 // The confirmed revision is cached, so the pending create can be retired.
                 etebaseLocalCache.pendingCreateRemove(colUid, item.uid)
             }

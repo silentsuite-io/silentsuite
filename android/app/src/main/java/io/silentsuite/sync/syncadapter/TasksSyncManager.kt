@@ -129,7 +129,7 @@ class TasksSyncManager(
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
-        if (isUnchangedListing(item, local?.eTag) && local?.id?.let { localTaskList().hasPendingChange(it) } == true)
+        if (keepStoredRevision(item, local?.eTag) { local?.id?.let { localTaskList().hasPendingChange(it) } == true })
             return
         if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this listing for the next upload")
@@ -193,7 +193,7 @@ class TasksSyncManager(
 /**
  * Whether a listing from the start leaves a local task alone because it already holds the listed
  * revision. A list that isn't [populated] yet has every task stored again, see
- * [LocalTaskList.POPULATED]. Outside such a listing every item is applied as before.
+ * [LocalTaskList.POPULATED]. Upload echoes are handled separately by [TasksSyncManager.processItem].
  */
 internal fun replayKeepsStoredRevision(replaying: Boolean, populated: Boolean, remoteDeleted: Boolean, localETag: String?, remoteETag: String?): Boolean =
     replaying && populated && !remoteDeleted && localETag != null && localETag == remoteETag

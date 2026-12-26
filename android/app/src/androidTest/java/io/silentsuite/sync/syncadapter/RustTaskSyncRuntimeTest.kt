@@ -84,6 +84,8 @@ class RustTaskSyncRuntimeTest {
         val sent = both(kotlin, rust)
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
         assertEquals(listOf(4), sent.sent)
+        for (side in listOf(kotlin, rust))
+            assertEquals("no write window for an edit after the upload", 0L, side.lastResult.stats.numUpdates)
         assertEquals(listOf("Changed on the phone", "Detailed", "Done", "From another device", "New"), sent.titles)
         assertEquals(sent.titles, sent.rows.map { title(it.text) }.sorted())
         assertTrue("nothing is left to upload", sent.rows.none { it.pending })
@@ -115,22 +117,35 @@ class RustTaskSyncRuntimeTest {
 
     private fun aLaterListingOfOurUploadKeepsTaskEditsAndDeletions() {
         val (kotlin, rust) = pair(todo("Edit"), todo("Remove"))
-        both(kotlin, rust)
+        val first = both(kotlin, rust) { it.insert("New") }
+        assertTrue(first.completed)
+        for (side in listOf(kotlin, rust))
+            assertEquals("the first listing leaves its own upload alone", 0L, side.lastResult.stats.numUpdates)
         val sent = both(kotlin, rust) {
             it.edit("Edit") { summary = "Uploaded" }
             it.edit("Remove") { summary = "Also uploaded" }
+            it.edit("New") { summary = "Untouched" }
         }
-        assertEquals(listOf("Also uploaded", "Uploaded"), sent.titles)
+        assertEquals(listOf("Also uploaded", "Untouched", "Uploaded"), sent.titles)
         val kept = during(kotlin, rust, { fake.hold("GET", it.listingPath, answerFirst = true) }) {
             it.edit("Uploaded") { summary = "Later" }
             it.remove("Also uploaded")
         }
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        for (side in listOf(kotlin, rust))
+            assertEquals("even the clean echo is never rewritten", 0L, side.lastResult.stats.numUpdates)
         assertTrue(kept.rows.single { title(it.text) == "Later" }.pending)
         assertTrue(kept.rows.single { title(it.text) == "Also uploaded" }.deleted)
         val next = both(kotlin, rust)
-        assertEquals(listOf("Later"), next.titles)
+        assertEquals(listOf("Later", "Untouched"), next.titles)
         assertTrue(next.rows.none { it.pending })
+
+        // A later rebuild must still reapply the stored rows with current time-zone rules.
+        for (side in listOf(kotlin, rust)) side.forgetListing()
+        val rebuilt = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, rebuilt.outcome)
+        for (side in listOf(kotlin, rust))
+            assertEquals(next.rows.size.toLong(), side.lastResult.stats.numUpdates)
     }
 
     @Test fun anEditDuringTheUploadIsKeptAndSentNext() {
@@ -216,6 +231,8 @@ class RustTaskSyncRuntimeTest {
         private val list: LocalTaskList
         val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
+        var lastResult = SyncResult()
+            private set
         var lastMs = 0L
             private set
 
@@ -231,8 +248,9 @@ class RustTaskSyncRuntimeTest {
             before()
             val earlier = fake.uploadSizes.size
             val started = SystemClock.elapsedRealtime()
+            lastResult = SyncResult()
             val outcome = fixture.run(rust) {
-                TasksSyncManager(context, account, settings, Bundle(), provider.name.authority, SyncResult(), list,
+                TasksSyncManager(context, account, settings, Bundle(), provider.name.authority, lastResult, list,
                     fake.baseUrl.toHttpUrl()).use { it.performSync() }
             }
             lastMs = SystemClock.elapsedRealtime() - started
