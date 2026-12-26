@@ -209,7 +209,7 @@ internal object RustSync {
                         }
                         batch.clear()
                     }
-                    26 -> synchronized(sync.cache) { sync.cache.itemSet(sync.items, sync.collection, item(argument).item) }
+                    26 -> sync.persistUpload(item(argument).item)
                     27 -> synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
                     28 -> if (claim(first).acknowledge(name(second))) answer = 1
                     29 -> if (claim(argument).isPending()) answer = 1
