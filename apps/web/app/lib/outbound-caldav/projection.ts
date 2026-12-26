@@ -22,7 +22,7 @@ const MAX_WINDOW = 366 * DAY
 const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 type Moment = Civil & { at: number; zone: Zone }
-type Length = { days: number; elapsed: number }
+type Length = { days: number; elapsed: number; alternative?: Length }
 type Event = {
   component: Component
   label: string
@@ -92,7 +92,9 @@ function duration(value: string, dateOnly: boolean): Length {
 function endAt(start: Moment, length: Length): number {
   const end = (length.days ? start.zone.resolve(start.wall + length.days * DAY) : start.at) + length.elapsed
   requireValid(Number.isFinite(end) && end >= start.at)
-  return end
+  // A detached move can inherit both DTEND and DURATION. Their ordering can
+  // change across DST, so compare them at each actual start.
+  return length.alternative ? Math.max(end, endAt(start, length.alternative)) : end
 }
 
 function exactLength(start: Moment, end: Moment): Length {
@@ -111,8 +113,6 @@ function timing(event: Event, zones: CalendarZones): { start: Moment; length: Le
   const endProp = single(component, 'DTEND')
   const durationProp = single(component, 'DURATION')
   if (endProp && durationProp) {
-    // A single event has a safe upper bound even when two exporters disagree.
-    // For recurrences the longer end can vary across DST.
     requireValid(event.warn && !event.rule && !event.rid && !properties(component, 'RDATE').length)
     event.warn()
   }
@@ -121,7 +121,7 @@ function timing(event: Event, zones: CalendarZones): { start: Moment; length: Le
     return null
   }
   const start = moment(civilProperty(startProp), zones, embedded)
-  let length = { days: start.form === 'date' ? 1 : 0, elapsed: 0 }
+  let length: Length = { days: start.form === 'date' ? 1 : 0, elapsed: 0 }
   if (endProp) {
     const end = moment(civilProperty(endProp), zones, embedded)
     // Reserve the smallest representable slot for an explicit point event.
@@ -134,7 +134,7 @@ function timing(event: Event, zones: CalendarZones): { start: Moment; length: Le
     checkParams(durationProp, 'VALUE')
     requireValid(!durationProp.params.has('VALUE') || durationProp.params.get('VALUE')!.toUpperCase() === 'DURATION')
     const stated = duration(durationProp.value, start.form === 'date')
-    if (!endProp || endAt(start, stated) > endAt(start, length)) length = stated
+    length = endProp ? { ...length, alternative: stated } : stated
   }
   endAt(start, length)
   return { start, length }
@@ -177,7 +177,7 @@ function recurrenceKey(reference: Moment, start: Moment): string {
 
 function seriesIntervals(
   events: Event[], zones: CalendarZones, budget: WorkBudget, window: NumericInterval,
-  add: (start: Moment, length: Length) => void,
+  add: (start: Moment, length: Length) => void, reading: (event: Event) => void,
 ) {
   const masters = events.filter(event => !event.rid)
   requireValid(masters.length <= 1)
@@ -186,6 +186,7 @@ function seriesIntervals(
     // The native importer can retain detached VEVENTs as individual items.
     const orphanIds = new Set<string>()
     for (const event of events) {
+      reading(event)
       const rid = event.rid!
       const date = moment(civilProperty(rid, 'RANGE'), zones, event.embedded)
       const key = `${date.form === 'date'}:${date.at}`
@@ -205,6 +206,7 @@ function seriesIntervals(
 
   const excluded = new Set(exdates.map(date => recurrenceKey(date.start, seed.start)))
   const overrides = new Map<string, {
+    event: Event
     original: Moment
     changed: ReturnType<typeof timing>
     free: boolean
@@ -215,6 +217,7 @@ function seriesIntervals(
   let latestWall = window.end + OFFSET_MARGIN
   for (const event of events) {
     if (!event.rid) continue
+    reading(event)
     const rid = event.rid
     let original = moment(civilProperty(rid, 'RANGE'), zones, event.embedded)
     sameRecurrenceType(original, seed.start)
@@ -234,9 +237,10 @@ function seriesIntervals(
       if (changed) latestWall = Math.max(latestWall, window.end + OFFSET_MARGIN + original.wall - changed.start.wall)
     }
     latestWall = Math.max(latestWall, original.wall + OFFSET_MARGIN)
-    overrides.set(key, { original, changed, free: event.free || event.cancelled, range: !!range, inheritLength, matched: false })
+    overrides.set(key, { event, original, changed, free: event.free || event.cancelled, range: !!range, inheritLength, matched: false })
   }
 
+  reading(master)
   // Group by original wall time within the recurrence frame. An explicit RDATE
   // period can supply the length for a seed or RRULE occurrence.
   type Occurrence = { start: Moment; length?: Length }
@@ -308,6 +312,7 @@ function seriesIntervals(
     requireValid(!hasRange || key.startsWith('wall:'))
     const instantKey = `instant:${start.at}`
     const alternative = overrides.get(instantKey)
+    reading(overrides.get(key)?.event ?? alternative?.event ?? master)
     requireValid(!alternative || (byInstant.get(start.at)?.length ?? 0) <= 1)
     requireValid(!alternative || key === instantKey || !overrides.has(key))
     const exact = overrides.get(key) ?? alternative
@@ -335,8 +340,9 @@ function seriesIntervals(
     }
   }
   // Shortening a series can leave an independently moved instance beyond its end.
-  for (const { matched, range, changed, free, inheritLength } of overrides.values()) {
+  for (const { event, matched, range, changed, free, inheritLength } of overrides.values()) {
     if (matched) continue
+    reading(event)
     requireValid(!range)
     if (changed && !free) add(changed.start, inheritLength ? seed.length : changed.length)
   }
@@ -434,7 +440,7 @@ export function projectBusy(sources: readonly (readonly { uid: string; ics: stri
 
     for (const series of groups.values()) {
       current = series.find(event => !event.rid)?.label ?? series[0]!.label
-      seriesIntervals(series, zones, budget, { start, end }, add)
+      seriesIntervals(series, zones, budget, { start, end }, add, event => { current = event.label })
     }
     current = ''
     intervals.sort((a, b) => a.start - b.start || a.end - b.end)

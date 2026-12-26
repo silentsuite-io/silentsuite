@@ -56,6 +56,32 @@ describe('projectBusy', () => {
     expect(warnings).toEqual(['Ambiguous'])
   })
 
+  it('compares inherited end bounds at the moved start across the autumn clock change', () => {
+    const input = source(
+      event('dual', 'DTSTART;TZID=America/New_York:20261025T120000',
+        'DTEND;TZID=America/New_York:20261026T120000', 'DURATION:P1D'),
+      event('dual', 'RECURRENCE-ID;TZID=America/New_York:20261027T120000',
+        'DTSTART;TZID=America/New_York:20261031T120000'),
+    )
+    expect(slots(projectBusy(input, { ...window, start: '2026-10-01T00:00:00Z', end: '2026-11-03T00:00:00Z' }))).toEqual([
+      ['2026-10-25T16:00:00Z', '2026-10-26T16:00:00Z'],
+      ['2026-10-31T16:00:00Z', '2026-11-01T17:00:00Z'],
+    ])
+  })
+
+  it.each([
+    ['RECURRENCE-ID:20260306T100000Z', 'DTSTART:invalid'],
+    ['RECURRENCE-ID;RANGE=THISANDFUTURE:20260306T100000Z', 'DTSTART:20260306T110000Z'],
+  ])('names the unreadable detached item in the owner warning for %s', (rid, start) => {
+    const input = source(
+      event('series', 'SUMMARY:Master', 'DTSTART:20260304T100000Z', 'DURATION:PT1H'),
+      event('series', 'SUMMARY:Moved visit', rid, start),
+    )
+    const warnings: string[] = []
+    expect(projectBusy(input, { ...window, onProblem: label => warnings.push(label) })).toEqual({ available: false })
+    expect(warnings).toEqual(['Moved visit'])
+  })
+
   it('identifies an unbounded problem without publishing potentially free time', () => {
     const warnings: string[] = []
     const input = source(event('bad', 'SUMMARY:Broken', 'DTSTART:invalid'))
