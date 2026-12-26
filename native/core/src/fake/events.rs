@@ -27,6 +27,73 @@ pub(super) struct FakeEvent {
 }
 
 impl FakeAccount {
+    pub(crate) fn search_events(
+        &self,
+        search: &str,
+        today: CivilDate,
+        display_zone: &str,
+    ) -> Result<Vec<Occurrence>> {
+        let items = self.all()?;
+        let zone = time_zone(display_zone)?;
+        let first = date(today)?;
+        let query = crate::lists::folded(search.trim());
+        let mut found = Vec::new();
+        if query.is_empty() {
+            return Ok(found);
+        }
+        for (id, item, waiting) in items {
+            let Content::Event(event) = &item.content else {
+                continue;
+            };
+            let draft = &event.draft;
+            let fields = [&draft.title, &draft.description, &draft.location];
+            if !fields
+                .iter()
+                .any(|text| crate::lists::folded(text).contains(&query))
+            {
+                continue;
+            }
+            let mut next = None;
+            let mut past = None;
+            for days in [366, 36_600] {
+                let last = if event.repeats() {
+                    add_days(first, days).unwrap_or(Date::MAX)
+                } else {
+                    event.first_day()?
+                };
+                for (day, draft) in event.occurrences(event.first_day()?, last)? {
+                    let span = in_zone(&draft.span, display_zone, &zone)?;
+                    let at = sort_key(&span).1;
+                    let result = Occurrence {
+                        id: occurrence_id(id, day),
+                        revision: item.revision.to_string(),
+                        calendar_id: draft.calendar_id,
+                        title: draft.title,
+                        location: draft.location,
+                        span,
+                        repeats: event.repeats(),
+                        waiting,
+                    };
+                    if at.date >= today {
+                        if next.as_ref().is_none_or(|(time, _)| at < *time) {
+                            next = Some((at, result));
+                        }
+                    } else if past.as_ref().is_none_or(|(time, _)| at > *time) {
+                        past = Some((at, result));
+                    }
+                }
+                if next.is_some() || !event.repeats() {
+                    break;
+                }
+            }
+            if let Some((_, result)) = next.or(past) {
+                found.push(result);
+            }
+        }
+        found.sort_by_key(|one| sort_key(&one.span).1);
+        Ok(found)
+    }
+
     pub(crate) fn days(
         &self,
         first_day: CivilDate,

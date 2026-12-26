@@ -60,7 +60,7 @@ fn covers(span: &EventSpan, day: CivilDate) -> bool {
     }
 }
 
-fn sort_key(span: &EventSpan) -> (bool, CivilDateTime) {
+pub(crate) fn sort_key(span: &EventSpan) -> (bool, CivilDateTime) {
     match span {
         EventSpan::AllDay { first_day, .. } => (
             false,

@@ -24,6 +24,25 @@ fn june(day: i32) -> CivilDate {
 /// An app that is signed in on the made-up hosted service. The first of June is a Monday.
 struct App(Arc<CoreClient>);
 
+#[test]
+fn search_opens_the_next_planning_meeting() {
+    let app = App::new("ada", true);
+    let search = |text: &str| {
+        app.0
+            .search_events(text.to_owned(), june(17), BERLIN.to_owned())
+    };
+    let found = block_on(search("Room 2")).unwrap();
+    let next = app
+        .events("Planning")
+        .into_iter()
+        .find(|(day, _)| *day >= 17);
+    assert_eq!(found, [next.unwrap().1]);
+    assert_eq!(
+        block_on(search("muller")).unwrap()[0].title,
+        "Zahnarzt Müller"
+    );
+}
+
 impl App {
     fn new(username: &str, remember: bool) -> Self {
         let client = CoreClient::fake(june(17)).unwrap();

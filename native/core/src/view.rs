@@ -93,6 +93,32 @@ struct Shown<'a> {
     is_waiting: bool,
 }
 
+impl Shown<'_> {
+    fn occurrence(
+        &self,
+        occurrence: &crate::event::Shown<'_>,
+        zone: &TimeZone,
+        display_zone: &str,
+    ) -> Occurrence {
+        Occurrence {
+            id: occurrence_id(self.collection_id, self.uid, occurrence.key),
+            revision: self.item.revision.clone(),
+            calendar_id: self.collection_id.to_owned(),
+            title: occurrence.title().to_owned(),
+            location: occurrence.location().to_owned(),
+            span: occurrence.span(zone, display_zone),
+            repeats: occurrence.key.is_some(),
+            waiting: self.is_waiting,
+        }
+    }
+}
+
+fn civil_midnight(day: CivilDate) -> Result<i64> {
+    let month = i64::from(day.month) - 1;
+    civil_at(day.year.into(), month, day.day.into())
+        .ok_or_else(|| invalid("the date is out of range"))
+}
+
 impl Default for View {
     fn default() -> Self {
         Self {
@@ -239,6 +265,33 @@ impl View {
         Ok(lists)
     }
 
+    pub(crate) fn search_events(
+        &self,
+        search: &str,
+        today: CivilDate,
+        display_zone: &str,
+    ) -> Result<Vec<Occurrence>> {
+        self.require_account()?;
+        let zone = time_zone(display_zone)?;
+        crate::days::date(today)?;
+        let midnight = wall_time_to_instant(&zone, civil_midnight(today)?);
+        let query = crate::lists::folded(search.trim());
+        let mut found = Vec::new();
+        if query.is_empty() {
+            return Ok(found);
+        }
+        for one in self.all(Kind::Event) {
+            let Parsed::Event(event) = &one.item.parsed else {
+                continue;
+            };
+            if let Some(occurrence) = event.search_result(&query, midnight, &zone) {
+                found.push(one.occurrence(&occurrence, &zone, display_zone));
+            }
+        }
+        found.sort_by_key(|one| crate::days::sort_key(&one.span).1);
+        Ok(found)
+    }
+
     pub(crate) fn days(
         &self,
         first_day: CivilDate,
@@ -248,12 +301,7 @@ impl View {
         self.require_account()?;
         let zone = time_zone(display_zone)?;
         let (first, _) = range(first_day, day_count)?;
-        let from = civil_at(
-            first_day.year.into(),
-            i64::from(first_day.month) - 1,
-            first_day.day.into(),
-        )
-        .ok_or_else(|| invalid("the date is out of range"))?;
+        let from = civil_midnight(first_day)?;
         let to = from + i64::from(day_count) * DAY_MS;
         let range = wall_time_to_instant(&zone, from)..wall_time_to_instant(&zone, to);
 
@@ -263,16 +311,7 @@ impl View {
                 continue;
             };
             for occurrence in event.shown_in(&range, &zone) {
-                shown.push(Occurrence {
-                    id: occurrence_id(one.collection_id, one.uid, occurrence.key),
-                    revision: one.item.revision.clone(),
-                    calendar_id: one.collection_id.to_owned(),
-                    title: occurrence.title().to_owned(),
-                    location: occurrence.location().to_owned(),
-                    span: occurrence.span(&zone, display_zone),
-                    repeats: event.repeats(),
-                    waiting: one.is_waiting,
-                });
+                shown.push(one.occurrence(&occurrence, &zone, display_zone));
             }
         }
         arrange(first, day_count, shown)
@@ -513,7 +552,7 @@ impl View {
             };
         }
 
-        let can_write = self.can_change(shown_calendar, stored);
+        let can_write = !now.has_hidden_dates() && self.can_change(shown_calendar, stored);
         let base = change.base().and_then(Event::read);
         if !is_whole {
             let exists = now.occurrence(key, host).is_some();
@@ -590,7 +629,7 @@ impl View {
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
             repeats: event.repeats(),
-            can_write: self.can_change(calendar, stored),
+            can_write: !event.has_hidden_dates() && self.can_change(calendar, stored),
             draft: occurrence.draft(calendar_id, device),
         })
     }
@@ -696,6 +735,40 @@ mod tests {
             ("Work", "#10B981"),
         ];
         assert_eq!(shown, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+
+    #[test]
+    fn search_finds_one_openable_date_per_matching_event() {
+        let events = [
+            "SUMMARY:Zoë\nDTSTART:20260601T090000Z\nRRULE:FREQ=WEEKLY\nEXDATE:20260608T090000Z",
+            "LOCATION:Zoë\nDTSTART:20260601T100000Z\nRRULE:FREQ=DAILY;COUNT=2",
+            "SUMMARY:Trip\nDESCRIPTION:Zoë\nDTSTART;VALUE=DATE:20200101",
+            "SUMMARY:Party\nCATEGORIES:Work,Zoë\nDTSTART:20260610T120000Z\n\
+             RDATE:20260612T120000Z",
+            "SUMMARY:Other\nDTSTART:20260610T120000Z",
+        ];
+        let mut view = view(
+            AccountAccess::ReadWrite,
+            vec![calendar("Home", "", &events)],
+        );
+        let find = |view: &View| view.search_events(" zoE ", june(7), BERLIN).unwrap();
+        let found = find(&view);
+        let dates: Vec<_> = found
+            .iter()
+            .map(|one| crate::days::sort_key(&one.span).1.date.day)
+            .collect();
+        assert_eq!(dates, [1, 2, 10, 15]);
+        for one in found {
+            let opened = view.event_details(&one.id, &TimeZone::UTC).unwrap();
+            assert_eq!(opened.revision, one.revision);
+            assert_eq!(opened.can_write, one.title != "Party");
+        }
+        assert!(view
+            .search_events("trip zoe", june(7), BERLIN)
+            .unwrap()
+            .is_empty());
+        view.is_locked = true;
+        assert!(find(&view).is_empty());
     }
 
     #[test]
