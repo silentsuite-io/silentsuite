@@ -58,7 +58,7 @@ internal object UpgradeRefreshFixture {
         val manager = AccountManager.get(context)
         val account = Account(REFRESH_ACCOUNT, App.accountType)
         val row = ExactAccountIdentity(account.type, account.name, REFRESH_ROW)
-        assertNotNull("fixture: the runner supplies the bundle at start", WebCalendar.get().bundle())
+        assertNotNull("fixture: the installed app supplies the bundle at start", WebCalendar.get().bundle())
         seedRow(account, REFRESH_ROW)
         // A web sign-in row: shared session, web home chosen, every type "In SilentSuite" from setup
         // (so the schedule keeps its owner while the upgrade runs without the calendar permission),
@@ -108,7 +108,7 @@ internal object UpgradeRefreshFixture {
         val fixture = refreshFixture(context)
         val profileName = fixture.getString(PROFILE, null)
         try {
-            assertNotNull("fixture: the runner supplies the bundle at start", calendar.bundle())
+            assertNotNull("fixture: the installed app supplies the bundle at start", calendar.bundle())
             assertTrue("fixture: the refresh row exists", calendar.current(row))
             assertAppOnly(context, account)
             assertTrue("FEATURE: Background refresh stays on", BackgroundRefresh.enabled(context))
@@ -118,7 +118,6 @@ internal object UpgradeRefreshFixture {
                 return
             }
             val owner = ReminderDelivery.Owner(row, checkNotNull(profileName))
-            // A "kept" state here means an app start without the bundle ran between the steps.
             assertEquals("FEATURE: the web home keeps its profile (now ${onMain { calendar.ownProfile(row)?.state }})",
                 profileName, onMain { calendar.enabledProfile(row)?.name })
             val schedule = checkNotNull(fixture.getString(SCHEDULE, null))
