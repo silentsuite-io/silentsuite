@@ -20,7 +20,9 @@ impl Local {
                 record: preferences::merge(&[]),
                 unsent: false,
             }),
-            Some(text) => serde_json::from_str(text).map_err(|_| internal("unreadable preferences")),
+            Some(text) => {
+                serde_json::from_str(text).map_err(|_| internal("unreadable preferences"))
+            }
         }
     }
 
@@ -38,9 +40,8 @@ impl Local {
             "defaultTimezone" if value != "system" && TimeZone::get(&value).is_err() => {
                 return Err(bad());
             }
-            "timeFormat" | "firstDayOfWeek" | "defaultReminder" | "dateFormat" | "defaultTimezone" => {
-                Value::String(value)
-            }
+            "timeFormat" | "firstDayOfWeek" | "defaultReminder" | "dateFormat"
+            | "defaultTimezone" => Value::String(value),
             _ => return Err(bad()),
         };
         if !preferences::change(&mut self.record, key, value, now()) {
