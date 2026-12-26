@@ -1,12 +1,32 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '@silentsuite/core'
-import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import type { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useCalendarStore, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { expandEventsForRange } from '../../lib/calendar-grid-events'
 import { EventDialog } from '../EventDialog'
 
 // The real dialog on the real calendar store: what the picker sends is what the store saves.
+
+// A failed write restores the previous series. Acknowledge both the cut and later edits.
+vi.mock('@/app/stores/use-etebase-store', () => {
+  type Store = ReturnType<typeof useEtebaseStore.getState>
+  const state = {
+    account: {}, accountFingerprint: 'series-test', itemCache: new Map([['series', {}]]), itemCollectionMap: new Map(),
+    updateItem: async (...args: Parameters<Store['updateItem']>) => {
+      args[3]?.onSaved?.('updated')
+      return 'remote'
+    },
+    saveScopedCalendarEdit: async (request: Parameters<Store['saveScopedCalendarEdit']>[0]) => ({
+      kind: 'saved',
+      master: { uid: request.masterUid, content: request.masterContent, collectionUid: request.sourceCalendarUid, revision: 'cut' },
+      copy: { uid: request.intent, content: request.copyContent, collectionUid: request.targetCalendarUid, revision: 'future' },
+      moveUnconfirmed: false,
+    }),
+  }
+  return { useEtebaseStore: Object.assign(<T,>(selector: (s: typeof state) => T) => selector(state), { getState: () => state }) }
+})
 
 vi.mock('@/app/stores/use-auth-store', () => {
   const state = { canWrite: () => true }
@@ -32,9 +52,9 @@ vi.mock('@/app/lib/use-focus-trap', () => ({ useFocusTrap: vi.fn() }))
 const at11 = (day: number) => new Date(Date.UTC(2026, 5, day, 9))
 const local = (day: number) => new Date(2026, 5, day)
 
-function series(over: Partial<CalendarEvent> = {}): CalendarEvent {
+function series(over: Partial<CalendarEvent> = {}): StoredCalendarEvent {
   return {
-    id: 'series', uid: 'series', title: 'Standup', description: '', location: '',
+    revision: 'original', id: 'series', uid: 'series', title: 'Standup', description: '', location: '',
     startDate: at11(1), endDate: new Date(+at11(1) + 3_600_000), allDay: false, timezone: 'Europe/Berlin',
     recurrenceRule: 'FREQ=DAILY;COUNT=10', exceptions: [], alarms: [], calendarId: 'cal-a',
     created: at11(1), updated: at11(1), ...over,
@@ -54,12 +74,14 @@ const days = () => events().map((event) => expandEventsForRange([event], { start
 /** Open the first saved series on `instance`, make `change`, and confirm it for `scope`. */
 async function inDialog(instance: Date, change: () => void, scope: RegExp, button: string | RegExp = 'Done') {
   const before = events()
-  const view = renderWithIntl(<EventDialog mode="edit" event={before[0]!} instanceDate={instance} onClose={vi.fn()} />)
+  const onClose = vi.fn()
+  const view = renderWithIntl(<EventDialog mode="edit" event={before[0]!} instanceDate={instance} onClose={onClose} />)
   change()
   fireEvent.click(screen.getByRole('button', { name: button }))
   const dialog = await screen.findByRole('dialog', { name: /(Edit|Delete) recurring event/ })
   fireEvent.click(within(dialog).getByRole('button', { name: scope }))
-  await waitFor(() => expect(events()).not.toBe(before))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  expect(events()).not.toBe(before)
   view.unmount()
 }
 

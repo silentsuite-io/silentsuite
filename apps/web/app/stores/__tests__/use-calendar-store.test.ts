@@ -1760,8 +1760,7 @@ describe('useCalendarStore moves a repeating event to another day', () => {
 
   describe('a series cut on 17 June keeps its dates when its time changes', () => {
     const cutSeries = async (over: Partial<CalendarEvent> = {}) => {
-      const master = series('FREQ=WEEKLY;BYDAY=WE', over)
-      useCalendarStore.setState({ events: [master] })
+      const master = seedRemote(serializeCalendarEvent(series('FREQ=WEEKLY;BYDAY=WE', over)))
       await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this_and_future', new Date('2026-06-17T09:00:00Z'))
       return useCalendarStore.getState().events[0]!
     }
