@@ -1335,6 +1335,12 @@ describe('WEB-05 calendar update refused by the production queue', () => {
 })
 
 describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
+  const sharedFields = [
+    'CLASS:PRIVATE',
+    'URL:https://example.invalid/event',
+    'CONFERENCE;VALUE=URI;FEATURE=VIDEO:https://example.invalid/video',
+    'X-GOOGLE-CONFERENCE:https://meet.example.invalid/abc',
+  ]
   const SERIES = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -1346,6 +1352,7 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     'RRULE:FREQ=WEEKLY;COUNT=6',
     'RDATE:20270420T100000Z',
     'SUMMARY:Weekly',
+    ...sharedFields,
     'TRANSP:TRANSPARENT',
     'ATTENDEE;CN=Guest:mailto:guest@example.invalid',
     'X-EXAMPLE-PROP:keep-me',
@@ -1356,6 +1363,28 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
   beforeEach(() => {
     resetStore()
   })
+
+  const html = 'DESCRIPTION;ALTREP="data:text/html,Weekly":Hello'
+  const formatted = SERIES.replace('SUMMARY:Weekly', 'SUMMARY:Weekly\r\n' + html)
+
+  it.each(['this', 'this_and_future'] as const)('keeps formatted text on a title-only %s edit', async scope => {
+    const master = seedRemote(formatted)
+    await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Copy' }, scope, new Date('2027-03-15T10:00:00Z'))
+    expect(lastScoped().copyContent).toContain(html)
+  })
+
+  it.each(['DESCRIPTION;ALTREP="data:text/html,Own":Hello', 'DESCRIPTION:Hello', ''])(
+    'keeps the invited date’s description when changing its title: %s', async own => {
+      const master = seedRemote(formatted.replace('END:VEVENT', [
+        'X-SILENTSUITE-INVITE:1', 'END:VEVENT', 'BEGIN:VEVENT', 'UID:web03-series',
+        'RECURRENCE-ID:20270315T100000Z', 'DTSTART:20270315T150000Z', 'DTEND:20270315T160000Z',
+        'SUMMARY:Moved', own, 'END:VEVENT',
+      ].filter(Boolean).join('\r\n')))
+      await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Renamed' }, 'this', new Date('2027-03-15T10:00:00Z'))
+      const saved = deserializeCalendarEvent(lastUpdated())
+      expect(saved.overrides?.[0]?.filter(line => line.startsWith('DESCRIPTION'))).toEqual([own || html])
+    },
+  )
 
   it('a title edit uploads the attendee, transparency and extra properties unchanged', async () => {
     const event = seedRemote(SERIES)
@@ -1369,12 +1398,13 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     expect(uploaded).toMatch(/^RDATE:20270420T100000Z$/m)
   })
 
-  it('a "this" copy gets a new item without the series\' retained lines; the master keeps them', async () => {
+  it('a "this" copy gets a new item with its privacy and links; the master keeps them', async () => {
     const master = seedRemote(SERIES)
     await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Copy' }, 'this', new Date('2027-03-08T10:00:00Z'))
 
     const copy = lastScoped().copyContent
     expect(copy).toMatch(/^SUMMARY:Copy$/m)
+    expect(copy.split('\r\n')).toEqual(expect.arrayContaining(sharedFields))
     expect(copy).not.toMatch(/^(RDATE|ATTENDEE|X-EXAMPLE-PROP)[;:]/m)
     const masterIcs = lastScoped().masterContent
     expect(masterIcs).toMatch(/^RDATE:20270420T100000Z$/m)
@@ -1386,6 +1416,7 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
     await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Split' }, 'this_and_future', new Date('2027-03-15T10:00:00Z'))
 
     const series = lastScoped().copyContent
+    expect(series.split('\r\n')).toEqual(expect.arrayContaining(sharedFields))
     expect(series).toMatch(/^RDATE:20270420T100000Z$/m)
     expect(series).not.toMatch(/^(ATTENDEE|X-EXAMPLE-PROP)[;:]/m)
     const masterIcs = lastScoped().masterContent
@@ -1700,6 +1731,47 @@ describe('useCalendarStore moves a repeating event to another day', () => {
     expect(starts(useCalendarStore.getState().events)).toEqual(at9(...expected))
   })
 
+  describe('a series cut on 17 June keeps its dates when its time changes', () => {
+    const cutSeries = async (over: Partial<CalendarEvent> = {}) => {
+      const master = series('FREQ=WEEKLY;BYDAY=WE', over)
+      useCalendarStore.setState({ events: [master] })
+      await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this_and_future', new Date('2026-06-17T09:00:00Z'))
+      return useCalendarStore.getState().events[0]!
+    }
+    const retime = async (event: CalendarEvent, hours: number, scope: 'all' | 'this_and_future' = 'all', slot = event.startDate, patch: Partial<CalendarEvent> = {}) => {
+      const startDate = new Date(+slot + hours * HOUR)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { startDate, endDate: new Date(+startDate + HOUR / 2), ...patch }, scope, slot)
+      return starts(useCalendarStore.getState().events)
+    }
+
+    it.each([['earlier', -1, 'T08:00'], ['later', 3, 'T12:00']])('all events, %s', async (_name, hours, time) => {
+      expect(await retime(await cutSeries(), hours)).toEqual([`2026-06-03${time}`, `2026-06-10${time}`])
+    })
+
+    it('this and all future events, earlier', async () => {
+      expect(await retime(await cutSeries(), -1, 'this_and_future', new Date('2026-06-10T09:00:00Z'))).toEqual(['2026-06-03T09:00', '2026-06-10T08:00'])
+    })
+
+    it('in a zone further east', async () => {
+      const event = await cutSeries({ timezone: 'Europe/Berlin' })
+      // 11:00 in Berlin becomes 11:00 in Tokyo.
+      expect(await retime(event, -7, 'all', event.startDate, { timezone: 'Asia/Tokyo' })).toEqual(['2026-06-03T02:00', '2026-06-10T02:00'])
+    })
+
+    it('an end on the last event itself still lets it in at a later time', async () => {
+      const event = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T090000Z')
+      useCalendarStore.setState({ events: [event] })
+      expect(await retime(event, 2)).toEqual(['2026-06-03T11:00', '2026-06-10T11:00'])
+    })
+
+    it('an end at the close of a day stays as chosen', async () => {
+      const event = series('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T235959Z')
+      useCalendarStore.setState({ events: [event] })
+      await retime(event, 2)
+      expect(useCalendarStore.getState().events[0]!.recurrenceRule).toBe('FREQ=WEEKLY;BYDAY=WE;UNTIL=20260610T235959Z')
+    })
+  })
+
   it('this and all future events: each part has its share of a number of events', async () => {
     const master = series('FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=7', { startDate: new Date('2026-06-01T09:00:00Z') })
     useCalendarStore.setState({ events: [master] })
@@ -1860,7 +1932,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
     expect(uploaded).toContain(OVERRIDE.join('\r\n'))
   })
 
-  it('an "all events" start-time edit keeps the override as it is', async () => {
+  it('an "all events" start-time edit keeps the override for its date, at its own time', async () => {
     const event = seedRemote(ITEM)
     await useCalendarStore.getState().updateRecurringEvent(event.id, {
       startDate: new Date('2027-03-01T10:00:00Z'),
@@ -1869,7 +1941,84 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
 
     const uploaded = lastUpdated()
     expect(uploaded).toContain(VTIMEZONE.join('\r\n'))
-    expect(uploaded).toContain(OVERRIDE.join('\r\n'))
+    expect(uploaded).toContain(OVERRIDE.join('\r\n').replace('RECURRENCE-ID;TZID=Europe/Berlin:20270315T100000', 'RECURRENCE-ID;TZID=Europe/Berlin:20270315T110000'))
+  })
+
+  describe('a series with a moved and a cancelled date', () => {
+    /** Weekly at 10:00 from 1 March 2027: the 15th is moved to the 17th at 15:00, the 22nd is cancelled. */
+    const item = (tzid: string) => {
+      const at = (name: string, value: string) => (tzid ? `${name};TZID=${tzid}:${value}` : `${name}:${value}`)
+      return [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('DTSTART', '20270301T100000'), at('DTEND', '20270301T110000'),
+        'RRULE:FREQ=WEEKLY;COUNT=5', 'SUMMARY:Weekly', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('RECURRENCE-ID', '20270315T100000'),
+        at('DTSTART', '20270317T150000'), at('DTEND', '20270317T160000'), 'SUMMARY:Moved', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:changed-dates', at('RECURRENCE-ID', '20270322T100000'),
+        at('DTSTART', '20270322T100000'), 'STATUS:CANCELLED', 'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n')
+    }
+    const HOUR = 3_600_000
+    const shown = (...contents: string[]) => expandEventsForRange(
+      contents.map((content) => deserializeCalendarEvent(content)), { start: new Date(2027, 1, 1), end: new Date(2027, 4, 1) },
+    ).sort((a, b) => +a.startDate - +b.startDate)
+    const days = (events: ReturnType<typeof shown>, timeZone = 'Europe/Berlin') =>
+      events.map((entry) => Number(entry.startDate.toLocaleDateString('en-US', { day: 'numeric', timeZone })))
+
+    it.each([['zoned', 'Europe/Berlin'], ['Windows zone', 'W. Europe Standard Time'], ['floating', '']])('all events, %s: a new time keeps both', async (_name, tzid) => {
+      const event = seedRemote(item(tzid))
+      const zone = tzid ? 'Europe/Berlin' : Intl.DateTimeFormat().resolvedOptions().timeZone
+      expect(days(shown(item(tzid)), zone)).toEqual([1, 8, 17, 29])
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate: new Date(+event.startDate + HOUR), endDate: new Date(+event.endDate + HOUR),
+      }, 'all', event.startDate)
+
+      const after = shown(lastUpdated())
+      expect(days(after, zone)).toEqual([1, 8, 17, 29])
+      expect(+after[2]!.startDate).toBe(+shown(item(tzid))[2]!.startDate)
+    })
+
+    it('all events: a new time zone keeps both', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        timezone: 'America/New_York', startDate: new Date('2027-03-01T15:00:00Z'), endDate: new Date('2027-03-01T16:00:00Z'),
+      }, 'all', event.startDate)
+
+      expect(shown(lastUpdated()).map((entry) => entry.startDate.toISOString().slice(0, 16)))
+        .toEqual(['2027-03-01T15:00', '2027-03-08T15:00', '2027-03-17T14:00', '2027-03-29T14:00'])
+    })
+
+    it.each([
+      ['another place', {}, [1, 8, 17, 29]],
+      ['a new time', { startDate: new Date('2027-03-08T11:00:00Z'), endDate: new Date('2027-03-08T12:00:00Z') }, [1, 8, 17, 29]],
+      // The dates that were not changed move from Monday to Tuesday.
+      ['a new day', { startDate: new Date('2027-03-09T09:00:00Z'), endDate: new Date('2027-03-09T10:00:00Z') }, [1, 9, 17, 30]],
+    ])('this and all future events, %s: the new series keeps both', async (_name, times, expected) => {
+      const event = seedRemote(item('Europe/Berlin').replace('SUMMARY:Moved', 'SUMMARY:Moved\r\nORGANIZER:mailto:host@example.com\r\nATTENDEE:mailto:guest@example.com'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { ...times, location: 'Room 2' }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      const { masterContent, copyContent } = lastScoped()
+      const after = shown(masterContent, copyContent)
+      expect(days(after)).toEqual(expected)
+      expect(after[2]).toMatchObject({ title: 'Moved', location: 'Room 2', startDate: new Date('2027-03-17T14:00:00Z') })
+      expect(masterContent).not.toMatch(/^RECURRENCE-ID/m)
+      expect(copyContent).not.toMatch(/^(UID:changed-dates|ORGANIZER|ATTENDEE)/m)
+    })
+
+    it('this and all future events that no longer repeat: the single event takes no later changed dates', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { recurrenceRule: null }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      expect(lastScoped().copyContent).not.toMatch(/^(RRULE|RECURRENCE-ID)/m)
+      expect(days(shown(lastScoped().masterContent, lastScoped().copyContent))).toEqual([1, 8])
+    })
+
+    it('this and all future events: an earlier changed date stays with the original only', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Later' }, 'this_and_future', new Date('2027-03-29T08:00:00Z'))
+      expect(lastScoped().masterContent.match(/^RECURRENCE-ID/gm)).toHaveLength(2)
+      expect(lastScoped().copyContent).not.toMatch(/^RECURRENCE-ID/m)
+    })
   })
 
   it('deleting the overridden occurrence ("this") removes its override; another occurrence keeps it', async () => {
@@ -2409,5 +2558,78 @@ describe('useCalendarStore shows an event again when its delete neither reached 
 
     expect(etebaseMock.state.deleteItem).toHaveBeenCalledOnce()
     expect(useCalendarStore.getState().events).toEqual([])
+  })
+})
+
+describe('all-day series around a clock change', () => {
+  const previousTZ = process.env.TZ
+  beforeEach(() => {
+    resetStore()
+    process.env.TZ = 'Europe/Berlin'
+  })
+  afterEach(() => {
+    if (previousTZ === undefined) delete process.env.TZ
+    else process.env.TZ = previousTZ
+  })
+
+  const series = (start: string, end: string) => [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',
+    'BEGIN:VEVENT', 'UID:all-day', `DTSTART;VALUE=DATE:${start}`, `DTEND;VALUE=DATE:${end}`, 'RRULE:FREQ=WEEKLY', 'SUMMARY:Weekend', 'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')
+  const lastDays = (ics: string) => [
+    ...new Set(expandEventsForRange([deserializeCalendarEvent(ics)], { start: new Date(2026, 2, 1), end: new Date(2026, 11, 1) })
+      .map((entry) => `${entry.startDate.getDay()}-${entry.endDate.getDay()} ${entry.endDate.getHours()}`)),
+  ]
+
+  it.each([
+    ['a weekend, over the autumn change', '20260905', '20260907', '6-1 0'],
+    ['a Sunday, over the autumn change', '20260906', '20260907', '0-1 0'],
+    ['a Sunday that starts on the spring change', '20260329', '20260330', '0-1 0'],
+  ])('%s: every date has its full days', (_name, start, end, expected) => {
+    expect(lastDays(series(start, end))).toEqual([expected])
+  })
+
+  it.each([
+    ['20260905', '20260907', '20261024', '20261026'],
+    ['20260906', '20260907', '20261025', '20261026'],
+  ])('a series from %s to %s renamed from the clock change on is saved with its full days', async (start, end, from, to) => {
+    const slot = new Date(2026, 9, Number(from.slice(6)))
+    const master = seedRemote(series(start, end))
+    for (const scope of ['this', 'this_and_future'] as const) {
+      useCalendarStore.setState({ events: [master] })
+      await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Renamed' }, scope, slot)
+      expect(lastScoped().copyContent).toMatch(new RegExp(`^DTSTART;VALUE=DATE:${from}\\r?\\nDTEND;VALUE=DATE:${to}\\r?$`, 'm'))
+    }
+  })
+})
+
+describe('privacy and meeting links on a changed date', () => {
+  beforeEach(resetStore)
+
+  it.each([false, true])('prefers the date’s own fields and inherits missing fields (first invitation: %s)', async (invite) => {
+    const { withInvitation } = await import('@silentsuite/core')
+    const master = seedRemote([
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:weekly', 'DTSTART:20270301T100000Z', 'DTEND:20270301T110000Z',
+      'RRULE:FREQ=WEEKLY;COUNT=4', 'SUMMARY:Weekly', 'CLASS:PUBLIC', 'URL:https://example.invalid/series',
+      'CONFERENCE:https://example.invalid/call', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:weekly', 'RECURRENCE-ID:20270315T100000Z',
+      'DTSTART:20270315T150000Z', 'DTEND:20270315T160000Z', 'SUMMARY:Moved',
+      'CLASS:PRIVATE', 'URL:https://example.invalid/own', 'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n'))
+    const patch = invite
+      ? { uid: 'new-uid', unknownProperties: withInvitation(undefined, {
+          organizer: 'o@example.invalid', guests: ['g@example.invalid'], sequence: 0, stamp: '20270101T000000Z',
+        }) }
+      : { location: 'Room 2' }
+    await useCalendarStore.getState().updateRecurringEvent(master.id, patch, 'this', new Date('2027-03-15T10:00:00Z'))
+    const lines = lastScoped().copyContent.split('\r\n')
+    expect(lines).toContain('CLASS:PRIVATE')
+    expect(lines).not.toContain('CLASS:PUBLIC')
+    expect(lines).toContain('URL:https://example.invalid/own')
+    expect(lines).not.toContain('URL:https://example.invalid/series')
+    expect(lines).toContain('CONFERENCE:https://example.invalid/call')
+    expect(lines.some((line: string) => line.startsWith('ATTENDEE'))).toBe(invite)
   })
 })

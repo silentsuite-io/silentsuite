@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { resolveTimeZone, untilTimeBefore } from '@silentsuite/core'
-import { formatDateForInputInZone, instantFromWallClock } from '@/app/lib/tz'
+import { instantFromWallClock } from '@/app/lib/tz'
 
 type Frequency = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'
 
@@ -34,6 +34,8 @@ interface RecurrencePickerProps {
   allDay: boolean
   /** The timed series' zone (IANA or 'UTC'); undefined for a floating series. Unused when all-day. */
   timeZone: string | undefined
+  /** The last day (YYYY-MM-DD) the UNTIL of the opened rule lets in, from core's recurrenceLastDay. */
+  lastDay: string | undefined
 }
 
 /** How "Ends on" writes UNTIL: a DATE, a floating date-time, or a UTC date-time for this zone. */
@@ -80,19 +82,6 @@ function parseCount(rrule: string | null): number | undefined {
   if (!rrule) return undefined
   const match = rrule.match(/COUNT=(\d+)/)
   return match ? parseInt(match[1], 10) : undefined
-}
-
-/** The last day (YYYY-MM-DD) of a rule's UNTIL, a UTC date-time taken as its date in the series zone. */
-function parseUntil(rrule: string | null, form: UntilForm): string | undefined {
-  if (!rrule) return undefined
-  const match = rrule.match(/UNTIL=(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/)
-  if (!match) return undefined
-  const [, y, mo, d, h, mi, sec, utc] = match
-  if (!utc) return `${y}-${mo}-${d}`
-  const instant = new Date(Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!, +sec!))
-  // All-day and floating series expand in the host zone, so their UTC UNTIL ends on its host date.
-  const zone = form.kind === 'zoned' ? form.zone : Intl.DateTimeFormat().resolvedOptions().timeZone
-  return formatDateForInputInZone(instant, zone)
 }
 
 type EndType = 'never' | 'count' | 'until'
@@ -145,7 +134,7 @@ function endParts(endType: EndType, count: number, until: string, form: UntilFor
   }
 }
 
-export function RecurrencePicker({ value, onChange, disabled = false, allDay, timeZone }: RecurrencePickerProps) {
+export function RecurrencePicker({ value, onChange, disabled = false, allDay, timeZone, lastDay }: RecurrencePickerProps) {
   const t = useTranslations('CalendarEditorRecurrence')
   const untilForm = useMemo(() => untilFormOf(allDay, timeZone), [allDay, timeZone])
   const [showCustom, setShowCustom] = useState(false)
@@ -153,11 +142,11 @@ export function RecurrencePicker({ value, onChange, disabled = false, allDay, ti
   const [interval, setInterval] = useState(() => parseInterval(value))
   const [endType, setEndType] = useState<EndType>(() => {
     if (parseCount(value)) return 'count'
-    if (parseUntil(value, untilForm)) return 'until'
+    if (lastDay) return 'until'
     return 'never'
   })
   const [count, setCount] = useState(() => parseCount(value) ?? 10)
-  const [until, setUntil] = useState(() => parseUntil(value, untilForm) ?? '')
+  const [until, setUntil] = useState(lastDay ?? '')
 
   // Edits change only the part the user touched; the rest of the current rule is kept.
   const edit = useCallback(

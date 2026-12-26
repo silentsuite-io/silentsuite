@@ -20,7 +20,7 @@ import { BirthdayContactLink } from './BirthdayContactLink'
 import { RecurrencePicker } from './RecurrencePicker'
 import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDialog'
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
-import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, validStartWallClock } from '@silentsuite/core'
+import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
 import { TimeInput } from '@/app/components/time-input'
@@ -179,6 +179,8 @@ function alarmToVAlarm(minutes: string, title: string, allDay: boolean): VAlarm 
   return {
     action: 'DISPLAY' as const,
     trigger: buildAlarmTrigger(Number(normalized)),
+    // Other clients still get a standard duration. Distinguish a chosen clock time from an imported interval.
+    ...(allDay ? { triggerParams: { 'X-SILENTSUITE-LOCAL': 'TRUE' } } : {}),
     description: title.trim(),
   }
 }
@@ -1787,12 +1789,14 @@ export function EventDialog({
                       value={recurrenceRule}
                       onChange={setRecurrenceRule}
                       disabled={!canWrite || isConnected || hostedCreate}
-                      allDay={allDay}
+                      // A date in another time form than its series leaves the series in its own form.
+                      allDay={ownForm ? event.allDay : allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
-                      timeZone={isEdit && !zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)
+                      timeZone={isEdit && (ownForm || (!zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)))
                         ? (event.timezone ?? (event.floating ? undefined : 'UTC'))
                         : timezone}
+                      lastDay={isEdit ? recurrenceLastDay(event) : undefined}
                     />
                   </div>
                 </div>

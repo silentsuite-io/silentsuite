@@ -260,9 +260,12 @@ export {
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
   movedSeriesTimes,
+  recurrenceLastDay,
   recurrenceMovedWith,
+  retimedRecurrenceRule,
   shiftRecurrenceExclusions,
   overridesWithout,
+  overridesAfter,
   overridesBefore,
   overridesInForm,
 } from './models/calendar-event.js';
