@@ -89,6 +89,15 @@
       "expected": [["task:U_absolute_0_20260307T100000Z", "2026-03-07T10:00:00Z"]]
     },
     {
+      "name": "A repeating task with a date-only start keeps its due hour across a clock change",
+      "ics": "BEGIN:VTODO\r\nUID:M\r\nDTSTART;VALUE=DATE:20260307\r\nDUE;TZID=America/New_York:20260307T170000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:PT0S\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [
+        ["task:M_1772859600000_PT0S_end_0", "2026-03-07T22:00:00Z"],
+        ["task:M_1772946000000_PT0S_end_0", "2026-03-08T21:00:00Z"],
+        ["task:M_1773028800000_PT0S_end_0", "2026-03-09T21:00:00Z"]
+      ]
+    },
+    {
       "name": "Deletion removes all pending IDs",
       "ics": null,
       "previous": [["D_1773028800000_PT0S", "2026-03-09T04:00:00Z"]],

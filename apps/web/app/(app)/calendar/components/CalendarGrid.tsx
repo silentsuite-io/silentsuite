@@ -200,69 +200,15 @@ function snapTo30Min(date: Date, timeZone: string): Date {
 const DEFAULT_DAY_START_HOUR = 7
 const DEFAULT_DAY_END_HOUR = 23
 
-/** Find the display event under the cursor by matching click coordinates to day column + time */
 /** The event behind a grid item carries an invitation managed here. */
 function isInvitedMaster(masterId: string): boolean {
   const master = useCalendarStore.getState().events.find((e) => e.id === masterId)
   return !!master && isInvitedEvent(master)
 }
 
-function findEventAtPosition(
-  clientX: number,
-  clientY: number,
-  wrapperEl: HTMLElement,
-  gridEl: HTMLElement,
-  viewRange: DateRange,
-  displayEvents: DisplayEvent[],
-  getTimeFromY: (clientY: number, gridEl: HTMLElement) => number,
-): DisplayEvent | null {
-  // Determine which day column the click is in
-  const dayCols = wrapperEl.querySelectorAll('.sx__time-grid-day')
-  let dayIndex = -1
-  for (let i = 0; i < dayCols.length; i++) {
-    const rect = (dayCols[i] as HTMLElement).getBoundingClientRect()
-    if (clientX >= rect.left && clientX <= rect.right) {
-      dayIndex = i
-      break
-    }
-  }
-  if (dayIndex < 0) return null
-
-  const colDate = new Date(viewRange.start)
-  colDate.setDate(colDate.getDate() + dayIndex)
-
-  // Determine the fractional hour from Y coordinate
-  const hour = getTimeFromY(clientY, gridEl)
-  const clickTime = new Date(
-    colDate.getFullYear(),
-    colDate.getMonth(),
-    colDate.getDate(),
-    Math.floor(hour),
-    Math.round((hour % 1) * 60),
-  )
-
-  // Find timed events on this day that contain the click time
-  const candidates = displayEvents.filter((ev) => {
-    if (ev.allDay) return false
-    const sameDay =
-      ev.startDate.getFullYear() === colDate.getFullYear() &&
-      ev.startDate.getMonth() === colDate.getMonth() &&
-      ev.startDate.getDate() === colDate.getDate()
-    // A zero-length event is drawn as a short chip; hit-test the chip, not its zero length.
-    const end = ev.endDate.getTime() === ev.startDate.getTime()
-      ? new Date(ev.startDate.getTime() + ZERO_LENGTH_DISPLAY_MS)
-      : ev.endDate
-    return sameDay && ev.startDate <= clickTime && end > clickTime
-  })
-
-  if (candidates.length === 0) return null
-  // When overlapping, prefer the shortest event (most specific)
-  return candidates.sort(
-    (a, b) =>
-      a.endDate.getTime() -
-      a.startDate.getTime() -
-      (b.endDate.getTime() - b.startDate.getTime()),
-  )[0]
+/** The event's start as the grid shows it: its wall clock in the grid's zone, in browser-local fields. */
+function shownStartOf(event: DisplayEvent, timeZone: string): Date {
+  return event.floating ? event.startDate : floatingFromDisplay(event.startDate, timeZone)
 }
 
 export interface SlotClickEvent {
@@ -436,6 +382,9 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     originalStart: Date
     originalEnd: Date
     duration: number
+    shownStart: Date
+    /** The hour in the grid at which the event was grabbed. */
+    grabHour: number
     startY: number
     startX: number
     startTime: number // Date.now() for hold detection
@@ -496,6 +445,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     masterId: string
     originalStart: Date
     originalEnd: Date
+    shownStart: Date
     startY: number
   } | null>(null)
   const [dragResizePreview, setDragResizePreview] = useState<{
@@ -967,18 +917,23 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [userTz],
   )
 
+  /** The start hour of the dragged event with the pointer at `clientY`: moved as far as the pointer, in half hours. */
+  const getMovedStartHour = useCallback(
+    (clientY: number, gridEl: HTMLElement, { shownStart, grabHour, duration }: NonNullable<typeof dragMoveStartRef.current>): number => {
+      const moved = Math.round((getTimeFromY(clientY, gridEl) - grabHour) * 2) / 2
+      const maxStartHour = displayDayEndHour - duration / (60 * 60 * 1000)
+      return Math.max(displayDayStartHour, Math.min(shownStart.getHours() + shownStart.getMinutes() / 60 + moved, maxStartHour))
+    },
+    [getTimeFromY, displayDayStartHour, displayDayEndHour],
+  )
+
   /** Shared helper: compute drag-move preview from cursor coordinates */
   const updateDragMovePosition = useCallback(
     (clientX: number, clientY: number, wrapper: HTMLElement, gridEl: HTMLElement) => {
       const dayInfo = getDayColumnInfo(clientX, wrapper)
       if (!dayInfo || !dragMoveStartRef.current) return
 
-      const hour = getTimeFromY(clientY, gridEl)
-      const snappedHour = Math.round(hour * 2) / 2
-
-      const durationHours = dragMoveStartRef.current.duration / (60 * 60 * 1000)
-      const maxStartHour = displayDayEndHour - durationHours
-      const clampedHour = Math.max(displayDayStartHour, Math.min(snappedHour, maxStartHour))
+      const clampedHour = getMovedStartHour(clientY, gridEl, dragMoveStartRef.current)
       const clampedStart = buildDateFromHour(dayInfo.date, clampedHour)
       const clampedEnd = new Date(clampedStart.getTime() + dragMoveStartRef.current.duration)
 
@@ -1020,7 +975,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         newEnd: clampedEnd,
       })
     },
-    [getDayColumnInfo, getTimeFromY, buildDateFromHour, use12h, locale, userTz, displayDayStartHour, displayDayEndHour, displayEvents],
+    [getDayColumnInfo, getMovedStartHour, buildDateFromHour, use12h, locale, userTz, displayDayStartHour, displayDayEndHour, displayEvents],
   )
 
   /** Shared helper: complete drag-move drop */
@@ -1049,11 +1004,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       const dayInfo = getDayColumnInfo(clientX, wrapper)
       if (!dayInfo) return
 
-      const hour = getTimeFromY(clientY, gridEl)
-      const snappedHour = Math.round(hour * 2) / 2
-      const durationHours = moveStart.duration / (60 * 60 * 1000)
-      const maxStartHour = displayDayEndHour - durationHours
-      const clampedHour = Math.max(displayDayStartHour, Math.min(snappedHour, maxStartHour))
+      const clampedHour = getMovedStartHour(clientY, gridEl, moveStart)
       const droppedStart = buildDateFromHour(dayInfo.date, clampedHour)
       // A floating event keeps the wall clock it was dropped at, as the grid shows it.
       const floating = displayEvents.find((event) => event.id === moveStart.eventId)?.floating
@@ -1082,7 +1033,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDragMovingRef.current = false
       }, 100)
     },
-    [getDayColumnInfo, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, displayDayStartHour, displayDayEndHour, displayEvents, userTz],
+    [getDayColumnInfo, getMovedStartHour, buildDateFromHour, openOccurrence, updateEvent, displayEvents, userTz],
   )
 
   // Track mouse position for event click anchoring + drag-to-select start
@@ -1111,15 +1062,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         const eventRect = eventEl.getBoundingClientRect()
         const isNearBottom = e.clientY > eventRect.bottom - 6
 
-        const event = findEventAtPosition(
-          e.clientX,
-          e.clientY,
-          wrapper,
-          gridEl,
-          viewRange,
-          displayEvents,
-          getTimeFromY,
-        )
+        const event = displayEventMapRef.current.get(eventEl.dataset.eventId ?? '')
         if (!event) return
         // A generated birthday is read-only: no move or resize gesture starts. An invited event
         // changes only in its editor, which offers to tell the guests.
@@ -1132,6 +1075,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
             masterId: event.masterId,
             originalStart: event.startDate,
             originalEnd: event.endDate,
+            shownStart: shownStartOf(event, userTz),
             startY: e.clientY,
           }
           isDragResizingRef.current = false
@@ -1146,6 +1090,8 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           originalStart: event.startDate,
           originalEnd: event.endDate,
           duration: event.endDate.getTime() - event.startDate.getTime(),
+          shownStart: shownStartOf(event, userTz),
+          grabHour: getTimeFromY(e.clientY, gridEl),
           startY: e.clientY,
           startX: e.clientX,
           startTime: Date.now(),
@@ -1177,7 +1123,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       isDraggingRef.current = false
       dragEndTimeRef.current = null
     },
-    [effectiveView, getDayColumnInfo, getTimeFromY, buildDateFromHour, viewRange, displayEvents],
+    [canWrite, effectiveView, getDayColumnInfo, getTimeFromY, buildDateFromHour, userTz],
   )
 
   const handleMouseMove = useCallback(
@@ -1221,7 +1167,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         const snappedHour = Math.round(hour * 2) / 2 // snap to 30min
 
         // Compute original start hour for minimum enforcement (30 min minimum)
-        const origStart = dragResizeStartRef.current.originalStart
+        const origStart = dragResizeStartRef.current.shownStart
         const origStartHour =
           origStart.getHours() + origStart.getMinutes() / 60
         const minEndHour = origStartHour + 0.5 // 30 min minimum
@@ -1266,7 +1212,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           wrapperRect.top
         const heightPx = (clampedEndHour - origStartHour) * pixelsPerHour
 
-        const timeLabel = `${origStart.toLocaleTimeString(locale, {
+        const timeLabel = `${buildDateFromHour(origStart, origStartHour).toLocaleTimeString(locale, {
           hour: 'numeric',
           minute: '2-digit',
           hour12: use12h,
@@ -1450,7 +1396,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
         const hour = getTimeFromY(e.clientY, gridEl)
         const snappedHour = Math.round(hour * 2) / 2
-        const origStart = resizeStart.originalStart
+        const origStart = resizeStart.shownStart
         const origStartHour = origStart.getHours() + origStart.getMinutes() / 60
         const minEndHour = origStartHour + 0.5
         const clampedEndHour = Math.max(minEndHour, Math.min(snappedHour, displayDayEndHour))
@@ -1565,7 +1511,8 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       if (effectiveView === 'month') return
       const touch = e.touches[0]
       const target = touch.target as HTMLElement
-      if (!target.closest('.sx__time-grid-event')) return
+      const eventEl = target.closest<HTMLElement>('.sx__time-grid-event')
+      if (!eventEl) return
       if (!isTimeGridGestureEligible(target)) return
 
       const wrapper = e.currentTarget as HTMLElement
@@ -1574,15 +1521,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       ) as HTMLElement | null
       if (!gridEl) return
 
-      const event = findEventAtPosition(
-        touch.clientX,
-        touch.clientY,
-        wrapper,
-        gridEl,
-        viewRange,
-        displayEvents,
-        getTimeFromY,
-      )
+      const event = displayEventMapRef.current.get(eventEl.dataset.eventId ?? '')
       if (!event) return
       if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
 
@@ -1601,6 +1540,8 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           originalStart: event.startDate,
           originalEnd: event.endDate,
           duration: event.endDate.getTime() - event.startDate.getTime(),
+          shownStart: shownStartOf(event, userTz),
+          grabHour: getTimeFromY(startY, gridEl),
           startY,
           startX,
           startTime: 0, // Already past threshold
@@ -1611,7 +1552,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         if (navigator.vibrate) navigator.vibrate(50)
       }, 500)
     },
-    [effectiveView, viewRange, displayEvents, getTimeFromY],
+    [effectiveView, getTimeFromY, userTz],
   )
 
   const handleTouchMove = useCallback(

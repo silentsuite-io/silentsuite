@@ -305,6 +305,34 @@ describe('useContactStore', () => {
       expect(getFilteredContacts([...mockContacts, accented], query).map((c) => c.id)).toEqual(['3'])
     })
 
+    it.each(['dusseldorf', 'konigsallee 5', 'Düsseldorf 40212', 'Deutschland', 'Postfach 7, links', 'geschaftsfuhrer'])('finds an address or job title: %s', (query) => {
+      const work = {
+        ...mockContacts[0]!, id: '3', title: 'Geschäftsführer',
+        addresses: [{ type: 'work', poBox: 'Postfach 7\\, links', street: 'Königsallee 5', city: 'Düsseldorf', state: '', postalCode: '40212', country: 'Deutschland' }],
+      }
+      expect(getFilteredContacts([...mockContacts, work], query).map((c) => c.id)).toEqual(['3'])
+    })
+
+    it.each(['Işık', 'IŞIK', 'Ελλάδα', 'Київ', '東京'])('still finds the exact text in other languages: %s', (query) => {
+      const local = {
+        ...mockContacts[0]!, id: '3', displayName: 'Işık', title: 'Ελλάδα',
+        addresses: [{ type: 'home', street: '東京', city: 'Київ', state: '', postalCode: '', country: '' }],
+      }
+      expect(getFilteredContacts([...mockContacts, local], query).map((c) => c.id)).toEqual(['3'])
+    })
+
+    it('folds a contact again only after it changed', () => {
+      const contact = { ...mockContacts[0]! }
+      expect(getFilteredContacts([contact], 'zürich')).toEqual([])
+      const normalize = vi.spyOn(String.prototype, 'normalize')
+      getFilteredContacts([contact], 'zuri')
+      // The query only (NFKD and NFC).
+      expect(normalize).toHaveBeenCalledTimes(2)
+      normalize.mockRestore()
+      contact.title = 'Zürich office'
+      expect(getFilteredContacts([contact], 'zurich')).toEqual([contact])
+    })
+
     it('matches by categories/labels', () => {
       const tagged: Contact[] = [
         {

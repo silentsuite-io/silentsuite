@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -177,6 +177,25 @@ function mergeEventPatch(base: CalendarEvent, patch: Partial<CalendarEvent>): Ca
   return { ...merged, ...overridesInForm(base, merged) }
 }
 
+function readOverride(master: CalendarEvent, instanceDate: Date) {
+  const block = overrideBlockAt(master, instanceDate)
+  try {
+    return block ? fromVEvent(block.join('\r\n')) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A moved date may have its own privacy or meeting links. Inherit only fields it didn't set.
+function scopedProperties(master: CalendarEvent, extra?: string[], own?: CalendarEvent) {
+  const keep = (line: string) => /^(CLASS|URL|CONFERENCE|X-GOOGLE-CONFERENCE)[;:]/i.test(line)
+  const name = (line: string) => line.split(/[;:]/, 1)[0]!.toUpperCase()
+  const fields = own?.unknownProperties?.filter(keep) ?? []
+  const replaced = new Set([...fields, ...(extra ?? [])].map(name))
+  const inherited = master.unknownProperties?.filter(line => keep(line) && !replaced.has(name(line))) ?? []
+  return fields.length || inherited.length ? [...inherited, ...fields, ...(extra ?? [])] : extra
+}
+
 /**
  * A scoped copy (this / this and future) takes the selected occurrence as its DTSTART. Its wall
  * clock comes from the series itself; it is kept only when that wall time lies in a DST gap, and
@@ -194,8 +213,8 @@ function withOccurrenceWallClock(base: CalendarEvent, master: CalendarEvent, ins
 /**
  * A scoped copy is a new item with a new UID. The series' retained raw lines (RECURRENCE-ID,
  * attendees and the like) and its overrides describe the original item, so the copy starts
- * without them, as it did before they were kept. A "this and future" split moves later RDATEs
- * separately. VTIMEZONE blocks still describe the copy's TZID and stay.
+ * without them except for privacy and links. A "this and future" split moves later RDATEs and
+ * overrides separately. VTIMEZONE blocks still describe the copy's TZID and stay.
  */
 const WITHOUT_RETAINED_CONTENT = {
   unknownProperties: undefined,
@@ -311,7 +330,7 @@ async function syncEventToEtebase(
       if (itemInCache) {
         const currentCollectionUid = etebase.itemCollectionMap.get(event.id) ?? sourceCalendarId
         if (event.calendarId && currentCollectionUid && event.calendarId !== currentCollectionUid) {
-          // Offline a plain move is queued below, which holds no revision.
+          // An offline move can try the queue below, which holds no revision.
           const atRevision = quiet || navigator.onLine
           const held = atRevision ? savedRevisionOf(etebase.itemCache.get(event.id)) : null
           if ((quiet && !held) || (held && (expectedRevision ?? held) !== held)) {
@@ -351,7 +370,7 @@ async function syncEventToEtebase(
     }
   } catch (err) {
     try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
-    const { enqueue, isOfflineError, isQueueStorageFailure } = await import('@/app/lib/offline-queue')
+    const { enqueue, isOfflineError, isQueueStorageFailure, OfflineQueueRefusedError } = await import('@/app/lib/offline-queue')
     if (!isOfflineError(err)) {
       if (!quiet) showErrorToast('Failed to save event. Please try again.')
     } else if (mode === 'update' && content) {
@@ -377,8 +396,8 @@ async function syncEventToEtebase(
           report.outcome = 'queued'
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return null
-          if (!isQueueStorageFailure(queueError)) throw queueError
-          // The queue did not take the move (a full disk): said, as for a send that failed.
+          if (!isQueueStorageFailure(queueError) && !(queueError instanceof OfflineQueueRefusedError)) throw queueError
+          // A refused move must reach the same rollback as a storage failure.
           try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
           console.error('[calendar-store] Failed to queue event move', getSafeErrorDetails(queueError))
           showErrorToast('Failed to save event. Please try again.')
@@ -866,13 +885,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }, master, instanceDate)
       // A date edited before keeps its own labels, reminders, retained lines and subcomponents
       // unless this edit changes them; the series' are only the starting point of a new one.
-      const previous = overrideBlockAt(master, instanceDate)
-      let own: CalendarEvent | undefined
-      try {
-        own = previous ? fromVEvent(previous.join('\r\n')) : undefined
-      } catch {
-        own = undefined
-      }
+      const own = readOverride(master, instanceDate)
       const base = own
         ? { ...slot, categories: own.categories, alarms: own.alarms, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
         : slot
@@ -925,6 +938,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           }, master, instanceDate)
         const standaloneEvent: StoredCalendarEvent = {
           ...mergeEventPatch(standaloneBase, patch),
+          // A first invitation adds scheduling lines alongside the date's own fields.
+          unknownProperties: scopedProperties(master, patch.unknownProperties, overridden ? readOverride(master, instanceDate) : undefined),
           revision: undefined,
           created: now,
           updated: now,
@@ -961,7 +976,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           uid: newTempId,
           ...WITHOUT_RETAINED_CONTENT,
           // The new series takes over the original's later retained RDATEs.
-          unknownProperties: retainedDates.from,
+          unknownProperties: scopedProperties(master, retainedDates.from),
+          // So do its later changed and cancelled dates, unless it no longer repeats.
+          ...(patch.recurrenceRule === null ? {} : overridesAfter(master, instanceDate, newTempId)),
           // A COUNT keeps only the occurrences still to come, so the two series add up to the original.
           recurrenceRule: recurrenceRuleFrom(master, instanceDate),
           startDate: instanceDate,
@@ -979,7 +996,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const move = recurrenceMovedWith(newRecurringBase, newRecurring, instanceDate, updatedMaster)
         newRecurring.exceptions = patch.exceptions
           ?? shiftRecurrenceExclusions(master, newRecurringBase, newRecurring, laterExclusions, move)
+        Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
+        else newRecurring.recurrenceRule = retimedRecurrenceRule(newRecurringBase, newRecurring)
         return saveScopedEdit(updatedMaster, newRecurring)
       }
       case 'all': {
@@ -990,11 +1009,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         if (!('exceptions' in patch)) {
           updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions, move)
         }
-        // The changed dates of an invited series, or of one moved to another day, move with it, as
-        // its EXDATEs do: a date's own guests (or emptied list) stay with that date. Otherwise the
-        // overrides stay as they were.
-        if (isInvitedEvent(master) || move) Object.assign(updated, overridesMovedWith(master, updated, move))
+        // The changed and cancelled dates move with the series, as its EXDATEs do. Left at the old
+        // slot they would replace nothing: the series' own date would show beside or despite them.
+        Object.assign(updated, overridesMovedWith(master, updated, move))
         if (move) Object.assign(updated, movedSeriesTimes(updated, move))
+        else updated.recurrenceRule = retimedRecurrenceRule(master, updated)
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })
@@ -1004,7 +1023,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return
-        return persistEventUpdate(updated, targetId, master.calendarId, openedMaster && { opened: openedMaster, before: events[masterIndex]! })
+        const write = openedMaster || updated.calendarId !== master.calendarId
+          ? { opened: openedMaster, before: master } : undefined
+        return persistEventUpdate(updated, targetId, master.calendarId, write)
       }
     }
   },

@@ -776,9 +776,9 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
         refusedWith = reason ?? 'unproved'
         told.push(`refused:${refusedWith}`)
       },
-      onNotSent: (checked) => {
+      onNotSent: (checked, retry) => {
         notSent = true
-        told.push(`not sent, checked: ${checked}`)
+        told.push(retry ?? `not sent, checked: ${checked}`)
       },
     })
     if (saved) tab.notes.releaseHeldNoteDraft(id)
@@ -1336,21 +1336,6 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
     expect(await serverText(account, shared, item.uid)).toBe(B2_BODY)
   })
 
-  it('T17: a record this tab cannot read again proves nothing: the save goes on', async () => {
-    const { account, shared, item, id, A } = await bothTabsHoldReplayedText()
-    writeAccessBack(shared, A)
-    const readAgain = vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockResolvedValue('unknown')
-    // The record does not open either, so nothing here can show it holds this text.
-    vi.spyOn(A.etebase, 'openHeldNoteRecords').mockResolvedValue('not-ready')
-    const writesBefore = server.writes().length
-
-    expect(await editorResends(A, id)).toBe(true)
-    expect(readAgain).toHaveBeenCalled()
-
-    expect(server.writes().slice(writesBefore).map((request) => request.status)).toEqual([200])
-    expect(await serverText(account, shared, item.uid)).toBe(DRAFT_BODY)
-  })
-
   it('T17: a reload that read the record before another tab\'s Discard deleted it sends nothing for that text', async () => {
     const { account, shared, own, item, id, B, base } = await twoTabsOnSharedNote()
     const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
@@ -1719,6 +1704,40 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
         expect(await discarding).toBe(goesThrough)
       })
     }
+
+    for (const discarded of [true, false]) {
+      it(`pauses while all record checks fail, then ${discarded ? 'honours a missed Discard' : 'saves the kept text'}`, async () => {
+        const setup = await bothTabsHoldReplayedText()
+        const { shared, A, record } = setup
+        if (discarded) await discardUntold(record)
+        writeAccessBack(shared, A)
+        const read = vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockResolvedValue('unknown')
+        const open = vi.spyOn(A.etebase, 'openHeldNoteRecords').mockResolvedValue('not-ready')
+
+        expect(await editorSavesHeldText(setup, A)).toEqual({
+          ...NOT_SENT, told: ['retry'], kept: discarded ? [] : [DRAFT_BODY],
+        })
+        read.mockRestore()
+        open.mockRestore()
+        expect(await editorSavesHeldText(setup, A)).toEqual(discarded ? DISCARDED : SENT)
+      })
+    }
+
+    it('pauses if the record was readable at first but cannot be checked before dispatch', async () => {
+      const setup = await bothTabsHoldReplayedText()
+      const { shared, A, record } = setup
+      writeAccessBack(shared, A)
+      const check = A.etebase.heldNoteTextKeptState
+      const read = vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockImplementationOnce(async (...args) => {
+        const kept = await check(...args)
+        await discardUntold(record)
+        return kept
+      }).mockRejectedValue(new Error('read failed'))
+
+      expect(await editorSavesHeldText(setup, A)).toEqual({ ...DISCARDED, told: ['retry'] })
+      read.mockRestore()
+      expect(await editorSavesHeldText(setup, A)).toEqual(DISCARDED)
+    })
 
     it('a Discard this tab was never told of, and one failed read of the record as the save starts: nothing is sent', async () => {
       const setup = await bothTabsHoldReplayedText()

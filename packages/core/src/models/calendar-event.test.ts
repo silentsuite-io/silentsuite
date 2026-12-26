@@ -7,6 +7,8 @@ import {
   buildAlarmTrigger,
   parseAlarmTriggerMinutes,
   parseICalDateValue,
+  occurrenceEnd,
+  expandEventRecurrence,
 } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 import { expandRecurrence } from '../utils/recurrence.js';
@@ -716,4 +718,25 @@ describe('parseICalDateValue resolves TZID wall times in DST gaps and overlaps p
   it('control: Australia/Lord_Howe gap 2026-10-04 02:15 -> 15:45Z', () => {
     expect(parseICalDateValue('20261004T021500', 'Australia/Lord_Howe').date.toISOString()).toBe('2026-10-03T15:45:00.000Z');
   });
+});
+
+it('does not carry a skipped midnight into later all-day occurrences', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Santiago';
+    const event = fromVEvent([
+      'BEGIN:VEVENT', 'UID:midnight', 'DTSTART;VALUE=DATE:20260905',
+      'DTEND;VALUE=DATE:20260906', 'RRULE:FREQ=WEEKLY', 'END:VEVENT',
+    ].join('\r\n'));
+    expect(event.endDate.getHours()).toBe(1);
+    expect(occurrenceEnd(event, new Date(2026, 8, 12))).toEqual(new Date(2026, 8, 13));
+
+    const series = { ...event, startDate: event.endDate, endDate: new Date(2026, 8, 7) };
+    const [later] = expandEventRecurrence(series, { start: new Date(2026, 8, 13), end: new Date(2026, 8, 14) });
+    expect(occurrenceEnd(series, later!)).toEqual(new Date(2026, 8, 14));
+    expect(occurrenceEnd({ ...series, endDate: new Date(2026, 8, 6, 17) }, later!)).toEqual(new Date(2026, 8, 13, 17));
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });

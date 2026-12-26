@@ -32,7 +32,7 @@ These apps support end-to-end encrypted sync with the hosted or self-hosted serv
 |---|---|---|---|
 | <img class="app-table-logo" src="/app-logos/tasks-org.svg" alt="" width="28" height="28"> [Tasks.org](./tasks-org.md) | [tasks.org](https://tasks.org/) | Android | Tasks |
 | <img class="app-table-logo" src="/app-logos/evolution.svg" alt="" width="28" height="28"> [GNOME Evolution](./evolution.md) | [GNOME Evolution](https://help.gnome.org/evolution/index.html) | Linux (GNOME) | Contacts, Calendars, Tasks |
-| <img class="app-table-logo" src="/app-logos/gnome-calendar.svg" alt="" width="28" height="28"> <img class="app-table-logo" src="/app-logos/gnome-contacts.svg" alt="" width="28" height="28"> [GNOME Calendar, Contacts & To Do](./evolution.md) | [Calendar](https://apps.gnome.org/Calendar/) · [Contacts](https://apps.gnome.org/Contacts/) · [To Do archive](https://wiki.gnome.org/Apps/Todo) | Linux (GNOME) | Contacts, Calendars, Tasks |
+| <img class="app-table-logo" src="/app-logos/gnome-calendar.svg" alt="" width="28" height="28"> <img class="app-table-logo" src="/app-logos/gnome-contacts.svg" alt="" width="28" height="28"> [GNOME Calendar & Contacts](./evolution.md) | [Calendar](https://apps.gnome.org/Calendar/) · [Contacts](https://apps.gnome.org/Contacts/) | Linux (GNOME) | Contacts, Calendars |
 | <img class="app-table-logo" src="/app-logos/kontact.svg" alt="" width="28" height="28"> [KDE Kontact](./kde.md) | [kontact.kde.org](https://kontact.kde.org/) | Linux (KDE) | Contacts, Calendars, Tasks |
 
 ## Via the DAV Bridge

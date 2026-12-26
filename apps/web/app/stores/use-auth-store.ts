@@ -1849,7 +1849,8 @@ async function endAfterAnotherTab(signedOut: (epoch: number) => boolean, epoch: 
   if (!stored) reportNotKept('note-text')
   if (token !== null) await removeStoredSessionWithToken(token)
   if (!signedOut(epoch)) return
-  endInThisTabOnly()
+  // The ended session's copy left this tab before the wait above: one here now is a sign-up's, and stays.
+  endInThisTabOnly(readTabSession() !== null)
   // The sign-in page counts the text stored above.
   void refreshKeptChanges()
 }
@@ -4636,10 +4637,11 @@ function hostedAuthInvalidated(): boolean {
 
 /**
  * Signs this tab out in this tab only, as after a Log out in another tab, when the device's session,
- * queue and cache belong, or may belong, to another sign-in here since.
+ * queue and cache belong, or may belong, to another sign-in here since. With `keepTabSession`, the
+ * caller has already signed the page out, and the session in this tab is a newer one.
  */
-function endInThisTabOnly(): void {
-  syncSignedOutElsewhereState()
+function endInThisTabOnly(keepTabSession = false): void {
+  if (!keepTabSession) syncSignedOutElsewhereState()
   try {
     useEtebaseStore.getState().destroy()
   } catch (err) {
