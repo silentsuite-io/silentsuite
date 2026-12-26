@@ -6,7 +6,7 @@ Sync your calendars, contacts and tasks across Android, macOS, Windows, Linux an
 
 Read only and Full access both reveal all details in the collections you select. Full access also lets the recipient add, edit and delete items. Scheduling shares show busy times and bookings. The booking service can add bookings without seeing details of your other events.
 
-Signing out leaves existing logins active. Revoke each share to delete its login and readable copy from the server. Recipients can keep copies they already downloaded.
+Signing out leaves existing logins active. Deleting your account does not revoke shares. Before deleting your account, revoke each share to delete its login and readable copy from the server. Recipients can keep copies they already downloaded.
 
 <b>Connected calendars</b><br />If your server supports it, you can turn on this experimental feature in the web app. The server uses your CalDAV provider’s address, your username and an app password to find calendars. The list expires after five minutes.
 
