@@ -38,6 +38,14 @@ def check(phase):
         assert accounts.logout_account(user).existed
         assert user not in json.loads(path.read_text())["users"]
         assert store._read(kid) is None
+        # Sign out again with protection still on to exercise deletion by logout.
+        creds = Credentials(str(path))
+        creds.set_etebase(user, session, "https://server.test")
+        creds.save()
+        switch(True)
+        assert session_key.is_sealed(saved()) and store._read(kid) is not None
+        assert accounts.logout_account(user).existed
+        assert store._read(kid) is None
     elif phase == "cleanup":
         store.delete(kid)
         assert store._read(kid) is None

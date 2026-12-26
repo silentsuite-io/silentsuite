@@ -49,7 +49,7 @@ jobs:
             digest=$(jq -er --arg file "$file" '.assets[] | select(.name==$file) | .digest' release.json)
             gh release download "$tag" -R silentsuite-io/silentsuite -p "$file"
             test "sha256:$(shasum -a 256 "$file" | cut -d' ' -f1)" = "$digest"
-            lipo -verify_arch "$arch" "$file"
+            test "$(lipo -archs "$file")" = "$arch"
           done
       - name: Run both binaries, using Rosetta for Intel
         env:
@@ -108,7 +108,7 @@ jobs:
       - run: |
           {
             echo "## Apple compatibility · $GITHUB_SHA"
-            echo "Bridge ${TAG:-unknown} on ARM and Rosetta. Native Mac and iPhone tests use this commit."
+            echo "Bridge ${TAG:-unknown} checksum, architecture and --version on ARM and Rosetta. Keychain, native Mac and iPhone tests use this commit."
             echo
             jq -r 'to_entries[] | "- " + .key + " — " + (if .value.result=="success" then "passed" elif .value.result=="failure" then "failed" else "not tested" end)' <<< "$RESULTS"
             echo
