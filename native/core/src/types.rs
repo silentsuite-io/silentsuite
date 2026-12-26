@@ -588,6 +588,7 @@ pub enum CoreChange {
     Sync,
     /// Something is due, see `take_due_reminders`.
     Reminders,
+    Notes,
 }
 
 /// To be shown now.
@@ -686,4 +687,32 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for SecretStoreError {
     fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
         Self::Failed
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteEntry {
+    pub id: String,
+    pub revision: String,
+    pub notebook_id: String,
+    pub title: String,
+    pub excerpt: String,
+    /// Milliseconds since 1970, including dates before the epoch.
+    pub edited_ms: i64,
+    pub can_write: bool,
+    pub waiting: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteDraft {
+    pub notebook_id: String,
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteDetails {
+    pub note_id: String,
+    pub revision: String,
+    pub can_write: bool,
+    pub draft: NoteDraft,
 }

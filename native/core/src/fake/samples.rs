@@ -42,6 +42,10 @@ impl FakeAccount {
             list("contacts", "Personal", "#10B981", true),
             list("team", "Team", "#8B5CF6", false),
         ];
+        self.notebooks = vec![
+            list("personal-notes", "Personal Notes", "#F59E0B", true),
+            list("work-notes", "Work", "#3B82F6", true),
+        ];
         self.last_synced = Some(SystemTime::now());
 
         for draft in events(self.monday()?)? {
@@ -56,6 +60,7 @@ impl FakeAccount {
         for contact in contacts() {
             self.add(Content::Contact(contact));
         }
+        self.add_notes()?;
         Ok(())
     }
 
@@ -563,3 +568,84 @@ fn row(kind: &str, value: &str) -> ContactRow {
         value: value.to_owned(),
     }
 }
+
+impl FakeAccount {
+    fn add_notes(&mut self) -> Result<()> {
+        let now = time_zone(ZONE)?
+            .to_zoned_datetime(date_time(clock(self.today, (10, 5)))?)
+            .map_err(|_| invalid("the date is out of range"))?
+            .timestamp()
+            .as_millisecond();
+        let mut add = |book: &str, title: &str, text: &str, hours: i64| {
+            let draft = NoteDraft {
+                notebook_id: book.to_owned(),
+                title: title.to_owned(),
+                text: text.to_owned(),
+            };
+            self.add(Content::Note(draft, now - hours * 3_600_000));
+        };
+        let personal = "personal-notes";
+        let work = "work-notes";
+        add(personal, "Lisbon in December", TRIP, 2);
+        add(
+            personal,
+            "Grießnockerl",
+            "Zwei Eier, 80 g Grieß, 40 g Butter, Muskat.\n\nEine halbe Stunde ruhen lassen, dann 15 Minuten ziehen lassen.\n",
+            26,
+        );
+        add(
+            personal,
+            "読書メモ",
+            "走ることについて語るときに僕の語ること\n\n- 三章まで読んだ\n",
+            24 * 9,
+        );
+        add(personal, "Empty page", "", 24 * 30);
+        add(
+            work,
+            "Planning",
+            "## Agenda\n\n- Offer\n- Room 2 or the big one?\n- Holidays: _office closed_ on two days\n",
+            20,
+        );
+        add(
+            work,
+            "A long title that says what this note is about, so that the list and the title field have to cut it off somewhere",
+            "One line only.\n",
+            24 * 400,
+        );
+        Ok(())
+    }
+}
+
+const TRIP: &str = r#"# Lisbon in December
+
+Five days, **two of them** by the sea. Ask _Zoë_ about the ~~old~~ new tram pass.
+
+## To pack
+
+- [x] Passport
+- [ ] Rain jacket
+- [ ] Charger
+  - the small one is enough
+
+## Plan
+
+1. Friday: late train, then the hotel
+2. Saturday: Alfama on foot
+3. Sunday: Sintra
+
+> The best view is from the miradouro behind the church.
+
+| Day | Place | Cost |
+| --- | --- | ---: |
+| Sat | Castle | 15 € |
+| Sun | Palace | 20 € |
+
+---
+
+More at [example.org](https://example.org/lisbon), code for the door: `4711`.
+
+```
+23:58  Berlin
+08:12  Lisbon
+```
+"#;

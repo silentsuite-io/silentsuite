@@ -24,8 +24,8 @@ use crate::reminders::Mark;
 pub(crate) const EXTENSION: &str = "db";
 /// Of a complete new file that is to replace a damaged one.
 const WHOLE: &str = "whole";
-/// 1 had only calendars.
-const VERSION: i64 = 2;
+/// 1 had only calendars, 2 added task lists and address books.
+const VERSION: i64 = 3;
 const TABLES: &str = "
     BEGIN IMMEDIATE;
     CREATE TABLE info (name TEXT PRIMARY KEY, value NOT NULL);
@@ -34,13 +34,13 @@ const TABLES: &str = "
     CREATE TABLE items
         (collection TEXT, uid TEXT, record BLOB NOT NULL, PRIMARY KEY (collection, uid));
     CREATE TABLE changes (id INTEGER PRIMARY KEY, sealed BLOB NOT NULL);
-    PRAGMA user_version = 2;
+    PRAGMA user_version = 3;
     COMMIT;";
 /// The server would not list the other collections for the old `stoken`.
 const LIST_AGAIN: &str = "
     BEGIN IMMEDIATE;
     DELETE FROM info WHERE name = 'stoken';
-    PRAGMA user_version = 2;
+    PRAGMA user_version = 3;
     COMMIT;";
 /// Moves everything from the log into the file and empties the log, where deleted content could
 /// still be read.
@@ -118,7 +118,7 @@ impl Store {
         let db = connect(file, OpenFlags::SQLITE_OPEN_CREATE)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
-            1 | VERSION => {}
+            1 | 2 | VERSION => {}
             0 => {
                 let is_empty: bool =
                     db.query_row("SELECT count(*) = 0 FROM sqlite_schema", [], |row| {
@@ -137,7 +137,7 @@ impl Store {
         )?;
         match version {
             0 => db.execute_batch(TABLES)?,
-            1 => db.execute_batch(LIST_AGAIN)?,
+            1 | 2 => db.execute_batch(LIST_AGAIN)?,
             _ => {}
         }
         // Again at every opening, for a crash between deleting something and this.
@@ -621,13 +621,19 @@ pub(crate) mod tests {
 
     /// The first version had only calendars, and the server lists nothing old for a new `stoken`.
     #[test]
-    fn a_file_of_the_first_version_keeps_all_but_the_stoken_of_the_list() {
+    fn old_files_keep_all_but_the_stoken_of_the_list() {
+        for version in [1, 2] {
+            upgrade(version);
+        }
+    }
+
+    fn upgrade(version: i64) {
         let folder = Folder::new("store-first");
         let (mut store, _) = Store::open(&folder.db()).unwrap();
         fill(&mut store);
         let before = store.contents().unwrap();
         assert!(before.stoken.is_some());
-        store.db.pragma_update(None, "user_version", 1).unwrap();
+        store.db.pragma_update(None, "user_version", version).unwrap();
         drop(store);
         let (store, contents) = Store::open(&folder.db()).unwrap();
         let expected = Contents {

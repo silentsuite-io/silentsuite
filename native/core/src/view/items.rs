@@ -239,3 +239,63 @@ impl View {
         }
     }
 }
+
+impl super::StoredItem {
+    pub(crate) fn note(revision: String, content: String, meta: &[u8]) -> Option<Self> {
+        Some(Self {
+            parsed: Parsed::Note(crate::note::Metadata::read(meta)?),
+            revision,
+            content,
+            is_damaged: false,
+        })
+    }
+}
+
+impl View {
+    pub(crate) fn notes(&self, query: &str, ids: &[String]) -> Result<Vec<NoteEntry>> {
+        self.require_account()?;
+        let mut notes = Vec::new();
+        for one in self.all(Kind::Note) {
+            let Parsed::Note(note) = &one.item.parsed else {
+                continue;
+            };
+            let text = &one.item.content;
+            if !ids.iter().any(|id| id == one.collection_id)
+                || !crate::note::matches(query, &note.title, text)
+            {
+                continue;
+            }
+            notes.push(NoteEntry {
+                id: one.id(),
+                revision: one.item.revision.clone(),
+                notebook_id: one.collection_id.to_owned(),
+                title: note.title.clone(),
+                excerpt: text.trim().chars().take(200).collect(),
+                edited_ms: note.edited_ms,
+                can_write: false,
+                waiting: one.is_waiting,
+            });
+        }
+        crate::note::sort(&mut notes);
+        Ok(notes)
+    }
+
+    pub(crate) fn note_details(&self, note_id: &str) -> Result<NoteDetails> {
+        self.require_shown()?;
+        let (book, uid) = read_item_id(note_id).ok_or(CoreError::NotFound)?;
+        let (_, item) = self.item(book, uid)?;
+        let Parsed::Note(note) = &item.parsed else {
+            return Err(CoreError::NotFound);
+        };
+        Ok(NoteDetails {
+            note_id: note_id.to_owned(),
+            revision: item.revision.clone(),
+            can_write: false,
+            draft: NoteDraft {
+                notebook_id: book.to_owned(),
+                title: note.title.clone(),
+                text: item.content.clone(),
+            },
+        })
+    }
+}
