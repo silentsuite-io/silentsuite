@@ -219,7 +219,7 @@ impl Open {
         Ok(false)
     }
 
-    fn outcome(
+    pub(super) fn outcome(
         &self,
         root: &Collection,
         result: std::result::Result<(), SdkError>,

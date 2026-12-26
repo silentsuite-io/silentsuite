@@ -995,3 +995,19 @@ fn list_edits_use_the_open_menu_revision_for_each_kind() {
     let invalid = client.create_list(ListKind::Note, " ".into(), "#123456".into());
     assert!(block_on(invalid).is_err());
 }
+
+#[test]
+fn desktop_settings_validate_before_saving_and_keep_the_pending_indicator() {
+    let app = App::new("ada", true);
+    let read = || block_on(app.0.settings()).unwrap();
+    let change = |key: &str, value: &str| block_on(app.0.change_setting(key.into(), value.into()));
+    assert_eq!(read().first_day_of_week, "monday");
+    assert!(change("dayStartHour", "23").is_err());
+    assert!(change("defaultTimezone", "not-a-zone").is_err());
+    assert!(!read().unsent);
+    assert!(change("firstDayOfWeek", "sunday").unwrap().unsent);
+    assert_eq!(read().first_day_of_week, "sunday");
+    assert_eq!(block_on(app.0.send_settings()), Ok(ListStatus::Done));
+    assert!(!read().unsent);
+    assert!(block_on(app.0.time_zones()).unwrap().contains(&BERLIN.into()));
+}

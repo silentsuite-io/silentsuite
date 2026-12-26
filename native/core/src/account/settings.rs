@@ -1,0 +1,308 @@
+//! Preferences use the web schema. Keep local edits until a confirmed save.
+use super::*;
+use crate::{preferences, FakeAccount};
+use serde_json::Value;
+
+const KIND: &str = "silentsuite.preferences";
+const LOCAL: &str = "core.preferences";
+const CHOICE: &str = "silentsuite-note-choice-v1\n";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Local {
+    record: Value,
+    unsent: bool,
+}
+
+impl Local {
+    fn read(text: Option<&str>) -> Result<Self> {
+        match text {
+            None => Ok(Self {
+                record: preferences::merge(&[]),
+                unsent: false,
+            }),
+            Some(text) => serde_json::from_str(text).map_err(|_| internal("unreadable preferences")),
+        }
+    }
+
+    fn text(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|_| internal("cannot save preferences"))
+    }
+
+    fn change(&mut self, key: &str, value: String) -> Result<()> {
+        let bad = || invalid("invalid preference");
+        let value = match key {
+            "dayStartHour" | "dayEndHour" => Value::from(value.parse::<u32>().map_err(|_| bad())?),
+            "tasksCompletedExpanded" | "tasksCancelledExpanded" => {
+                Value::from(value.parse::<bool>().map_err(|_| bad())?)
+            }
+            "defaultTimezone" if value != "system" && TimeZone::get(&value).is_err() => {
+                return Err(bad());
+            }
+            "timeFormat" | "firstDayOfWeek" | "defaultReminder" | "dateFormat" | "defaultTimezone" => {
+                Value::String(value)
+            }
+            _ => return Err(bad()),
+        };
+        if !preferences::change(&mut self.record, key, value, now()) {
+            return Err(bad());
+        }
+        self.unsent = true;
+        Ok(())
+    }
+
+    fn show(&self, loaded: bool) -> DesktopSettings {
+        let fields = &self.record["fields"];
+        let text = |key: &str| fields[key]["value"].as_str().unwrap_or_default().to_owned();
+        let hour = |key: &str| fields[key]["value"].as_f64().unwrap_or_default() as u32;
+        DesktopSettings {
+            time_format: text("timeFormat"),
+            first_day_of_week: text("firstDayOfWeek"),
+            default_reminder: text("defaultReminder"),
+            default_timezone: text("defaultTimezone"),
+            date_format: text("dateFormat"),
+            day_start_hour: hour("dayStartHour"),
+            day_end_hour: hour("dayEndHour"),
+            tasks_completed_expanded: fields["tasksCompletedExpanded"]["value"] == true,
+            tasks_cancelled_expanded: fields["tasksCancelledExpanded"]["value"] == true,
+            unsent: self.unsent,
+            loaded,
+        }
+    }
+}
+
+impl FakeAccount {
+    fn local_settings(&mut self) -> Result<Local> {
+        Local::read(self.device()?.get(LOCAL).map(String::as_str))
+    }
+
+    pub(crate) fn settings(&mut self) -> Result<DesktopSettings> {
+        Ok(self.local_settings()?.show(true))
+    }
+
+    pub(crate) fn change_setting(&mut self, key: &str, value: String) -> Result<DesktopSettings> {
+        let mut local = self.local_settings()?;
+        local.change(key, value)?;
+        self.device()?.insert(LOCAL.into(), local.text()?);
+        Ok(local.show(true))
+    }
+
+    pub(crate) fn send_settings(&mut self) -> Result<ListStatus> {
+        self.require_access()?;
+        let mut local = self.local_settings()?;
+        local.unsent = false;
+        self.device()?.insert(LOCAL.into(), local.text()?);
+        Ok(ListStatus::Done)
+    }
+}
+
+impl RealAccount {
+    fn local_settings(&self) -> Result<Local> {
+        Local::read(self.device_value(LOCAL)?.as_deref())
+    }
+
+    pub(crate) fn settings(&mut self) -> Result<DesktopSettings> {
+        let mut local = self.local_settings()?;
+        let open = self.opened()?;
+        if !open.is_connected || !open.is_listed {
+            return Ok(local.show(false));
+        }
+        let remote = match open.read_preferences() {
+            Ok(remote) => remote,
+            Err(Failure::SessionEnded) => return Err(self.report(&Failure::SessionEnded)),
+            Err(_) => return Ok(local.show(false)),
+        };
+        let merged = remote.merge(&local);
+        if merged != local.record {
+            local.record = merged;
+            self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+        }
+        Ok(local.show(true))
+    }
+
+    pub(crate) fn change_setting(&mut self, key: &str, value: String) -> Result<DesktopSettings> {
+        let mut local = self.local_settings()?;
+        local.change(key, value)?;
+        self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+        Ok(local.show(false))
+    }
+
+    pub(crate) fn send_settings(&mut self) -> Result<ListStatus> {
+        lock(&self.view).require_access()?;
+        let mut local = self.local_settings()?;
+        if !local.unsent {
+            return Ok(ListStatus::Done);
+        }
+        if self.opened()?.next_check.is_some() {
+            return Ok(ListStatus::Refused);
+        }
+        for _ in 0..2 {
+            let result = self.opened()?.write_preferences(&mut local);
+            let status = result.map_err(|failure| self.report(&failure))?;
+            if status == ListStatus::Conflict {
+                continue;
+            }
+            if status == ListStatus::Done {
+                local.unsent = false;
+                self.set_device_value(LOCAL.into(), Some(local.text()?))?;
+            }
+            return Ok(status);
+        }
+        Ok(ListStatus::Conflict)
+    }
+}
+
+#[derive(Default)]
+struct Remote {
+    records: Vec<Value>,
+    has_collection: bool,
+    has_items: bool,
+    writable: Option<Collection>,
+    target: Option<(usize, Collection, Item)>,
+}
+
+impl Remote {
+    fn merge(&self, local: &Local) -> Value {
+        if self.records.is_empty() {
+            return local.record.clone();
+        }
+        let remote = preferences::merge(&self.records);
+        if local.unsent {
+            preferences::merge(&[remote, local.record.clone()])
+        } else {
+            remote
+        }
+    }
+
+    fn add(&mut self, root: &Collection, item: &Item, writable: bool) -> Attempt<()> {
+        if item.is_deleted() {
+            return Ok(());
+        }
+        let bytes = content_of(item).ok_or(Failure::Other)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| Failure::Other)?;
+        if text.starts_with(CHOICE) {
+            return Ok(());
+        }
+        self.has_items = true;
+        let Some(record) = preferences::parse(text) else {
+            return Ok(());
+        };
+        let latest = self.target.as_ref().is_none_or(|(index, _, _)| {
+            record["updatedAt"].as_f64() > self.records[*index]["updatedAt"].as_f64()
+        });
+        if writable && latest {
+            self.target = Some((self.records.len(), root.clone(), item.clone()));
+        }
+        self.records.push(record);
+        Ok(())
+    }
+}
+
+impl Open {
+    fn read_preferences(&self) -> Attempt<Remote> {
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let mut remote = Remote::default();
+        let mut token: Option<String> = None;
+        for _ in 0..MOST_COLLECTION_PAGES {
+            let options = FetchOptions::new().stoken(token.as_deref());
+            let page = manager.list(KIND, Some(&options)).map_err(|e| self.failure(&e))?;
+            self.admit(page.data())?;
+            for root in page.data().iter().filter(|root| !root.is_deleted()) {
+                if !matches!(root.verify(), Ok(true)) || root.collection_type().ok().as_deref() != Some(KIND) {
+                    return Err(Failure::Other);
+                }
+                remote.has_collection = true;
+                let writable = root.access_level() != CollectionAccessLevel::ReadOnly;
+                if writable && remote.writable.is_none() {
+                    remote.writable = Some(root.clone());
+                }
+                let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
+                let mut cursor: Option<String> = None;
+                for page_number in 1.. {
+                    let options = FetchOptions::new().stoken(cursor.as_deref());
+                    let batch = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
+                    for item in batch.data() {
+                        remote.add(root, item, writable)?;
+                    }
+                    if batch.done() {
+                        break;
+                    }
+                    let next = batch.stoken().map(str::to_owned);
+                    if next.is_none() || next == cursor || page_number >= MOST_COLLECTION_PAGES {
+                        return Err(Failure::Other);
+                    }
+                    cursor = next;
+                }
+            }
+            if page.done() {
+                if remote.has_items && remote.records.is_empty() {
+                    return Err(Failure::Other);
+                }
+                return Ok(remote);
+            }
+            let next = page.stoken().map(str::to_owned);
+            if next.is_none() || next == token {
+                return Err(Failure::Other);
+            }
+            token = next;
+        }
+        Err(Failure::Other)
+    }
+
+    fn write_preferences(&self, local: &mut Local) -> Attempt<ListStatus> {
+        let remote = self.read_preferences()?;
+        let merged = remote.merge(local);
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let (root, existing, document) = if let Some((index, root, item)) = remote.target {
+            let document = preferences::overlay(&remote.records[index], &merged);
+            if document == remote.records[index] {
+                local.record = merged;
+                return Ok(ListStatus::Done);
+            }
+            (root, Some(item), document)
+        } else {
+            let root = match remote.writable {
+                Some(root) => root,
+                None if remote.has_collection => return Ok(ListStatus::Refused),
+                None => {
+                    let mut meta = ItemMetadata::new();
+                    meta.set_name(Some("Preferences"));
+                    meta.set_mtime(Some(now()));
+                    let root = manager.create(KIND, &meta, b"").map_err(|e| self.failure(&e))?;
+                    self.admit(std::slice::from_ref(&root))?;
+                    let result = self.outcome(&root, manager.transaction(&root, None))?;
+                    if result.status != ListStatus::Done {
+                        return Ok(result.status);
+                    }
+                    // Fetch the server's revision for the root transaction dependency.
+                    return Ok(ListStatus::Conflict);
+                }
+            };
+            (root, None, merged.clone())
+        };
+        let bytes = serde_json::to_vec(&document).map_err(|_| Failure::Other)?;
+        let items = manager.item_manager(&root).map_err(|e| self.failure(&e))?;
+        let item = if let Some(mut item) = existing {
+            item.set_content(&bytes).map_err(|_| Failure::Other)?;
+            item
+        } else {
+            let mut meta = ItemMetadata::new();
+            meta.set_mtime(Some(now()));
+            items.create(&meta, &bytes).map_err(|_| Failure::Other)?
+        };
+        let dependency = root.item().map_err(|_| Failure::Other)?;
+        let changes = std::iter::once(&item);
+        let deps = std::iter::once(&dependency);
+        let result = items.transaction_deps(changes, deps, None);
+        let status = self.outcome(&root, result)?.status;
+        if status == ListStatus::Done {
+            local.record = merged;
+        }
+        Ok(status)
+    }
+}

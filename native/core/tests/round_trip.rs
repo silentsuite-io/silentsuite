@@ -545,7 +545,26 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the removed populated notebook", || {
         books().iter().all(|book| book.id != id)
     });
+    let settings = block_on(client.settings()).unwrap();
+    assert!(settings.loaded && !settings.unsent);
+    let first = client.change_setting("firstDayOfWeek".into(), "sunday".into());
+    assert!(block_on(first).unwrap().unsent);
+    assert_eq!(block_on(client.send_settings()), Ok(ListStatus::Done));
+    let hour = client.change_setting("dayStartHour".into(), "6".into());
+    assert!(block_on(hour).unwrap().unsent);
+    assert_eq!(block_on(client.send_settings()), Ok(ListStatus::Done));
     block_on(client.sign_out(false)).unwrap();
+    drop(client);
+    // A fresh device with no cached preferences reads both edits.
+    let second = open(&folder.join("second"), &Arc::default());
+    let password = setting("SS_FIXTURE_PASSWORD");
+    assert_eq!(sign_in(&second, LISTER, password), Ok(SignInStep::Done));
+    wait_until("the second account sync", || phase(&second) == SyncPhase::Idle);
+    let settings = block_on(second.settings()).unwrap();
+    assert!(settings.loaded && !settings.unsent);
+    assert_eq!(settings.first_day_of_week, "sunday");
+    assert_eq!(settings.day_start_hour, 6);
+    block_on(second.sign_out(false)).unwrap();
 }
 
 fn change_id(result: SaveResult) -> String {
