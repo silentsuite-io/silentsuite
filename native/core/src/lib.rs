@@ -44,6 +44,7 @@ use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;
 use kind::Kind;
+use lists::ListEdit;
 use server::Hosted;
 use transport::HttpClient;
 pub use types::*;
@@ -358,6 +359,40 @@ impl CoreClient {
             }
         })
         .await
+    }
+
+    pub async fn list_controls(&self, id: String) -> Result<ListControls> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.list_controls(&id),
+            Account::Real(account) => account.list_controls(&id),
+        })
+        .await
+    }
+
+    pub async fn create_list(
+        &self,
+        kind: ListKind,
+        name: String,
+        color: String,
+    ) -> Result<ListOutcome> {
+        self.edit_list(ListEdit::Create(kind, name.trim().to_owned(), color))
+            .await
+    }
+
+    pub async fn change_list(
+        &self,
+        id: String,
+        revision: String,
+        name: Option<String>,
+        color: Option<String>,
+    ) -> Result<ListOutcome> {
+        let name = name.map(|value| value.trim().to_owned());
+        self.edit_list(ListEdit::Change(id, revision, name, color))
+            .await
+    }
+
+    pub async fn delete_list(&self, id: String, revision: String) -> Result<ListOutcome> {
+        self.edit_list(ListEdit::Delete(id, revision)).await
     }
 
     pub async fn notebooks(&self) -> Result<Vec<ItemList>> {
@@ -861,6 +896,15 @@ impl CoreClient {
             }))
             .map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
+    }
+
+    async fn edit_list(&self, edit: ListEdit) -> Result<ListOutcome> {
+        edit.validate()?;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.edit_list(edit),
+            Account::Real(account) => account.edit_list(edit),
+        })
+        .await
     }
 
     async fn save<T: Send + 'static>(

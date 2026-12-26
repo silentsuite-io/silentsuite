@@ -3,6 +3,7 @@
 
 mod contacts;
 mod events;
+mod list_edit;
 mod notes;
 mod reminders;
 mod samples;
