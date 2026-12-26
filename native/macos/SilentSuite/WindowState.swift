@@ -164,7 +164,10 @@ final class WindowState {
     }
 
     /// The days the current view covers.
-    var days: [Date] {
+    var days: [Date] { days(for: mode) }
+
+    // SwiftUI can still evaluate the outgoing month after Agenda has selected a partial week.
+    func days(for mode: CalendarMode) -> [Date] {
         let month = calendar.dateInterval(of: .month, for: date)!
         let week = calendar.dateInterval(of: .weekOfYear, for: mode == .month ? month.start : date)!
         var day = mode == .agenda ? month.start : week.start

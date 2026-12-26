@@ -33,7 +33,7 @@ struct SilentSuiteApp: App {
         }
         // The buttons of the window have a strip of 28 points in the colour of the page to themselves.
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1280, height: 828)
+        .defaultSize(width: CommandLine.arguments.contains("--narrow-window") ? 800 : 1280, height: 828)
         .commands {
             if let model {
                 MenuCommands(model: model, state: state, delegate: delegate)

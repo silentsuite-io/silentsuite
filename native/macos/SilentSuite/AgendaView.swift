@@ -9,7 +9,7 @@ struct AgendaView: View {
 
     private var events: [DayEvent] {
         var seen = Set<String>()
-        return state.days.flatMap { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
+        return state.days(for: .agenda).flatMap { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
             .filter { seen.insert($0.id).inserted }
     }
 

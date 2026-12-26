@@ -7,7 +7,7 @@ struct WeekView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let days = state.days
+        let days = state.days(for: .week)
         let events = days.map { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
         let bars = EventBar.arrange(events.map { $0.filter(\.isAllDay) })
         let columns = events.map(WeekBlock.arrange)

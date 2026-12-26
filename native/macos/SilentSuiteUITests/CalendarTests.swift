@@ -4,6 +4,18 @@ import XCTest
 /// Runs the app on the core's made-up account. The app reads again only when the core's listener
 /// tells it to, so every check for a changed event, calendar or session also covers the listener.
 final class CalendarTests: AppTestCase {
+    func testNarrowMonthToAgendaByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        XCTAssertLessThan(app.windows.firstMatch.frame.width, 900)
+        assertFullMonthRow(app)
+        screenshot(app, "month-narrow")
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Agenda"].waitForExistence(timeout: 5))
+        app.buttons["Month"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
+        assertFullMonthRow(app)
+    }
+
     func testWeekNavigationAndSlot() {
         continueAfterFailure = false
         let app = XCUIApplication()
