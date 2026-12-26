@@ -389,11 +389,13 @@ impl CoreClient {
         .await
     }
 
+    /// Provide a kept change ID only to save the draft as a separate copy.
     pub async fn create_note(
         &self,
         draft: NoteDraft,
         replaces: Option<String>,
     ) -> Result<NoteSave> {
+        let draft = draft.with_title(replaces.is_some());
         self.save(move |account| match account {
             Account::Fake(account) => account.create_note(draft, replaces.as_deref()),
             Account::Real(account) => account.create_note(draft, replaces.as_deref()),
@@ -409,6 +411,7 @@ impl CoreClient {
         replaces: Option<String>,
     ) -> Result<NoteSave> {
         let id = note_id;
+        let draft = draft.with_title(false);
         self.save(move |account| match account {
             Account::Fake(account) => {
                 account.update_note(&id, &revision, draft, replaces.as_deref())
