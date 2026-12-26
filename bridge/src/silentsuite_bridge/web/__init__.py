@@ -685,7 +685,10 @@ def _handle_birthdays_request(environ):
     status = outcome.get("status") if isinstance(outcome, dict) else None
     if status not in ("done", "skipped", "pending"):
         status = "failed"
-    return _json_response(200, {"ok": status == "done", "status": status})
+    payload = {"ok": status == "done", "status": status}
+    if status == "skipped" and outcome.get("reason") == "needs-premium":
+        payload["needsPremium"] = True
+    return _json_response(200, payload)
 
 
 def _handle_refused_changes_request(environ):
@@ -1688,6 +1691,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var wanted = box.checked ? 'on' : 'off';
                 var st = document.getElementById(box.getAttribute('data-birthdays-status'));
                 if (st) st.textContent = '';
+                var needsPremium = false;
                 box.disabled = true;
                 return fetch('/.web/api/accounts/birthdays', {
                     method:'POST',
@@ -1695,7 +1699,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     body: JSON.stringify({username: account, action: wanted})
                 })
                     .then(handleJsonResponse)
-                    .then(function(data) { return !!(data && data.ok === true); }, function() { return false; })
+                    .then(function(data) {
+                        needsPremium = !!(data && data.needsPremium === true);
+                        return !!(data && data.ok === true);
+                    }, function() { return false; })
                     // Whatever the call returned, show what the server now holds.
                     .then(function(done) {
                         return readBirthdays(box).then(function(state) {
@@ -1704,7 +1711,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             // for is shown as one, so the box never flips back without a reason.
                             if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
                             if (st && state !== wanted && !(done && state === 'unknown')) {
-                                st.textContent = 'Could not turn it ' + wanted + '. Try again.';
+                                st.textContent = needsPremium ? 'Needs Premium.' : 'Could not turn it ' + wanted + '. Try again.';
                             }
                         });
                     });

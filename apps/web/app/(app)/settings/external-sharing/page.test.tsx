@@ -4,6 +4,7 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
@@ -200,8 +201,8 @@ it('uses only verified calendars the account administers, requires consent, then
   expect(schedulingWarning).toHaveTextContent(
     'Your busy times will no longer be end-to-end encrypted. SilentSuite keeps the combined busy times from 1 calendar and the bookings people make in readable form on its servers. Busy times can reveal your schedule.',
   )
-  const schedulingHint = screen.getByText('Busy shows availability without event details. The app can add and manage appointments in Bookings.')
-  expect(schedulingWarning.nextElementSibling).toBe(schedulingHint)
+  expect(screen.getByRole('option', { name: 'Availability + bookings', selected: true })).toBeInTheDocument()
+  expect(screen.getByText("Shows when you're busy, never event names or details. The app can also add and manage its own bookings.")).toBeVisible()
   fireEvent.change(access, { target: { value: 'full' } })
   expect(screen.getByRole('checkbox', { name: 'Personal calendar' })).toBeChecked()
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Synthetic recipient' } })
@@ -352,6 +353,7 @@ it('creates an availability login for explicit picks and revokes it without copy
   await screen.findByRole('checkbox', { name: 'Work' })
   fireEvent.change(screen.getByLabelText('Access'), { target: { value: 'availability' } })
   expect(screen.getByRole('option', { name: 'Availability only', selected: true })).toBeInTheDocument()
+  expect(screen.getByText("Shows when you're busy, never event names or details.")).toBeVisible()
   expect(screen.queryByLabelText('Bookings go to')).toBeNull()
   expect(new URL(String(send.mock.calls.find(([url]) => String(url).includes('/sources?'))![0])).search).toBe('?kinds=1')
   const check = (name: string) => screen.getByRole('checkbox', { name })
@@ -401,7 +403,7 @@ it('lists the calendars of a scheduling share and flags a missing one', async ()
   renderSettings()
   fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
   await screen.findByText('Cal.com')
-  expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · Personal, Work · Out of date')
+  expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · Personal, Work · Out of date')
   expect(screen.getByText('A calendar in this share is no longer available. Revoke this share and create a new one.')).toBeInTheDocument()
 })
 
@@ -754,6 +756,20 @@ it('confirms only collections it can identify on this device', async () => {
   expect(approval.write).not.toHaveBeenCalled()
 })
 
+it('identifies an unreadable event only while the owner session reports it', async () => {
+  localStorage.setItem(preference, 'on')
+  render(<ExternalSharingPage />)
+  const session = { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(),
+    origin: 'https://native.fixture.invalid', userId: 'auth-user' }
+  const report = (busyProblems: string[]) => act(() => {
+    useOutboundStatusStore.setState({ current: { session, status: { availability: 'ready', busyProblems } } } as never)
+  })
+  report(['Private visit'])
+  expect(screen.getByText('Private visit').closest('[role=alert]')).toHaveTextContent('Check this event')
+  report([])
+  expect(screen.queryByText('Private visit')).toBeNull()
+})
+
 it('shows a share the publisher refused as changed, except for a refusal from before the owner confirmed it', async () => {
   useMixedCollections()
   mixedFetch([mixedGrant])
@@ -848,10 +864,10 @@ it('reports a published scheduling share without an approval unavailable and say
   localStorage.setItem(preference, 'on')
   renderSettings()
   await waitFor(() => expect(reports()).toEqual([{ generation: 1, sourceToken: 'token-a' }]))
-  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · cal-a · Needs your confirmation · Still shared, not updated'))
+  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · cal-a · Needs your confirmation · Still shared, not updated'))
   expect(screen.getByRole('button', { name: 'Confirm share for Cal.com' })).toBeInTheDocument()
   await act(async () => report())
-  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Scheduling access · cal-a · Needs your confirmation · Not published'), { timeout: 4000 })
+  await waitFor(() => expect(rowText('Cal.com')).toBe('Cal.com · Availability + bookings · cal-a · Needs your confirmation · Not published'), { timeout: 4000 })
   // At most one report per generation.
   const generations = reports().map(({ generation }) => generation)
   expect(new Set(generations).size).toBe(generations.length)
@@ -882,7 +898,7 @@ it('creates a single full-access calendar share in the original request shape on
   expect(screen.queryByRole('checkbox', { name: 'book-a' })).not.toBeInTheDocument()
   const access = screen.getByLabelText('Access', { exact: true }) as HTMLSelectElement
   expect([...access.options].map((option) => option.value)).toEqual(['full', 'scheduler'])
-  expect(screen.getByText('This server can share one calendar with full access, or calendars with scheduling access.')).toBeInTheDocument()
+  expect(screen.getByText('This server can share one calendar with full access, or calendars with availability + bookings.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('checkbox', { name: 'cal-a' }))
   expect(screen.getByRole('checkbox', { name: 'cal-b' })).toBeDisabled()
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Calendar app' } })
@@ -980,7 +996,9 @@ it('lists and revokes but never confirms a share in a session that cannot write'
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Claude agent' }))
   expect(screen.getByText('Revoke access for Claude agent? Events already added to your calendar stay there.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Contacts app' }))
-  expect(screen.getByText('Revoke access for Contacts app?')).toBeInTheDocument()
+  const panel = screen.getByText('Revoke access for Contacts app?').parentElement!
+  expect(panel).toHaveFocus()
+  expect(panel.closest('li')).toContainElement(screen.getByRole('button', { name: 'Revoke access for Contacts app' }))
   expect(screen.getByRole('button', { name: 'Revoke access', exact: true })).toBeEnabled()
 })
 
@@ -1168,7 +1186,7 @@ async function selectForAgent() {
   await reviewAgent()
   const calendar = await screen.findByRole('checkbox', { name: 'cal-a' })
   expect(calendar).not.toBeChecked()
-  expect(screen.queryByRole('option', { name: 'Scheduling access' })).toBeNull()
+  expect(screen.queryByRole('option', { name: 'Availability + bookings' })).toBeNull()
   // Requested and supported: calendars and notebooks. Task lists were not requested; address books are not supported.
   expect(screen.getByRole('checkbox', { name: 'note-a' })).not.toBeChecked()
   for (const name of ['task-a', 'book-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
@@ -1178,6 +1196,8 @@ async function selectForAgent() {
   expect(screen.getByLabelText('Recipient label')).toHaveValue('')
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: pairedGrant.label } })
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  expect(screen.queryByText(/Malicious instructions/)).toBeNull()
+  expect(screen.getByRole('link', { name: 'Pairing guide' })).toHaveAttribute('href', expect.stringContaining('#pair-an-agent'))
   const approve = screen.getByRole('button', { name: 'Approve agent' })
   expect(approve).toBeDisabled()
   const consent = screen.getByRole('checkbox', { name: /I confirm/ })
@@ -1194,10 +1214,43 @@ it('limits agent approval to requested and supported collections without showing
   const { paths } = useAgentFetch()
   await selectForAgent()
   await waitFor(() => expect(paths).toContain('/pairings/finish'))
+  await screen.findByText(/Agent approved/)
   expect(paths.filter((path) => path === '/pairings/prepare')).toHaveLength(1)
   expect(approval.write).toHaveBeenCalledTimes(1)
   expect(screen.queryByLabelText('Password')).toBeNull()
   expect(screen.queryByText(sampleCode)).toBeNull()
+})
+
+it('clears a stale cancellation action when the agent picked up access offline', async () => {
+  const { state, waiting, paths } = useAgentFetch()
+  state.waiting = [waiting]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('Waiting for your agent to collect access')
+  act(() => useSyncStore.setState({ isOnline: false }))
+  expect(screen.queryByRole('button', { name: 'Cancel pairing for My desk' })).toBeNull()
+  state.waiting = []
+  state.grants = [pairedGrant]
+  paths.length = 0
+  act(() => useSyncStore.setState({ isOnline: true }))
+  await screen.findByRole('button', { name: 'Revoke access for My desk' })
+  await waitFor(() => expect(paths).toContain('/pairings'))
+  expect(screen.queryByRole('button', { name: 'Cancel pairing for My desk' })).toBeNull()
+  expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('recovers a waiting agent when the connection drops during approval', async () => {
+  const { routes } = useAgentFetch()
+  const finish = routes['/pairings/finish']!
+  routes['/pairings/finish'] = () => {
+    const response = finish()
+    useSyncStore.setState({ isOnline: false })
+    return response
+  }
+  await selectForAgent()
+  await screen.findByText(/Could not confirm the approval/)
+  act(() => useSyncStore.setState({ isOnline: true }))
+  await screen.findByText('Waiting for your agent to collect access')
 })
 
 it('recovers a lost finish via both lists and cancels the waiting grant even after opt-out', async () => {
@@ -1334,10 +1387,23 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
     grant: { ...pairedGrant, accessLevel: 'read_write' }, username: 'test-user', password: 'synthetic', davUrl: 'https://dav.fixture.invalid/',
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
-  await screen.findByLabelText('Password')
+  const password = await screen.findByLabelText('Password')
+  expect(document.activeElement).toContainElement(password)
+  const current = useOutboundStatusStore.getState().current!
+  act(() => useOutboundStatusStore.setState({ current: { ...current, status: { availability: 'unavailable' } } }))
+  expect(screen.getByText(/Could not check the current status/)).toBeVisible()
+  expect(screen.getByLabelText('Password')).toHaveValue('synthetic')
+  expect(password).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Copy Password' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
+  act(() => useOutboundStatusStore.setState({ current: null }))
+  expect(screen.getByLabelText('Password')).toBe(password)
+  act(() => useOutboundStatusStore.setState({ current }))
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
   const agent = screen.getByRole('button', { name: 'AI agent' })
   expect(agent).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
   expect(agent).toBeEnabled()
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
@@ -1427,6 +1493,9 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
   localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
   renderSettings()
   fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
+  const current = useOutboundStatusStore.getState().current!
+  act(() => useOutboundStatusStore.setState({ current: null }))
+  act(() => useOutboundStatusStore.setState({ current }))
   const remote = await screen.findByRole('checkbox', { name: 'Work · Connected' })
   expect(remote).not.toBeChecked()
   fireEvent.click(remote)
@@ -1438,6 +1507,10 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
   fireEvent.click(screen.getByRole('button', { name: 'Create calendar share' }))
   if (result === 'accepted') {
     await screen.findByLabelText('Password')
+    act(() => useOutboundStatusStore.setState({ current: null }))
+    expect(screen.getByLabelText('Password')).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByLabelText('Password')).toBeNull()
     expect(steps).toEqual(['create', 'approval', 'activate'])
     expect(JSON.parse(approval.saveV2.mock.calls[0]![1])).toMatchObject({ v: 2, grantId: id, ...selection })
     const requests = send.mock.calls.filter(([url]) => String(url).includes('/grants-v2'))

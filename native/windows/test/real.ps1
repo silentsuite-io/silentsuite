@@ -1,0 +1,387 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Uses the app with a real account on the repo's own sync server. The other client is the library the
+# web app uses. real.mjs starts the server and this script.
+param(
+    [Parameter(Mandatory)] [string] $App,
+    [Parameter(Mandatory)] [string] $Out,
+    [Parameter(Mandatory)] [string] $ProcessList
+)
+. "$PSScriptRoot/helpers.ps1"
+$PSNativeCommandUseErrorActionPreference = $true
+$ready = { Wait-Id 'NameField' | Out-Null }
+$otherClient = Resolve-Path "$PSScriptRoot/../../core/tests/second-client.mjs"
+$folder = "$env:LOCALAPPDATA/SilentSuite Desktop"
+$lose = "$env:SS_FIXTURE_WORK/lose" # What does not come through to the app, see real.mjs.
+
+# An event of the other client, at ten in the morning in Berlin.
+function New-Text([string] $Title, [DateTime] $Day = [DateTime]::Today, [string[]] $More) {
+    $date = $Day.ToString('yyyyMMdd')
+    $lines = @('BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', "UID:$([guid]::NewGuid())", "SUMMARY:$Title",
+        "DTSTART;TZID=Europe/Berlin:${date}T100000", "DTEND;TZID=Europe/Berlin:${date}T110000") +
+        $More + @('END:VEVENT', 'END:VCALENDAR', '')
+    ($lines | Where-Object { $null -ne $_ }) -join "`r`n"
+}
+
+# The events the other client finds on the server that contain this text.
+function Get-Stored([string] $Text) {
+    node $otherClient show | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.content.Contains($Text) }
+}
+
+function Set-Server {
+    Set-Text 'NameField' $env:SS_FIXTURE_USER
+    (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Set-Text 'ServerField' $env:SS_FIXTURE_APP_SERVER
+}
+
+# Typed, because a password box takes no text from UI Automation.
+function Send-Password([string] $Password) {
+    (Wait-Id 'PasswordField').SetFocus()
+    Send "^a$Password{ENTER}"
+}
+
+function Send-RecoveryCode([string] $Code) {
+    Wait-Id 'CodeField' | Out-Null
+    Invoke-Element (Wait-Name 'Use a recovery code')
+    Set-Text 'CodeField' $Code
+    Invoke-Element (Wait-Id 'ConfirmButton')
+}
+
+function Save-As([string] $Title, [string] $Which) {
+    Set-Text 'TitleBox' $Title
+    Invoke-Element (Wait-Id 'SaveButton')
+    if ($Which) { Invoke-Element (Wait-Name $Which $types::MenuItem) }
+}
+
+function Send-SignOut {
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+}
+
+function Exit-Account {
+    Send-SignOut
+    Wait-Id 'NameField' | Out-Null
+}
+
+# The folder has the lock, files of key fingerprints and what is named here. None is readable.
+function Assert-Disk([string[]] $More) {
+    $files = @(Get-ChildItem $folder -Recurse -File)
+    $names = @($files.Name | Where-Object { $_ -in 'lock', 'session', 'session.new' } | Sort-Object)
+    Assert (($names -join ' ') -eq ((@('lock') + $More | Where-Object { $_ }) -join ' ')) "no other files than expected: $names"
+    $others = @($files | Where-Object { $_.Name -notin $names -and $_.FullName -notlike '*\collection-keys\*' })
+    Assert (-not $others) "no other files than expected: $($others.Name)"
+    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_SERVER,
+        $env:SS_FIXTURE_APP_SERVER
+    foreach ($file in $files) {
+        if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
+        $text = Get-Content $file.FullName -Raw -Encoding latin1
+        # Not which one: this goes to a public log.
+        Assert (-not ($secrets | Where-Object { $text.Contains($_) })) 'no account data in the file'
+    }
+}
+
+node $otherClient signup
+$uid = New-Text 'Müller 日本' | node $otherClient add
+
+Check 'a real account from sign-in to sign-out' {
+    Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
+    Set-Server
+    Send-Password 'wrong'
+    Wait-Name 'Wrong name or password.' | Out-Null
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Wait-Event 'Müller 日本' | Out-Null
+    Wait-Name 'Fixture calendar' | Out-Null
+    Save-Screenshot 'real-month'
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3' # The agenda has room for all events of a day.
+
+    # Without a word from the user: the core looks every 30 seconds.
+    New-Text 'Renamed' | node $otherClient edit $uid | Out-Null
+    Wait-For 'the change from the other client' { Get-Events 'Renamed' } 50 | Out-Null
+    Assert (-not (Get-Events 'Müller 日本')) 'no event with the old title'
+    node $otherClient delete $uid | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the event to go' { -not (Get-Events 'Renamed') } | Out-Null
+
+    # New, changed and deleted here.
+    New-Event 'Made here'
+    Wait-Closed
+    Wait-Event 'Made here' | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Made here').Count -eq 1) 'the new event on the server'
+    Open-Event 'Made here'
+    Save-As 'Changed here'
+    Wait-Closed
+    Wait-Event 'Changed here' | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Changed here').Count -eq 1) 'the change on the server'
+    Assert (-not (Get-Stored 'SUMMARY:Made here')) 'the same event on the server'
+    Open-Event 'Changed here'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
+    Wait-Closed
+    Assert (-not (Get-Stored 'SUMMARY:Changed here')) 'no deleted event on the server'
+
+    # One and all of a series.
+    $first = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 1)
+    New-Text 'Series' $first 'RRULE:FREQ=DAILY;COUNT=5' | node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the series' { @(Get-Events 'Series').Count -eq 5 } | Out-Null
+    Open-Event 'Series'
+    Save-As 'Single' 'This event'
+    Wait-Closed
+    Wait-Event 'Single' | Out-Null
+    Assert (@(Get-Events 'Series').Count -eq 4) 'four others'
+    Open-Event 'Series'
+    Save-As 'Renamed series' 'All events'
+    Wait-Closed
+    Wait-For 'the renamed series' { @(Get-Events 'Renamed series').Count -eq 4 } | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Renamed series').Count -eq 1) 'the series on the server'
+    Assert (@(Get-Stored 'SUMMARY:Single').Count -eq 1) 'the single event on the server'
+
+    # Someone else is faster.
+    $uid = New-Text 'Disputed' | node $otherClient add
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Disputed'
+    New-Text 'Theirs' | node $otherClient edit $uid | Out-Null
+    Save-As 'Mine'
+    $reload = Wait-Name 'Discard and reload' $types::Button
+    Assert ((Get-Text 'TitleBox') -eq 'Mine') 'the typed title'
+    Assert (-not (Get-Stored 'SUMMARY:Mine')) 'their version on the server'
+    Invoke-Element $reload
+    Wait-For 'their title' { (Get-Text 'TitleBox') -eq 'Theirs' } | Out-Null
+
+    # Two-factor sign-in is turned on elsewhere, which ends this session with the editor open.
+    $script:codes = @(node $otherClient two-factor)
+    Save-As 'Kept'
+    Wait-Name 'Your session ended. Sign in to save.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Kept') 'the typed title after the session ended'
+    Save-Screenshot 'real-session-ended'
+    Invoke-Element (Wait-Name 'Sign in' $types::Button)
+    Wait-Id 'PasswordField' | Out-Null
+    Assert ((Get-Text 'NameField') -eq $env:SS_FIXTURE_USER) 'the name filled in'
+    Assert ((Get-Text 'ServerField') -eq $env:SS_FIXTURE_APP_SERVER) 'the server filled in'
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode '0000-0000-0000-0000'
+    Wait-Name 'Wrong code.' | Out-Null
+    Set-Text 'CodeField' $script:codes[0]
+    Invoke-Element (Wait-Id 'ConfirmButton')
+    Wait-For 'the editor as it was' { (Get-Text 'TitleBox') -eq 'Kept' } | Out-Null
+    # The core has to read the calendars again before it can save.
+    Wait-For 'the editor to save' {
+        $save = Find-Id 'SaveButton'
+        if ($save -and $save.Current.IsEnabled) { Invoke-Element $save }
+        Start-Sleep -Milliseconds 500
+        -not (Find-Id 'TitleBox')
+    } | Out-Null
+    Wait-Event 'Kept' | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'the kept change on the server'
+    Assert (-not (Find-Name 'Your session ended. Sign in to sync and make changes.')) 'no note'
+
+    # A second start ends at once and shows the first window again.
+    $frame = Get-Pattern $script:window ([Windows.Automation.WindowPattern]::Pattern)
+    $frame.SetWindowVisualState([Windows.Automation.WindowVisualState]::Minimized)
+    $second = Start-Process $App -PassThru
+    Add-Content $ProcessList $second.Id
+    Assert ($second.WaitForExit(15000)) 'the second start to end'
+    Assert ($second.ExitCode -eq 0) "exit code 0, not $($second.ExitCode)"
+    Wait-For 'the window' {
+        $frame.Current.WindowVisualState -ne [Windows.Automation.WindowVisualState]::Minimized
+    } | Out-Null
+    Wait-Event 'Kept' | Out-Null
+
+    Assert (Test-Path "$folder/session") 'a stored session'
+    Exit-Account
+    Assert ((Get-Text 'NameField') -eq '') 'an empty name'
+    Assert-Disk
+}
+
+Check 'signing in to stay signed in' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[1]
+    Wait-Event 'Kept' | Out-Null
+}
+
+$ready = { Wait-Event 'Kept' | Out-Null }
+Check 'the next start is signed in and can save' {
+    Assert-Disk 'session'
+    # The session is too old, so the core renews it, and only the new one opens the app again.
+    node $otherClient expire
+    Open-Event 'Kept'
+    Set-Text 'LocationBox' 'Room 5'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert (@(Get-Stored 'LOCATION:Room 5').Count -eq 1) 'the change on the server'
+    Assert ([int](node $otherClient renewals) -ge 1) 'a renewed session'
+}
+
+Check 'the renewed session is stored too' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } | Out-Null
+    Assert (-not (Find-Id 'SignInButton')) 'no ended session'
+}
+
+Check 'a save whose answer was lost settles by itself' {
+    Set-Content $lose 'answers'
+    New-Event 'Lost answer'
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'the event on the server'
+    Remove-Item $lose
+    # Without a word from the user: the core looks every 30 seconds.
+    Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } 70 | Out-Null
+    Wait-Event 'Lost answer' | Out-Null
+    Assert (-not (Find-Id 'UnconfirmedButton')) 'no note'
+    Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'one event'
+}
+
+$other = "friend-$env:SS_FIXTURE_USER"
+Check 'a change that was not saved survives signing in again and makes no second event' {
+    node $otherClient share
+    # A day without other events, because the month shows only a few of each. The 10th or the 11th.
+    $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 11 - [DateTime]::Today.Day % 2)
+    $uid = New-Text 'Overtaken' $day | node $otherClient add
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Overtaken'
+    Set-Content $lose 'changes'
+    Save-As 'Typed'
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    $note = "$([char]0x201C)Typed$([char]0x201D) was not saved."
+    Wait-Name $note | Out-Null
+
+    node "$PSScriptRoot/end-sessions.mjs"
+    Invoke-Element (Wait-Id 'SyncButton')
+    Invoke-Element (Wait-Id 'SignInButton')
+
+    # Someone else cannot sign in over it.
+    Set-Text 'NameField' $other
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Wait-Name 'The other account still has unsaved changes. Sign out of it first.' | Out-Null
+    Save-Screenshot 'sign-in-other-account'
+
+    # Signed in again, but the events are not there yet. That does not mean this one was deleted.
+    Set-Content $lose 'lists'
+    Set-Text 'NameField' $env:SS_FIXTURE_USER
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[2]
+    Wait-Name $note | Out-Null
+    Assert (-not (Get-Events 'Theirs again')) 'no events yet'
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Wait-Name 'The server cannot be reached.' | Out-Null
+    Assert (-not (Find-Id 'TitleBox')) 'no editor for a new event'
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the events' { Get-Events 'Theirs again' } 70 | Out-Null
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Wait-Name 'Your changes are not saved.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Typed') 'the typed title'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Event 'Typed' | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Typed').Count -eq 1) 'one event on the server'
+    Assert (-not (Get-Stored 'SUMMARY:Theirs again')) 'the same event'
+}
+
+Check 'another account gets nothing of the one before' {
+    Open-Event 'Kept'
+    Set-Text 'TitleBox' 'Half written'
+    node "$PSScriptRoot/end-sessions.mjs"
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Your session ended. Sign in to save.' | Out-Null
+    Invoke-Element (Wait-Name 'Sign in' $types::Button)
+    Set-Text 'NameField' $other
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Wait-Name 'The other account still has unsaved changes. Sign out of it first.' | Out-Null
+    Invoke-Element (Wait-Id 'CancelButton')
+    Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+
+    Invoke-Element (Wait-Id 'SignInButton')
+    Set-Text 'NameField' $other
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Wait-Name 'Shared' | Out-Null
+    Assert (-not (Get-Events 'Kept') -and -not (Find-Name 'Fixture calendar')) 'nothing of the first account'
+    Exit-Account
+    Assert-Disk
+}
+
+$ready = { Wait-Id 'NameField' | Out-Null }
+Check 'signing in for this time only' {
+    Set-Server
+    (Get-Pattern (Wait-Id 'RememberBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[3]
+    Wait-Event 'Kept' | Out-Null
+    Assert-Disk
+}
+
+Set-Content "$folder/session" 'damaged'
+$notRead = 'Your session could not be read. Sign in again.'
+Check 'a session that cannot be read, and one that cannot be stored' {
+    Wait-Name $notRead | Out-Null
+    Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
+    Save-Screenshot 'session-not-read'
+
+    # A folder in the place of the new file, so that nothing can be written.
+    New-Item -ItemType Directory "$folder/session.new" | Out-Null
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[4]
+    Wait-Event 'Kept' | Out-Null
+    Wait-Name 'Windows could not store your session. Sign in again at the next start.' | Out-Null
+    Assert ((Wait-Id 'NewButton').Current.IsEnabled) 'changes are possible'
+    Save-Screenshot 'session-not-stored'
+    Remove-Item "$folder/session.new"
+}
+
+Check 'the next sign-in stores the session again' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[5]
+    Wait-Event 'Kept' | Out-Null
+    Assert-Disk 'session'
+}
+
+# While another program has the file open like this, it can be read but not deleted.
+function Lock-Session { [IO.File]::Open("$folder/session", 'Open', 'Read', 'Read') }
+
+$ready = { Wait-Event 'Kept' | Out-Null }
+Check 'signing out with a session that cannot be deleted' {
+    $held = Lock-Session
+    try { Exit-Account } finally { $held.Dispose() }
+    Assert (-not (Find-Name $notRead)) 'nothing about reading'
+    Assert-Disk 'session'
+}
+
+$ready = { Wait-For 'the sign-in' { (Find-Id 'NameField') -or (Find-Id 'SignInButton') } | Out-Null }
+Check 'the session that was left cannot be used' {
+    Assert (-not (Get-Events 'Kept')) 'no events'
+    Save-Screenshot 'session-left'
+}
+
+Remove-Item "$folder/session"
+$ready = { Wait-Id 'NameField' | Out-Null }
+Check 'signing out with neither the session deleted nor the server there' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[6]
+    Wait-Event 'Kept' | Out-Null
+    $held = Lock-Session
+    try {
+        Set-Content $lose 'everything'
+        Send-SignOut
+        Wait-Name 'You are still signed in. Windows could not remove the session. Try again.' | Out-Null
+        Assert ([bool](Get-Events 'Kept')) 'the calendar is still there'
+        Save-Screenshot 'session-not-deleted'
+    }
+    finally { $held.Dispose() }
+    Exit-Account
+    Assert-Disk
+}
+
+if ($script:failed) { throw "$($script:failed) checks failed" }

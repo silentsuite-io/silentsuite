@@ -50,14 +50,19 @@ def login():
     return result["token"]
 
 
-if sys.argv[1] == "write":
-    result = request("POST", f"{AUTH}/signup/?bootstrap_token={sys.argv[2]}", (200, 201), {
+if sys.argv[1] in ("write", "require-bootstrap"):
+    signup = {
         "user": {"username": USERNAME, "email": USERNAME},
         "salt": b"s" * 32,
         "loginPubkey": bytes(SIGNING_KEY.verify_key),
         "pubkey": b"p" * 32,
         "encryptedContent": b"e" * 64,
-    })
+    }
+    if sys.argv[1] == "require-bootstrap":
+        error = request("POST", f"{AUTH}/signup/", 403, signup)
+        assert error["code"] == "bootstrap_token_required"
+        sys.exit(0)
+    result = request("POST", f"{AUTH}/signup/?bootstrap_token={sys.argv[2]}", (200, 201), signup)
     assert result["user"]["username"] == USERNAME
     request("POST", f"{COLLECTION}/", 201, {
         "collectionType": b"upgrade-fixture-type",

@@ -22,7 +22,8 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
 import { isInvitedEvent } from '@silentsuite/core'
-import { resolveUserTimezone, instantFromWallClock } from '@/app/lib/tz'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
+import { instantFromWallClock } from '@/app/lib/tz'
 import { startOfWeek, endOfWeek } from '@/app/lib/date'
 import {
   expandGridEventsForRange,
@@ -278,6 +279,8 @@ export interface EventClickInfo {
   /** The instance date for this occurrence */
   instanceDate: Date
   position: { x: number; y: number }
+  /** The times it was dragged or resized to. */
+  dropped?: { startDate?: Date; endDate: Date }
 }
 
 interface CalendarGridProps {
@@ -309,8 +312,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const use12h = timeFormat !== '24h'
-  const defaultTimezone = usePreferencesStore((s) => s.defaultTimezone)
-  const userTz = useMemo(() => resolveUserTimezone(defaultTimezone), [defaultTimezone])
+  const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const dayStartHour = usePreferencesStore((s) => s.dayStartHour ?? DEFAULT_DAY_START_HOUR)
   const dayEndHour = usePreferencesStore((s) => s.dayEndHour ?? DEFAULT_DAY_END_HOUR)
@@ -576,6 +578,16 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       }
     },
     [setSelectedEvent, onEventClick],
+  )
+
+  /** A dragged or resized date of a series opens in the editor with its new times, which asks what they apply to. */
+  const openOccurrence = useCallback(
+    (eventId: string, masterId: string, dropped: EventClickInfo['dropped']) => {
+      setSelectedEvent(masterId)
+      const de = displayEvents.find((event) => event.id === eventId)
+      if (de) onEventClick?.({ eventId, masterEventId: masterId, instanceDate: de.instanceDate, position: { ...lastClickPos.current }, dropped })
+    },
+    [displayEvents, setSelectedEvent, onEventClick],
   )
 
   const calendar = useNextCalendarApp({
@@ -1050,7 +1062,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
       if (newStart.getTime() !== moveStart.originalStart.getTime()) {
         if (moveStart.eventId.includes('__')) {
-          setSelectedEvent(moveStart.masterId)
+          openOccurrence(moveStart.eventId, moveStart.masterId, { startDate: newStart, endDate: newEnd })
         } else {
           void updateEvent(moveStart.masterId, { startDate: newStart, endDate: newEnd })
           // Phase 2B: Show undo toast
@@ -1070,7 +1082,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDragMovingRef.current = false
       }, 100)
     },
-    [getDayColumnInfo, getTimeFromY, buildDateFromHour, setSelectedEvent, updateEvent, displayDayStartHour, displayDayEndHour, displayEvents, userTz],
+    [getDayColumnInfo, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, displayDayStartHour, displayDayEndHour, displayEvents, userTz],
   )
 
   // Track mouse position for event click anchoring + drag-to-select start
@@ -1448,7 +1460,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
         if (newEnd.getTime() !== resizeStart.originalEnd.getTime()) {
           if (resizeStart.eventId.includes('__')) {
-            setSelectedEvent(resizeStart.masterId)
+            openOccurrence(resizeStart.eventId, resizeStart.masterId, { endDate: newEnd })
           } else {
             void updateEvent(resizeStart.masterId, { endDate: newEnd })
             // Phase 2B: Show undo toast for resize
@@ -1517,7 +1529,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDraggingRef.current = false
       }, 100)
     },
-    [onSlotClick, getTimeFromY, buildDateFromHour, setSelectedEvent, updateEvent, completeDragMove, displayDayEndHour, displayEvents, userTz],
+    [onSlotClick, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, completeDragMove, displayDayEndHour, displayEvents, userTz],
   )
 
   // ESC key handler for cancelling drag-to-move and drag-to-resize

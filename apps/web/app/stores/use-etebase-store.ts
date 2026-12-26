@@ -71,6 +71,7 @@ import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
+import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
 import {
   collectionKeyPinStore,
@@ -4195,12 +4196,12 @@ interface EtebaseActions {
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) => string | null
 
   /**
-   * vCard UIDs of every item in one concrete collection, read from the server with a
-   * bounded wait per request. Read-only: no store or cache writes, no cached fallback.
+   * UIDs (for events and tasks, see `itemKey`) of every item in one concrete collection, read from
+   * the server with a bounded wait per request. Read-only: no store or cache writes, no cached fallback.
    * Null on any error, timeout, unreadable item, or a changed account.
    */
   /** `report.error` receives the read failure, for the import's problem-report cause only. */
-  readCollectionVCardUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => Promise<Set<string> | null>
+  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => Promise<Set<string> | null>
 
   /**
    * Update an existing item by UID.
@@ -4362,7 +4363,7 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
     removeCollectionMember: guard(state.removeCollectionMember, false),
     leaveCollection: guard(state.leaveCollection, false),
     modifyCollectionMemberAccess: guard(state.modifyCollectionMemberAccess, false),
-    readCollectionVCardUids: guard(state.readCollectionVCardUids, null),
+    readCollectionUids: guard(state.readCollectionUids, null),
   }
 }
 
@@ -6606,7 +6607,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) =>
     resolveCollection(get().collections, type, collectionUid)?.uid ?? null,
 
-  readCollectionVCardUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => {
+  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections } = get()
     const collection = (collections[type] ?? []).find((candidate: any) => candidate.uid === collectionUid)
@@ -6627,8 +6628,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (item.isDeleted) continue
           const raw = await item.getContent()
           assertCurrentAccountEpoch(accountEpoch)
-          // Only one complete, valid UTF-8 vCard vouches for its UID; an unframed or
-          // damaged payload never makes a file card look already imported. A failed read
+          // Only one complete, valid UTF-8 item vouches for its UID; an unframed or
+          // damaged payload never makes an item in a file look already imported. A failed read
           // or decrypt above still aborts the whole check.
           let text: string
           try {
@@ -6636,6 +6637,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           } catch (err) {
             if (err instanceof TypeError) continue
             throw err
+          }
+          if (type !== 'contacts') {
+            const key = storedItemKey(text, type === 'tasks' ? 'VTODO' : 'VEVENT')
+            if (key) uids.add(key)
+            continue
           }
           const { cards, incomplete } = splitVCardFile(text)
           if (cards.length !== 1 || incomplete !== 0) continue

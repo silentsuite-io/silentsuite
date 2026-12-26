@@ -204,7 +204,7 @@ class LoginLifecycleContractTest {
         assertTrue(navigationWrapper.contains("settings get secure navigation_mode"))
         assertTrue(job.contains("""name: account-recreation-androidTest-api${'$'}{{ matrix.api-level }}-${'$'}{{ matrix.arch }}-${'$'}{{ matrix.shard }}-${'$'}{{ github.sha }}"""))
         listOf(
-            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 501",
+            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 505",
             "-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true",
             "-PrequireEtebase16Kb=true", "--no-daemon"
         ).forEach { command -> assertTrue(runtimeScript.contains(command)) }
@@ -282,19 +282,19 @@ class LoginLifecycleContractTest {
     fun freshEmulatorShardsAreBoundedDisjointAndExactlyCoverRuntimeMethods() {
         val runtimeScript = File("../scripts/run-focused-runtime-tests.sh").readText()
         assertTrue(runtimeScript.contains("focused-runtime-ledger-v1.json"))
-        assertTrue(runtimeScript.contains("if len(set(tests)) != 501 or len(tests) != len(set(tests))"))
+        assertTrue(runtimeScript.contains("if len(set(tests)) != 505 or len(tests) != len(set(tests))"))
         listOf(
             "\"29:mixed\": 1", "\"29:requested\": 1", "\"29:account-dashboard\": 41",
-            "\"35:all\": 501", "\"36:account-dashboard\": 36", "\"36:launcher-recovery\": 7",
-            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 146", "\"36:status-routes\": 271",
-            "[1, 1, 41, 41, 146, 271]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
+            "\"35:all\": 505", "\"36:account-dashboard\": 36", "\"36:launcher-recovery\": 7",
+            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 147", "\"36:status-routes\": 274",
+            "[1, 1, 41, 41, 147, 274]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
         ).forEach { assertTrue(runtimeScript.contains(it)) }
         assertTrue(runtimeScript.contains("api29_account_dashboard_selectors=\"\$(ledger_selectors '29:account-dashboard')\""))
         assertFalse(runtimeScript.contains("remaining_selectors"))
         assertTrue(runtimeScript.contains("all_selectors=\"\$(ledger_selectors '35:all')\""))
         assertFalse(runtimeScript.contains("other77_selectors"))
         assertFalse(runtimeScript.contains("focused_classes="))
-        assertEquals(listOf("600", "600", "1500", "1500", "1500", "1500", "2400", "1800", "1800", "1800", "1800", "1800"),
+        assertEquals(listOf("600", "600", "1500", "1500", "1800", "1500", "2400", "1800", "1800", "1800", "1800", "1800"),
             Regex("""timeout --signal=TERM --kill-after=10s (\d+)s""")
                 .findAll(runtimeScript).map { it.groupValues[1] }.toList())
         assertTrue(600 + 1500 < 45 * 60 && 2400 < 45 * 60)

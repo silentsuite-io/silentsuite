@@ -2,27 +2,17 @@ import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import TaskImport from '../TaskImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { parseVTodo } from '@silentsuite/core/utils/ical-parser'
-import type { VTodo } from '@silentsuite/core/utils/ical-parser'
-import { taskICalDateFromProperty } from '@silentsuite/core'
+import { serializeTask, taskICalDateFromProperty } from '@silentsuite/core'
+import type { Task } from '@silentsuite/core'
+import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import type { NewTask } from '@/app/stores/use-task-store'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
 
 const mocks = vi.hoisted(() => ({
   importTasks: vi.fn(),
   createCollection: vi.fn(),
+  readCollectionUids: vi.fn(async (): Promise<Set<string> | null> => new Set()),
   onImportComplete: vi.fn(),
-}))
-
-vi.mock('@silentsuite/core/utils/ical-parser', () => ({
-  parseVTodo: vi.fn((ical: string): VTodo => {
-    void ical
-    return {
-      uid: 'vt-1',
-      summary: 'Review PR',
-      categories: [' Work ', 'work', 'Home'],
-    }
-  }),
 }))
 
 vi.mock('@/app/stores/use-task-store', () => ({
@@ -45,13 +35,19 @@ vi.mock('@/app/stores/use-task-list-store', () => ({
   },
 }))
 
-vi.mock('@/app/stores/use-etebase-store', () => ({
-  useEtebaseStore: function useEtebaseStore<T>(selector: (state: {
-    createCollection: typeof mocks.createCollection
-  }) => T): T {
-    return selector({ createCollection: mocks.createCollection })
-  },
-}))
+vi.mock('@/app/stores/use-etebase-store', () => {
+  const state = {
+    createCollection: mocks.createCollection,
+    resolveCollectionUid: (_type: string, uid: string) => uid,
+    readCollectionUids: mocks.readCollectionUids,
+  }
+  return {
+    useEtebaseStore: Object.assign(function useEtebaseStore<T>(selector: (current: typeof state) => T): T {
+      return selector(state)
+    }, { getState: vi.fn(() => state) }),
+  }
+})
+vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => ({ canWrite: () => true }) } }))
 
 describe('TaskImport categories normalization', () => {
   beforeEach(() => {
@@ -65,7 +61,7 @@ describe('TaskImport categories normalization', () => {
 
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     const file = new File(
-      ['BEGIN:VTODO\nSUMMARY:Review PR\nEND:VTODO'],
+      ['BEGIN:VTODO\nUID:vt-1\nSUMMARY:Review PR\nCATEGORIES: Work ,work,Home\nEND:VTODO'],
       'tasks.ics',
       { type: 'text/calendar' },
     )
@@ -89,10 +85,9 @@ describe('TaskImport keeps source DTSTART and DUE identity (#66)', () => {
     mocks.onImportComplete.mockReset()
   })
 
-  async function importParsed(todo: VTodo) {
-    vi.mocked(parseVTodo).mockReturnValueOnce(todo)
+  async function importParsed(...lines: string[]) {
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
-    const file = new File(['BEGIN:VTODO\nSUMMARY:Zoned\nEND:VTODO'], 'tasks.ics', { type: 'text/calendar' })
+    const file = new File([['BEGIN:VTODO', 'SUMMARY:Zoned', ...lines, 'END:VTODO'].join('\n')], 'tasks.ics', { type: 'text/calendar' })
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
     fireEvent.click(await screen.findByRole('button', { name: /Import 1 tasks/ }))
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
@@ -100,14 +95,7 @@ describe('TaskImport keeps source DTSTART and DUE identity (#66)', () => {
   }
 
   it('maps independently zoned DTSTART and DUE through the shared classifier', async () => {
-    const payload = await importParsed({
-      uid: 'zoned',
-      summary: 'Zoned',
-      dtstart: '20260530T080000',
-      dtstartParams: { TZID: 'Europe/Berlin' },
-      due: '20260601T090000',
-      dueParams: { TZID: 'America/New_York' },
-    })
+    const payload = await importParsed('UID:zoned', 'DTSTART;TZID=Europe/Berlin:20260530T080000', 'DUE;TZID=America/New_York:20260601T090000')
 
     const start = taskICalDateFromProperty('20260530T080000', { TZID: 'Europe/Berlin' })
     const due = taskICalDateFromProperty('20260601T090000', { TZID: 'America/New_York' })
@@ -117,11 +105,71 @@ describe('TaskImport keeps source DTSTART and DUE identity (#66)', () => {
   })
 
   it('keeps a date-only DUE as the same local day', async () => {
-    const payload = await importParsed({ uid: 'dated', summary: 'Dated', due: '20260601', dueParams: { VALUE: 'DATE' } })
+    const payload = await importParsed('UID:dated', 'DUE;VALUE=DATE:20260601')
 
     expect(payload.due_date).toEqual(new Date(2026, 5, 1))
     expect(payload.due_ical).toEqual({ kind: 'date', value: '20260601' })
     expect(payload.start_date).toBeNull()
+  })
+})
+
+describe('TaskImport keeps what the file says about a task', () => {
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    mocks.onImportComplete.mockReset()
+  })
+
+  it('keeps the repeat rule, changed dates, reminder, parent, progress, place, link, privacy, unknown fields, UID and dates', async () => {
+    const zone = (id: string) => ['BEGIN:VTIMEZONE', `TZID:${id}`, 'BEGIN:STANDARD', 'DTSTART:19701025T030000', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'END:STANDARD', 'END:VTIMEZONE']
+    const series = [
+      'DTSTART;TZID=Europe/Berlin:20270324T090000', 'DUE;TZID=Europe/Berlin:20270324T100000', 'RRULE:FREQ=WEEKLY', 'RELATED-TO:parent-1',
+      'STATUS:IN-PROCESS', 'PERCENT-COMPLETE:40', 'LOCATION:Office', 'URL:https://example.org/t', 'CLASS:PRIVATE', 'X-OTHER-APP:kept',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM',
+    ]
+    const moved = ['UID:series-1', 'RECURRENCE-ID;TZID=Europe/Berlin:20270331T090000', 'DTSTART;TZID=Europe/Berlin:20270401T090000', 'SUMMARY:Moved']
+    const file = new File([[
+      'BEGIN:VCALENDAR', 'VERSION:2.0', ...zone('Europe/Berlin'), ...zone('Asia/Tokyo'),
+      'BEGIN:VTODO', ...moved, 'END:VTODO',
+      'BEGIN:VTODO', 'UID:series-1', 'SUMMARY:Series', ...series, 'END:VTODO',
+      'BEGIN:VTODO', 'UID:done-1', 'SUMMARY:Done', 'STATUS:COMPLETED', 'COMPLETED:20260105T101010Z', 'CREATED:20260101T000000Z', 'DUE:unreadable', 'END:VTODO',
+      'END:VCALENDAR', '',
+    ].join('\r\n')], 'tasks.ics', { type: 'text/calendar' })
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+
+    const createItemsBatch = vi.fn(async (_type: string, items: { content: string }[]) => items.map((_, index) => `saved-${index}`))
+    const { useTaskStore } = await vi.importActual<typeof import('@/app/stores/use-task-store')>('@/app/stores/use-task-store')
+    const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
+    vi.mocked(useEtebaseStore.getState).mockReturnValueOnce({ account: {}, createItemsBatch } as never)
+    await useTaskStore.getState().importTasks(mocks.importTasks.mock.calls[0]![0])
+
+    const [first, second] = createItemsBatch.mock.calls[0]![1].map(({ content }) => content)
+    for (const line of ['UID:series-1', ...series, ...moved]) expect(first!.split('\r\n')).toContain(line)
+    expect(first).toContain('TZID:Europe/Berlin')
+    expect(first).not.toContain('Asia/Tokyo')
+    expect(second!.split('\r\n')).toEqual(expect.arrayContaining(['UID:done-1', 'STATUS:COMPLETED', 'COMPLETED:20260105T101010Z', 'CREATED:20260101T000000Z']))
+    expect(second).not.toMatch(/VTIMEZONE|DUE|NaN|PRIORITY/)
+  })
+})
+
+describe('TaskImport says what it cannot keep', () => {
+  it('names changed dates imported as separate tasks and tasks that lose details', async () => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const file = new File([[
+      'BEGIN:VTODO', 'UID:s', 'SUMMARY:Series', 'RRULE:FREQ=WEEKLY', 'END:VTODO',
+      'BEGIN:VTODO', 'UID:s', 'RECURRENCE-ID:20260608T090000Z', 'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO',
+    ].join('\n')], 'tasks.ics')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    const notice = "1 changed date of a repeating task becomes a separate task. 1 task has a repeat rule, reminder or other detail that can't be kept."
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = (mocks.importTasks.mock.calls[0]![0] as { uid: string }[]).map(({ uid }) => uid)
+    expect(uids).toEqual(['s', expect.stringMatching(/^import-/)])
+    expect(screen.getByText(notice)).toBeInTheDocument()
   })
 })
 
@@ -379,6 +427,85 @@ describe('TaskImport Todoist due time of day', () => {
 
     expect(task.due_ical).toEqual({ kind: 'date', value: '20261205' })
     expect(task.due_date).toEqual(new Date(2026, 11, 5))
+  })
+})
+
+describe('TaskImport importing the same file again', () => {
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(1)
+    mocks.onImportComplete.mockReset()
+  })
+
+  async function importFile(file: File, count: number) {
+    const { container, unmount } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: `Import ${count} tasks` }))
+    return unmount
+  }
+  const sent = () => mocks.importTasks.mock.calls.at(-1)![0] as (NewTask & { uid: string })[]
+
+  it('skips tasks whose UID the list has and keeps both of two different tasks sharing one', async () => {
+    const file = () => new File(['BEGIN:VTODO\nUID:a\nSUMMARY:One\nEND:VTODO\nBEGIN:VTODO\nUID:a\nSUMMARY:Two\nEND:VTODO\nBEGIN:VTODO\nSUMMARY:No UID\nEND:VTODO'], 'tasks.ics')
+    const unmount = await importFile(file(), 3)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = sent().map((task) => task.uid)
+    expect(uids[0]).toBe('a')
+    expect(new Set(uids).size).toBe(3)
+    unmount()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids.slice(0, 2)))
+    const unmountSecond = await importFile(file(), 3)
+    await screen.findByText('2 already imported tasks were skipped.')
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    expect(sent().map((task) => task.title)).toEqual(['No UID'])
+    unmountSecond()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
+    await importFile(file(), 3)
+    await screen.findByText('3 already imported tasks were skipped.')
+    expect(mocks.importTasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('never doubles lone changed dates, and never takes one for its whole series', async () => {
+    const change = (day: string, ...lines: string[]) => ['BEGIN:VTODO', 'UID:s', `RECURRENCE-ID:202606${day}T090000Z`, `SUMMARY:Changed ${day}`, ...lines, 'END:VTODO']
+    const changes = () => new File([[...change('08', 'DUE:20260609T090000Z'), ...change('15', 'DUE:20260616T090000Z'), ...change('22'), ...change('29')].join('\n')], 'changes.ics')
+    const unmount = await importFile(changes(), 4)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const stored = () => new Set(sent().map((task) => storedItemKey(serializeTask({ created_at: new Date(0), updated_at: new Date(0), ...task } as Task), 'VTODO')!))
+    const keys = stored()
+    expect(keys.size).toBe(4)
+    unmount()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(keys)
+    const unmountSecond = await importFile(changes(), 4)
+    await screen.findByText('4 already imported tasks were skipped.')
+    expect(mocks.importTasks).toHaveBeenCalledTimes(1)
+    unmountSecond()
+
+    mocks.readCollectionUids.mockResolvedValueOnce(keys)
+    await importFile(new File(['BEGIN:VTODO\nUID:s\nSUMMARY:Series\nDUE:20260601T090000Z\nRRULE:FREQ=WEEKLY\nEND:VTODO'], 'series.ics'), 1)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    expect(sent().map((task) => task.title)).toEqual(['Series'])
+  })
+
+  it('gives the rows of a Todoist file the same UIDs every time', async () => {
+    const csv = () => new File(['TYPE,CONTENT\ntask,Milk\ntask,Milk\ntask,Bread'], 'todoist.csv')
+    const unmount = await importFile(csv(), 3)
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    const uids = sent().map((task) => task.uid)
+    expect(new Set(uids).size).toBe(3)
+    unmount()
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
+    await importFile(csv(), 3)
+    await screen.findByText('3 already imported tasks were skipped.')
+  })
+
+  it('writes nothing when the list cannot be read first', async () => {
+    mocks.readCollectionUids.mockResolvedValueOnce(null)
+    await importFile(new File(['TYPE,CONTENT\ntask,Milk'], 'todoist.csv'), 1)
+    await screen.findByText(/Couldn't check what is already saved/)
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Import 1 tasks' })).toBeInTheDocument()
   })
 })
 

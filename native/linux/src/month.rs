@@ -1,189 +1,157 @@
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 
-use gtk::glib;
-use gtk::prelude::*;
-use silentsuite_core::{
-    device_zone, Calendar, CivilDate, CoreClient, CoreError, DayEvents, EventSpan, Occurrence,
-};
+use adw::prelude::*;
+use gtk::{accessible, glib};
+use silentsuite_core::CivilDate;
 
-const WEEKS: i32 = 6;
-const EVENTS_IN_A_CELL: usize = 3;
+use crate::dates::text;
+use crate::event::{day_label, day_target, Day, DayEvent};
 
 pub struct MonthView {
-    client: Arc<CoreClient>,
+    pub root: gtk::Box,
+    weekdays: gtk::Box,
+    /// Empty. It has the size of the grid without asking for any, so the weeks share the height
+    /// evenly and a day with many events shows as many as fit.
+    space: gtk::DrawingArea,
+    weeks: adw::Bin,
+    shown: RefCell<Option<Shown>>,
+    height: Cell<i32>,
+}
+
+struct Shown {
+    days: Vec<Day>,
+    /// Any day of the month.
+    date: CivilDate,
     today: CivilDate,
-    /// Year and month.
-    shown: Cell<(i32, i32)>,
-    title: gtk::Label,
-    grid: gtk::Grid,
-    /// One box for each day, row by row.
-    cells: Vec<gtk::Box>,
 }
 
 impl MonthView {
-    pub fn new(client: Arc<CoreClient>, today: CivilDate) -> Rc<Self> {
+    pub fn new() -> Rc<Self> {
+        let view = Rc::new(Self {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            weekdays: gtk::Box::builder().homogeneous(true).build(),
+            space: gtk::DrawingArea::builder()
+                .hexpand(true)
+                .vexpand(true)
+                .build(),
+            weeks: adw::Bin::new(),
+            shown: RefCell::default(),
+            height: Cell::default(),
+        });
+        let overlay = gtk::Overlay::builder().child(&view.space).build();
+        overlay.add_overlay(&view.weeks);
+        overlay.set_clip_overlay(&view.weeks, true);
+        view.root.append(&view.weekdays);
+        view.root.append(&overlay);
+        view.space.connect_resize(glib::clone!(
+            #[weak]
+            view,
+            move |_, _, height| {
+                if view.height.replace(height) != height {
+                    // Not now: the widgets are being given their places.
+                    glib::idle_add_local_once(move || view.fill());
+                }
+            }
+        ));
+        view
+    }
+
+    pub fn draw(&self, days: Vec<Day>, date: CivilDate, today: CivilDate) {
+        while let Some(child) = self.weekdays.first_child() {
+            self.weekdays.remove(&child);
+        }
+        for day in &days[..7] {
+            let label = gtk::Label::builder()
+                .label(text(day.date, "%a"))
+                .css_classes(["weekday", "caption-heading", "dim-label"])
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .build();
+            self.weekdays.append(&label);
+        }
+        self.shown.replace(Some(Shown { days, date, today }));
+        self.fill();
+    }
+
+    fn fill(&self) {
+        let shown = self.shown.borrow();
+        let Some(shown) = shown.as_ref().filter(|_| self.height.get() > 0) else {
+            return;
+        };
         let grid = gtk::Grid::builder()
             .column_homogeneous(true)
-            .hexpand(true)
-            .vexpand(true)
+            .row_homogeneous(true)
             .build();
-        for column in 0..7 {
-            // 1 June 2026 is a Monday.
-            let weekday = date(2026, 6, 1 + column);
-            let label = gtk::Label::builder()
-                .label(text(&weekday, "%a"))
-                .margin_top(6)
-                .margin_bottom(6)
-                .css_classes(["caption-heading", "dim-label"])
-                .build();
-            grid.attach(&label, column, 0, 1, 1);
+        let height = self.height.get() / (shown.days.len() as i32 / 7);
+        for (index, day) in shown.days.iter().enumerate() {
+            let cell = cell(day, shown, height);
+            grid.attach(&cell, index as i32 % 7, index as i32 / 7, 1, 1);
         }
-        let mut cells = Vec::new();
-        for row in 1..=WEEKS {
-            for column in 0..7 {
-                let cell = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .spacing(2)
-                    .vexpand(true)
-                    .css_classes(["month-cell"])
-                    .build();
-                grid.attach(&cell, column, row, 1, 1);
-                cells.push(cell);
-            }
-        }
-        Rc::new(Self {
-            client,
-            today,
-            shown: Cell::new((today.year, today.month)),
-            title: gtk::Label::builder().css_classes(["title"]).build(),
-            grid,
-            cells,
-        })
-    }
-
-    pub fn title(&self) -> &gtk::Label {
-        &self.title
-    }
-
-    pub fn grid(&self) -> &gtk::Grid {
-        &self.grid
-    }
-
-    pub fn move_by(self: &Rc<Self>, months: i32) {
-        let (year, month) = self.shown.get();
-        let index = year * 12 + month - 1 + months;
-        self.shown
-            .set((index.div_euclid(12), index.rem_euclid(12) + 1));
-        self.refresh();
-    }
-
-    pub fn show_today(self: &Rc<Self>) {
-        self.shown.set((self.today.year, self.today.month));
-        self.refresh();
-    }
-
-    pub fn refresh(self: &Rc<Self>) {
-        let view = self.clone();
-        glib::spawn_future_local(async move {
-            let shown = view.shown.get();
-            let loaded = view.load(shown).await;
-            // The user may have moved on while the core worked.
-            if view.shown.get() != shown {
-                return;
-            }
-            match loaded {
-                Ok((calendars, days)) => view.draw(shown, &calendars, &days),
-                Err(error) => glib::g_warning!("silentsuite", "cannot show the month: {error}"),
-            }
-        });
-    }
-
-    async fn load(
-        &self,
-        (year, month): (i32, i32),
-    ) -> Result<(Vec<Calendar>, Vec<DayEvents>), CoreError> {
-        let first = date(year, month, 1);
-        let monday = first
-            .add_days(1 - first.day_of_week())
-            .expect("the month is in range");
-        let monday = CivilDate {
-            year: monday.year(),
-            month: monday.month(),
-            day: monday.day_of_month(),
-        };
-        let calendars = self.client.calendars().await?;
-        let days = self.client.days(monday, WEEKS * 7, device_zone()).await?;
-        Ok((calendars, days))
-    }
-
-    fn draw(&self, (year, month): (i32, i32), calendars: &[Calendar], days: &[DayEvents]) {
-        self.title.set_label(&text(&date(year, month, 1), "%OB %Y"));
-        let colors: HashMap<&str, &str> = calendars
-            .iter()
-            .map(|calendar| (calendar.id.as_str(), calendar.color.as_str()))
-            .collect();
-        for (cell, day) in self.cells.iter().zip(days) {
-            while let Some(child) = cell.first_child() {
-                cell.remove(&child);
-            }
-            let number = gtk::Label::builder()
-                .label(day.date.day.to_string())
-                .halign(gtk::Align::Start)
-                .css_classes(["month-day", "numeric"])
-                .build();
-            if day.date == self.today {
-                number.add_css_class("today");
-            } else if day.date.month != month {
-                number.add_css_class("dim-label");
-            }
-            cell.append(&number);
-            for event in day.occurrences.iter().take(EVENTS_IN_A_CELL) {
-                let color = colors
-                    .get(event.calendar_id.as_str())
-                    .copied()
-                    .unwrap_or("#808080");
-                cell.append(&event_label(event, day.date, color));
-            }
-            let hidden = day.occurrences.len().saturating_sub(EVENTS_IN_A_CELL);
-            if hidden > 0 {
-                let more = gtk::Label::builder()
-                    .label(format!("+{hidden}"))
-                    .halign(gtk::Align::Start)
-                    .css_classes(["caption", "dim-label"])
-                    .build();
-                cell.append(&more);
-            }
-        }
+        self.weeks.set_child(Some(&grid));
     }
 }
 
-fn event_label(event: &Occurrence, day: CivilDate, color: &str) -> gtk::Label {
-    let time = match &event.span {
-        EventSpan::Timed { start, .. } if start.date == day => {
-            format!("{:02}:{:02} ", start.hour, start.minute)
-        }
-        _ => String::new(),
+fn cell(day: &Day, shown: &Shown, height: i32) -> gtk::Box {
+    let cell = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["month-cell"])
+        .build();
+    if day.date.month != shown.date.month {
+        cell.add_css_class("other-month");
+    }
+    let number = day_label(day.date, "%-d", shown.today);
+    number.set_halign(gtk::Align::Start);
+    cell.append(&number);
+
+    let lines: Vec<_> = day.events.iter().map(DayEvent::line).collect();
+    let fitting = lines.first().map_or(0, |line| {
+        // Two pixels are the cell's border and padding.
+        (height - natural_height(&number) - 2) / natural_height(line).max(1)
+    });
+    let fitting = usize::try_from(fitting).unwrap_or(0).max(1);
+    let visible = if lines.len() > fitting {
+        fitting - 1
+    } else {
+        lines.len()
     };
-    gtk::Label::builder()
-        .label(format!(
-            "<span foreground=\"{color}\">●</span> {time}{}",
-            glib::markup_escape_text(&event.title)
-        ))
-        .use_markup(true)
-        .tooltip_text(event.title.as_str())
-        .halign(gtk::Align::Start)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["caption"])
-        .build()
+    for line in &lines[..visible] {
+        cell.append(line);
+    }
+    let hidden = lines.len() - visible;
+    if hidden > 0 {
+        let more = gtk::Button::builder()
+            .label(format!("+{hidden}"))
+            .css_classes(["flat", "event-line", "dim-label"])
+            .action_name("win.show-week")
+            .action_target(&day_target(day.date))
+            .build();
+        let spoken = format!("{hidden} more, {}", text(day.date, "%A %-d %B"));
+        more.update_property(&[accessible::Property::Label(&spoken)]);
+        cell.append(&more);
+    }
+    on_double_click(&cell, {
+        let date = day.date;
+        move |_| Some(date)
+    });
+    cell
 }
 
-fn date(year: i32, month: i32, day: i32) -> glib::DateTime {
-    glib::DateTime::from_utc(year, month, day, 0, 0, 0.0).expect("the month is in range")
+fn natural_height(widget: &impl IsA<gtk::Widget>) -> i32 {
+    widget.measure(gtk::Orientation::Vertical, -1).1
 }
 
-fn text(date: &glib::DateTime, format: &str) -> glib::GString {
-    date.format(format).expect("the format is valid")
+/// Creates an event on the day that `day` finds for the horizontal position.
+pub fn on_double_click(
+    widget: &impl IsA<gtk::Widget>,
+    day: impl Fn(f64) -> Option<CivilDate> + 'static,
+) {
+    let click = gtk::GestureClick::new();
+    click.connect_pressed(move |click, count, x, _| {
+        if let (2, Some(day), Some(widget)) = (count, day(x), click.widget()) {
+            // It fails only without a calendar to write to.
+            let _ = widget.activate_action("win.new-on", Some(&day_target(day)));
+        }
+    });
+    widget.add_controller(click);
 }

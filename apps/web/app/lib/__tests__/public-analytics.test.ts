@@ -36,6 +36,9 @@ describe('public analytics privacy contract', () => {
     ['?utm_source=OpenAlternative.co&utm_campaign=Spring_Issue', '?utm_source=openalternative.co&utm_campaign=spring_issue'],
     // A bad value is dropped without taking the good one with it.
     ['?utm_source=user%40example.com&utm_campaign=c01', '?utm_campaign=c01'],
+    // An affiliate link code never reaches analytics.
+    ['?via=abcdefgh', ''],
+    ['?utm_source=mastodon&via=abcdefgh', '?utm_source=mastodon'],
   ])('keeps only the source and link labels of %s', (search, kept) => {
     expect(sanitizedSignupPageUrl(signup + search)).toBe(signup + kept)
   })
@@ -173,6 +176,7 @@ describe('public analytics privacy contract', () => {
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
+    'https://dev.localhost/', 'https://wiki.corp/', 'https://files.private/',
     'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'https://router.lan/', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
   ])('omits the referrer for malformed input, ports, credentials and IPs %s', (raw) => {
     expect(canonicalizeReferrer(raw)).toBeUndefined()

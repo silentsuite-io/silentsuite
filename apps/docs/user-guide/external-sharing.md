@@ -1,9 +1,9 @@
 # External Sharing (Experimental)
 
-External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Scheduling access** if they also need to add bookings. External sharing is experimental and off by default.
+External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Availability + bookings** if they also need to add bookings. External sharing is experimental and off by default.
 
 ::: warning Shared collections are not end-to-end encrypted
-SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Scheduling access, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
+SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Availability + bookings, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
 
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
@@ -24,7 +24,7 @@ If the page says External sharing is disabled on this server, the server your ac
 This option requires a server that supports calendar shares after sign-out. It is off by default.
 
 1. Choose **CalDAV app → Share connected or always-on calendars**.
-2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Scheduling access** only if you also want it to create bookings. Select one writable destination for those bookings.
+2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Availability + bookings** only if you also want it to create bookings. Select one writable destination for those bookings.
 3. Enter a recipient label and check the time zone, selected calendars and permissions. Confirm and select **Create calendar share**.
 4. Copy the CalDAV address, username and one-time password to the recipient. Try an event with a distinctive test title. Check that the time is blocked and the title is absent in the receiving calendar.
 
@@ -45,7 +45,7 @@ Select **CalDAV app** if you see the choice between an app and an agent. Then ch
 - **Full access**: the recipient can read, add, change and delete items.
 - **Read only**: the recipient can see everything in these collections but can't add, change or delete anything. The server refuses any write.
 - **Availability only** shows [combined busy times](#availability-only) and blocks all changes.
-- **Scheduling access** lets a [booking service](#scheduling-shares) see busy times and manage bookings.
+- **Availability + bookings** (a [Scheduling share](#scheduling-shares)) shows the same busy times and also lets a booking service, such as Cal.com, add and manage its own bookings.
 
 For **Full access** or **Read only**:
 
@@ -109,7 +109,7 @@ A Scheduling share is for a booking service. It never shows your events. The rec
 
 To create one:
 
-1. Choose **Scheduling access**.
+1. Choose **Availability + bookings**.
 2. Under **Calendars that count as busy**, tick up to eight calendars.
 3. Under **Bookings go to**, choose the calendar that receives bookings. It must be one of the ticked calendars.
 4. Enter a **Recipient label** and the **Timezone for events without a timezone**.
@@ -158,7 +158,7 @@ Pairing is experimental. A remote AI provider may receive the data your agent re
 
 2. Have the agent pass you only the settings address, the separate code and the deadline over a trusted channel. You have ten minutes, including the time it takes the agent to collect the login.
 3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Apps and AI agents → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
-4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Scheduling access or manage your account.
+4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Availability + bookings or manage your account.
 5. Check the selection and warnings, tick the confirmation box and choose **Approve agent**. Choose **Cancel pairing** to stop a waiting share before pickup. An unclaimed request expires automatically.
 
 After pickup the agent has its own DAV login. Your account password and encryption keys stay with you. Keep [a publisher online](#keep-shares-up-to-date). The first request may get `503` while it publishes the share.

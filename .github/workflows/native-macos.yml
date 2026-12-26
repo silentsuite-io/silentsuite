@@ -1,0 +1,111 @@
+name: Native macOS
+
+on:
+  pull_request:
+    paths:
+      - native/macos/**
+      - native/core/**
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - apps/web/public/icon-512.png
+      - .github/workflows/native-macos.yml
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - native/macos/**
+      - native/core/**
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - apps/web/public/icon-512.png
+      - .github/workflows/native-macos.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          targets: aarch64-apple-darwin
+      - name: Build the shared core
+        run: native/macos/build-core.sh
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      # The same local server and certificates as in native-core.yml.
+      - name: Prepare the sync server
+        run: |
+          pnpm --filter @silentsuite/core install --frozen-lockfile
+          python -m venv "$RUNNER_TEMP/server-venv"
+          # The server lock has wheel hashes for Linux only.
+          sed -nE 's/^([A-Za-z0-9._-]+)(\[standard\])?(==[^ ]+).*/\1\3/p' server/requirements.txt > "$RUNNER_TEMP/constraints.txt"
+          "$RUNNER_TEMP/server-venv/bin/python" -m pip install --only-binary=:all: -r server/requirements.in/base.txt -c "$RUNNER_TEMP/constraints.txt"
+          PATH="$(brew --prefix openssl@3)/bin:$PATH" bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+          node desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+          # The certificate stays trusted until GitHub discards this machine.
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
+      - name: Build and test
+        run: |
+          sw_vers
+          xcodebuild -version
+          node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
+            xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: Check the app bundle
+        run: |
+          app="$RUNNER_TEMP/build/Build/Products/Release/SilentSuite.app"
+          codesign --verify --strict --verbose=2 "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/SilentSuite")" = arm64
+          test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 15.0
+          # A second copy ends by itself while the first one runs.
+          "$app/Contents/MacOS/SilentSuite" & first=$!
+          sleep 5
+          perl -e 'alarm 20; exec @ARGV' "$app/Contents/MacOS/SilentSuite"
+          kill "$first"
+          test -s "$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist").icns"
+      - name: Collect screenshots
+        if: always()
+        run: |
+          raw="$RUNNER_TEMP/attachments"
+          mkdir "$RUNNER_TEMP/screenshots"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$raw"
+          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
+            while IFS=$'\t' read -r file name; do cp "$raw/$file" "$RUNNER_TEMP/screenshots/${name%%_*}.png"; done
+          ls -l "$RUNNER_TEMP/screenshots"
+      # xcodebuild names the failed tests but not the reason. The app holds only made-up data.
+      - name: Show why tests failed
+        if: failure()
+        run: |
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/tests.xcresult" |
+            jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | "== \(.name)", (.. | objects | select(.nodeType == "Failure Message") | .name)' |
+            tee "$RUNNER_TEMP/screenshots/failures.txt" | cut -c1-300
+          cp "$HOME"/Library/Logs/DiagnosticReports/SilentSuite*.ips "$RUNNER_TEMP/screenshots/" || echo "No crash report"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: macos-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: error
+          retention-days: 7

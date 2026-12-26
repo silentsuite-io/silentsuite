@@ -99,7 +99,8 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
 
 /**
  * Test seam: uploads or discards the local changes and lists the server's in place of
- * [SyncManager.performSync]'s own loops, and returns how many items still need a retry. The app never sets it.
+ * [SyncManager.performSync]'s own loops and of [NewSync], and returns how many items still need a retry. The app
+ * never sets it.
  */
 @Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null
 
@@ -225,10 +226,9 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rebuild = replayFromStart(sharedToken)
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
-            remoteSyncOverride?.let { sync ->
-                val retry = sync(RemoteSync(sharedToken, rebuild))
-                return if (retry > 0) failUnresolved(retry) else finished()
-            }
+            val retry = remoteSyncOverride?.invoke(RemoteSync(sharedToken, rebuild))
+                ?: NewSync.run(context, account, serviceType, cachedCollection.col.uid) { RemoteSync(sharedToken, rebuild) }
+            if (retry != null) return if (retry > 0) failUnresolved(retry) else finished()
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
@@ -345,6 +345,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             // Restart sync if interrupted
             syncResult.fullSyncRequested = true
             return ProviderOutcome.CANCELLED
+        } catch (_: RustSyncException) {
+            // NewSync has paused itself, so the repeat uses the loops above.
+            syncResult.fullSyncRequested = true
+            return ProviderOutcome.CANCELLED
         } catch (e: Exception) {
             if (e is UnauthorizedException) {
                 syncResult.stats.numAuthExceptions++
@@ -395,7 +399,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         return ProviderOutcome.SUCCESS
     }
 
-    /** What [performSync]'s loops read and write, for [remoteSyncOverride]. It keeps no state of its own. */
+    /** What [performSync]'s loops read and write, for [RustSync]. It keeps no state of its own. */
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
         val manager get() = this@SyncManager
         val local get() = localCollection!!

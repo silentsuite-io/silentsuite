@@ -293,6 +293,23 @@ describe('completed vs incomplete tasks', () => {
     expect(task.completed).toBe(false);
   });
 
+  it('keeps the completion date of a finished task when something else changes', () => {
+    const task = deserializeTask([
+      'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:done', 'SUMMARY:Done', 'STATUS:COMPLETED',
+      'COMPLETED:20260105T101010Z', 'LAST-MODIFIED:20260201T080000Z', 'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n'));
+
+    expect(serializeTask(task)).toContain('\r\nCOMPLETED:20260105T101010Z\r\n');
+    const edited = serializeTask({ ...task, title: 'Renamed', updated_at: new Date('2026-12-25T12:00:00Z') });
+    expect(edited).toContain('\r\nCOMPLETED:20260105T101010Z\r\n');
+    expect(edited).toContain('LAST-MODIFIED:20261225T120000Z');
+  });
+
+  it('falls back to the last change when the completion date is unreadable', () => {
+    const task = fromVTodo('BEGIN:VTODO\r\nUID:odd\r\nSTATUS:COMPLETED\r\nCOMPLETED:soon\r\nLAST-MODIFIED:20260201T080000Z\r\nEND:VTODO');
+    expect(toVTodo(task)).toContain('\r\nCOMPLETED:20260201T080000Z\r\n');
+  });
+
   it('normalizes tasks.org-style completion on re-serialize', () => {
     const task = fromVTodo([
       'BEGIN:VTODO',
@@ -1026,5 +1043,29 @@ describe('recurring VTODO item envelope', () => {
     const detached = ['BEGIN:VCALENDAR', ...override('series', ';VALUE=DATE:20260317', 'Detached'),
       'END:VCALENDAR'].join('\r\n').replace('SUMMARY:Detached', 'DTSTART;VALUE=DATE:20260318\r\nSUMMARY:Detached');
     expect(serializeTask(deserializeTask(detached))).toContain('RECURRENCE-ID;VALUE=DATE:20260317');
+  });
+});
+
+describe('repeating tasks with only a DUE date', () => {
+  const series = [
+    'BEGIN:VTODO', 'UID:plants', 'SUMMARY:Water plants', 'DUE:20260601T090000Z', 'RRULE:FREQ=WEEKLY',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO',
+  ];
+  const moved = [
+    'BEGIN:VTODO', 'UID:plants', 'RECURRENCE-ID:20260608T090000Z', 'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO',
+  ];
+  const file = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...series, ...moved, 'END:VCALENDAR'].join('\r\n');
+
+  it('keep their rule, reminder and changed dates when edited', () => {
+    const written = serializeTask({ ...deserializeTask(file), title: 'Renamed' });
+    for (const line of ['SUMMARY:Renamed', 'DUE:20260601T090000Z', 'RRULE:FREQ=WEEKLY', 'TRIGGER:-PT15M', ...moved]) {
+      expect(written.split('\r\n')).toContain(line);
+    }
+    expect(written).not.toContain('DTSTART');
+  });
+
+  it('drop them once no date is left to repeat from', () => {
+    const written = serializeTask({ ...deserializeTask(file), due_date: null, due_ical: undefined });
+    expect(written).not.toMatch(/RRULE|RECURRENCE-ID|VALARM/);
   });
 });

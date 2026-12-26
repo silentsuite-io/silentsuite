@@ -126,12 +126,11 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
-it('keeps password changes and Android removal separate from hosted deletion in the bundle', () => {
+it('offers password changes but no account deletion in the Android bundle', () => {
   mocks.android = true
   authStore.setState({ user: HOSTED_USER })
   renderWithIntl(<SecurityPage />)
   expect(screen.getByRole('button', { name: 'Update password' })).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Remove Android account' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Delete my account' })).not.toBeInTheDocument()
 })
 

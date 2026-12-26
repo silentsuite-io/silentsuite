@@ -41,6 +41,9 @@ _UNREADABLE = (
 )
 _STILL_SEALED = "Session key protection is off, but saved sessions stay sealed until the credential store is available"
 
+# With the switch off, signing out an older-format session never asks the credential store.
+_LEFTOVER = "a sign-out of that account removes it while session key protection is on"
+
 _lock = threading.RLock()
 _keys: dict[str, bytes] = {}
 _unavailable = False
@@ -301,7 +304,7 @@ def _delete(kid: str) -> None:
         try:
             _store().delete(kid)
         except SessionKeyError:
-            logger.warning("Could not delete the session key; it is removed at the next sign-out")
+            logger.warning("Could not delete the session key; %s", _LEFTOVER)
 
 
 def _sessions(creds):
@@ -314,7 +317,8 @@ def migrate(creds) -> None:
     """Bring every stored session in line with the switch (see the design note).
 
     Keys are saved and read back before ``creds.save()`` writes any sealed entry;
-    keys of entries turned back to the older format are deleted only after it.
+    keys of entries turned back to the older format are deleted only after it,
+    and kept when its folder sync failed.
     Raises an ``OSError`` when another process holds the renewal lock or changed
     an account; nothing is written then.
     """
@@ -361,7 +365,11 @@ def migrate(creds) -> None:
             changed = True
         if not changed:
             return
-        creds.save()
+        if not creds.save():
+            # A power loss could bring back the sealed entries, which need their keys.
+            if retired:
+                logger.warning("The session key is kept because the saved change is not confirmed; %s", _LEFTOVER)
+            return
         # Still under the renewal lock, so no sign-in elsewhere can adopt a key about to go.
         for kid in retired:
             _delete(kid)

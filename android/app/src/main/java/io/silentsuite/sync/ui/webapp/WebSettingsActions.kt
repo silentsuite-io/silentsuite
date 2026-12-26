@@ -39,6 +39,7 @@ import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
+import io.silentsuite.sync.syncadapter.NewSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
@@ -146,7 +147,7 @@ internal class WebSettingsActions(
 
     fun systemOnly(row: ExactAccountIdentity, type: String): Boolean {
         val state = SystemSyncPolicy(activity).read(Account(row.name, row.type), row.creationId) ?: return false
-        return state.readable && state.types[SystemSyncPolicy.Type.valueOf(type.uppercase())]?.mode == SystemSyncPolicy.Mode.ANDROID_ONLY
+        return state.readable && !state.visible(SystemSyncPolicy.Type.valueOf(type.uppercase()))
     }
 
     fun resume() {
@@ -222,10 +223,10 @@ internal class WebSettingsActions(
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
                 Operation.saveSetupModes -> {
-                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                    val modes = SystemSyncPolicy.setupModes(SystemSyncPolicy.Type.entries.associateWith { type ->
                         if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
                         else SystemSyncPolicy.Mode.WEB_ONLY
-                    }
+                    }, taskApp = TaskProviderHandling.wantedForSyncPolicy(activity) != null)
                     if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
                         done()
                         activity.endSetup(WebAppActivity.SetupOutcome.SAVED)
@@ -312,9 +313,9 @@ internal class WebSettingsActions(
                         if (!allowed()) return
                         // Read the current modes after any disk work, never before it.
                         val result = runCatching {
-                            val types = sync().types
+                            val state = sync()
                             JSONObject().apply {
-                                types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
+                                state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
                                 put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                                 if (binding != null) put("offlineBinding", binding)
@@ -339,8 +340,9 @@ internal class WebSettingsActions(
                     if (!current.readable) return unavailable()
                     val summary = JSONObject()
                     current.types.forEach { (type, state) ->
-                        val entry = JSONObject().put("mode", state.mode.wireName())
-                        if (state.mode.allowsAndroid) {
+                        val inApp = current.onlyInApp(type)
+                        val entry = JSONObject().put("mode", (if (inApp) SystemSyncPolicy.Mode.WEB_ONLY else state.mode).wireName())
+                        if (!inApp) {
                             val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
                             entry.put("label", page.label(type, state))
                         }
@@ -664,6 +666,7 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.setBackgroundRefresh ->
                     done(BackgroundRefresh.set(activity.applicationContext, request.enabled))
+                WebSettingsProtocol.Operation.setNewSync -> done(NewSync.set(manager, account, request.enabled))
                 WebSettingsProtocol.Operation.clearLegacyWifiNetwork -> {
                     val settings = AccountSettings(activity, account)
                     val before = settings.syncWifiOnlySSID
@@ -882,6 +885,7 @@ internal class WebSettingsActions(
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
             .put("backgroundRefresh", BackgroundRefresh.enabled(activity))
+            .put("newSync", NewSync.state(manager, account).name.lowercase())
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)

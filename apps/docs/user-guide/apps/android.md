@@ -109,10 +109,11 @@ For a self-hosted server, tap **Own server or classic app** instead. Then tap **
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
-  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
-  grant the requested permissions. Other apps with permission can also read
-  these copies.
+- **Use the recommended setup** syncs calendars, contacts and tasks with your phone's apps.
+  Notes stay in SilentSuite, and so do tasks if this phone has no
+  [task app](#choosing-a-task-app); you can switch them later in **Settings → Sync**.
+  A few screens explain each one. Then grant the requested permissions. Other apps
+  with permission can also read these copies.
 - **Choose yourself** asks separately for contacts, calendar and tasks. Pick
   **SilentSuite** each time to keep everything in SilentSuite on this phone.
   You can still sync across devices without granting calendar or contacts access.
@@ -123,7 +124,7 @@ task list. SilentSuite does not sync what you save elsewhere. To get another
 calendar, address book or task list, open that page in SilentSuite and tap
 **Add calendar**, **Add address book** or **Add task list**.
 
-You can change these choices later in **Settings → System sync**.
+You can change these choices later in **Settings → Sync**.
 
 ## Calendar, Tasks & Contacts (experimental)
 
@@ -158,11 +159,11 @@ copy on this device**.
 
 - **Where the switch appears:** only in the web home, and only while the app remembers your web sign-in.
 - **What it holds:** the sections you use in the web home.
-- **Sections you turn off later:** a section you set to **Only sync to Android** stays in the copy, not shown, until you remove the copy.
+- **Sections you turn off later:** a section you set to **Android only** stays in the copy, not shown, until you remove the copy.
 - **Who can read it:** anyone who can open the app on this device.
 - **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
-- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
+- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Settings → Account**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
 Open the menu at the top left to switch pages or open **Settings**. A dot next
 to each page shows its sync status: green is synced, pulsing is syncing, amber
@@ -171,16 +172,18 @@ needs your attention, and a gray ring is off, paused or not synced yet.
 Tap the sync icon at the top right or pull down at the top of a page to
 refresh the app and request a sync for all enabled Android integrations.
 
-Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
-under **System sync**.
+Choose how each of Calendar, Tasks, and Contacts works in **Settings → Sync**.
+**Android only** is the default, also after an update if you never chose something
+else. Tasks stay in SilentSuite if the phone has no task app during setup. If you
+install one later, choose **Android only** for Tasks here.
 
-- **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
-  If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
-- **Only sync to Android** shows sync status and collections on the page.
+- **App + Android** shows your items in SilentSuite and syncs to your Android apps.
+  If you don’t see this choice, turn on **Offer “App + Android”**.
+- **Android only** shows sync status and collections on the page.
   From there you can add a collection, check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
-- **Only in this app** stops syncing that type to Android. Existing Android
+- **App only** stops syncing that type to Android. Existing Android
   copies stay on the device and stop updating. For Calendar, Android stops
   scheduling new reminders and removes that account’s widget data. Reminders
   already scheduled may still appear.
@@ -204,7 +207,7 @@ Only SilentSuite calendars sync. If your events are in a calendar that was alrea
 
 1. In the SilentSuite app, open the SilentSuite calendar you want the events in, open the menu and tap **Import**.
 2. Copy the events from the other calendar on the phone, or pick an `.ics` file you exported from it. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing; for those, export an `.ics` file.
-3. Check that the events show up in the web app.
+3. Let the app sync, then check that the events show up in the web app.
 4. Delete the old calendar from the phone, or hide it in your calendar app.
 
 After that, every calendar app on the phone shows the same SilentSuite events. When you add an event, check that a SilentSuite calendar is selected, not the old one.
@@ -220,7 +223,7 @@ For tasks, use:
 
 In the new overview, open **Notes** from the menu to read and write your encrypted [notes](../notes.md). There is nothing to turn on, and it works like Notes in the [web app](../notes.md). Opening Notes for the first time creates a notebook if you have none.
 
-If you already use the Android editor below, the app keeps it. To change editors, open **Settings → Experimental** in the new overview and tap **Use web Notes editor** or **Use Android Notes editor**. Sync pending changes first.
+If you already use the Android editor below, the app keeps it. To change editors, open **Settings → Notes** in the web home and set **Notes editor** to **This app** or **Android**. Sync pending changes first.
 
 ## Android Notes editor (experimental)
 

@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import deMessages from '@/messages/de.json'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { StrictMode, useSyncExternalStore } from 'react'
+import { StrictMode, useSyncExternalStore, type ComponentProps } from 'react'
 import type { CalendarEvent } from '@silentsuite/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CalendarGrid, scheduleXLocaleFor } from '../CalendarGrid'
@@ -213,13 +213,16 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { ...navigator, vibrate: vi.fn() })
 })
 
-function renderGestureHarness(projected: boolean) {
+function renderGestureHarness(
+  projected: boolean, overrides?: Parameters<typeof event>[0], onEventClick?: ComponentProps<typeof CalendarGrid>['onEventClick'],
+) {
   mocks.projectedSegment = projected
   const gestureEvent = event({
     startDate: new Date(2026, 6, 13, 9, 0),
     endDate: new Date(2026, 6, 13, 10, 0),
+    ...overrides,
   })
-  const rendered = render(<StrictMode><CalendarGrid events={[gestureEvent]} /></StrictMode>)
+  const rendered = render(<StrictMode><CalendarGrid events={[gestureEvent]} onEventClick={onEventClick} /></StrictMode>)
   const target = screen.getByTestId('projected-segment')
   const eventElement = screen.getByTestId('projected-event')
   const grid = screen.getByTestId('time-grid')
@@ -531,6 +534,32 @@ describe('CalendarGrid timed-event integration', () => {
       'event-1',
       expect.objectContaining({ startDate: expect.any(Date), endDate: expect.any(Date) }),
     )
+  })
+
+  it.each([
+    ['dragged', 200, 260],
+    ['resized', 296, 360],
+  ])('a %s date of a series opens in the editor as that date with its new times', (name, fromY, toY) => {
+    const onEventClick = vi.fn()
+    const { target } = renderGestureHarness(false, {
+      startDate: new Date(2026, 5, 3, 9, 0), endDate: new Date(2026, 5, 3, 10, 0), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
+    }, onEventClick)
+    fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: fromY })
+    fireEvent.mouseMove(target, { clientX: 25, clientY: toY })
+    fireEvent.mouseUp(target, { clientX: 25, clientY: toY })
+
+    expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    expect(mocks.calendarState.setSelectedEvent).toHaveBeenCalledWith('event-1')
+    expect(onEventClick).toHaveBeenCalledTimes(1)
+    expect(onEventClick.mock.calls[0]![0]).toMatchObject({ masterEventId: 'event-1', instanceDate: new Date(2026, 6, 13, 9, 0) })
+    const { startDate, endDate } = onEventClick.mock.calls[0]![0].dropped
+    if (name === 'dragged') {
+      expect(startDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 9, 0).getTime())
+      expect(endDate.getTime() - startDate.getTime()).toBe(60 * 60 * 1000)
+    } else {
+      expect(startDate).toBeUndefined()
+      expect(endDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 10, 0).getTime())
+    }
   })
 
   it('#1097: a zero-length event (no DTEND) can be dragged and keeps its zero length', () => {

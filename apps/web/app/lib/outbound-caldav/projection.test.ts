@@ -17,6 +17,78 @@ function slots(result: ReturnType<typeof projectBusy>) {
 }
 
 describe('projectBusy', () => {
+  it.each([
+    ['timed', 'DTSTART:20260308T100000Z', 'DTEND:20260308T100000Z', '2026-03-08T10:00:00Z', '2026-03-08T10:00:01Z'],
+    ['all-day', 'DTSTART;VALUE=DATE:20260308', 'DTEND;VALUE=DATE:20260308', '2026-03-08T05:00:00Z', '2026-03-09T04:00:00Z'],
+  ])('reserves only the equal-ended %s event and unrelated busy time', (_, start, end, a, b) => {
+    const input = source(event('equal', start, end), event('normal', 'DTSTART:20260312T100000Z', 'DURATION:PT1H'))
+    expect(slots(projectBusy(input, { ...window, zone: 'America/New_York' }))).toEqual([
+      [a, b], ['2026-03-12T10:00:00Z', '2026-03-12T11:00:00Z'],
+    ])
+  })
+
+  it('includes the last local day of a date-only UNTIL on a timed series', () => {
+    const input = source(event('late', 'DTSTART;TZID=America/New_York:20260307T230000',
+      'DURATION:PT1H', 'RRULE:FREQ=DAILY;UNTIL=20260308'))
+    expect(slots(projectBusy(input, window))).toEqual([
+      ['2026-03-08T04:00:00Z', '2026-03-08T05:00:00Z'],
+      ['2026-03-09T03:00:00Z', '2026-03-09T04:00:00Z'],
+    ])
+  })
+
+  it('warns locally and reserves the known time for an unreadable status', () => {
+    const input = source(event('bad', 'SUMMARY:Private visit', 'DTSTART:20260308T100000Z', 'DURATION:PT1H', 'STATUS:UNKNOWN'))
+    const warnings: string[] = []
+    const result = projectBusy(input, { ...window, onProblem: label => warnings.push(label) })
+    expect(slots(result)).toEqual([['2026-03-08T10:00:00Z', '2026-03-08T11:00:00Z']])
+    expect(warnings).toEqual(['Private visit'])
+    expect(JSON.stringify(result)).not.toContain('Private')
+  })
+
+  it('covers both possible ends of an ambiguous single event and warns the owner', () => {
+    const input = source(event('dual', 'SUMMARY:Ambiguous', 'DTSTART:20260304T100000Z', 'DTEND:20260304T120000Z', 'DURATION:PT1H'),
+      event('normal', 'DTSTART:20260305T100000Z', 'DURATION:PT1H'))
+    const warnings: string[] = []
+    expect(slots(projectBusy(input, { ...window, onProblem: label => warnings.push(label) }))).toEqual([
+      ['2026-03-04T10:00:00Z', '2026-03-04T12:00:00Z'],
+      ['2026-03-05T10:00:00Z', '2026-03-05T11:00:00Z'],
+    ])
+    expect(warnings).toEqual(['Ambiguous'])
+  })
+
+  it('compares inherited end bounds at the moved start across the autumn clock change', () => {
+    const input = source(
+      event('dual', 'DTSTART;TZID=America/New_York:20261025T120000',
+        'DTEND;TZID=America/New_York:20261026T120000', 'DURATION:P1D'),
+      event('dual', 'RECURRENCE-ID;TZID=America/New_York:20261027T120000',
+        'DTSTART;TZID=America/New_York:20261031T120000'),
+    )
+    expect(slots(projectBusy(input, { ...window, start: '2026-10-01T00:00:00Z', end: '2026-11-03T00:00:00Z' }))).toEqual([
+      ['2026-10-25T16:00:00Z', '2026-10-26T16:00:00Z'],
+      ['2026-10-31T16:00:00Z', '2026-11-01T17:00:00Z'],
+    ])
+  })
+
+  it.each([
+    ['RECURRENCE-ID:20260306T100000Z', 'DTSTART:invalid'],
+    ['RECURRENCE-ID;RANGE=THISANDFUTURE:20260306T100000Z', 'DTSTART:20260306T110000Z'],
+  ])('names the unreadable detached item in the owner warning for %s', (rid, start) => {
+    const input = source(
+      event('series', 'SUMMARY:Master', 'DTSTART:20260304T100000Z', 'DURATION:PT1H'),
+      event('series', 'SUMMARY:Moved visit', rid, start),
+    )
+    const warnings: string[] = []
+    expect(projectBusy(input, { ...window, onProblem: label => warnings.push(label) })).toEqual({ available: false })
+    expect(warnings).toEqual(['Moved visit'])
+  })
+
+  it('identifies an unbounded problem without publishing potentially free time', () => {
+    const warnings: string[] = []
+    const input = source(event('bad', 'SUMMARY:Broken', 'DTSTART:invalid'))
+    expect(projectBusy(input, { ...window, onProblem: label => warnings.push(label) })).toEqual({ available: false })
+    expect(warnings).toEqual(['Broken'])
+  })
+
   it('clips half-open intersections and merges touching intervals', () => {
     const input = source(
       event('carry-in', 'DTSTART:20260228T210000Z', 'DURATION:PT4H'),
@@ -260,7 +332,6 @@ describe('projectBusy', () => {
     ['offset time', ['DTSTART:20260304T100000-0500', 'DURATION:PT1H']],
     ['duplicate DTSTART', ['DTSTART:20260304T100000Z', 'DTSTART:20260305T100000Z']],
     ['duplicate TZID', ['DTSTART;TZID=UTC;TZID=America/New_York:20260304T100000', 'DURATION:PT1H']],
-    ['dual end', ['DTSTART:20260304T100000Z', 'DTEND:20260304T120000Z', 'DURATION:PT1H']],
     ['unsupported recurrence', ['DTSTART:20260304T100000Z', 'RRULE:FREQ=HOURLY;COUNT=5']],
     ['unsupported BY rule', ['DTSTART:20260304T100000Z', 'RRULE:FREQ=YEARLY;BYWEEKNO=12']],
     ['invalid UNTIL', ['DTSTART;TZID=America/New_York:20260304T100000', 'RRULE:FREQ=DAILY;UNTIL=20260308T100000']],
@@ -281,7 +352,12 @@ describe('projectBusy', () => {
     expect(projectBusy(source(calendar(master, 'BEGIN:VTODO\r\nEND:VTODO')), window)).toEqual({ available: false })
     expect(projectBusy(source(calendar(master, event('other', 'DTSTART:20260305T100000Z'))), window)).toEqual({ available: false })
     const absent = event('same', 'RECURRENCE-ID:20260310T100000Z', 'DTSTART:20260304T130000Z')
-    expect(projectBusy(source(master, absent), window)).toEqual({ available: false })
+    expect(slots(projectBusy(source(master, absent), window))).toEqual([
+      ['2026-03-04T10:00:00Z', '2026-03-04T11:00:00Z'],
+      ['2026-03-04T13:00:00Z', '2026-03-04T14:00:00Z'],
+      ['2026-03-05T10:00:00Z', '2026-03-05T11:00:00Z'],
+      ['2026-03-06T10:00:00Z', '2026-03-06T11:00:00Z'],
+    ])
     const badEnd = event('bad-end', 'DTSTART:20260304T100000Z', 'DTEND;VALUE=DATE:20260305')
     expect(projectBusy(source(badEnd), window)).toEqual({ available: false })
     const badZone = ['BEGIN:VTIMEZONE', 'TZID:Incomplete', 'BEGIN:STANDARD', 'DTSTART:20200101T000000',
@@ -343,6 +419,9 @@ describe('parseBookingInterval', () => {
 
   it('rejects fake free bookings, recurrence, zero duration, and unsupported shapes', () => {
     for (const lines of [
+      ['DTEND:20260312T100000Z'],
+      ['DTEND:20260312T120000Z', 'DURATION:PT1H'],
+      ['STATUS:UNKNOWN', 'DURATION:PT1H'],
       ['TRANSP:TRANSPARENT', 'DURATION:PT1H'],
       ['STATUS:CANCELLED', 'DURATION:PT1H'],
       ['RRULE:FREQ=DAILY;COUNT=1', 'DURATION:PT1H'],

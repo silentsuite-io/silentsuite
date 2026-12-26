@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 
-# Reuse the pinned toolchain provisioned by build-etebase-client-16kb.sh.
-# Keep these comparison libraries out of the app, the AAR and the upload staging area. The app's
-# instrumentation tests take their own copy from $RUNNER_TEMP/sync-core-test-only.
+# Run after build-etebase-client-16kb.sh: this reuses its pinned toolchain and the ARM64 library in its AAR.
 cd "$(dirname "$0")/.."
 source scripts/reproducible-build-contract.sh
 ss_require_clean_toolchain_env
@@ -21,26 +19,9 @@ cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" test --manifest-path sync-core/jni/
 javac -d "$work" sync-core/jni/RustSyncPolicy.java
 java -Xcheck:jni -Djava.library.path="$CARGO_TARGET_DIR/release" -cp "$work" io.silentsuite.sync.syncadapter.RustSyncPolicy
 
-bin="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 lib=libsilentsuite_sync_jni.so
-build_android() {
-    local abi=$1 target=$2 clang=$3
-    RUSTFLAGS="-Clinker=$bin/$clang -Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,-z,common-page-size=16384" \
-        "${build[@]}" --target "$target"
-    mkdir -p "$work/jni/$abi"
-    cp "$CARGO_TARGET_DIR/$target/release/$lib" "$work/jni/$abi/"
-}
-build_android arm64-v8a aarch64-linux-android aarch64-linux-android21-clang
-build_android armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi21-clang
-build_android x86 i686-linux-android i686-linux-android21-clang
-build_android x86_64 x86_64-linux-android x86_64-linux-android21-clang
 
-(cd "$work" && zip -qr comparison.zip jni)
-python3 scripts/verify-native-16kb.py --require-lib "$lib" --require-android-ndk-major "$lib=28" "$work/comparison.zip"
-mkdir "$RUNNER_TEMP/sync-core-test-only"
-cp -R "$work/jni/." "$RUNNER_TEMP/sync-core-test-only/"
-
-# Package the arm64 library and the classes checked above as a test-only APK for a phone
+# Package the ARM64 library and the classes checked above as a test-only APK for a phone
 # (sync-core/jni/policytest/README.md). The signing key is throwaway: it is deleted with $work.
 tools="${ANDROID_HOME:?}/build-tools/36.0.0"
 android_jar="$ANDROID_HOME/platforms/android-36/android.jar"
@@ -56,7 +37,7 @@ javac -cp "$work:$android_jar" -d "$stage/classes" "$policytest/SyncPolicyInstru
     "$work/io/silentsuite/sync/syncadapter/RustSyncPolicy.class" \
     "$stage/classes/io/silentsuite/sync/policytest/SyncPolicyInstrumentation.class"
 "$tools/aapt2" link --manifest "$policytest/AndroidManifest.xml" -I "$android_jar" -o "$stage/unaligned.apk"
-cp "$work/jni/arm64-v8a/$lib" "$stage/lib/arm64-v8a/"
+unzip -p app/libs/client-2.3.2-16kb.aar "jni/arm64-v8a/$lib" >"$stage/lib/arm64-v8a/$lib"
 # extractNativeLibs=false: Android maps the library from the APK, so store it uncompressed and 16 KB aligned.
 (cd "$stage" && zip -qX unaligned.apk classes.dex && zip -qX0 unaligned.apk "lib/arm64-v8a/$lib")
 "$tools/zipalign" -P 16 4 "$stage/unaligned.apk" "$stage/aligned.apk"

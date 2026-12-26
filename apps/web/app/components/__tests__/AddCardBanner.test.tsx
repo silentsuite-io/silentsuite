@@ -19,7 +19,7 @@ vi.mock('lucide-react', () => ({
 describe('AddCardBanner', () => {
   it('forwards its no-card CTA to the page-owned payment chooser without mounting a second overlay', () => {
     const onChoosePayment = vi.fn()
-    render(<AddCardBanner daysRemaining={3} onChoosePayment={onChoosePayment} />)
+    render(<AddCardBanner daysRemaining={3} returnsToFree={false} onChoosePayment={onChoosePayment} />)
 
     fireEvent.click(screen.getByRole('button', { name: /choose payment/i }))
 
@@ -29,7 +29,7 @@ describe('AddCardBanner', () => {
   })
 
   it('keeps only the banner dismissal local', () => {
-    render(<AddCardBanner daysRemaining={1} onChoosePayment={vi.fn()} />)
+    render(<AddCardBanner daysRemaining={1} returnsToFree={false} onChoosePayment={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: /dismiss payment reminder/i }))
 
