@@ -14,6 +14,7 @@ $stage = [IO.Path]::GetFileNameWithoutExtension($MyInvocation.ScriptName)
 $arguments = @()
 $ready = { }
 $asUser = $false # Whether the app starts with the rights of a normal user. The runner is an administrator.
+$privateView = $false # Keep account verification out of screenshots and UI dumps.
 
 # With the sidebar open. On a screen as small as that of the runner the app would start with it closed.
 foreach ($id in 'SilentSuite.Desktop.Test', 'SilentSuite.Desktop.Test.Demo') {
@@ -137,7 +138,7 @@ function Check([string] $Name, [scriptblock] $Test) {
         $script:failed++
         $keys = (Get-Process -Id ([Native]::Foreground()) -ErrorAction Ignore).Name
         "FAILED - $Name`n  $_`n  The keys go to: $keys`n  $($_.ScriptStackTrace -replace "`n", "`n  ")"
-        if ($script:window -and -not $script:process.HasExited) {
+        if (-not $script:privateView -and $script:window -and -not $script:process.HasExited) {
             try {
                 Save-Screenshot "failed-$stage-$($script:failed)" -WholeScreen
                 $seen = Search ([Windows.Automation.Condition]::TrueCondition) | Select-Object -First 80 |

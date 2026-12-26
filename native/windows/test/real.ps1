@@ -744,10 +744,12 @@ Check 'the next sign-in stores the session again' {
     Choose-Page 'Settings'
     Invoke-Element (Wait-Id 'SettingsSecurity')
     Assert (-not (Find-Name 'Copy fingerprint')) 'copy unavailable before reveal'
+    $script:privateView = $true
     Invoke-Element (Wait-Name 'Reveal fingerprint' $types::Button)
     Wait-Name 'Copy fingerprint' $types::Button | Out-Null
     Invoke-Element (Wait-Name 'Hide fingerprint' $types::Button)
     Wait-For 'fingerprint hidden again' { -not (Find-Name 'Copy fingerprint') } | Out-Null
+    $script:privateView = $false
     if (Find-Name 'Back to Settings') { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
     Invoke-Element (Wait-Id 'SettingsAccount')
     Wait-For 'server preferences loaded' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
