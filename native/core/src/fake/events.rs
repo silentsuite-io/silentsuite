@@ -92,8 +92,9 @@ impl FakeAccount {
                 for (day, draft) in event.occurrences(event.first_day()?, last)? {
                     let span = in_zone(&draft.span, display_zone, &zone)?;
                     let at = sort_key(&span).1;
+                    let current = at.date >= today || covers(&span, today);
                     let result = self.shown_event(id, item.revision, waiting, day, draft, span);
-                    if at.date >= today {
+                    if current {
                         if next.as_ref().is_none_or(|(time, _)| at < *time) {
                             next = Some((at, result));
                         }
