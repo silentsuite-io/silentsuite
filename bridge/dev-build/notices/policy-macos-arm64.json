@@ -1,5 +1,5 @@
 {
-  "admitted": false,
+  "admitted": true,
   "allowed_licences": [
     "AGPL-3.0-only",
     "Apache-2.0",
@@ -464,7 +464,7 @@
     "libqwebp.dylib": "LGPL-3.0-only"
   },
   "relinking": {
-    "admitted": false,
+    "admitted": true,
     "determination": "NOTICES/INSTALLATION-INFORMATION.txt",
     "instructions": "NOTICES/RELINKING.txt"
   },
@@ -768,7 +768,9 @@
     "NOTICES/GPL-2.0.txt",
     "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/webrtc/PATENTS",
     "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/libyuv/PATENTS",
-    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/dav1d/libdav1d/doc/PATENTS"
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/dav1d/libdav1d/doc/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0/0692/src/3rdparty/chromium/third_party/apple_apsl/LICENSE",
+    "NOTICES/shared/qtwebengine-6.140.0/0693/src/3rdparty/chromium/third_party/apple_apsl/README.chromium"
   ],
   "required_statements": [
     {
