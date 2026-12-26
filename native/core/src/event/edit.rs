@@ -684,9 +684,8 @@ mod tests {
         let alarm = "BEGIN:VALARM\nACTION:AUDIO\nTRIGGER:-PT15M\nX-ID:1\nEND:VALARM";
         let kept = item(&format!("{DAILY}\n{alarm}"));
         let draft = shown(&kept).remove(0).2;
-        let retry = |minutes| {
-            stamped(|stamp| create_with_reminder(&draft, stamp, minutes, Some(&kept)))
-        };
+        let retry =
+            |minutes| stamped(|stamp| create_with_reminder(&draft, stamp, minutes, Some(&kept)));
         assert!(retry(Some(5)).is_err());
         assert!(retry(None).unwrap().contains(&alarm.replace('\n', "\r\n")));
     }

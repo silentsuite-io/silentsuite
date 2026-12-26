@@ -289,7 +289,10 @@ pub(crate) mod tests {
                 plan,
                 ..admission(false)
             };
-            assert_eq!(read_summary(body.as_bytes(), 7), Verdict::Admitted(expected));
+            assert_eq!(
+                read_summary(body.as_bytes(), 7),
+                Verdict::Admitted(expected)
+            );
         }
     }
 
