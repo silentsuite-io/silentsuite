@@ -6,14 +6,30 @@ struct CalendarWindow: View {
     let model: AppModel
     @Bindable var state: WindowState
     @State private var layers = Layers()
+    @FocusState private var skipFocused: Bool
+    @FocusState private var contentFocused: Bool
 
     var body: some View {
         HStack(spacing: 0) {
+            Button("Skip to content", action: skipToContent)
+                .buttonStyle(WebButton(kind: .main))
+                .focused($skipFocused)
+                .onKeyPress(.return) {
+                    skipToContent()
+                    return .handled
+                }
+                .fixedSize()
+                .opacity(skipFocused && KeyUse.shared.isOn ? 1 : 0.001)
+                .allowsHitTesting(skipFocused && KeyUse.shared.isOn)
+                .frame(width: 0, height: 0, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .offset(x: 8, y: 8)
+                .zIndex(1)
             Sidebar(model: model, state: state)
             VStack(spacing: 0) {
                 PageBar(model: model, state: state)
                 AccessBar(model: model, state: state)
-                PageTools(model: model, state: state)
+                PageTools(model: model, state: state, contentFocused: $contentFocused)
                 page
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay {
@@ -42,6 +58,13 @@ struct CalendarWindow: View {
         }
     }
 
+    private func skipToContent() {
+        switch state.area {
+        case .tasks, .contacts: state.searchRequests += 1
+        default: contentFocused = true
+        }
+    }
+
     @ViewBuilder private var page: some View {
         switch state.area {
         case .calendar:
@@ -52,10 +75,14 @@ struct CalendarWindow: View {
             }
         case .tasks: TasksView(model: model, state: state)
         case .contacts: ContactsView(model: model, state: state)
-        case .notes, .admin: EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.")
+        case .notes, .admin:
+            EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.")
+                .focusable()
+                .focused($contentFocused)
+                .focusMark(focused: contentFocused, gap: -4)
         case .settings:
             EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.") {
-                SettingsLink { Text("Reminders") }
+                SettingsLink { Text("Reminders") }.focused($contentFocused)
             }
         }
     }
@@ -88,6 +115,8 @@ struct CalendarWindow: View {
 private struct PageTools: View {
     let model: AppModel
     @Bindable var state: WindowState
+
+    var contentFocused: FocusState<Bool>.Binding
 
     var body: some View {
         if let new = state.area.newTitle {
@@ -125,6 +154,7 @@ private struct PageTools: View {
     private var steps: some View {
         HStack(spacing: 8) {
             Button("Today") { state.date = Clock.now }
+                .focused(contentFocused)
                 .buttonStyle(WebButton(isSmall: true, radius: Look.Radius.md))
             IconButton(icon: .chevronLeft, name: "Previous", kind: .quiet, size: 20) { state.move(by: -1) }
             IconButton(icon: .chevronRight, name: "Next", kind: .quiet, size: 20) { state.move(by: 1) }

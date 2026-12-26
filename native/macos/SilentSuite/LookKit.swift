@@ -197,8 +197,8 @@ final class KeyUse {
     private init() {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { event in
             let isKey = event.type == .keyDown
-            // Tab, the arrows and Home and End are what moves the focus.
-            if !isKey || [48, 115, 119, 123, 124, 125, 126].contains(event.keyCode), Self.shared.isOn != isKey {
+            // Navigation and keyboard activation should both reveal focus.
+            if !isKey || [36, 48, 49, 53, 76, 115, 119, 123, 124, 125, 126].contains(event.keyCode), Self.shared.isOn != isKey {
                 Self.shared.isOn = isKey
             }
             return event

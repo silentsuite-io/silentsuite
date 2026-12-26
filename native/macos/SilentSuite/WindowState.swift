@@ -14,7 +14,7 @@ enum CalendarMode: CaseIterable {
 }
 
 /// What the window is about, as the sidebar offers it.
-enum WindowArea: CaseIterable {
+enum WindowArea: String, CaseIterable {
     case calendar, tasks, notes, contacts
     /// Of an own server.
     case admin
@@ -77,7 +77,12 @@ enum EditorTarget: Hashable, Identifiable {
 @MainActor @Observable
 final class WindowState {
     var area = WindowArea.calendar {
-        didSet { if area != oldValue { search = "" } }
+        didSet {
+            if area != oldValue {
+                search = ""
+                preferences?.set(area == .admin ? WindowArea.calendar.rawValue : area.rawValue, forKey: Self.areaKey)
+            }
+        }
     }
     var search = ""
     var mode = CalendarMode.month
@@ -98,11 +103,15 @@ final class WindowState {
 
     private(set) var theme = Theme.system
     private(set) var isCollapsed = false
+    @ObservationIgnored private var preferences: UserDefaults?
+    private static let areaKey = "lastPage"
     private static let themeKey = "theme"
     private static let collapsedKey = "sidebarIsCollapsed"
 
     /// What the user chose before. Without a choice the sidebar is open where there is room for it.
     func readChoices(_ settings: UserDefaults, width: CGFloat) {
+        area = settings.string(forKey: Self.areaKey).flatMap(WindowArea.init(rawValue:)) ?? .calendar
+        preferences = settings
         theme = settings.string(forKey: Self.themeKey).flatMap(Theme.init(rawValue:)) ?? .system
         theme.apply()
         isCollapsed = settings.object(forKey: Self.collapsedKey) as? Bool ?? (width < 1280)

@@ -64,6 +64,7 @@ struct SmallCalendar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Small calendar")
+        .accessibilityValue(marked.map { days[$0].formatted(date: .complete, time: .omitted) } ?? "")
         .focusable(interactions: .activate)
         .focused($hasFocus)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space], phases: [.down, .repeat]) { key in
@@ -83,6 +84,9 @@ struct SmallCalendar: View {
                 marked = next
             }
             return .handled
+        }
+        .onChange(of: hasFocus) {
+            if !hasFocus { marked = days.firstIndex { calendar.isDate($0, inSameDayAs: state.date) } }
         }
         .onChange(of: state.date, initial: true) {
             marked = days.firstIndex { calendar.isDate($0, inSameDayAs: state.date) }

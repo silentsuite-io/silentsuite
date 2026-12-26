@@ -8,12 +8,13 @@ import SwiftUI
 /// corners are those of `Look.Radius.base`, as in the web app.
 private struct FocusMark: ViewModifier {
     @Environment(\.isFocused) private var isFocused
+    var focused: Bool?
     var gap: CGFloat = 0
     var color = Look.accentLine500
 
     func body(content: Content) -> some View {
         content.overlay {
-            if isFocused && KeyUse.shared.isOn {
+            if (focused ?? isFocused) && KeyUse.shared.isOn {
                 RoundedRectangle(cornerRadius: Look.Radius.base + gap + 2, style: .circular)
                     .strokeBorder(color, lineWidth: 2)
                     .padding(-gap - 2)
@@ -24,8 +25,8 @@ private struct FocusMark: ViewModifier {
 }
 
 extension View {
-    func focusMark(gap: CGFloat = 0, color: Color = Look.accentLine500) -> some View {
-        modifier(FocusMark(gap: gap, color: color))
+    func focusMark(focused: Bool? = nil, gap: CGFloat = 0, color: Color = Look.accentLine500) -> some View {
+        modifier(FocusMark(focused: focused, gap: gap, color: color))
     }
 }
 

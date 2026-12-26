@@ -51,10 +51,30 @@ final class PictureTests: AppTestCase {
         app.buttons["Contacts"].hover()
         take("shell-hover-navigation", keepsPointer: true)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
-        for _ in 0..<40 where !app.buttons["Contacts"].debugDescription.contains("Keyboard Focused") {
+        func focused(_ label: String) -> Bool {
+            XCUIApplication().debugDescription.split(separator: "\n").contains {
+                $0.contains("label: '\(label)'") && $0.contains("Keyboard Focused")
+            }
+        }
+        for _ in 0..<40 where !focused("Contacts") {
             app.typeKey(.tab, modifierFlags: [])
         }
+        XCTAssertTrue(focused("Contacts"), app.debugDescription)
         take("shell-focus-navigation")
+
+        for _ in 0..<12 where !focused("Toggle theme") {
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        XCTAssertTrue(focused("Toggle theme"), app.debugDescription)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["System"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(focused("Toggle theme"), app.debugDescription)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["System"].waitForExistence(timeout: 5))
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(app.buttons["System"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(focused("User menu"), app.debugDescription)
 
         let pages = [("tasks", "Tasks"), ("notes", "Notes"), ("contacts", "Contacts"), ("calendar", "Calendar")]
         for (name, page) in pages.dropLast() {

@@ -87,12 +87,19 @@ struct MenuButton<Label: View>: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button {
-            let menu = WebMenu(name: name, width: width, isSmall: isSmall, head: head, items: items(), hint: hint)
-            layers.menu = (menu, around?.frame ?? frame, around?.owner ?? owner, { isFocused = true })
-        } label: { label }
-        .focused($isFocused)
-        .place($frame)
+        Button(action: open) { label }
+            .focused($isFocused)
+            .onKeyPress(.return) {
+                open()
+                return .handled
+            }
+            .place($frame)
+    }
+
+    private func open() {
+        let menu = WebMenu(name: name, width: width, isSmall: isSmall, head: head, items: items(), hint: hint)
+        isFocused = true
+        layers.menu = (menu, around?.frame ?? frame, around?.owner ?? owner, { isFocused = true })
     }
 }
 
@@ -204,10 +211,13 @@ private struct MenuView: View {
         switch event.specialKey {
         case .downArrow: current = now.map { usable[($0 + 1) % usable.count] } ?? usable.first
         case .upArrow: current = now.map { usable[($0 + usable.count - 1) % usable.count] } ?? usable.last
-        case .home: current = usable.first
-        case .end: current = usable.last
+        case .home where !menu.isSmall: current = usable.first
+        case .end where !menu.isSmall: current = usable.last
         case .carriageReturn, .enter: if let current { choose(current) }
-        case .tab, .backTab: close()
+        case .tab, .backTab:
+            // Leave Tab to the window so it moves past the opener in the same keystroke.
+            close()
+            return false
         default:
             switch event.characters {
             case " ": if let current { choose(current) }

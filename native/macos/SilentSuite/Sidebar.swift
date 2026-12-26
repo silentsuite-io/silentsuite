@@ -100,9 +100,14 @@ private struct SidebarRow: View {
             .padding(8)
         }
         .buttonStyle(RowFace(isActive: isActive))
+        .focusMark(focused: isFocused, gap: 2)
         .accessibilityLabel(Text(title))
         .place($frame)
         .focused($isFocused)
+        .onKeyPress(.return) {
+            action()
+            return .handled
+        }
         .onHover(perform: showHint)
         .onChange(of: isFocused) { showHint(isFocused && KeyUse.shared.isOn) }
     }
@@ -127,7 +132,6 @@ private struct RowFace: ButtonStyle {
             .contentShape(.rect)
             .onHover { isHovered = $0 }
             .animation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.15), value: isHovered)
-            .focusMark(gap: 2)
     }
 }
 

@@ -66,7 +66,11 @@ private struct RootView: View {
                 CalendarWindow(model: model, state: state)
             }
         }
-        .onAppear { model.start() }
+        .onAppear {
+            // Install the monitor before the first Tab, even when no button has focus yet.
+            _ = KeyUse.shared
+            model.start()
+        }
         .background {
             // It is as wide as the window when it appears.
             GeometryReader { window in
