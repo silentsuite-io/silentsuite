@@ -342,7 +342,14 @@ impl Open {
         };
         // On a full disk it is sent from memory.
         let is_stored = self.store_queue("", &[]);
-        let sent = self.send(id, &calendar, &items);
+        let sent = match self.send(id, &calendar, &items) {
+            // A definite conflict followed by an offline refresh. No retry went out.
+            Err(Failure::Offline) => {
+                self.is_connected = false;
+                Ok(Sent::Unsent)
+            }
+            result => result,
+        };
         let is_refused = match &sent {
             Ok(Sent::Conflict | Sent::Refused(_)) | Err(_) => true,
             Ok(Sent::Unsent) => !is_stored && self.copy.has_store(),
