@@ -388,6 +388,33 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       await reload(collection, item)
       expect(await reopenableTexts()).toEqual([LATER_BODY])
     })
+
+    it('keeps the target-missing mark when text held as not confirmed is written again unchanged, so no reload sends it', async () => {
+      const { account, collection, item, base } = await shownNote()
+      const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+      holdNoteDraft(item.uid, { draft, base, failed: 'unproved' })
+      await reload(collection, item)
+      const reopened = getHeldNoteDraft(item.uid)!
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
+      await deletedElsewhere(account, collection, item)
+      await retryHeld(item.uid)
+      expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      const sent = server.transactions.length
+
+      // The first write finds the record moved on, the second one goes in at the revision the first left. A failed
+      // save would otherwise hold the text as one that saves itself once it reopens.
+      for (let write = 0; write < 2; write++) {
+        holdNoteDraft(item.uid, { ...reopened, failed: 'error' })
+        await settleNoteTextForCount()
+        expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held target-missing`])
+      }
+
+      await reload(collection, item)
+      expect(getHeldNoteDraft(item.uid)).toMatchObject({ draft, failed: 'unproved' })
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(server.transactions.length).toBe(sent)
+      expect(await reopenableTexts()).toEqual([DRAFT_BODY])
+    })
   })
 
   describe('offline edits of a note deleted on another device', () => {

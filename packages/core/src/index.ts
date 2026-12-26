@@ -160,6 +160,8 @@ export {
   serializeTask,
   deserializeTask,
   taskICalDateFromProperty,
+  taskFromVTodo,
+  tasksFromFile,
 } from './models/task.js';
 export type { Task, TaskStatus, TaskICalDate, TaskICalDateKind } from './models/task.js';
 
@@ -191,6 +193,7 @@ export type { DateRange, Priority, SortOrder } from './models/types.js';
 // Synced preferences model
 export {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceValues,
   getSyncedPreferenceTimestamps,

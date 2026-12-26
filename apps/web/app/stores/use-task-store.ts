@@ -33,7 +33,12 @@ interface NewTask {
   url?: string
   categories?: string[]
   listId?: string
+  /** Subcomponents such as the reminder (VALARM), as unfolded lines. */
+  unknownComponents?: string[][]
 }
+
+/** A task read from a file: any other task field it carries is stored with it. */
+export type ImportedTask = NewTask & Partial<Omit<Task, 'id'>>
 
 export type TaskSyncOutcome = 'remote' | 'queued' | false
 
@@ -80,7 +85,7 @@ interface TaskActions {
   toggleComplete: (id: string) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
-  importTasks: (newTasks: NewTask[], report?: ImportFacts) => Promise<number>
+  importTasks: (newTasks: ImportedTask[], report?: ImportFacts) => Promise<number>
   syncFromRemote: (tasks: Task[]) => void
 }
 
@@ -97,6 +102,8 @@ function applyTaskPatch(task: Task, patch: Partial<Task>): Task {
   const updated = { ...task, ...patch, updated_at: new Date() }
   if ('start_date' in patch && !('start_ical' in patch)) delete updated.start_ical
   if ('due_date' in patch && !('due_ical' in patch)) delete updated.due_ical
+  // Dated once, when the task is finished: a later edit keeps the date, reopening drops it.
+  if (updated.completed !== task.completed) updated.completed_at = updated.completed ? updated.updated_at : undefined
   return updated
 }
 
@@ -143,7 +150,7 @@ function syncTargetId(id: string): string | Promise<string> {
  */
 function showsSavedTask(core: typeof import('@silentsuite/core'), shown: Task, source: string): boolean {
   const at = new Date(0)
-  const compared = (content: string) => core.serializeTask({ ...core.deserializeTask(content), created_at: at, updated_at: at })
+  const compared = (content: string) => core.serializeTask({ ...core.deserializeTask(content), created_at: at, updated_at: at, completed_at: at })
   return compared(core.serializeTask(shown)) === compared(source)
 }
 
@@ -233,11 +240,13 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           priority: newTask.priority ?? 'medium',
           completed: newTask.completed ?? false,
           status: newTask.status ?? (newTask.completed ? 'completed' : 'needs-action'),
+          ...(newTask.completed ? { completed_at: now } : {}),
           percent_complete: newTask.percent_complete ?? (newTask.completed ? 100 : 0),
           location: newTask.location ?? '',
           url: newTask.url ?? '',
           categories: newTask.categories ?? [],
           listId: newTask.listId ?? defaultTaskListId(),
+          ...(newTask.unknownComponents?.length ? { unknownComponents: newTask.unknownComponents } : {}),
           created_at: now,
           updated_at: now,
         }
@@ -486,7 +495,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           await get().updateTask(id, completion)
           return
         }
-        const updated = { ...task, ...completion, updated_at: new Date() }
+        const updated = applyTaskPatch(task, completion)
         const next = [...tasks]
         next[index] = updated
         set({ tasks: next })
@@ -533,7 +542,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         }
       },
 
-      importTasks: async (newTasks: NewTask[], facts?: ImportFacts) => {
+      importTasks: async (newTasks: ImportedTask[], facts?: ImportFacts) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         if (newTasks.length === 0) return 0
         const importEpoch = getAccountEpoch()
@@ -542,8 +551,9 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         const tasks: Task[] = newTasks.map((nt) => {
           const tempId = crypto.randomUUID()
           return {
+            ...nt,
             id: tempId,
-            uid: tempId,
+            uid: nt.uid ?? tempId,
             title: nt.title,
             description: nt.description ?? '',
             start_date: nt.start_date ?? null,
@@ -557,8 +567,8 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             url: nt.url ?? '',
             categories: nt.categories ?? [],
             listId: nt.listId ?? defaultTaskListId(),
-            created_at: now,
-            updated_at: now,
+            created_at: nt.created_at ?? now,
+            updated_at: nt.updated_at ?? now,
           }
         })
 

@@ -71,6 +71,7 @@ import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
+import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
 import {
   collectionKeyPinStore,
@@ -888,8 +889,8 @@ async function isHeldRefusedTextRecord(
 
 /**
  * The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else.
- * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (the held-record
- * writer's in-place fallback only).
+ * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (for the held-record
+ * writer's in-place fallback and the delete of a record that moved on).
  */
 async function openHeldRefusedTextRecord(
   outstanding: QueueEntry[],
@@ -927,7 +928,10 @@ function heldTextDigest(payload: SealedNotePayload): Promise<string> {
 
 /**
  * A held note record this page wrote or reopened: the queue record's id at its revision,
- * and the digest of the exact plaintext this page last sealed into it or opened from it.
+ * and a digest of what this page last sealed into it or opened from it. That digest covers the
+ * title, the text, the base (revision and digest) and the prepared copy, and nothing else
+ * (heldRecordPayloadDigest): a record written again with the same of these, at another time or
+ * with other digests of replaced text, or held for another reason, still counts as the same.
  */
 export interface HeldNoteRecordRef {
   id: string
@@ -1286,7 +1290,8 @@ export async function heldRecordHoldsTextWithoutCopy(
  * Deletes a held note record at its revision (#1113 D1); false when it moved on or is gone. With the note's
  * ID, a record that moved on is read once more: the banner's Retry, replay holding it again, or another tab
  * storing the same text again move its revision on without changing its text. When it still opens to exactly
- * what `known` names, it is deleted at its current revision. One extra try; anything else stays.
+ * what `known` names, also held as 'target-missing' by now, it is deleted at its current revision. One extra
+ * try; anything else stays.
  */
 export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: string): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
@@ -1299,7 +1304,7 @@ export async function deleteHeldNoteRecord(known: HeldNoteRecordRef, itemUid?: s
   const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
   assertGuard()
   if (!current || typeof current.rev !== 'number') return false
-  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch)
+  const opened = await openHeldRefusedTextRecord([current], itemUid, guard, guard.accountEpoch, { targetMissing: true })
   assertGuard()
   if (opened === null) return false
   let holds: string
@@ -2011,13 +2016,15 @@ async function updateNoteAtCapturedBase(
         const heldRevision = core.savedRevisionOf(fresh)
         if (heldRevision) return await publish({ item: fresh, etag: heldRevision }, null)
       }
-      // A digest-only base is compared only with the texts replaced on it, so a mismatch proves
-      // nothing about it; nor about queued text the server never had.
-      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
+      const freshRevision = core.savedRevisionOf(fresh)
+      // A digest-only base is proved by its own revision, as replay proves a queued edit, or by a text
+      // replaced on it. A mismatch proves nothing about it; nor about queued text the server never had.
+      const atBaseRevision = proofBase.digestOnly !== undefined && !fresh.isDeleted
+        && knownRevision(proofBase.revision) && freshRevision === proofBase.revision
+      if (!atBaseRevision && !await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
         && !await noteHoldsPrior(fresh, itemUid, proofBase, assertGuard)) {
         return proofBase.digestOnly !== undefined || baseNeverOnServer ? refuse() : refuse('changed')
       }
-      const freshRevision = core.savedRevisionOf(fresh)
       if (!freshRevision) return refuse()
       if (!admissionRevision) admissionRevision = freshRevision
       const second = await dispatch(fresh, freshRevision)
@@ -4195,12 +4202,12 @@ interface EtebaseActions {
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) => string | null
 
   /**
-   * vCard UIDs of every item in one concrete collection, read from the server with a
-   * bounded wait per request. Read-only: no store or cache writes, no cached fallback.
+   * UIDs (for events and tasks, see `itemKey`) of every item in one concrete collection, read from
+   * the server with a bounded wait per request. Read-only: no store or cache writes, no cached fallback.
    * Null on any error, timeout, unreadable item, or a changed account.
    */
   /** `report.error` receives the read failure, for the import's problem-report cause only. */
-  readCollectionVCardUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => Promise<Set<string> | null>
+  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => Promise<Set<string> | null>
 
   /**
    * Update an existing item by UID.
@@ -4362,7 +4369,7 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
     removeCollectionMember: guard(state.removeCollectionMember, false),
     leaveCollection: guard(state.leaveCollection, false),
     modifyCollectionMemberAccess: guard(state.modifyCollectionMemberAccess, false),
-    readCollectionVCardUids: guard(state.readCollectionVCardUids, null),
+    readCollectionUids: guard(state.readCollectionUids, null),
   }
 }
 
@@ -6606,7 +6613,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) =>
     resolveCollection(get().collections, type, collectionUid)?.uid ?? null,
 
-  readCollectionVCardUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => {
+  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections } = get()
     const collection = (collections[type] ?? []).find((candidate: any) => candidate.uid === collectionUid)
@@ -6627,8 +6634,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (item.isDeleted) continue
           const raw = await item.getContent()
           assertCurrentAccountEpoch(accountEpoch)
-          // Only one complete, valid UTF-8 vCard vouches for its UID; an unframed or
-          // damaged payload never makes a file card look already imported. A failed read
+          // Only one complete, valid UTF-8 item vouches for its UID; an unframed or
+          // damaged payload never makes an item in a file look already imported. A failed read
           // or decrypt above still aborts the whole check.
           let text: string
           try {
@@ -6636,6 +6643,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           } catch (err) {
             if (err instanceof TypeError) continue
             throw err
+          }
+          if (type !== 'contacts') {
+            const key = storedItemKey(text, type === 'tasks' ? 'VTODO' : 'VEVENT')
+            if (key) uids.add(key)
+            continue
           }
           const { cards, incomplete } = splitVCardFile(text)
           if (cards.length !== 1 || incomplete !== 0) continue

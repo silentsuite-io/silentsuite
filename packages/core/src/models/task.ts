@@ -1,4 +1,4 @@
-import { parseVTodo, generateVTodo, splitCalendarItem, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
+import { parseProperty, parseVTodo, generateVTodo, splitCalendarItem, splitTaskFile, itemKey, storedItemKey, generateRetainedComponent, generateRetainedTodoOverrides } from '../utils/ical-parser.js';
 import type { VTodo } from '../utils/ical-parser.js';
 import { resolveTimeZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import type { Priority } from './types.js';
@@ -33,6 +33,8 @@ export interface Task {
   /** Absent when the task has no priority (no PRIORITY, or 0). */
   priority?: Priority;
   completed: boolean;
+  /** When a finished task was finished (COMPLETED). Without it, updated_at is written. */
+  completed_at?: Date;
   /** RFC 5545 VTODO STATUS. `completed` remains for legacy callers and is kept in sync. */
   status?: TaskStatus;
   /** RFC 5545 PERCENT-COMPLETE, clamped to 0-100. */
@@ -262,7 +264,7 @@ export function toVTodo(task: Task): string {
   }
 
   if (task.completed) {
-    vtodo.completed = formatICalUtcDateTime(task.updated_at);
+    vtodo.completed = formatICalUtcDateTime(task.completed_at ?? task.updated_at);
   }
 
   return generateVTodo(vtodo);
@@ -273,7 +275,15 @@ export function toVTodo(task: Task): string {
  */
 export function fromVTodo(vtodoStr: string): Task {
   const item = splitCalendarItem(vtodoStr, 'VTODO');
-  const vtodo = parseVTodo(item?.main ?? vtodoStr);
+  return {
+    ...taskFromVTodo(parseVTodo(item?.main ?? vtodoStr)),
+    ...(item?.vtimezones.length ? { vtimezones: item.vtimezones } : {}),
+    ...(item?.overrides.length ? { overrides: item.overrides } : {}),
+  };
+}
+
+/** Convert one parsed VTODO, without its time zone definitions and changed dates, into a Task. */
+export function taskFromVTodo(vtodo: VTodo): Task {
   const now = new Date();
 
   const start = vtodo.dtstart ? taskICalDateFromProperty(vtodo.dtstart, vtodo.dtstartParams) : null;
@@ -282,6 +292,7 @@ export function fromVTodo(vtodoStr: string): Task {
     || vtodo.percentComplete === 100
     || (vtodo.status === undefined && vtodo.completed !== undefined);
   const status = icalStatusToModel(vtodo.status, completed);
+  const completedAt = completed && vtodo.completed ? parseICalDateValue(vtodo.completed) : null;
 
   return {
     id: vtodo.uid,
@@ -294,6 +305,7 @@ export function fromVTodo(vtodoStr: string): Task {
     ...(due?.source ? { due_ical: due.source } : {}),
     priority: icalPriorityToModel(vtodo.priority),
     completed,
+    ...(completedAt && !Number.isNaN(completedAt.getTime()) ? { completed_at: completedAt } : {}),
     status,
     percent_complete: normalizePercent(vtodo.percentComplete, completed),
     location: vtodo.location ?? '',
@@ -306,8 +318,6 @@ export function fromVTodo(vtodoStr: string): Task {
     ...(vtodo.unknownComponents && vtodo.unknownComponents.length > 0
       ? { unknownComponents: vtodo.unknownComponents.map((block) => [...block]) }
       : {}),
-    ...(item?.vtimezones.length ? { vtimezones: item.vtimezones } : {}),
-    ...(item?.overrides.length ? { overrides: item.overrides } : {}),
     created_at: vtodo.created ? parseICalDateValue(vtodo.created) : now,
     updated_at: vtodo.lastModified ? parseICalDateValue(vtodo.lastModified) : now,
   };
@@ -338,4 +348,54 @@ export function serializeTask(task: Task): string {
  */
 export function deserializeTask(content: string): Task {
   return fromVTodo(content);
+}
+
+export interface FileTask {
+  task: Task;
+  /** The task's text in the file. */
+  text: string;
+  /** A changed date that its repeating task cannot carry, now a task of its own. */
+  separated: boolean;
+  /** Something the file says about the task cannot be stored, such as a repeat rule without a date. */
+  incomplete: boolean;
+}
+
+/**
+ * The tasks of a file as they will be stored; `uid` is empty where the import has to give one.
+ * What `serializeTask` cannot write is reported instead of vanishing on save.
+ */
+export function tasksFromFile(ical: string): FileTask[] {
+  const read = (content: string): Task => {
+    const task = deserializeTask(content);
+    const valid = (date: Date | null | undefined) => (date && !Number.isNaN(date.getTime()) ? date : null);
+    return { ...task, start_date: valid(task.start_date), due_date: valid(task.due_date) };
+  };
+  const fileTask = (task: Task, text: string, separated: boolean): FileTask => {
+    const stored = deserializeTask(serializeTask(task));
+    const incomplete = (['unknownProperties', 'unknownComponents'] as const)
+      .some((key) => (stored[key]?.length ?? 0) < (task[key]?.length ?? 0));
+    return { task, text, separated, incomplete };
+  };
+  // The series keeps its UID, so the separate task needs another one, and replaces no date any more.
+  const separate = (task: Task, text: string): FileTask => fileTask({
+    ...task,
+    uid: '',
+    unknownProperties: task.unknownProperties?.filter((line) => parseProperty(line).name !== 'RECURRENCE-ID'),
+  }, text, true);
+
+  return splitTaskFile(ical).flatMap(({ uid, content, changes }) => {
+    const task = { ...read(content), uid };
+    // Stored without RECURRENCE-ID, a lone changed date would be taken for its series by the next import.
+    const replaces = task.unknownProperties?.some((line) => parseProperty(line).name === 'RECURRENCE-ID');
+    if (replaces && storedItemKey(serializeTask(task), 'VTODO') !== itemKey(task)) return [separate(task, content)];
+    if (changes.length === 0) return [fileTask(task, content, false)];
+    const overrides = splitCalendarItem(serializeTask(task), 'VTODO')?.overrides ?? [];
+    const kept = new Set(overrides.map((block) => block.join('\r\n')));
+    return [
+      fileTask({ ...task, overrides }, content, false),
+      ...changes
+        .filter((change) => !kept.has(splitCalendarItem(change, 'VTODO')?.main ?? ''))
+        .map((change) => separate(read(change), change)),
+    ];
+  });
 }

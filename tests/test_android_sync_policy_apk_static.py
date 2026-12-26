@@ -3,6 +3,7 @@
 tests/test_android_ci_speed_static.py pins its artifact upload.
 """
 
+import re
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -30,29 +31,26 @@ def test_apk_stays_out_of_the_app_the_etebase_artifact_and_releases():
     script = SCRIPT.read_text(encoding="utf-8")
     assert 'apk_dir="$RUNNER_TEMP/sync-policy-test-only"\n' in script
     assert '--out "$apk"' in script
-    assert "etebase-16kb-artifact" not in script and "app/" not in script
+    assert "etebase-16kb-artifact" not in script and script.count("app/") == 1 and "unzip -p app/libs/" in script
 
     for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
         if workflow.name != "build-android.yml":
             text = workflow.read_text(encoding="utf-8")
             assert "sync-policy-test-only" not in text and SCRIPT.name not in text, workflow.name
-            assert "sync-core-test-only" not in text and "androidTest/jniLibs" not in text, workflow.name
     for name in ("build.gradle", "settings.gradle", "app/build.gradle"):
         assert "sync-core" not in (ROOT / "android" / name).read_text(encoding="utf-8"), name
 
 
-def test_only_the_instrumentation_tests_load_the_rust_sync_core():
-    app = ROOT / "android/app/src"
-    users = [path for path in app.rglob("*") if path.suffix in {".kt", ".java"}
-             and "silentsuite_sync_jni" in path.read_text(encoding="utf-8")]
-    assert [path.relative_to(app).parts[0] for path in users] == ["androidTest"]
-    # The seam is empty unless a test fills it.
-    assignments = [line.strip() for path in (app / "main").rglob("*.kt")
-                   for line in path.read_text(encoding="utf-8").splitlines()
-                   if "remoteSyncOverride" in line and "=" in line]
-    assert assignments == [
-        "@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null"
-    ]
+def test_the_app_reaches_the_rust_sync_only_through_its_switch():
+    main = ROOT / "android/app/src/main"
+    sources = {path.name: path.read_text(encoding="utf-8") for path in main.rglob("*") if path.suffix in {".kt", ".java"}}
+    assert [name for name, text in sources.items() if "silentsuite_sync_jni" in text] == ["RustSync.kt"]
+    assert [name for name, text in sources.items() if re.search(r"\bRustSync(::|\.)", text)] == ["NewSync.kt"]
+    # Both seams are for tests: the app keeps their defaults.
+    seams = [(name, line.strip()) for name, text in sources.items() for line in text.splitlines()
+             if re.search(r"\b(remoteSyncOverride\b.*=|NewSync\.engine\b)", line)]
+    assert seams == [("SyncManager.kt",
+        "@Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null")]
 
 
 def test_script_signs_with_a_key_that_is_deleted_with_its_work_folder():

@@ -233,6 +233,8 @@ assert set(web["networks"]) == {"web"} | proxy, web["networks"]
 assert [(p["host_ip"], str(p["published"]), str(p["target"])) for p in web["ports"]] == [("127.0.0.1", "3736", "3000")]
 for name in ("ETEBASE_OWNER_PASSWORD", "ETEBASE_REGISTRATION_TOKEN"):
     assert server["environment"].pop(name)
+assert before["environment"].pop("ETEBASE_BOOTSTRAP_ADMIN_TOKEN") == "placeholder-value-not-a-secret"
+assert server["environment"].pop("ETEBASE_BOOTSTRAP_ADMIN_TOKEN") == ""
 assert set(server.pop("networks")) == {"silentsuite"} | proxy
 before.pop("networks")
 assert full["services"] == base["services"], "the web app option changed another service"

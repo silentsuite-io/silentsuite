@@ -73,6 +73,7 @@ test('omits the docs referrer for malformed input, ports, credentials and IPs', 
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
+    'https://dev.localhost/', 'https://wiki.corp/', 'https://files.private/',
     'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
   ]) {
     assert.equal(canonicalizeDocsReferrer(raw), undefined)

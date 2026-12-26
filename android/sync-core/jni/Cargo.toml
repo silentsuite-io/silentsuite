@@ -11,3 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 silentsuite-sync-core = { path = ".." }
+
+[profile.release]
+# Stripped here, so the shipped bytes do not depend on whether Gradle finds an NDK to strip with.
+strip = "symbols"

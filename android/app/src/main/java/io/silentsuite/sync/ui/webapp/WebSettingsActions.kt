@@ -39,6 +39,7 @@ import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
+import io.silentsuite.sync.syncadapter.NewSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
@@ -339,8 +340,9 @@ internal class WebSettingsActions(
                     if (!current.readable) return unavailable()
                     val summary = JSONObject()
                     current.types.forEach { (type, state) ->
-                        val entry = JSONObject().put("mode", state.mode.wireName())
-                        if (state.mode.allowsAndroid) {
+                        val inApp = current.onlyInApp(type)
+                        val entry = JSONObject().put("mode", (if (inApp) SystemSyncPolicy.Mode.WEB_ONLY else state.mode).wireName())
+                        if (!inApp) {
                             val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
                             entry.put("label", page.label(type, state))
                         }
@@ -664,6 +666,7 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.setBackgroundRefresh ->
                     done(BackgroundRefresh.set(activity.applicationContext, request.enabled))
+                WebSettingsProtocol.Operation.setNewSync -> done(NewSync.set(manager, account, request.enabled))
                 WebSettingsProtocol.Operation.clearLegacyWifiNetwork -> {
                     val settings = AccountSettings(activity, account)
                     val before = settings.syncWifiOnlySSID
@@ -882,6 +885,7 @@ internal class WebSettingsActions(
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
             .put("backgroundRefresh", BackgroundRefresh.enabled(activity))
+            .put("newSync", NewSync.state(manager, account).name.lowercase())
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)

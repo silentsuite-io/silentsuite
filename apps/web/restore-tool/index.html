@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <!-- No network at all. data: and blob: are the crypto library's own WebAssembly and worker, embedded in this file. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src data:; worker-src blob:; form-action 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>SilentSuite restore</title>
+    <style>
+      :root {
+        --background: #0a1018; --surface: #111b27; --foreground: #d9dfe8; --muted: #a3b3c9; --border: #40566f;
+        --accent: #34d399; --on-accent: #0a1018; --problem: #fca5a5;
+        /* The logo's tile has the dark page's colour, so there its arrows line up with the text. */
+        --logo-inset: -.75rem;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --background: #fcfdff; --surface: #f3f5f9; --foreground: #111b27; --muted: #475569; --border: #7c8ba0;
+          --accent: #047857; --on-accent: #fff; --problem: #b91c1c; --logo-inset: 0;
+        }
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0; min-height: 100vh; padding: 3rem 1.25rem; background: var(--background); color: var(--foreground);
+        font: 1rem/1.5 system-ui, sans-serif;
+      }
+      main { max-width: 24rem; margin: 0 auto; }
+      svg { display: block; margin-left: var(--logo-inset); }
+      h1 { margin: 1.25rem 0 1.75rem; font-size: 1.375rem; font-weight: 600; }
+      fieldset { display: grid; gap: 1.25rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+      label { display: grid; gap: .375rem; font-size: .875rem; font-weight: 500; }
+      small { color: var(--muted); font-size: .875rem; font-weight: 400; }
+      input {
+        width: 100%; min-height: 2.75rem; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .5rem;
+        background: var(--surface); color: inherit; font: inherit;
+      }
+      input[type=file] { padding: .625rem .75rem; line-height: 1.375; }
+      input::file-selector-button { margin-right: .75rem; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; }
+      button {
+        width: 100%; min-height: 2.75rem; border: 0; border-radius: .5rem; background: var(--accent); color: var(--on-accent);
+        font: inherit; font-weight: 600; cursor: pointer;
+      }
+      :disabled { opacity: .6; cursor: default; }
+      fieldset:disabled :disabled { opacity: 1; }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #problem { margin: 1.25rem 0 0; color: var(--problem); }
+      #problem:empty, #left-out:empty { display: none; }
+      #result { margin-top: 1.75rem; padding-top: 1.75rem; border-top: 1px solid var(--border); }
+      #counts { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem 1rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+      #left-out { margin: 0 0 1.25rem; color: var(--muted); font-size: .875rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg width="56" height="56" viewBox="0 0 210 210" aria-hidden="true">
+        <defs>
+          <linearGradient id="emeraldArrow" x1="66" y1="64" x2="138" y2="135" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#34d399" />
+            <stop offset="1" stop-color="#10b981" />
+          </linearGradient>
+          <clipPath id="roundedTile">
+            <rect width="210" height="210" rx="39" />
+          </clipPath>
+        </defs>
+        <g clip-path="url(#roundedTile)">
+          <rect width="210" height="210" fill="#0a1018" />
+          <g transform="translate(105 113.6) scale(1.42) translate(-105 -105)">
+            <g transform="translate(1.031319 -48.008124)">
+              <path d="m 103.37823,105.13893 c -10.756462,0.18251 -21.313309,4.49685 -29.191412,12.51367 -12.604964,12.8269 -15.609755,32.34552 -7.445312,48.36914 l 12.265625,-6.25 c -5.50107,-10.79646 -3.494974,-23.8301 4.998047,-32.47266 8.493021,-8.64256 21.490042,-10.87431 32.380862,-5.5625 l 6.0332,-12.37305 c -6.06137,-2.95633 -12.58714,-4.33412 -19.04101,-4.2246 z" fill="url(#emeraldArrow)" />
+              <path d="m 114.07261,128.59802 4.85725,-29.069129 17.36851,17.880829 z" fill="url(#emeraldArrow)" stroke="url(#emeraldArrow)" stroke-width="6.865" stroke-linejoin="round" />
+            </g>
+            <g transform="rotate(180 104.96788 98.943297) translate(1.031319 -48.008124)">
+              <path d="m 103.37823,105.13893 c -10.756462,0.18251 -21.313309,4.49685 -29.191412,12.51367 -12.604964,12.8269 -15.609755,32.34552 -7.445312,48.36914 l 12.265625,-6.25 c -5.50107,-10.79646 -3.494974,-23.8301 4.998047,-32.47266 8.493021,-8.64256 21.490042,-10.87431 32.380862,-5.5625 l 6.0332,-12.37305 c -6.06137,-2.95633 -12.58714,-4.33412 -19.04101,-4.2246 z" fill="#ffffff" />
+              <path d="m 114.07261,128.59802 4.85725,-29.069129 17.36851,17.880829 z" fill="#ffffff" stroke="#ffffff" stroke-width="6.865" stroke-linejoin="round" />
+            </g>
+          </g>
+        </g>
+      </svg>
+      <h1>Open a backup</h1>
+      <form id="form">
+        <fieldset id="fields">
+          <label>Backup file <input id="file" type="file" required></label>
+          <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+          <label id="newer-field" hidden>
+            Add a newer backup
+            <small>Then use your current password.</small>
+            <input id="newer" type="file">
+          </label>
+          <button id="open">Open</button>
+        </fieldset>
+      </form>
+      <p id="problem" role="alert"></p>
+      <section id="result" aria-label="Result" hidden>
+        <ul id="counts"></ul>
+        <p id="left-out"></p>
+        <button id="save" type="button">Save .zip</button>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

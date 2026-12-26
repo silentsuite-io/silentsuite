@@ -763,6 +763,8 @@
     <string name="settings_what_syncs_title">Choose what syncs</string>
     <string name="settings_web_home">Web home</string>
     <string name="settings_home_widgets">Home screen widgets</string>
+    <string name="settings_new_sync">New calendar sync</string>
+    <string name="settings_new_sync_paused">Paused after an error. The current sync is used instead.</string>
     <string name="settings_experimental_title">Experimental</string>
     <string name="settings_notes_enabled_summary">Read and edit your encrypted notebooks here; they sync when you open Notes, save a note or tap Sync now.</string>
     <string name="settings_notes_automatic_network">Automatic Notes sync</string>

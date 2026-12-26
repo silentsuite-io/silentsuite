@@ -1,0 +1,5 @@
+xcuserdata/
+*.xcuserstate
+# Written by build-core.sh.
+/Core/
+/SilentSuite/Generated/

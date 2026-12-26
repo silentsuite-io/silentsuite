@@ -9,6 +9,8 @@ import type { VCard } from '@silentsuite/core/utils/vcard-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
+import { readImportText } from './read-import-text'
+import { assignImportUids } from './import-identity'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
 import { importSourceKeys } from '@/app/lib/google-import/source-key'
@@ -71,38 +73,6 @@ function fileIncompleteMessage(outcomes: readonly ImportPositionOutcome[]): stri
   if (unsaved > 0) parts.push(`${unsaved} weren't saved and are listed below so you can import them again.`)
   if (unconfirmed > 0) parts.push(`${unconfirmed} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your list before importing them again.`)
   return parts.join(' ')
-}
-
-const UNSAFE_UID = /[\u0000-\u001f\u007f]/
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-/**
- * Gives every card of the selection a UID that is unique within it. The first card with an
- * explicit (nonempty, control-free) UID keeps it; a missing or unsafe UID, or a repeat, gets
- * `import-<sha256 of the card text>-<n>` with the smallest n no explicit or assigned UID uses,
- * so the same file maps to the same UIDs on every import.
- */
-async function assignImportUids(cards: { vcard: VCard; text: string }[]): Promise<VCard[]> {
-  const explicit = (uid: string) => uid !== '' && !UNSAFE_UID.test(uid)
-  const reserved = new Set(cards.map(({ vcard }) => vcard.uid).filter(explicit))
-  const assigned = new Set<string>()
-  const result: VCard[] = []
-  for (const { vcard, text } of cards) {
-    let uid = vcard.uid
-    if (!explicit(uid) || assigned.has(uid)) {
-      const hash = await sha256Hex(text)
-      let n = 1
-      while (reserved.has(`import-${hash}-${n}`) || assigned.has(`import-${hash}-${n}`)) n++
-      uid = `import-${hash}-${n}`
-    }
-    assigned.add(uid)
-    result.push({ ...vcard, uid })
-  }
-  return result
 }
 
 /** Only acknowledged contacts count as imported; an unconfirmed one may still exist remotely. */
@@ -204,20 +174,20 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
     const current = () => token === selection.current
 
     try {
-      const readable: { vcard: VCard; text: string }[] = []
+      const readable: { item: VCard; text: string }[] = []
       let unreadable = 0
       for (const file of files) {
         if (file.size > MAX_CONTACT_IMPORT_FILE_BYTES) {
           setError('File is too large. Maximum size is 50 MB.')
           return
         }
-        const text = await file.text()
+        const text = await readImportText(file)
         if (!current()) return
         const { cards, incomplete } = splitVCardFile(text)
         unreadable += incomplete
         for (const card of cards) {
           try {
-            readable.push({ vcard: parseVCard(card, { strictTextEncoding: true, keepMissingUid: true }), text: card })
+            readable.push({ item: parseVCard(card, { strictTextEncoding: true, keepMissingUid: true }), text: card })
           } catch (err) {
             // One unreadable card is skipped and counted; it never rejects the rest.
             console.error('[contact-import] Skipped an unreadable card', getSafeErrorDetails(err))

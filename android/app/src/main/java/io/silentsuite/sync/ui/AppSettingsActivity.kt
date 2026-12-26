@@ -51,6 +51,7 @@ import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
+import io.silentsuite.sync.syncadapter.NewSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
@@ -687,6 +688,16 @@ class AppSettingsActivity : BaseActivity() {
                         return@setOnPreferenceChangeListener false
                     io.silentsuite.sync.widgets.WidgetSettings.applyComponentState(context)
                     true
+                }
+            }
+            requirePreference<SwitchPreferenceCompat>("new_sync_enabled").apply {
+                val state = account?.let { NewSync.state(AccountManager.get(requireContext()), it) }
+                isEnabled = account != null
+                isChecked = account != null && state != NewSync.State.OFF
+                summary = if (state == NewSync.State.PAUSED) getString(R.string.settings_new_sync_paused) else null
+                setOnPreferenceChangeListener { _, value ->
+                    val exact = exactSelectedAccount() ?: return@setOnPreferenceChangeListener false
+                    NewSync.set(AccountManager.get(requireContext()), exact, value as Boolean).also { if (it) summary = null }
                 }
             }
         }

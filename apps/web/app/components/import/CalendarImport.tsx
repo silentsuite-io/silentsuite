@@ -5,11 +5,14 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
 import { resolveTimeZone, parseVCalendar, parseICalDateValue } from '@silentsuite/core'
+import { itemKey } from '@silentsuite/core/utils/ical-parser'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportListSelector from './ImportListSelector'
+import { readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
+import { assignImportUids, withoutStored } from './import-identity'
 import { isProviderImportVEvent, vEventToImportEvent } from './import-mappers'
 import { importSourceKeys } from '@/app/lib/google-import/source-key'
 import { RECONCILE_FAILED_MESSAGE, serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
@@ -89,6 +92,9 @@ function withoutImported(groups: CalendarImportGroup[], existing: ReadonlySet<st
     .filter((group) => group.events.length > 0)
   return { groups: kept, skipped }
 }
+
+/** Provider events are matched by their source above; an unreadable event is never saved, so it stays listed. */
+const fileEventKey = (event: VEvent) => (isProviderImportVEvent(event) || event.importError ? undefined : itemKey(event))
 
 type ImportMode = 'single' | 'separate'
 
@@ -229,8 +235,8 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           setError('File is too large. Maximum size is 10 MB.')
           return
         }
-        const text = await file.text()
-        const parsed = parseVCalendar(text)
+        const text = await readImportText(file)
+        const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({ item: event, text: JSON.stringify(event) })))
         const todoMatches = text.match(/BEGIN:VTODO/gi)
         if (todoMatches) todoCount += todoMatches.length
         if (parsed.length === 0) continue
@@ -299,6 +305,9 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
     setError(null)
     // One report row for the whole action, whatever the number of files and calendars.
     const report = startImportReport('calendar')
+    const showSkipped = (skipped: number) => {
+      if (skipped > 0) setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'event was' : 'events were'} skipped.`)
+    }
     let importGroups = groups
     if (hasProviderUnits(groups)) {
       // Read the server first: a save whose acknowledgement was lost is there, though not shown here.
@@ -329,9 +338,11 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         let uncertain = false
         let unconfirmedCalendar: string | null = null
         let genericFailure = false
+        let unchecked = false
+        let skipped = 0
         const remaining: CalendarImportGroup[] = []
         for (const group of importGroups) {
-          if (unconfirmedCalendar || uncertain || genericFailure) {
+          if (unconfirmedCalendar || uncertain || genericFailure || unchecked) {
             remaining.push(group)
             unsaved += group.events.length
             continue
@@ -345,25 +356,41 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             unsaved += group.events.length
             continue
           }
+          let events = group.events
           try {
-            saved += await importEvents(group.events.map((event) => vEventToImportEvent(event, calendarId)), report.facts)
+            // A calendar created just now holds nothing yet; one kept for a retry may.
+            const checked = group.calendarId ? await withoutStored('calendar', calendarId, events, fileEventKey, report.facts) : { fresh: events, skipped: 0 }
+            if (!checked) {
+              unchecked = true
+              unsaved += events.length
+              remaining.push(group)
+              continue
+            }
+            events = checked.fresh
+            skipped += checked.skipped
+            saved += await importEvents(events.map((event) => vEventToImportEvent(event, calendarId)), report.facts)
           } catch (err) {
             if (isImportIncomplete(err)) {
               const unsavedPositions = new Set(err.unsaved)
               saved += err.saved
               unsaved += err.unsaved.length
               uncertain = uncertain || err.uncertain
-              remaining.push({ ...group, calendarId, events: group.events.filter((_, position) => unsavedPositions.has(position)) })
+              remaining.push({ ...group, calendarId, events: events.filter((_, position) => unsavedPositions.has(position)) })
             } else {
               genericFailure = true
-              unsaved += group.events.length
-              remaining.push({ ...group, calendarId })
+              unsaved += events.length
+              remaining.push({ ...group, calendarId, events })
             }
           }
         }
         // An unexpected error before anything was saved stays unrecorded, as a refused import does.
         if (!genericFailure || saved > 0) report.finish(importOutcome(saved, unsaved, uncertain))
+        showSkipped(skipped)
         if (remaining.length === 0) {
+          if (saved === 0) {
+            setGroups([])
+            return
+          }
           setImportedCount(saved)
           onImportComplete(saved)
           return
@@ -371,14 +398,32 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         setGroups(remaining)
         failSave(genericFailure
           ? 'An error occurred while importing events. Please try again.'
+          : unchecked && saved === 0
+          ? RECONCILE_FAILED_MESSAGE
           : incompleteImportMessage(saved, unsaved, uncertain, unconfirmedCalendar))
         return
       }
 
-      const allEvents = importGroups.flatMap((group) => group.events)
       try {
         if (!selectedCalendarId) {
           setError('Choose or create a calendar to import into.')
+          return
+        }
+        const checked = await withoutStored('calendar', selectedCalendarId, importGroups.flatMap((group) => group.events), fileEventKey, report.facts)
+        if (!checked) {
+          report.finish('not_saved')
+          failSave(RECONCILE_FAILED_MESSAGE)
+          return
+        }
+        const allEvents = checked.fresh
+        const pending = new Set(allEvents)
+        importGroups = importGroups
+          .map((group) => ({ ...group, events: group.events.filter((event) => pending.has(event)) }))
+          .filter((group) => group.events.length > 0)
+        showSkipped(checked.skipped)
+        if (allEvents.length === 0) {
+          report.finish('saved')
+          setGroups([])
           return
         }
         const count = await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)), report.facts)

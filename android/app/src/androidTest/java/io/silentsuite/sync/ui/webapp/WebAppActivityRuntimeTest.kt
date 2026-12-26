@@ -349,6 +349,7 @@ class WebAppActivityRuntimeTest {
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
                     scenario.onActivity { assertNull(homeButton(it, taskAdvisory)) }
                 }
+                // Tasks work here without a task app, so they need no notice in any mode.
                 val policy = SystemSyncPolicy(context)
                 await("the Tasks pause to settle") {
                     policy.read(account, row.creationId)?.types?.getValue(SystemSyncPolicy.Type.TASKS)
@@ -356,7 +357,10 @@ class WebAppActivityRuntimeTest {
                 }
                 val enabled = policy.setMode(account, row.creationId, SystemSyncPolicy.Type.TASKS, SystemSyncPolicy.Mode.BOTH)
                 assertTrue(enabled in setOf(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy.Result.WAITING))
-                launchWebHome(account).use { openStatusOverview(it, account, taskAdvisory) }
+                launchWebHome(account).use { scenario ->
+                    awaitHomeButton(scenario, R.string.dashboard_status_network)
+                    scenario.onActivity { assertNull(homeButton(it, taskAdvisory)) }
+                }
             }
         } finally {
             ContentResolver.setMasterSyncAutomatically(previousMaster)
@@ -2239,6 +2243,9 @@ class WebAppActivityRuntimeTest {
                 assertEquals("androidOnly", calendar.getString("mode"))
                 assertEquals(snapshot.getString("label"), calendar.getString("label"))
                 assertEquals(2, calendar.length())
+                val tasks = navigation.getJSONObject("tasks")
+                assertEquals("without a task app the menu shows SilentSuite's own state", "webOnly", tasks.getString("mode"))
+                assertFalse(tasks.has("label"))
                 assertEquals("calendar", snapshot.getString("type"))
                 assertTrue(snapshot.getLong("lastSuccessAt") > 0)
                 assertFalse(snapshot.toString().contains("hidden-"))

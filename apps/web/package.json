@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
+    "build": "pnpm run build:restore-tool && next build",
+    "build:restore-tool": "node scripts/build-restore-tool.mjs",
     "start": "next start",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
@@ -57,6 +58,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.2",
     "autoprefixer": "^10.4.19",
+    "esbuild": "0.28.1",
     "eslint": "^8.57.0",
     "eslint-config-next": "15.5.29",
     "fake-indexeddb": "^6.2.5",

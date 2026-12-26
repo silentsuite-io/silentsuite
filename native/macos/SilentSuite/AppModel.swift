@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+import Observation
+
+/// What the core says about the account and the days on screen.
+///
+/// Nothing here is read again after a save, a sign-in or a sign-out by the code that asked for it.
+/// The core's `ChangeListener` is the only trigger, so a change made by a sync shows the same way.
+@MainActor @Observable
+final class AppModel {
+    /// Nothing until the core has answered for the first time.
+    private(set) var session: SessionState?
+    private(set) var calendars: [Calendar] = []
+    private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
+    private(set) var sync: SyncStatus?
+    /// Changes the server did not answer. Only the user can have them sent again.
+    private(set) var unconfirmed: [UnconfirmedSave] = []
+    /// Counts the times the two above were read, for those who have to look closer.
+    private(set) var syncReads = 0
+    private(set) var failed = false
+
+    @ObservationIgnored let client: CoreClient
+    @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
+    @ObservationIgnored private var latestRequest = 0
+
+    init() throws {
+        // A made-up account in memory, for the UI tests.
+        if CommandLine.arguments.contains("--demo") {
+            client = try CoreClient.fake(today: CivilDate(.now))
+        } else {
+            let secrets: any SecretStore =
+                if CommandLine.arguments.contains("--failing-key-store") {
+                    FailingStore(isMissing: false)
+                } else if CommandLine.arguments.contains("--no-key-store") {
+                    FailingStore(isMissing: true)
+                } else {
+                    KeychainStore()
+                }
+            client = try CoreClient.open(
+                dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: secrets)
+        }
+    }
+
+    var username: String? {
+        switch session {
+        case .signedIn(let username, _, _, _, _), .ended(let username, _, _): username
+        case .opening, .signedOut, nil: nil
+        }
+    }
+
+    var hasEnded: Bool {
+        if case .ended = session { true } else { false }
+    }
+
+    var canCreate: Bool { calendars.contains(where: \.canWrite) }
+
+    /// Runs as long as the window does.
+    func listen() async {
+        let (changes, continuation) = AsyncStream.makeStream(of: CoreChange.self)
+        client.setListener(listener: Listener(continuation))
+        await readSession()
+        for await change in changes {
+            switch change {
+            case .session: await readSession()
+            case .calendars, .events: await readCalendar()
+            case .sync: await readSync()
+            }
+        }
+    }
+
+    func show(_ days: [Date]) async {
+        guard let first = days.first else { return }
+        shownDays = (CivilDate(first), Int32(days.count))
+        await readCalendar()
+    }
+
+    private func readSession() async {
+        do {
+            let session = try await client.sessionState()
+            // First, because it says whether the account's access is still being asked for.
+            await readSync()
+            self.session = session
+        } catch {
+            failed = true
+        }
+        await readCalendar()
+    }
+
+    private func readSync() async {
+        sync = try? await client.syncStatus()
+        unconfirmed = (try? await client.unconfirmedSaves()) ?? []
+        syncReads += 1
+    }
+
+    private func readCalendar() async {
+        latestRequest += 1
+        let request = latestRequest
+        guard username != nil else {
+            // Signed out: nothing of the account stays on screen.
+            calendars = []
+            occurrences = [:]
+            failed = false
+            return
+        }
+        guard let shownDays else { return }
+        do {
+            let calendars = try await client.calendars()
+            let days = try await client.days(
+                firstDay: shownDays.first, dayCount: shownDays.count, displayZone: deviceZone())
+            // The user may have moved on to other days meanwhile.
+            guard request == latestRequest else { return }
+            self.calendars = calendars
+            occurrences = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.occurrences) })
+            failed = false
+        } catch {
+            if request == latestRequest { failed = true }
+        }
+    }
+}
+
+/// The core calls this on its own thread; the stream carries the change to the main one.
+private final class Listener: ChangeListener {
+    private let changes: AsyncStream<CoreChange>.Continuation
+
+    init(_ changes: AsyncStream<CoreChange>.Continuation) {
+        self.changes = changes
+    }
+
+    func changed(change: CoreChange) {
+        changes.yield(change)
+    }
+}
+
+/// What the user is told. The core's own `detail` is English text for a bug report.
+func message(for error: any Error) -> String {
+    guard let error = error as? CoreError else { return String(localized: "Something went wrong.") }
+    return switch error {
+    case .WrongCredentials: String(localized: "Wrong email, username or password.")
+    case .WrongTwoFactorCode: String(localized: "Wrong code.")
+    case .NoSignInWaiting: String(localized: "That took too long. Sign in again.")
+    case .InvalidServer: String(localized: "Enter a server address that starts with https://.")
+    case .ServerUnreachable: String(localized: "The server cannot be reached.")
+    case .NoHostedAccess: String(localized: "This account has no access to the app.")
+    case .NotSignedIn, .SessionEnded: String(localized: "Your session has ended. Sign in again.")
+    case .ReadOnly: String(localized: "This calendar is read-only.")
+    case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
+    case .Unsupported: String(localized: "This is not possible yet.")
+    case .NotFound: String(localized: "This event no longer exists.")
+    // Only signing in as somebody else comes here, signOut has a question of its own.
+    case .WaitingChanges: String(localized: "Another account has unsaved changes. Sign out first.")
+    case .TooManyAttempts(let seconds?):
+        String(localized: "Too many attempts. Try again in \(Duration.seconds(seconds).formatted(.units(width: .wide))).")
+    case .TooManyAttempts(nil): String(localized: "Too many attempts. Try again later.")
+    default: String(localized: "Something went wrong.")
+    }
+}
