@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\SilentSuite\Dates.cs" />
     <Compile Include="..\SilentSuite\DayLayout.cs" />
     <Compile Include="..\SilentSuite\Numbers.cs" />
     <Compile Include="..\SilentSuite\SessionFile.cs" />

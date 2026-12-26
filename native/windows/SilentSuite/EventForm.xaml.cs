@@ -26,6 +26,7 @@ public sealed partial class EventForm : EditorForm
     private readonly Dictionary<Weekday, ToggleButton> weekdays = [];
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
+    private bool restoreMidnight;
 
     // `draft` is not what is stored if it comes from a change that was not saved.
     // Then `scheduleReplaced` says that its date or repeat is not what the user typed.
@@ -74,8 +75,8 @@ public sealed partial class EventForm : EditorForm
 
         if (!CanWrite) MakeReadOnly();
 
-        AllDayBox.Checked += (_, _) => ShowFields();
-        AllDayBox.Unchecked += (_, _) => ShowFields();
+        AllDayBox.Checked += (_, _) => OnAllDayChanged();
+        AllDayBox.Unchecked += (_, _) => OnAllDayChanged();
         RepeatBox.SelectionChanged += (_, _) => ShowFields();
         EndsBox.SelectionChanged += (_, _) => ShowFields();
         StartDate.DateChanged += (_, _) => OnStartChanged();
@@ -170,13 +171,21 @@ public sealed partial class EventForm : EditorForm
         foreach (var button in weekdays.Values) button.IsEnabled = false;
     }
 
+    private void OnAllDayChanged()
+    {
+        var current = end.Value.ToDateTime();
+        var next = Dates.ToggleAllDayEnd(start.Value.ToDateTime(), current, IsAllDay, ref restoreMidnight);
+        if (next != current) end.Move(next - current);
+        ShowFields();
+    }
+
     // The end keeps its distance from the start, and so does the weekday of a weekly event.
     private void OnStartChanged()
     {
         var now = start.Value.ToDateTime();
         if (now == lastStart) return;
         var before = lastStart.DayOfWeek.ToWeekday();
-        end.Move(now - lastStart);
+        end.Move(Dates.StartDelta(lastStart, now, IsAllDay));
         lastStart = now;
         if (CheckedWeekdays() is [var only] && only == before)
         {
@@ -282,8 +291,26 @@ public sealed partial class EventForm : EditorForm
             Update(EditScope.AllOccurrences);
         }
 
-        void Update(EditScope scope) => submit(
-            replaces => core.UpdateEvent(opened!.OccurrenceId, opened.Revision, Read(scope), scope, replaces));
+        async void Update(EditScope scope)
+        {
+            var current = opened!;
+            var draft = Read(scope);
+            if (current.Repeats && scope == EditScope.AllOccurrences)
+            {
+                if (draft.Repeat is RepeatRule.Never)
+                {
+                    if (!await Messages.Confirm(XamlRoot, "Stop repeating?",
+                        "Only the first event in the series remains. All later dates and all individual edits are deleted.",
+                        "Stop repeating")) return;
+                }
+                else if ((draft.Span is EventSpan.AllDay) != (original.Span is EventSpan.AllDay))
+                {
+                    if (!await Messages.Confirm(XamlRoot, "Change all events?",
+                        "Saving all events removes changes you made to individual dates.", "Save all events")) return;
+                }
+            }
+            submit(replaces => core.UpdateEvent(current.OccurrenceId, current.Revision, draft, scope, replaces));
+        }
     }
 
     internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit)
