@@ -130,24 +130,45 @@ class RustSyncRuntimeTest {
     }
 
     @Test fun aDeviceEditOfAFailedItemSurvivesTheRetry() {
-        val (edited, other) = add(timed("Server"), timed("Other"))
-        val (kotlin, rust) = pair()
-        both(kotlin, rust)
-        change(edited, "not a calendar")
-        assertEquals(setOf(edited.uid), both(kotlin, rust).retry)
-
-        for (side in listOf(kotlin, rust)) editAsCalendarApp(side, edited.uid, "Edited on the phone")
-        change(edited, timed("Server, repaired"))
-        change(other, timed("Other, changed"))
-        val kept = both(kotlin, rust)
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
-        assertEquals(setOf(edited.uid), kept.retry)
-        val row = kept.rows.single { it.syncId == edited.uid }
-        assertEquals("Edited on the phone", row.title)
-        assertEquals(1L, row.dirty)
-        assertEquals("Other, changed", kept.rows.single { it.syncId == other.uid }.title)
-        assertTrue("the edit was not uploaded over the repaired item",
-            String(items.fetch(edited.uid).content, Charsets.UTF_8).contains("SUMMARY:Server, repaired"))
+        val (kotlin, rust) = ownCalendars(timed("Server"), timed("Other"), timed("Deleted"))
+        upload(kotlin, rust)
+        val sides = listOf(kotlin, rust)
+        val original = sides.associateWith { side -> checkNotNull(rows(side.calendar).single { it.title == "Server" }.syncId) }
+        for (side in sides) {
+            side.onServer("Server") { setContent("not a calendar") }
+            side.onServer("Deleted") { setContent("also broken") }
+        }
+        assertEquals(2, upload(kotlin, rust).failed)
+        for (side in sides) {
+            editAsCalendarApp(side, original.getValue(side), "Edited on the phone")
+            side.remove("Deleted")
+        }
+        val blocked = upload(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, blocked.outcome)
+        assertEquals(2, blocked.failed)
+        assertTrue(blocked.sent.isEmpty())
+        assertEquals(1L, blocked.rows.single { it.title == "Edited on the phone" }.dirty)
+        for (side in sides) {
+            val manager = fixture.items(side.remote)
+            manager.batch(arrayOf(manager.fetch(original.getValue(side)).apply { setContent(timed("Server, repaired")) }))
+            side.onServer(null) { setContent(timed("Restored")) }
+            side.onServer("Other") { setContent(timed("Other, changed")) }
+        }
+        val kept = upload(kotlin, rust, mirrored = false)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertEquals(1, kept.pendingCreates)
+        assertEquals(0, kept.failed)
+        assertTrue(kept.sent.isEmpty())
+        val copy = "Edited on the phone (conflict copy)"
+        assertEquals(copy, kept.rows.single { it.dirty == 1L }.title)
+        assertEquals(setOf("Server, repaired", "Other, changed", "Restored", copy), kept.rows.map { it.title }.toSet())
+        for (side in sides)
+            assertEquals("Server, repaired", rows(side.calendar).single { it.syncId == original.getValue(side) }.title)
+        val sent = upload(kotlin, rust)
+        assertEquals(listOf(1), sent.sent)
+        assertEquals(listOf(copy, "Other, changed", "Restored", "Server, repaired"), sent.titles)
+        assertEquals(0, sent.pendingCreates)
+        assertTrue(upload(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun aListingTheServerCannotFinishFailsAndTheNextSyncCompletesIt() {

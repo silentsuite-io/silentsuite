@@ -321,7 +321,7 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun anUnreadableContactIsRetriedUntilItsFixArrives() {
-        val (kotlin, rust) = pair(card("Ada"), "not a vCard", card("Grace"))
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), "not a vCard", card("Grace"))
         for (round in 1..2) {
             if (round == 2) for (side in listOf(kotlin, rust)) side.edit("Grace") { note = "Edited" }
             val failed = both(kotlin, rust)
@@ -336,6 +336,44 @@ class RustContactSyncRuntimeTest {
         assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.names)
         assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.rows.map { name(it.text) }.sorted())
         assertTrue("NOTE:Edited" in fixed.card("Grace"))
+
+        // A previously synced contact may also become unreadable while a device edit is pending.
+        val sides = listOf(kotlin, rust)
+        for (side in sides) side.changeOnServer("Ada") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) side.edit("Ada") { note = "From phone" }
+        val blocked = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, blocked.outcome)
+        assertEquals(1, blocked.failed)
+        assertTrue(blocked.sent.isEmpty())
+        assertTrue("NOTE:From phone" in blocked.rows.single { it.pending }.text)
+
+        for (side in sides) side.changeOnServer(null) { card("Ada", "NOTE:Repaired") }
+        val repaired = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+        assertEquals(0, repaired.failed)
+        assertTrue(repaired.sent.isEmpty())
+        val copy = "Ada (conflict copy)"
+        assertEquals(copy, name(repaired.rows.single { it.pending }.text))
+        assertTrue("NOTE:Repaired" in repaired.rows.single { !it.pending && name(it.text) == "Ada" }.text)
+        val sent = both(kotlin, rust)
+        assertEquals(listOf(1), sent.sent)
+        assertEquals(listOf("Ada", copy, "Fixed", "Grace"), sent.names)
+        assertTrue("NOTE:Repaired" in sent.card("Ada"))
+        assertTrue(sent.card(copy).containsAll(listOf("NOTE:From phone", "CATEGORIES:Home")))
+        assertTrue(both(kotlin, rust).sent.isEmpty())
+
+        for (side in sides) side.changeOnServer("Fixed") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.remove("Fixed")
+            side.changeOnServer(null) { card("Fixed", "NOTE:Restored") }
+        }
+        val restored = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+        assertTrue(restored.sent.isEmpty())
+        assertTrue("NOTE:Restored" in restored.rows.single { name(it.text) == "Fixed" }.text)
+        assertTrue(restored.rows.none { it.deleted || it.pending })
     }
 
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {

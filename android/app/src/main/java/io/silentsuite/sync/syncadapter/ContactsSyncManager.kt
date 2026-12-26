@@ -522,6 +522,14 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 listedUnusableIds += local.id!!
         }
 
+        if (contact != null && retrying(item) && local != null && isDirty(local)) {
+            if (discardsLocalChanges() || local !is LocalContact || contact.group) throw InvalidRemoteItem()
+            if (local.eTag == item.etag) return
+            local.detachForRepair(item.uid)
+            processContact(item, contact, null)
+            return
+        }
+
         // An upload that skipped listing can echo on a later run. Reapplying that contact
         // revision would clear the DIRTY flag that also queues its group membership changes.
         if (local != null && !item.isDeleted &&
