@@ -917,3 +917,24 @@ fn notes_are_scoped_sorted_and_searchable_in_their_original_text() {
     assert!(opened.draft.text.contains("Zoë"));
     assert_eq!(opened.revision, all[0].revision);
 }
+
+#[test]
+fn saving_a_note_returns_the_revision_for_the_next_edit() {
+    let app = App::new("ada", true);
+    let mut draft = NoteDraft {
+        notebook_id: "personal-notes".to_owned(),
+        title: "Coffee".to_owned(),
+        text: "# Keep this".to_owned(),
+    };
+    let first = block_on(app.0.create_note(draft.clone(), None)).unwrap();
+    let first = first.current.unwrap();
+    let id = first.note_id;
+    draft.title = "Morning".to_owned();
+    let edit = app.0.update_note(id.clone(), first.revision.clone(), draft, None);
+    let saved = block_on(edit).unwrap().current.unwrap();
+    assert_eq!(saved.draft.title, "Morning");
+    assert_ne!(saved.revision, first.revision);
+    let stale = block_on(app.0.delete_note(id.clone(), first.revision, None));
+    assert_eq!(stale, Ok(SaveResult::Conflict));
+    assert_eq!(block_on(app.0.delete_note(id, saved.revision, None)), SAVED);
+}

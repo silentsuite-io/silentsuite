@@ -462,7 +462,7 @@ impl Open {
                 return Ok(());
             }
             let calendar = view.collections.get(&calendar);
-            calendar.is_some_and(|calendar| calendar.can_write)
+            calendar.is_some_and(|calendar| view.list_writable(calendar))
         };
         if !can_write {
             self.fail(id, not_writable, true);
@@ -634,12 +634,14 @@ impl Open {
     fn make(&mut self, id: u32) -> Option<Vec<Item>> {
         let change = self.queue.get(id)?;
         let manager = self.items_of(&change.calendar).ok()?;
+        let is_note = change.kind == Kind::Note;
         let make = |change: &ItemChange| {
             if let Some(sent) = &change.sent {
                 return manager.cache_load(&sent.0).ok();
             }
             let mut item = manager.cache_load(&change.base.as_ref()?.record.0).ok()?;
             match &change.text {
+                Some(text) if is_note => crate::note::Pending::read(text)?.apply(&mut item)?,
                 Some(text) => item.set_content(text.as_bytes()).ok()?,
                 None => item.delete().ok()?,
             }
@@ -842,6 +844,19 @@ impl Open {
         let text = content_of(item)
             .and_then(|content| String::from_utf8(content).ok())
             .ok_or_else(|| internal("this cannot be read"))?;
+        let text = if synced.is_some_and(|one| kind_of(&one.collection) == Some(Kind::Note)) {
+            let meta = contained(|| item.meta_raw().ok()).flatten();
+            let note = meta.as_deref().and_then(crate::note::Metadata::read);
+            let note = note.ok_or(CoreError::NotFound)?;
+            let draft = NoteDraft {
+                notebook_id: calendar.to_owned(),
+                title: note.title,
+                text,
+            };
+            crate::note::Pending::encode(&draft, note.edited_ms)?
+        } else {
+            text
+        };
         let record = self.items_of(calendar)?.cache_save_with_content(item);
         let record = record.map_err(|_| internal("this cannot be stored"))?;
         Ok(Some(Opened {

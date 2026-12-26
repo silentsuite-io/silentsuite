@@ -74,6 +74,18 @@ pub(crate) struct StoredItem {
 impl StoredItem {
     /// `None` for content that is not of this kind.
     pub(crate) fn read(kind: Kind, revision: String, content: String) -> Option<Self> {
+        if kind == Kind::Note {
+            let note = crate::note::Pending::read(&content)?;
+            return Some(Self {
+                revision,
+                content: note.text,
+                parsed: Parsed::Note(crate::note::Metadata {
+                    title: note.title,
+                    edited_ms: note.edited_ms,
+                }),
+                is_damaged: false,
+            });
+        }
         Some(Self {
             parsed: Parsed::read(kind, &content)?,
             revision,
@@ -178,7 +190,13 @@ impl View {
     }
 
     fn can_write(&self, collection: &CollectionView) -> bool {
-        self.require_access().is_ok() && collection.can_write
+        self.require_access().is_ok() && self.list_writable(collection)
+    }
+
+    pub(crate) fn list_writable(&self, collection: &CollectionView) -> bool {
+        // Hosted note selection must be checked before enabling edits there.
+        let hosted = matches!(self.session, SessionState::SignedIn { hosted: true, .. });
+        collection.can_write && !(hosted && collection.kind == Kind::Note)
     }
 
     pub(crate) fn require_access(&self) -> Result<()> {
@@ -212,7 +230,7 @@ impl View {
         self.require_access()?;
         let collection = self.collections.get(collection_id);
         match collection.filter(|collection| collection.kind == kind) {
-            Some(collection) if collection.can_write => Ok(()),
+            Some(collection) if self.list_writable(collection) => Ok(()),
             Some(_) => Err(CoreError::ReadOnly),
             None => Err(self.absent(collection_id)),
         }
@@ -477,6 +495,9 @@ impl View {
             Some(WaitingContent::ForTask {
                 task_id: Some(id), ..
             }) => self.task_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForNote {
+                note_id: Some(id), ..
+            }) => self.note_details(&id).map(|now| now.can_write),
             Some(WaitingContent::ForContact {
                 contact_id: Some(id),
                 ..
@@ -498,7 +519,7 @@ impl View {
             Kind::Event => self.kept_event(change, host),
             Kind::Task => self.kept_task(change),
             Kind::Contact => self.kept_contact(change),
-            Kind::Note => WaitingContent::Unknown,
+            Kind::Note => self.kept_note(change),
         }
     }
 
