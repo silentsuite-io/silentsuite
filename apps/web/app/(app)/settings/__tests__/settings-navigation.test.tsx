@@ -1,5 +1,5 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { act, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import SettingsLayout, { metadata } from '../layout'
 import SettingsPage from '../page'
@@ -131,13 +131,41 @@ describe('settings navigation', () => {
     state.pathname = '/settings/'
     renderWithIntl(<SettingsLayout><SettingsPage /></SettingsLayout>)
     expect(navLinks().map(link => link.getAttribute('href'))).toEqual([
-      '/settings/android/', '/settings/account/', '/settings/security/', '/settings/sharing/', '/settings/experimental/',
+      '/settings/account/', '/settings/sharing/',
+      '/settings/android/#system-sync', '/settings/android/#calendar', '/settings/android/#notes', '/settings/android/#appearance', '/settings/android/#transfers',
+      '/settings/android/#help', '/settings/android/#advanced', '/settings/experimental/',
     ])
-    expect(navLinks()[1]).toHaveTextContent('Profile, date & time, reminders')
     expect(state.replace).not.toHaveBeenCalled()
     expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')
-    expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeVisible()
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
+  })
+
+  it('names the open Android topic and leads back to the list, or from Security to Account', () => {
+    state.android = true
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+    const navigation = new EventTarget()
+    vi.stubGlobal('navigation', navigation)
+    window.history.replaceState(null, '', '/settings/android/#contacts-sync')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
+    })
+    const view = renderDetail('/settings/android/')
+    expect(screen.getByRole('heading', { level: 2, name: 'Sync' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
+    // The router changes the address without hashchange or popstate; the browser's own event reports it.
+    expect(within(settingsNav()).getByRole('link', { name: 'Help' })).toHaveAttribute('href', '/settings/android/#help')
+    act(() => {
+      window.history.pushState(null, '', '/settings/android/#help')
+      navigation.dispatchEvent(new Event('currententrychange'))
+    })
+    expect(screen.getByRole('heading', { level: 2, name: 'Help' })).toBeVisible()
+    view.unmount()
+
+    renderDetail('/settings/security/')
+    expect(screen.getByRole('heading', { level: 2, name: 'Security' })).toBeVisible()
+    expect(screen.getAllByRole('link', { name: 'Account' }).at(-1)).toHaveAttribute('href', '/settings/account/')
   })
 
   it('opens Language inside the desktop app directly after the browser Account link', () => {

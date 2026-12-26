@@ -318,13 +318,19 @@ it.each(['read_write', 'read_only'] as const)('projects each selected %s calenda
     const approvals = await loadApprovals(native.context)
     expect(grantApprovalState({ ...state.grant, accessLevel: 'read_write' }, approvals)).toBe('mismatch')
   }
-  const projectBusy = vi.fn<Projection['projectBusy']>().mockReturnValue({ available: true, busy: [] })
+  const reportProblems = vi.fn()
+  const projectBusy = vi.fn<Projection['projectBusy']>().mockImplementation((_, options) => {
+    options.onProblem?.('Private visit')
+    return { available: true, busy: [] }
+  })
   const idle = vi.fn(async () => undefined)
   const wire = access === 'read_only' ? state : legacyState(state)
   const send = vi.fn<typeof fetch>().mockImplementation(async (url) => Response.json(path(url).endsWith('/state') ? wire : { grant: wire.grant }))
-  const context: PublisherContext = { account, assertCurrent: release, projection: { projectBusy }, now, assertSourcesIdle: idle,
+  const context: PublisherContext = { account, assertCurrent: release, projection: { projectBusy, reportProblems }, now, assertSourcesIdle: idle,
     control: createOwnerControl({ account, signal: new AbortController().signal, assertCurrent: release }, send) }
   await refreshSnapshot(context, state)
+  expect(reportProblems).toHaveBeenCalledWith(state.grant.id, ['Private visit'])
+  expect(send.mock.calls.find(([url]) => path(url).endsWith('/publish'))![1]!.body).not.toContain('Private visit')
   expect(projectBusy.mock.calls[0]![0].map((rows) => rows.map(({ uid }) => uid))).toEqual([[mine.uid], [theirs.uid]])
   expect(idle).toHaveBeenCalledWith(state.grant.sources)
   expect(JSON.parse(send.mock.calls.find(([url]) => path(url).endsWith('/publish'))![1]!.body as string))

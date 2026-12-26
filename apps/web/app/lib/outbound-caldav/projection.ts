@@ -9,7 +9,7 @@ import { CalendarZones, type Zone } from './projection-zones'
 type Interval = { start: string; end: string }
 type BusyInterval = Interval & { id: string }
 type NumericInterval = { start: number; end: number }
-type Options = { start: string; end: string; zone: string; previous: readonly BusyInterval[] }
+type Options = { start: string; end: string; zone: string; previous: readonly BusyInterval[]; onProblem?: (label: string) => void }
 type Projection = { available: true; busy: BusyInterval[] } | { available: false }
 
 const MAX_OBJECTS = 2_000
@@ -22,9 +22,11 @@ const MAX_WINDOW = 366 * DAY
 const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 type Moment = Civil & { at: number; zone: Zone }
-type Length = { days: number; elapsed: number }
+type Length = { days: number; elapsed: number; alternative?: Length }
 type Event = {
   component: Component
+  label: string
+  warn?: () => void
   embedded: ReadonlyMap<string, Zone>
   rid?: Property
   rule?: Property
@@ -41,7 +43,7 @@ function sameFrame(a: Moment, b: Moment): boolean {
   return a.form === b.form && a.zone === b.zone
 }
 
-function eventParts(calendar: Component, zones: CalendarZones): { uid: string; events: Event[] } {
+function eventParts(calendar: Component, zones: CalendarZones, label = '', warn?: () => void): { uid: string; events: Event[] } {
   const embedded = zones.forCalendar(calendar)
   const components = calendar.name === 'VEVENT' ? [calendar] : calendar.children.filter(c => c.name === 'VEVENT')
   requireValid(components.length > 0)
@@ -51,6 +53,11 @@ function eventParts(calendar: Component, zones: CalendarZones): { uid: string; e
     if (!property) return undefined
     checkParams(property)
     const value = property.value.toUpperCase()
+    if (!values.includes(value) && warn) {
+      // An unknown status cannot be used to free the interval.
+      warn()
+      return undefined
+    }
     requireValid(values.includes(value))
     return value
   }
@@ -68,7 +75,7 @@ function eventParts(calendar: Component, zones: CalendarZones): { uid: string; e
     const rid = single(component, 'RECURRENCE-ID')
     const rule = single(component, 'RRULE')
     requireValid(!rid || (!rule && !properties(component, 'RDATE').length && !properties(component, 'EXDATE').length))
-    return { component, embedded, rid, rule, free: transp === 'TRANSPARENT', cancelled: status === 'CANCELLED' }
+    return { component, embedded, label, warn, rid, rule, free: transp === 'TRANSPARENT', cancelled: status === 'CANCELLED' }
   })
   return { uid: uid!, events }
 }
@@ -85,7 +92,9 @@ function duration(value: string, dateOnly: boolean): Length {
 function endAt(start: Moment, length: Length): number {
   const end = (length.days ? start.zone.resolve(start.wall + length.days * DAY) : start.at) + length.elapsed
   requireValid(Number.isFinite(end) && end >= start.at)
-  return end
+  // A detached move can inherit both DTEND and DURATION. Their ordering can
+  // change across DST, so compare them at each actual start.
+  return length.alternative ? Math.max(end, endAt(start, length.alternative)) : end
 }
 
 function exactLength(start: Moment, end: Moment): Length {
@@ -103,19 +112,29 @@ function timing(event: Event, zones: CalendarZones): { start: Moment; length: Le
   const startProp = single(component, 'DTSTART')
   const endProp = single(component, 'DTEND')
   const durationProp = single(component, 'DURATION')
-  requireValid(!(endProp && durationProp))
+  if (endProp && durationProp) {
+    requireValid(event.warn && !event.rule && !event.rid && !properties(component, 'RDATE').length)
+    event.warn()
+  }
   if (!startProp) {
     requireValid(event.cancelled && !endProp && !durationProp && !!event.rid)
     return null
   }
   const start = moment(civilProperty(startProp), zones, embedded)
-  let length = { days: start.form === 'date' ? 1 : 0, elapsed: 0 }
+  let length: Length = { days: start.form === 'date' ? 1 : 0, elapsed: 0 }
   if (endProp) {
-    length = exactLength(start, moment(civilProperty(endProp), zones, embedded))
-  } else if (durationProp) {
+    const end = moment(civilProperty(endProp), zones, embedded)
+    // Reserve the smallest representable slot for an explicit point event.
+    // Keep incoming bookings strict and use a local calendar day across DST.
+    if (event.warn && sameFrame(start, end) && start.wall === end.wall) {
+      if (start.form !== 'date') length.elapsed = 1000
+    } else length = exactLength(start, end)
+  }
+  if (durationProp) {
     checkParams(durationProp, 'VALUE')
     requireValid(!durationProp.params.has('VALUE') || durationProp.params.get('VALUE')!.toUpperCase() === 'DURATION')
-    length = duration(durationProp.value, start.form === 'date')
+    const stated = duration(durationProp.value, start.form === 'date')
+    length = endProp ? { ...length, alternative: stated } : stated
   }
   endAt(start, length)
   return { start, length }
@@ -158,7 +177,7 @@ function recurrenceKey(reference: Moment, start: Moment): string {
 
 function seriesIntervals(
   events: Event[], zones: CalendarZones, budget: WorkBudget, window: NumericInterval,
-  add: (start: Moment, length: Length) => void,
+  add: (start: Moment, length: Length) => void, reading: (event: Event) => void,
 ) {
   const masters = events.filter(event => !event.rid)
   requireValid(masters.length <= 1)
@@ -167,6 +186,7 @@ function seriesIntervals(
     // The native importer can retain detached VEVENTs as individual items.
     const orphanIds = new Set<string>()
     for (const event of events) {
+      reading(event)
       const rid = event.rid!
       const date = moment(civilProperty(rid, 'RANGE'), zones, event.embedded)
       const key = `${date.form === 'date'}:${date.at}`
@@ -186,6 +206,7 @@ function seriesIntervals(
 
   const excluded = new Set(exdates.map(date => recurrenceKey(date.start, seed.start)))
   const overrides = new Map<string, {
+    event: Event
     original: Moment
     changed: ReturnType<typeof timing>
     free: boolean
@@ -196,6 +217,7 @@ function seriesIntervals(
   let latestWall = window.end + OFFSET_MARGIN
   for (const event of events) {
     if (!event.rid) continue
+    reading(event)
     const rid = event.rid
     let original = moment(civilProperty(rid, 'RANGE'), zones, event.embedded)
     sameRecurrenceType(original, seed.start)
@@ -215,9 +237,10 @@ function seriesIntervals(
       if (changed) latestWall = Math.max(latestWall, window.end + OFFSET_MARGIN + original.wall - changed.start.wall)
     }
     latestWall = Math.max(latestWall, original.wall + OFFSET_MARGIN)
-    overrides.set(key, { original, changed, free: event.free || event.cancelled, range: !!range, inheritLength, matched: false })
+    overrides.set(key, { event, original, changed, free: event.free || event.cancelled, range: !!range, inheritLength, matched: false })
   }
 
+  reading(master)
   // Group by original wall time within the recurrence frame. An explicit RDATE
   // period can supply the length for a seed or RRULE occurrence.
   type Occurrence = { start: Moment; length?: Length }
@@ -289,6 +312,7 @@ function seriesIntervals(
     requireValid(!hasRange || key.startsWith('wall:'))
     const instantKey = `instant:${start.at}`
     const alternative = overrides.get(instantKey)
+    reading(overrides.get(key)?.event ?? alternative?.event ?? master)
     requireValid(!alternative || (byInstant.get(start.at)?.length ?? 0) <= 1)
     requireValid(!alternative || key === instantKey || !overrides.has(key))
     const exact = overrides.get(key) ?? alternative
@@ -315,7 +339,13 @@ function seriesIntervals(
       }
     }
   }
-  requireValid([...overrides.values()].every(override => override.matched))
+  // Shortening a series can leave an independently moved instance beyond its end.
+  for (const { event, matched, range, changed, free, inheritLength } of overrides.values()) {
+    if (matched) continue
+    reading(event)
+    requireValid(!range)
+    if (changed && !free) add(changed.start, inheritLength ? seed.length : changed.length)
+  }
 }
 
 function isoSecond(instant: number): string {
@@ -361,6 +391,7 @@ function intervalIds(previous: Options['previous'], intervals: NumericInterval[]
 /** `sources` holds one item list per calendar. Series are grouped by calendar and iCal UID,
  * so the same event copied into two calendars stays two series. All caps are shared. */
 export function projectBusy(sources: readonly (readonly { uid: string; ics: string }[])[], options: Options): Projection {
+  let current = ''
   try {
     const start = utcSecond(options.start)
     const end = utcSecond(options.end)
@@ -380,10 +411,14 @@ export function projectBusy(sources: readonly (readonly { uid: string; ics: stri
       for (const item of source) {
         requireValid(typeof item.uid === 'string' && item.uid.length > 0 && item.uid.length <= 1024 && !nativeUids.has(item.uid))
         nativeUids.add(item.uid)
+        current = item.uid
         bytes += calendarBytes(item.ics)
         requireValid(bytes <= MAX_BYTES)
+        // This label stays in the owner's session, outside the projection and wire data.
+        current = /^SUMMARY(?:;[^:\r\n]*)?:(.+)$/im.exec(item.ics)?.[1]?.trim().slice(0, 120) || item.uid
         const calendar = readCalendar(item.ics, true)
-        const { uid, events } = eventParts(calendar, zones)
+        const label = current
+        const { uid, events } = eventParts(calendar, zones, label, () => options.onProblem?.(label))
         eventsCount += events.length
         requireValid(eventsCount <= MAX_OBJECTS)
         const key = `${calendarIndex}\0${uid}`
@@ -403,7 +438,11 @@ export function projectBusy(sources: readonly (readonly { uid: string; ics: stri
       }
     }
 
-    for (const series of groups.values()) seriesIntervals(series, zones, budget, { start, end }, add)
+    for (const series of groups.values()) {
+      current = series.find(event => !event.rid)?.label ?? series[0]!.label
+      seriesIntervals(series, zones, budget, { start, end }, add, event => { current = event.label })
+    }
+    current = ''
     intervals.sort((a, b) => a.start - b.start || a.end - b.end)
     const merged: NumericInterval[] = []
     for (const interval of intervals) {
@@ -414,6 +453,7 @@ export function projectBusy(sources: readonly (readonly { uid: string; ics: stri
     requireValid(merged.length <= MAX_INTERVALS)
     return { available: true, busy: intervalIds(options.previous, merged) }
   } catch {
+    if (current) options.onProblem?.(current)
     return { available: false }
   }
 }

@@ -644,7 +644,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "api29-requested" in script and "api21_batch_" not in script
     assert 'command -v timeout >/dev/null 2>&1' in script
     assert re.findall(r"timeout --signal=TERM --kill-after=10s (\d+)s", script) == [
-        "600", "600", "1500", "1500", "1500", "1500", "2400", "1800", "1800", "1800", "1800", "1800"
+        "600", "600", "1500", "1500", "1800", "1500", "2400", "1800", "1800", "1800", "1800", "1800"
     ]
     requested_run = script.index('class="${requested_selector}"')
     save = script.index("\n  save_requested_results", requested_run)

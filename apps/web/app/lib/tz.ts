@@ -1,8 +1,9 @@
 import 'temporal-polyfill/global'
+import { SYSTEM_TIMEZONE } from '@silentsuite/core'
 
-/** Return the IANA TZ name to use for the calendar grid: user preference, then browser local. */
+/** Return the IANA TZ name to use for the calendar grid: the chosen zone, else the device's. */
 export function resolveUserTimezone(preferred: string | undefined): string {
-  if (preferred) {
+  if (preferred && preferred !== SYSTEM_TIMEZONE) {
     try {
       new Intl.DateTimeFormat('en-US', { timeZone: preferred })
       return preferred

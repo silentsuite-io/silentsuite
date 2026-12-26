@@ -1,13 +1,8 @@
 import { notFound } from 'next/navigation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { AndroidSettingsControls, AndroidSettingsHeading } from './settings-controls'
+import { AndroidSettingsTopicPage } from './topic-page'
 
 export default function AndroidSettingsPage() {
   if (!isAndroidBundle) notFound()
-  return (
-    <section className="space-y-4">
-      <AndroidSettingsHeading />
-      <AndroidSettingsControls />
-    </section>
-  )
+  return <AndroidSettingsTopicPage />
 }

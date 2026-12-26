@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using SilentSuite.Core;
+
+namespace SilentSuite;
+
+internal static class Messages
+{
+    public const string OtherAccount = "The other account still has unsaved changes. Sign out of it first.";
+
+    private static bool isAsking; // A window can show one dialog at a time.
+
+    // The `detail` some errors carry is for bug reports and is not shown.
+    public static string For(CoreException error) => error switch
+    {
+        CoreException.NotSignedIn => "You are signed out.",
+        CoreException.SessionEnded => "Your session ended. Sign in again.",
+        CoreException.WrongCredentials => "Wrong name or password.",
+        CoreException.WrongTwoFactorCode => "Wrong code.",
+        CoreException.TooManyAttempts { retryAfterSeconds: { } seconds } =>
+            $"Too many attempts. Try again in {Math.Max(1, (seconds + 59) / 60)} min.",
+        CoreException.TooManyAttempts => "Too many attempts. Try again later.",
+        CoreException.SessionStillStored =>
+            "You are still signed in. Windows could not remove the session. Try again.",
+        CoreException.WaitingChanges => OtherAccount, // Signing out handles this itself.
+        CoreException.NoSignInWaiting => "That took too long. Sign in again.",
+        CoreException.InvalidServer => "Check the address. It starts with https://.",
+        CoreException.ServerUnreachable => "The server cannot be reached.",
+        CoreException.NoHostedAccess => "This account has no access.",
+        CoreException.ReadOnly => "This calendar is read-only.",
+        CoreException.AccessUnconfirmed => "Access is not confirmed yet. Try again later.",
+        CoreException.NotFound => "This event no longer exists.",
+        CoreException.Unsupported => "This is not supported yet.",
+        _ => "Something went wrong.",
+    };
+
+    // True if the user chose `action`. Enter and Escape both choose the safe answer.
+    public static async Task<bool> Confirm(
+        XamlRoot root, string title, string? text, string action, string cancel = "Cancel")
+    {
+        if (isAsking) return false;
+        isAsking = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root,
+                Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+                Title = title,
+                Content = text,
+                PrimaryButtonText = action,
+                CloseButtonText = cancel,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            isAsking = false;
+        }
+    }
+}

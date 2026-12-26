@@ -755,6 +755,20 @@ it('confirms only collections it can identify on this device', async () => {
   expect(approval.write).not.toHaveBeenCalled()
 })
 
+it('identifies an unreadable event only while the owner session reports it', async () => {
+  localStorage.setItem(preference, 'on')
+  render(<ExternalSharingPage />)
+  const session = { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(),
+    origin: 'https://native.fixture.invalid', userId: 'auth-user' }
+  const report = (busyProblems: string[]) => act(() => {
+    useOutboundStatusStore.setState({ current: { session, status: { availability: 'ready', busyProblems } } } as never)
+  })
+  report(['Private visit'])
+  expect(screen.getByText('Private visit').closest('[role=alert]')).toHaveTextContent('Check this event')
+  report([])
+  expect(screen.queryByText('Private visit')).toBeNull()
+})
+
 it('shows a share the publisher refused as changed, except for a refusal from before the owner confirmed it', async () => {
   useMixedCollections()
   mixedFetch([mixedGrant])
@@ -981,7 +995,9 @@ it('lists and revokes but never confirms a share in a session that cannot write'
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Claude agent' }))
   expect(screen.getByText('Revoke access for Claude agent? Events already added to your calendar stay there.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Contacts app' }))
-  expect(screen.getByText('Revoke access for Contacts app?')).toBeInTheDocument()
+  const panel = screen.getByText('Revoke access for Contacts app?').parentElement!
+  expect(panel).toHaveFocus()
+  expect(panel.closest('li')).toContainElement(screen.getByRole('button', { name: 'Revoke access for Contacts app' }))
   expect(screen.getByRole('button', { name: 'Revoke access', exact: true })).toBeEnabled()
 })
 
@@ -1179,6 +1195,8 @@ async function selectForAgent() {
   expect(screen.getByLabelText('Recipient label')).toHaveValue('')
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: pairedGrant.label } })
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  expect(screen.queryByText(/Malicious instructions/)).toBeNull()
+  expect(screen.getByRole('link', { name: 'Pairing guide' })).toHaveAttribute('href', expect.stringContaining('#pair-an-agent'))
   const approve = screen.getByRole('button', { name: 'Approve agent' })
   expect(approve).toBeDisabled()
   const consent = screen.getByRole('checkbox', { name: /I confirm/ })
@@ -1195,6 +1213,7 @@ it('limits agent approval to requested and supported collections without showing
   const { paths } = useAgentFetch()
   await selectForAgent()
   await waitFor(() => expect(paths).toContain('/pairings/finish'))
+  await screen.findByText(/Agent approved/)
   expect(paths.filter((path) => path === '/pairings/prepare')).toHaveLength(1)
   expect(approval.write).toHaveBeenCalledTimes(1)
   expect(screen.queryByLabelText('Password')).toBeNull()
@@ -1335,10 +1354,23 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
     grant: { ...pairedGrant, accessLevel: 'read_write' }, username: 'test-user', password: 'synthetic', davUrl: 'https://dav.fixture.invalid/',
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
-  await screen.findByLabelText('Password')
+  const password = await screen.findByLabelText('Password')
+  expect(document.activeElement).toContainElement(password)
+  const current = useOutboundStatusStore.getState().current!
+  act(() => useOutboundStatusStore.setState({ current: { ...current, status: { availability: 'unavailable' } } }))
+  expect(screen.getByText(/Could not check the current status/)).toBeVisible()
+  expect(screen.getByLabelText('Password')).toHaveValue('synthetic')
+  expect(password).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Copy Password' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
+  act(() => useOutboundStatusStore.setState({ current: null }))
+  expect(screen.getByLabelText('Password')).toBe(password)
+  act(() => useOutboundStatusStore.setState({ current }))
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
   const agent = screen.getByRole('button', { name: 'AI agent' })
   expect(agent).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
   expect(agent).toBeEnabled()
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
@@ -1428,6 +1460,9 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
   localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
   renderSettings()
   fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
+  const current = useOutboundStatusStore.getState().current!
+  act(() => useOutboundStatusStore.setState({ current: null }))
+  act(() => useOutboundStatusStore.setState({ current }))
   const remote = await screen.findByRole('checkbox', { name: 'Work · Connected' })
   expect(remote).not.toBeChecked()
   fireEvent.click(remote)
@@ -1439,6 +1474,10 @@ it.each(['accepted', 'widened', 'failed approval'])('requires the exact connecte
   fireEvent.click(screen.getByRole('button', { name: 'Create calendar share' }))
   if (result === 'accepted') {
     await screen.findByLabelText('Password')
+    act(() => useOutboundStatusStore.setState({ current: null }))
+    expect(screen.getByLabelText('Password')).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByLabelText('Password')).toBeNull()
     expect(steps).toEqual(['create', 'approval', 'activate'])
     expect(JSON.parse(approval.saveV2.mock.calls[0]![1])).toMatchObject({ v: 2, grantId: id, ...selection })
     const requests = send.mock.calls.filter(([url]) => String(url).includes('/grants-v2'))

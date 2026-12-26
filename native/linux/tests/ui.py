@@ -1,0 +1,886 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Drives the app the way a screen reader and a keyboard do: it finds everything on the
+accessibility bus and presses real keys, so what a test uses is named and reachable without a mouse.
+
+    xvfb-run dbus-run-session -- /usr/bin/python3 ui.py <app> <folder for screenshots>
+
+The app reads again only when the core's listener tells it to, so every check for a changed event,
+calendar or session also covers the listener.
+"""
+import datetime
+import json
+import os
+import pathlib
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+import urllib.parse
+
+import gi
+
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
+
+BINARY = os.path.abspath(sys.argv[1])
+SCREENSHOTS = pathlib.Path(sys.argv[2])
+SECOND_CLIENT = pathlib.Path(__file__).parents[2] / 'core/tests/second-client.mjs'
+TEXT_ROLES = {Atspi.Role.TEXT, Atspi.Role.ENTRY, Atspi.Role.PASSWORD_TEXT}
+
+
+def key(*keys):
+    subprocess.run(['xdotool', 'key', '--clearmodifiers', *keys], check=True)
+
+
+def has(node, state):
+    return node.get_state_set().contains(state)
+
+
+def walk(node):
+    """Everything on screen below the node."""
+    for index in range(node.get_child_count()):
+        child = node.get_child_at_index(index)
+        if child is not None and has(child, Atspi.StateType.SHOWING):
+            yield child
+            yield from walk(child)
+
+
+class Keyring:
+    """The Secret Service of the test's desktop session, which a test can lock or take away."""
+    NAME = 'org.freedesktop.secrets'
+
+    def __init__(self):
+        self.data = tempfile.mkdtemp()
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def start(self):
+        """Unlocks it with a password, as signing in to the computer does. It goes with the message bus."""
+        subprocess.run(['gnome-keyring-daemon', '--unlock', '--components=secrets'], input='made-up', text=True,
+                       env={**os.environ, 'XDG_DATA_HOME': self.data}, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def break_down(self):
+        """Leaves something in its place that answers every call with an error."""
+        subprocess.run(['pkill', '-f', '^gnome-keyring-daemon'], check=True)
+        do_not_queue, is_owner = 4, 1
+        for _ in range(100):
+            if self.ask_the_bus('RequestName', GLib.Variant('(su)', (self.NAME, do_not_queue))) == is_owner:
+                return
+            time.sleep(0.1)
+        raise TimeoutError('the keyring does not end')
+
+    def mend(self):
+        self.ask_the_bus('ReleaseName', GLib.Variant('(s)', (self.NAME,)))
+        self.start()
+
+    def lock(self):
+        login = '/org/freedesktop/secrets/collection/login'
+        self.bus.call_sync(self.NAME, '/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'Lock',
+                           GLib.Variant('(ao)', ([login],)), None, Gio.DBusCallFlags.NONE, -1)
+
+    def ask_the_bus(self, method, arguments):
+        return self.bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                                  method, arguments, None, Gio.DBusCallFlags.NONE, -1).unpack()[0]
+
+
+class AppTestCase(unittest.TestCase):
+    def launch(self, *arguments, zone='Etc/UTC', **environment):
+        home = tempfile.mkdtemp()
+        settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
+        settings.parent.mkdir()
+        settings.write_text('[Settings]\ngtk-enable-animations=false\n')
+        self.environment = {
+            **os.environ,
+            'TZ': zone,
+            'XDG_CONFIG_HOME': home,
+            'XDG_DATA_HOME': home,
+            'GSETTINGS_BACKEND': 'memory',
+            'ADW_DISABLE_PORTAL': '1',
+            # There is no graphics card on the runner.
+            'GSK_RENDERER': 'cairo',
+            'LIBGL_ALWAYS_SOFTWARE': '1',
+            **environment,
+        }
+        self.arguments = arguments
+        self.addCleanup(self.quit)
+        self.start()
+
+    def start(self):
+        self.app = subprocess.Popen([BINARY, *self.arguments], env=self.environment)
+        self.wait(self.root, 'the app on the accessibility bus', 30)
+
+    def start_again(self):
+        self.quit()
+        self.start()
+
+    def launch_demo(self, **options):
+        self.launch('--demo', **options)
+        self.see('Stand-up,', timeout=30)
+
+    def quit(self):
+        self.app.terminate()
+        self.app.wait(10)
+
+    def root(self):
+        desktop = Atspi.get_desktop(0)
+        for index in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(index)
+            if app is not None and app.get_process_id() == self.app.pid:
+                # Otherwise what was drawn anew keeps looking the way it was first seen.
+                app.set_cache_mask(Atspi.Cache.NONE)
+                app.clear_cache()
+                return app
+        return None
+
+    # Finding
+
+    def wait(self, find, what, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                found = find()
+            except GLib.Error:
+                found = None  # It went away while it was looked at.
+            if found:
+                return found
+            if time.monotonic() > deadline:
+                self.screenshot(f'failed-{self._testMethodName}')
+                self.fail(f'{what}\n{self.outline()}')
+            time.sleep(0.1)
+
+    def outline(self):
+        """The names on screen. What was typed is not among them."""
+        try:
+            return '\n'.join(f'{node.get_role_name()}: {node.get_name()}' for node in walk(self.root()))
+        except (GLib.Error, AttributeError, TypeError) as error:
+            return f'no outline: {error}'
+
+    def nodes(self, start, part=False):
+        """Those whose name starts with, or has, the text."""
+        def fits(name):
+            return start in name if part else name.startswith(start)
+        return [node for node in walk(self.root()) if fits(node.get_name() or '')]
+
+    def controls(self, name):
+        return [node for node in self.nodes(name) if has(node, Atspi.StateType.FOCUSABLE)
+                and (node.get_name() == name or name.endswith(','))]
+
+    def field(self, name):
+        fields = [node for node in self.controls(name) if node.get_role() in TEXT_ROLES]
+        return fields[-1] if fields else None
+
+    def see(self, start, timeout=10):
+        return self.wait(lambda: self.nodes(start), f'“{start}” does not appear', timeout)[0]
+
+    def see_text(self, text):
+        self.wait(lambda: self.nodes(text, part=True), f'“{text}” does not appear')
+
+    def see_no(self, start):
+        self.wait(lambda: not self.nodes(start), f'“{start}” does not go away')
+
+    def count(self, title):
+        return len(self.controls(title + ','))
+
+    # Doing
+
+    def focus(self, find, what):
+        """Goes with the Tab key to one of the controls that `find` returns."""
+        def usable():
+            return [node for node in find() if node and self.is_on(node)]
+        nodes = self.wait(usable, f'{what} cannot be used')
+        for _ in range(150):
+            try:
+                if any(has(node, Atspi.StateType.FOCUSED) for node in nodes):
+                    return
+            except GLib.Error:
+                nodes = self.wait(usable, f'{what} cannot be used')
+            key('Tab')
+            time.sleep(0.03)
+        self.wait(lambda: False, f'{what} cannot be reached with the keyboard', 0)
+
+    @staticmethod
+    def is_on(node):
+        """GTK says it only of the control that was turned off, not of those inside."""
+        while node is not None and node.get_role() != Atspi.Role.APPLICATION:
+            if not has(node, Atspi.StateType.SENSITIVE):
+                return False
+            node = node.get_parent()
+        return True
+
+    def press(self, name, *, with_key='space'):
+        """Presses a control of that name, or an event if the name ends with a comma. The focus
+        stays in a dialog that is open, so a control behind it is not reached."""
+        self.focus(lambda: self.controls(name), f'“{name}”')
+        key(with_key)
+
+    def type(self, text, name):
+        self.focus(lambda: [self.field(name)], f'the field “{name}”')
+        key('ctrl+a', 'Delete')
+        subprocess.run(['xdotool', 'type', '--delay', '15', text], check=True)
+        if name != 'Password':
+            self.wait(lambda: self.value(name) == text, f'“{name}” does not take the text')
+
+    def value(self, name):
+        return Atspi.Text.get_text(self.field(name), 0, -1)
+
+    def open(self, title):
+        self.press(f'{title},')
+        self.wait(lambda: self.field('Title'), 'the editor does not open')
+
+    def create(self, title):
+        key('ctrl+n')
+        self.wait(lambda: self.field('Title'), 'the editor does not open')
+        self.type(title, 'Title')
+
+    def editor_closes(self):
+        self.wait(lambda: self.field('Title') is None, 'the editor does not close')
+
+    def sign_out(self):
+        def items():
+            return [node for node in walk(self.root()) if node.get_role() == Atspi.Role.MENU_ITEM]
+        key('F10')
+        # GTK 4.14 has no names for the items of a menu. This is the first.
+        self.focus(lambda: items()[:1], 'the main menu')
+        key('Return')
+
+    def screenshot(self, name):
+        time.sleep(0.5)
+        subprocess.run(['import', '-window', 'root', SCREENSHOTS / f'{name}.png'], check=True)
+
+
+class DemoTests(AppTestCase):
+    """On the core's made-up account."""
+
+    def test_month(self):
+        self.launch_demo()
+        for name in ['Personal', 'Work', 'Familie', 'Team holidays']:
+            self.assertTrue(self.controls(name), name)
+        self.see('Lisbon,')
+        self.screenshot('month-light')
+
+        self.press('Personal')
+        self.see_no('Zahnarzt Müller,')
+        self.press('Personal')
+        self.see('Zahnarzt Müller,')
+
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        next_month = today.replace(day=1) + datetime.timedelta(days=32)
+        key('alt+Right')
+        self.see(f'{next_month:%B %Y}')
+        key('ctrl+t')
+        self.see(f'{today:%B %Y}')
+
+    def test_dark(self):
+        self.launch_demo(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
+        self.screenshot('month-dark')
+        key('ctrl+2')
+        self.see('Stand-up,')
+        self.screenshot('week-dark')
+
+    def test_week_and_agenda(self):
+        self.launch_demo()
+        key('ctrl+2')
+        self.wait(lambda: not self.nodes('Lisbon,') or self.count('Stand-up') <= 3, 'no week')
+        self.screenshot('week-light')
+
+        # Month still has a button for this occurrence behind Week.
+        button = self.wait(lambda: self.controls('Stand-up,'), 'no weekly stand-up')[0]
+        self.focus(lambda: [button], 'the weekly stand-up')
+        key('Return')
+        self.wait(lambda: self.field('Title'), 'the editor does not open')
+        key('Escape')
+        self.editor_closes()
+        self.wait(lambda: has(button, Atspi.StateType.FOCUSED), 'focus did not return to Week')
+
+        # The next month: the list of this one starts at today.
+        key('ctrl+3', 'alt+Right')
+        self.wait(lambda: self.count('Stand-up') > 3, 'no agenda')
+        self.screenshot('agenda-light')
+        rows = self.controls('Stand-up,')
+        self.focus(lambda: rows[:1], 'the list')
+        key('Down')
+        self.wait(lambda: has(rows[1], Atspi.StateType.FOCUSED), 'the arrow keys do not move')
+        key('Return')
+        self.wait(lambda: self.field('Title'), 'the editor does not open')
+        self.assertEqual(self.value('Title'), 'Stand-up')
+        key('Escape')
+        self.editor_closes()
+
+    def test_other_time_zone(self):
+        """An hour ahead of the made-up events' zone all year."""
+        self.launch_demo(zone='Europe/Helsinki')
+        self.see('Planning, 15:00')
+        self.open('Planning')
+        self.see('Europe/Berlin')
+        self.see('Starts, 14:00')  # The time in the event's own zone.
+        self.screenshot('editor-other-zone')
+        # Saving another field must not move the event.
+        self.type('Workshop', 'Title')
+        self.press('Save')
+        self.press('All Events')
+        self.see('Workshop, 15:00')
+
+    def test_create_and_delete(self):
+        self.launch_demo()
+        self.create('Picnic')
+        self.screenshot('editor-new')
+        self.press('Save')
+        self.see('Picnic,')
+        self.editor_closes()
+
+        self.open('Picnic')
+        self.press('Delete')
+        self.press('Delete Event')
+        self.see_no('Picnic,')
+
+    def test_repeating_event(self):
+        self.launch_demo()
+        count = self.count('Stand-up')
+        self.open('Stand-up')
+        self.screenshot('editor-repeating')
+        self.type('Moved', 'Title')
+        key('Return')
+        self.wait(lambda: self.controls('Only This Event'), 'no question')
+        self.screenshot('this-or-all')
+        self.press('Only This Event')
+        self.see('Moved,')
+        self.assertEqual(self.count('Stand-up'), count - 1)
+        self.editor_closes()
+
+        self.open('Stand-up')
+        self.type('Daily', 'Title')
+        self.press('Save')
+        self.press('All Events')
+        self.see_no('Stand-up,')
+        self.assertEqual(self.count('Daily'), count - 1)
+        self.editor_closes()
+
+        self.open('Daily')
+        self.press('Delete')
+        self.press('All Events')
+        self.see_no('Daily,')
+
+    def test_failed_saves_keep_the_fields(self):
+        """The made-up account answers with the result an event is named after."""
+        self.launch_demo()
+        self.create('refused')
+        self.press('Save')
+        self.see_text('server refused')
+        self.assertEqual(self.value('Title'), 'refused')
+
+        self.type('conflict', 'Title')
+        self.press('Save')
+        self.see_text('changed elsewhere')
+        self.assertEqual(self.value('Title'), 'conflict')
+        self.screenshot('save-conflict')
+
+        self.type('unconfirmed', 'Title')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.assertEqual(self.value('Title'), 'unconfirmed')
+        # Saving again could make a second event.
+        for control in [self.controls('Save')[-1], self.field('Title')]:
+            self.assertFalse(self.is_on(control))
+        self.screenshot('save-unconfirmed')
+        self.press('Check Again')
+        self.editor_closes()
+        self.see('unconfirmed,')
+        self.assertEqual(self.count('unconfirmed'), 1)
+
+        # The same after the editor is closed.
+        self.create('unconfirmed')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+        self.see_text('Not confirmed by the server: unconfirmed')
+        self.screenshot('unconfirmed-bar')
+        self.press('Check Again')
+        self.see_no('Check Again')
+        self.assertEqual(self.count('unconfirmed'), 2)
+
+    def test_unsaved_change_is_kept(self):
+        """The core keeps a change without an answer until the user says what to do with it."""
+        self.launch_demo()
+        self.create('unconfirmed conflict')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Check Again')
+        self.see_text('changed elsewhere')
+        self.assertEqual(self.value('Title'), 'unconfirmed conflict')
+        self.press('Cancel')
+        self.editor_closes()
+
+        self.press('Check Again')
+        self.see('“unconfirmed conflict” was not saved')
+        self.screenshot('not-saved')
+        self.press('Cancel')
+        self.see_no('“unconfirmed conflict” was not saved')
+        self.press('Check Again')
+        self.press('Discard')
+        self.see_no('Not confirmed by the server')
+        self.assertFalse(self.nodes('unconfirmed conflict,'))
+
+    def fail_to_save(self, title, scope=None):
+        """Changes an event and closes the editor before it is known that this is not saved."""
+        self.open(title)
+        self.type('unconfirmed conflict', 'Title')
+        self.press('Save')
+        if scope:
+            self.press(scope)
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+
+    def edit_again(self):
+        self.press('Check Again')
+        self.press('Edit')
+        self.wait(lambda: self.field('Title') and self.value('Title') == 'unconfirmed conflict',
+                  'the editor does not have what was typed')
+        self.see_text('changed elsewhere')
+
+    def test_unsaved_change_is_edited_again(self):
+        self.launch_demo()
+        self.fail_to_save('Zahnarzt Müller')
+        self.edit_again()
+        self.assertTrue(self.controls('Discard and Reload'))
+        self.screenshot('edit-again')
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+        # It is the same event, not a second one.
+        self.see_no('Zahnarzt Müller,')
+        self.see_no('Not confirmed by the server')
+
+    def test_unsaved_change_of_an_event_that_is_gone(self):
+        self.launch_demo()
+        self.fail_to_save('Stand-up', 'Only This Event')
+        self.open('Stand-up')
+        self.press('Delete')
+        self.press('All Events')
+        self.see_no('Stand-up,')
+        self.editor_closes()
+
+        self.edit_again()
+        self.assertFalse(self.controls('Discard and Reload'))
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+        # One occurrence was changed, so it does not become a series.
+        self.assertEqual(self.count('Rescued'), 1)
+        self.see_no('Not confirmed by the server')
+
+    def test_conflict_shows_the_current_event(self):
+        """Somebody else changes the event a moment after the conflict, as a sync brings it."""
+        self.launch_demo()
+        self.open('Zahnarzt Müller')
+        self.type('conflict', 'Title')
+        self.press('Save')
+        self.see_text('changed elsewhere')
+        self.press('Discard and Reload')
+        self.wait(lambda: self.value('Title') == 'Zahnarzt Müller', 'the event is not read again', 15)
+        self.assertEqual(self.value('Location'), 'Changed elsewhere')
+        self.see_no('This event was changed elsewhere')
+
+        # The next change is made to that version.
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+
+    def test_change_found_by_a_sync(self):
+        """The editor still says that there was no answer. It closes by itself."""
+        self.launch_demo()
+        self.create('unconfirmed found')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.editor_closes()
+        self.assertEqual(self.count('unconfirmed found'), 1)
+        self.see_no('Not confirmed by the server')
+
+    def test_quitting_asks_first(self):
+        question = 'Quit and delete changes?'
+        self.launch_demo()
+        self.create('Picnic')
+        # Closing the window would close the editor first.
+        for keys in ['ctrl+q', 'ctrl+w']:
+            key(keys)
+            self.see(question)
+            self.press('Cancel')
+            self.see_no(question)
+            self.assertEqual(self.value('Title'), 'Picnic')
+        self.type('unconfirmed', 'Title')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+
+        key('ctrl+w')
+        self.see(question)
+        self.see('Changes the server has not confirmed: 1')
+        self.screenshot('quit-warning')
+        self.press('Cancel')
+        self.see_no(question)
+        key('ctrl+q')
+        self.press('Quit')
+        self.assertEqual(self.app.wait(10), 0)
+
+        # With nothing to lose there is no question. The editor goes with Escape.
+        for keys in ['ctrl+q', 'ctrl+w']:
+            self.start()
+            self.see('Stand-up,', timeout=30)
+            self.create('Picnic')
+            key('Escape')
+            self.editor_closes()
+            key(keys)
+            self.assertEqual(self.app.wait(10), 0)
+
+    def end_session(self):
+        """The save finds out that the session has ended."""
+        self.open('Zahnarzt Müller')
+        self.type('ended', 'Title')
+        self.press('Save')
+        self.see('Your session has ended')
+        self.press('Sign In')
+        self.wait(lambda: self.field('Password'), 'no sign-in')
+
+    def test_sign_in_from_the_editor(self):
+        self.launch_demo()
+        self.end_session()
+        self.type('made-up', 'Password')
+        key('Return')
+        self.wait(lambda: self.field('Password') is None, 'not signed in')
+        self.see_no('Your session has ended')
+        self.assertEqual(self.value('Title'), 'ended')
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+
+    def test_other_account_while_changes_wait(self):
+        self.launch_demo()
+        self.create('unconfirmed')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+        self.end_session()
+        self.type('somebody else', 'Email or Username')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('Sign out first')
+
+    def test_calendar_of_an_event(self):
+        """Only a new event can choose. The core cannot move one yet."""
+        def choices():
+            before = len(self.nodes('Work'))
+            self.press('Calendar')
+            time.sleep(1)
+            return len(self.nodes('Work')) - before
+        self.launch_demo()
+        self.create('Picnic')
+        self.assertGreater(choices(), 0)
+        key('Escape', 'Escape')
+        self.editor_closes()
+        self.open('Zahnarzt Müller')
+        self.assertEqual(choices(), 0)
+
+    def test_read_only_calendar(self):
+        self.launch_demo()
+        self.open('Office closed')
+        self.wait(lambda: self.value('Title') == 'Office closed', 'the event is not read')
+        self.assertFalse(self.is_on(self.field('Title')))
+        self.assertFalse(self.controls('Save'))
+        self.assertFalse(self.controls('Delete'))
+        self.screenshot('editor-read-only')
+        key('Escape')
+        self.editor_closes()
+
+    def test_sign_out_and_in(self):
+        self.launch_demo()
+        self.create('unconfirmed')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+
+        self.sign_out()
+        self.see('Sign out and delete changes?')
+        self.screenshot('sign-out-warning')
+        self.press('Sign Out')
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.assertFalse(self.nodes('Stand-up,'))
+        self.screenshot('sign-in')
+
+        self.press('Own Server')
+        self.type('http://example.com', 'Address (https://)')
+        self.type('two-factor', 'Email or Username')
+        self.type('wrong', 'Password')
+        self.press('Sign In')
+        self.see_text('starts with https://')
+        self.type('https://example.com', 'Address (https://)')
+        self.press('Sign In')
+        self.see_text('Wrong email')
+        self.screenshot('sign-in-problem')
+        self.type('made-up', 'Password')
+        key('Return')
+
+        self.wait(lambda: self.field('Code'), 'no question for the code')
+        self.screenshot('two-factor')
+        self.type('000000', 'Code')
+        self.press('Sign In')
+        self.see_text('Wrong code')
+        self.type('123456', 'Code')
+        key('Return')
+        self.see('Stand-up,')
+        self.assertFalse(self.nodes('unconfirmed,'))
+
+        # Without waiting changes there is nothing to ask.
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.assertEqual(self.value('Email or Username'), '')
+
+    def test_hosted_accounts(self):
+        """The made-up hosted service knows accounts by what is wrong with them."""
+        self.launch_demo()
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.type('no-access', 'Email or Username')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('no access to the app')
+
+        for name, text in [('read-only', 'This account is read-only'), ('unconfirmed', 'not confirmed yet')]:
+            self.type(name, 'Email or Username')
+            self.type('made-up', 'Password')
+            key('Return')
+            self.see('Stand-up,')
+            self.see_text(text)
+            self.assertFalse(self.is_on(self.see('New Event')))
+            self.screenshot(f'account-{name}')
+            self.sign_out()
+            self.wait(lambda: self.field('Email or Username'), 'not signed out')
+
+
+class RealTests(AppTestCase):
+    """On the real core."""
+
+    def test_only_one_copy(self):
+        self.launch()
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in')
+        # In the same desktop session the second copy hands over to the first and ends.
+        again = subprocess.run([BINARY], env=self.environment, timeout=20, check=False)
+        self.assertEqual(again.returncode, 0)
+        # In another session of the same user it says why it does not start.
+        # Its own accessibility bus would take the place of the one the tests use.
+        other = subprocess.Popen(['dbus-run-session', '--', BINARY], env={**self.environment, 'GTK_A11Y': 'none'})
+        self.addCleanup(other.wait, 10)
+        self.addCleanup(other.terminate)
+        time.sleep(5)
+        self.assertIsNone(other.poll())
+        self.screenshot('already-running')
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_server(self):
+        """Another client, with the web app's library, uses the same account."""
+        password = os.environ['SS_FIXTURE_PASSWORD']
+        self.other_client('signup')
+        self.other_client('add', self.event('First', 10))
+
+        self.launch()
+        self.sign_in('not-the-password')
+        self.see_text('Wrong email')
+        self.type(password, 'Password')
+        self.press('Sign In')
+        self.see('First,', timeout=30)
+        self.assertTrue(self.controls('Fixture calendar'))
+
+        # Nobody asks for this sync. The core looks for changes every 30 seconds.
+        self.other_client('add', self.event('Second', 12))
+        self.see('Second,', timeout=90)
+
+        self.create('Third')
+        self.press('Save')
+        self.see('Third,', timeout=30)
+        self.editor_closes()
+        self.open('First')
+        self.type('Changed', 'Title')
+        self.press('Save')
+        self.see('Changed,', timeout=30)
+        self.editor_closes()
+        self.open('Second')
+        self.press('Delete')
+        self.press('Delete Event')
+        self.see_no('Second,')
+        self.screenshot('server-month')
+        contents = ''.join(event['content'] for event in json.loads(self.other_client('show')))
+        for title, is_there in [('Changed', True), ('Third', True), ('First', False), ('Second', False)]:
+            self.assertEqual(f'SUMMARY:{title}\r\n' in contents, is_there, title)
+
+        # The keyring has the session.
+        self.start_again()
+        self.see('Third,', timeout=30)
+        self.assertFalse(self.field('Email or Username'))
+
+        # Turning two-factor sign-in on ends this session.
+        recovery_code = self.other_client('two-factor').split('\n')[0]
+        self.wait(lambda: self.nodes('Your session has ended'), 'the session does not end', 90)
+        self.see('Third,')
+        self.screenshot('session-ended')
+        self.press('Sign In')
+        self.wait(lambda: self.field('Password'), 'no sign-in')
+        self.assertEqual(self.value('Email or Username'), os.environ['SS_FIXTURE_USER'])
+        self.type(password, 'Password')
+        key('Return')
+        self.wait(lambda: self.field('Code'), 'no question for the code', 30)
+        self.press('Recovery Code')
+        self.type(recovery_code, 'Code')
+        key('Return')
+        self.wait(lambda: self.field('Code') is None, 'not signed in', 30)
+        self.see_no('Your session has ended')
+        self.see('Third,')
+
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.assertFalse(self.nodes('Third,'))
+        self.start_again()
+        self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_store_that_fails(self):
+        """The keyring does not work, or is locked. This stops the server, so it has to be the last test."""
+        password = self.new_account('linux-keyring@example.test')
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+
+        # The stored session cannot be read, and a new one cannot be stored.
+        KEYRING.break_down()
+        self.start_again()
+        self.sign_in(password)
+        self.see('Your session could not be stored', timeout=30)
+        self.screenshot('session-not-stored')
+        self.press('OK')
+        self.see('First,', timeout=30)
+        # What was stored before cannot be deleted, and the server cannot end a session it is not told of.
+        self.sign_out()
+        self.see('You are still signed in', timeout=30)
+        self.press('OK')
+        self.see('First,')
+
+        # It is still there.
+        KEYRING.mend()
+        self.start_again()
+        self.see('First,', timeout=30)
+        self.assertFalse(self.field('Email or Username'))
+
+        # Now the keyring stays locked, and the server is not there to end this session.
+        KEYRING.lock()
+        self.stop_the_server()
+        self.sign_out()
+        self.wait(self.keyring_question, 'nobody asks to unlock the keyring', 30)
+        self.screenshot('keyring-locked')
+        key('Escape')
+        self.see('You are still signed in', timeout=30)
+        self.screenshot('still-signed-in')
+        self.press('OK')
+        self.see('First,')
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_no_keyring(self):
+        """Without a Secret Service nothing is stored, and signing out works."""
+        password = self.new_account('linux-no-keyring@example.test')
+        # A message bus that knows of no services. The app gets to the accessibility bus without it.
+        settings = pathlib.Path(tempfile.mkdtemp(), 'bus.conf')
+        settings.write_text('''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+              "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+            <busconfig>
+              <type>session</type>
+              <listen>unix:tmpdir=/tmp</listen>
+              <policy context="default">
+                <allow send_destination="*" eavesdrop="true"/>
+                <allow eavesdrop="true"/>
+                <allow own="*"/>
+              </policy>
+            </busconfig>''')
+        bus = subprocess.Popen(['dbus-daemon', f'--config-file={settings}', '--print-address', '--nofork'],
+                               stdout=subprocess.PIPE, text=True)
+        self.addCleanup(bus.wait, 10)
+        self.addCleanup(bus.stdout.close)
+        self.addCleanup(bus.terminate)
+        accessibility = KEYRING.bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress',
+                                              None, None, Gio.DBusCallFlags.NONE, -1).unpack()[0]
+        self.launch(DBUS_SESSION_BUS_ADDRESS=bus.stdout.readline().strip(), AT_SPI_BUS_ADDRESS=accessibility)
+        self.sign_in(password)
+        self.see('Your session could not be stored', timeout=30)
+        self.press('OK')
+        self.see('First,', timeout=30)
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+        self.start_again()
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
+
+    def new_account(self, user):
+        """An account of its own with one event. Gives the password."""
+        change = unittest.mock.patch.dict(os.environ, SS_FIXTURE_USER=user)
+        change.start()
+        self.addCleanup(change.stop)
+        self.other_client('signup')
+        self.other_client('add', self.event('First', 10))
+        return os.environ['SS_FIXTURE_PASSWORD']
+
+    def sign_in(self, password):
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
+        self.press('Own Server')
+        self.type(os.environ['SS_FIXTURE_SERVER'], 'Address (https://)')
+        self.type(os.environ['SS_FIXTURE_USER'], 'Email or Username')
+        self.type(password, 'Password')
+        self.press('Sign In')
+
+    def stop_the_server(self):
+        server = urllib.parse.urlsplit(os.environ['SS_FIXTURE_SERVER'])
+
+        def is_down():
+            try:
+                socket.create_connection((server.hostname, server.port), 1).close()
+            except OSError:
+                return True
+            return False
+        os.kill(int(os.environ['SS_FIXTURE_RUNNER']), signal.SIGUSR2)
+        self.wait(is_down, 'the server does not stop', 30)
+
+    @staticmethod
+    def keyring_question():
+        """The desktop asks this, not the app."""
+        return subprocess.run(['xdotool', 'search', '--onlyvisible', '--class', 'gcr-prompter'],
+                              stdout=subprocess.PIPE, check=False).stdout
+
+    @staticmethod
+    def other_client(command, text=''):
+        return subprocess.run(['node', SECOND_CLIENT, command], input=text, text=True, check=True,
+                              stdout=subprocess.PIPE).stdout.strip()
+
+    @staticmethod
+    def event(title, hour):
+        day = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')
+        return '\r\n'.join([
+            'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', f'UID:{title}', f'SUMMARY:{title}',
+            f'DTSTART:{day}T{hour}0000Z', f'DTEND:{day}T{hour}3000Z', 'END:VEVENT', 'END:VCALENDAR', ''])
+
+
+if __name__ == '__main__':
+    SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+    Atspi.init()
+    KEYRING = Keyring()
+    KEYRING.start()
+    window_manager = subprocess.Popen(['openbox'])
+    try:
+        unittest.main(argv=sys.argv[:1], verbosity=2)
+    finally:
+        window_manager.terminate()

@@ -9,7 +9,11 @@ export interface BookingInterval { start: string; end: string }
 interface Bounds extends BookingInterval { zone: string }
 export type SourceRows = readonly { uid: string; ics: string }[]
 export interface Projection {
-  projectBusy: (sources: readonly SourceRows[], options: Bounds & { previous: readonly BusyInterval[] }) =>
+  reportProblems?: (grantId: string, labels: string[]) => void
+  projectBusy: (sources: readonly SourceRows[], options: Bounds & {
+    previous: readonly BusyInterval[]
+    onProblem?: (label: string) => void
+  }) =>
     { available: true; busy: BusyInterval[] } | { available: false }
 }
 
@@ -35,7 +39,11 @@ export function makeSnapshot(state: GrantState, sourceRows: SourceItem[][], proj
   if (grant.mode === 'scheduler') {
     const { start, end } = coverageBounds(now)
     const sources = sourceRows.map((rows) => rows.map(({ uid, content }) => ({ uid, ics: content! })))
-    const busy = projection.projectBusy(sources, { start, end, zone: grant.zone, previous: state.busy })
+    const problems = new Set<string>()
+    const busy = projection.projectBusy(sources, {
+      start, end, zone: grant.zone, previous: state.busy, onProblem: label => problems.add(label),
+    })
+    projection.reportProblems?.(grant.id, [...problems])
     if (!busy.available) throw new PublicationError('invalid_item')
     return { coverageStart: start, coverageEnd: end, busy: busy.busy.map(({ id, start, end }) => ({ id, start, end })) }
   }

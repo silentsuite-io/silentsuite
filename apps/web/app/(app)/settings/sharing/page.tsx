@@ -586,7 +586,7 @@ export default function SharingSettingsPage() {
   if (!account) {
     return (
       <div className="space-y-3">
-        <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>
+        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>}
         <p className="text-sm text-[rgb(var(--muted))]">
           Sign in before managing shared calendars, task lists, address books, or notebooks.
         </p>
@@ -632,13 +632,13 @@ export default function SharingSettingsPage() {
     <div className="space-y-6">
       {!isAndroidBundle && !isIOSStore && <SharingTabs current="people" />}
       <div className="space-y-2">
-        <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>
+        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>}
         <p className="text-sm text-[rgb(var(--muted))]">
           Sharing with another SilentSuite account is end-to-end encrypted.
         </p>
         <p className="text-xs text-[rgb(var(--muted))]">
           Your own fingerprint is under{' '}
-          <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">Settings → Security</DesktopBrowserLink>.
+          <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">{isAndroidBundle ? 'Security' : 'Settings → Security'}</DesktopBrowserLink>.
         </p>
       </div>
 

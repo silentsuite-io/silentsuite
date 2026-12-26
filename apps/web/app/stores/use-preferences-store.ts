@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceTimestamps,
   getSyncedPreferenceValues,
@@ -14,17 +15,6 @@ import {
   type SyncedPreferenceValues,
   type TimeFormat,
 } from '@silentsuite/core'
-
-function getSystemTimezone(): string {
-  return typeof window !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC'
-}
-
-function defaultSyncedValues(): SyncedPreferenceValues {
-  return {
-    ...DEFAULT_SYNCED_PREFERENCES,
-    defaultTimezone: getSystemTimezone(),
-  }
-}
 
 function zeroTimestamps(): SyncedPreferenceTimestamps {
   return {
@@ -46,7 +36,7 @@ function zeroTimestamps(): SyncedPreferenceTimestamps {
 }
 
 function normalizeValues(values: Partial<SyncedPreferenceValues>): SyncedPreferenceValues {
-  return getSyncedPreferenceValues(createSyncedPreferences({ ...defaultSyncedValues(), ...values }, zeroTimestamps(), 0))
+  return getSyncedPreferenceValues(createSyncedPreferences(values, zeroTimestamps(), 0))
 }
 
 interface PersistedPreferencesState extends Partial<SyncedPreferenceValues> {
@@ -55,7 +45,10 @@ interface PersistedPreferencesState extends Partial<SyncedPreferenceValues> {
 
 function migrateStoredPreferences(persisted: unknown): unknown {
   if (!persisted || typeof persisted !== 'object') return persisted
-  const state = persisted as PersistedPreferencesState
+  const state = { ...persisted } as PersistedPreferencesState
+
+  // Before version 3 a browser stored its own zone here even when nobody had chosen one.
+  if (!state.syncedPreferenceUpdatedAt?.defaultTimezone) state.defaultTimezone = SYSTEM_TIMEZONE
 
   const dayStartWasOldDefault = state.dayStartHour === 0
   const dayEndWasOldDefault = state.dayEndHour === 24
@@ -71,7 +64,7 @@ function migrateStoredPreferences(persisted: unknown): unknown {
     }
   }
 
-  return persisted
+  return state
 }
 
 type FeedbackPromptKey = 'feedbackPromptFirstSeenAt' | 'feedbackPromptLastShownAt' | 'feedbackPromptOff'
@@ -81,7 +74,7 @@ interface PreferencesState {
   firstDayOfWeek: FirstDayOfWeek
   defaultReminder: DefaultReminder
   notificationSound: boolean
-  defaultTimezone: string // IANA timezone, e.g. 'Europe/Amsterdam'
+  defaultTimezone: string // SYSTEM_TIMEZONE or an IANA timezone, e.g. 'Europe/Amsterdam'
   dateFormat: import('@silentsuite/core').DateFormat
   feedbackPromptFirstSeenAt: number
   feedbackPromptLastShownAt: number
@@ -112,7 +105,7 @@ interface PreferencesState {
 export const usePreferencesStore = create<PreferencesState>()(
   persist(
     (set, get) => ({
-      ...defaultSyncedValues(),
+      ...DEFAULT_SYNCED_PREFERENCES,
       notificationSound: true,
       syncedPreferenceUpdatedAt: zeroTimestamps(),
       markReleaseNotesSeen: (version) => set((state) => ({
@@ -159,13 +152,10 @@ export const usePreferencesStore = create<PreferencesState>()(
         }
       }),
       setNotificationSound: (notificationSound) => set({ notificationSound }),
-      setDefaultTimezone: (value) => set((state) => {
-        const { defaultTimezone } = normalizeValues({ defaultTimezone: value })
-        return {
-          defaultTimezone,
-          syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, defaultTimezone: Date.now() },
-        }
-      }),
+      setDefaultTimezone: (value) => set((state) => ({
+        defaultTimezone: value.trim() ? value : SYSTEM_TIMEZONE,
+        syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, defaultTimezone: Date.now() },
+      })),
       updateFeedbackPrompt: (values) => set((state) => {
         const timestamps = { ...state.syncedPreferenceUpdatedAt }
         for (const key of Object.keys(values) as FeedbackPromptKey[]) {
@@ -246,11 +236,11 @@ export const usePreferencesStore = create<PreferencesState>()(
         }
         return changed
       },
-      resetSyncedPreferences: () => set({ ...defaultSyncedValues(), syncedPreferenceUpdatedAt: zeroTimestamps() }),
+      resetSyncedPreferences: () => set({ ...DEFAULT_SYNCED_PREFERENCES, syncedPreferenceUpdatedAt: zeroTimestamps() }),
     }),
     {
       name: 'silentsuite-preferences',
-      version: 2,
+      version: 3,
       migrate: migrateStoredPreferences,
     },
   ),
