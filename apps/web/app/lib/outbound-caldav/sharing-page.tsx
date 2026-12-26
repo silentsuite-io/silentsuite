@@ -148,6 +148,9 @@ function SessionShares({ session, enabled, canShare, status }: {
           setRefresh({ approved: result ?? undefined })
         }} />
     </Suspense>}
+    {enabled && status?.busyProblems?.map(label => <p key={label} role="alert" className="break-words text-sm">
+      Check this event in your calendar. Availability may be blocked because we couldn’t read <bdi>{label}</bdi>.
+    </p>)}
     <ManageShares manageCalendars={!!status?.manageGrantsV2} calendarGrants={status?.calendarGrants} calendars={!!status?.grantsV2} session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
       live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
   </div>

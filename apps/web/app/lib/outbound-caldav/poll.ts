@@ -24,6 +24,7 @@ export interface PublisherStatus {
   grantsV2?: boolean
   manageGrantsV2?: boolean
   calendarGrants?: ListedGrant[]
+  busyProblems?: string[]
 }
 
 // What the owner's approval covers; a share is checked again when this changes.
@@ -44,6 +45,19 @@ export function startPolling(
   context: PublisherContext, signal: AbortSignal, update: (status: PublisherStatus) => void, passive = false,
 ): Poller {
   const { control, assertCurrent } = context
+  // Local to this owner session. Never send event names to the control service.
+  const problems = new Map<string, string[]>()
+  context = { ...context, projection: {
+    projectBusy: context.projection.projectBusy,
+    reportProblems(id, labels) {
+      if (labels.length) problems.set(id, labels)
+      else problems.delete(id)
+    },
+  } }
+  function busyProblems() {
+    const ids = [...(grants ?? []), ...(calendarGrants ?? [])].map(g => g.id)
+    return [...new Set(ids.flatMap(id => problems.get(id) ?? []))]
+  }
   const inspecting = new Set<string>()
   const refreshing = new Set<string>()
   const latestAttempt = new Map<string, number>()
@@ -165,7 +179,7 @@ export function startPolling(
       assertCurrent()
       grants = listed
       if (grantsV2 || manageGrantsV2) void calendars()
-      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
+      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
@@ -183,7 +197,7 @@ export function startPolling(
         stop()
       } else {
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       }
     } finally {
       listing = false

@@ -755,6 +755,20 @@ it('confirms only collections it can identify on this device', async () => {
   expect(approval.write).not.toHaveBeenCalled()
 })
 
+it('identifies an unreadable event only while the owner session reports it', async () => {
+  localStorage.setItem(preference, 'on')
+  render(<ExternalSharingPage />)
+  const session = { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(),
+    origin: 'https://native.fixture.invalid', userId: 'auth-user' }
+  const report = (busyProblems: string[]) => act(() => {
+    useOutboundStatusStore.setState({ current: { session, status: { availability: 'ready', busyProblems } } } as never)
+  })
+  report(['Private visit'])
+  expect(screen.getByText('Private visit').closest('[role=alert]')).toHaveTextContent('Check this event')
+  report([])
+  expect(screen.queryByText('Private visit')).toBeNull()
+})
+
 it('shows a share the publisher refused as changed, except for a refusal from before the owner confirmed it', async () => {
   useMixedCollections()
   mixedFetch([mixedGrant])
