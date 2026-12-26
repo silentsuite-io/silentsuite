@@ -173,10 +173,23 @@ function mergeEventPatch(base: CalendarEvent, patch: Partial<CalendarEvent>): Ca
   return { ...merged, ...overridesInForm(base, merged) }
 }
 
-// Privacy and links still apply to the event even when a scoped edit gives it a new UID.
-function scopedProperties(master: CalendarEvent, laterDates?: string[]) {
-  const fields = master.unknownProperties?.filter((line) => /^(CLASS|URL|CONFERENCE|X-GOOGLE-CONFERENCE)[;:]/i.test(line))
-  return fields?.length ? [...fields, ...(laterDates ?? [])] : laterDates
+function readOverride(master: CalendarEvent, instanceDate: Date) {
+  const block = overrideBlockAt(master, instanceDate)
+  try {
+    return block ? fromVEvent(block.join('\r\n')) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A moved date may have its own privacy or meeting links. Inherit only fields it didn't set.
+function scopedProperties(master: CalendarEvent, extra?: string[], own?: CalendarEvent) {
+  const keep = (line: string) => /^(CLASS|URL|CONFERENCE|X-GOOGLE-CONFERENCE)[;:]/i.test(line)
+  const name = (line: string) => line.split(/[;:]/, 1)[0]!.toUpperCase()
+  const fields = own?.unknownProperties?.filter(keep) ?? []
+  const replaced = new Set([...fields, ...(extra ?? [])].map(name))
+  const inherited = master.unknownProperties?.filter(line => keep(line) && !replaced.has(name(line))) ?? []
+  return fields.length || inherited.length ? [...inherited, ...fields, ...(extra ?? [])] : extra
 }
 
 /**
@@ -196,7 +209,7 @@ function withOccurrenceWallClock(base: CalendarEvent, master: CalendarEvent, ins
 /**
  * A scoped copy is a new item with a new UID. The series' retained raw lines (RECURRENCE-ID,
  * attendees and the like) and its overrides describe the original item, so the copy starts
- * without them, as it did before they were kept. A "this and future" split moves later RDATEs and
+ * without them except for privacy and links. A "this and future" split moves later RDATEs and
  * overrides separately. VTIMEZONE blocks still describe the copy's TZID and stay.
  */
 const WITHOUT_RETAINED_CONTENT = {
@@ -808,13 +821,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }, master, instanceDate)
       // A date edited before keeps its own labels, reminders, retained lines and subcomponents
       // unless this edit changes them; the series' are only the starting point of a new one.
-      const previous = overrideBlockAt(master, instanceDate)
-      let own: CalendarEvent | undefined
-      try {
-        own = previous ? fromVEvent(previous.join('\r\n')) : undefined
-      } catch {
-        own = undefined
-      }
+      const own = readOverride(master, instanceDate)
       const base = own
         ? { ...slot, categories: own.categories, alarms: own.alarms, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
         : slot
@@ -866,7 +873,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             endDate: occurrenceEnd(master, instanceDate),
           }, master, instanceDate)
         const standaloneEvent: StoredCalendarEvent = {
-          ...mergeEventPatch({ ...standaloneBase, unknownProperties: scopedProperties(master) }, patch),
+          ...mergeEventPatch(standaloneBase, patch),
+          // A first invitation adds scheduling lines alongside the date's own fields.
+          unknownProperties: scopedProperties(master, patch.unknownProperties, overridden ? readOverride(master, instanceDate) : undefined),
           revision: undefined,
           created: now,
           updated: now,

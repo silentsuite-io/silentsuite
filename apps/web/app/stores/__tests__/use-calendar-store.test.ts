@@ -2569,3 +2569,33 @@ describe('all-day series around a clock change', () => {
     }
   })
 })
+
+describe('privacy and meeting links on a changed date', () => {
+  beforeEach(resetStore)
+
+  it.each([false, true])('prefers the date’s own fields and inherits missing fields (first invitation: %s)', async (invite) => {
+    const { withInvitation } = await import('@silentsuite/core')
+    const master = seedRemote([
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:weekly', 'DTSTART:20270301T100000Z', 'DTEND:20270301T110000Z',
+      'RRULE:FREQ=WEEKLY;COUNT=4', 'SUMMARY:Weekly', 'CLASS:PUBLIC', 'URL:https://example.invalid/series',
+      'CONFERENCE:https://example.invalid/call', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:weekly', 'RECURRENCE-ID:20270315T100000Z',
+      'DTSTART:20270315T150000Z', 'DTEND:20270315T160000Z', 'SUMMARY:Moved',
+      'CLASS:PRIVATE', 'URL:https://example.invalid/own', 'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n'))
+    const patch = invite
+      ? { uid: 'new-uid', unknownProperties: withInvitation(undefined, {
+          organizer: 'o@example.invalid', guests: ['g@example.invalid'], sequence: 0, stamp: '20270101T000000Z',
+        }) }
+      : { location: 'Room 2' }
+    await useCalendarStore.getState().updateRecurringEvent(master.id, patch, 'this', new Date('2027-03-15T10:00:00Z'))
+    const lines = lastScoped().copyContent.split('\r\n')
+    expect(lines).toContain('CLASS:PRIVATE')
+    expect(lines).not.toContain('CLASS:PUBLIC')
+    expect(lines).toContain('URL:https://example.invalid/own')
+    expect(lines).not.toContain('URL:https://example.invalid/series')
+    expect(lines).toContain('CONFERENCE:https://example.invalid/call')
+    expect(lines.some((line: string) => line.startsWith('ATTENDEE'))).toBe(invite)
+  })
+})
