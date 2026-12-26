@@ -13,6 +13,7 @@ internal sealed partial class Collection(ItemList item, bool isShown, bool isLoc
 
     public string Id => item.Id;
     public string Name => item.Name;
+    public string Hex => item.Color;
     public bool CanWrite => item.CanWrite;
     public SolidColorBrush Brush { get; } = BrushFor(item.Color);
     public bool IsShown { get; set; } = isShown;
@@ -23,7 +24,7 @@ internal sealed partial class Collection(ItemList item, bool isShown, bool isLoc
     public override string ToString() => Name;
 
     // The core always gives #RRGGBB. One brush for each color, so that lines with it can be equal.
-    private static SolidColorBrush BrushFor(string hex)
+    internal static SolidColorBrush BrushFor(string hex)
     {
         if (brushes.TryGetValue(hex, out var brush)) return brush;
         var rgb = uint.Parse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);

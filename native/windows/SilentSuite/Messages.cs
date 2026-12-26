@@ -60,6 +60,9 @@ internal static class Messages
     public static Task<bool> Confirm(XamlRoot root, string title, string? text, string action, string cancel = "Cancel") =>
         Ask(root, title, text, action, cancel, "QuietButton");
 
+    public static Task<bool> Choose(XamlRoot root, string title, UIElement content) =>
+        Ask(root, title, content, "Apply", "Cancel", "QuietButton");
+
     public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close", "QuietButton");
 
     public static Task NotYet(XamlRoot root) => Ask(root, NotAvailable, UseWeb, "", "OK", "MainButton");

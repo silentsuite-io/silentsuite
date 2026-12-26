@@ -29,21 +29,21 @@ public sealed partial class NoteSection : Section
 
     internal void ShowAccess()
     {
-        NewButton.Visibility = VisibleIf(Page.CanEditNotes);
-        ReadOnlyLabel.Visibility = VisibleIf(!Page.CanEditNotes);
-        EditButton.Visibility = VisibleIf(Page.CanEditNotes && previewed?.CanWrite == true);
+        NewButton.Visibility = VisibleIf(Page.CanManageLists);
+        ReadOnlyLabel.Visibility = VisibleIf(!Page.CanManageLists);
+        EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
     }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (!Page.CanEditNotes || Page.IsEditing || DefaultCollection is not { } book) return;
+        if (!Page.CanManageLists || Page.IsEditing || DefaultCollection is not { } book) return;
         ClearPreview();
         Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(book, "", "")));
     }
 
     private void OnEdit(object sender, RoutedEventArgs e)
     {
-        if (!Page.CanEditNotes || Page.IsEditing || previewed is not { CanWrite: true } note) return;
+        if (!Page.CanManageLists || Page.IsEditing || previewed is not { CanWrite: true } note) return;
         // Edit the exact revision the user saw, even when a refresh is in flight.
         latestOpen++;
         Page.Edit(new NoteForm(Core, Collections, note, note.Draft));
@@ -58,7 +58,7 @@ public sealed partial class NoteSection : Section
 
     internal override async Task<EditorForm?> FormFor(WaitingChange change)
     {
-        if (!Page.CanEditNotes || change.Content is not WaitingContent.ForNote kept) return null;
+        if (!Page.CanManageLists || change.Content is not WaitingContent.ForNote kept) return null;
         if (kept.Draft is not { } draft) return null;
         NoteDetails? details = null;
         try
@@ -69,7 +69,7 @@ public sealed partial class NoteSection : Section
         {
             // Recover a deleted note as a new one.
         }
-        if (!Page.CanEditNotes) return null;
+        if (!Page.CanManageLists) return null;
         // No revision of a newer note may be used for a kept edit.
         return new NoteForm(Core, Collections, details, draft, conflict: true);
     }

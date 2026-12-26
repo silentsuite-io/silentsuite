@@ -297,11 +297,10 @@ public sealed partial class CalendarSection : Section
 
     private void NewEvent(DateTime start, DateTime end)
     {
-        var calendar = Collections.FirstOrDefault(c => c.CanWrite && c.IsShown)
-            ?? Collections.FirstOrDefault(c => c.CanWrite);
+        var calendar = DefaultCollection;
         if (calendar is null || Page.IsEditing) return;
         Page.Edit(new EventForm(Core, Collections, null, new EventDraft(
-            CalendarId: calendar.Id, Title: "", Location: "", Description: "",
+            CalendarId: calendar, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
                 start.ToCivilTime(), end.ToCivilTime(), Dates.Zone),
             Repeat: new RepeatRule.Never())));

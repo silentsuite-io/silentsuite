@@ -50,7 +50,7 @@ public sealed partial class MenuItem : MenuFlyoutItem
         {
             returnFocus = false;
             move = null;
-            menu.Items.First(item => item.IsEnabled).Focus(FocusState.Programmatic);
+            menu.Items.FirstOrDefault(item => item.IsEnabled)?.Focus(FocusState.Programmatic);
         };
         menu.Closed += (_, _) =>
         {

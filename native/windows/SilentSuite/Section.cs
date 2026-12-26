@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -14,6 +15,11 @@ public abstract partial class Section : UserControl
     // Versions of lines that a click has changed and the list still shows. True once that is saved.
     private readonly Dictionary<(string Id, string Revision), bool> changing = [];
     private bool isStarted;
+    private Task? readingChoices;
+    private Task writingChoices = Task.CompletedTask;
+    private readonly HashSet<string> hidden = [];
+    private string? preferred;
+    private int latestLists;
     private DateOnly loadedOn;
 
     internal Section(CoreClient core, MainPage page) => (Core, Page) = (core, page);
@@ -66,8 +72,17 @@ public abstract partial class Section : UserControl
 
     internal async Task LoadCollections()
     {
+        var request = ++latestLists;
+        var choices = readingChoices ??= ReadChoices();
+        try { await choices; }
+        catch (CoreException error)
+        {
+            if (ReferenceEquals(choices, readingChoices)) readingChoices = null;
+            // A locked copy or expired session may become available again.
+            if (error is not (CoreException.SessionEnded or CoreException.AccessUnconfirmed)) Page.Tell(Messages.For(error));
+        }
         var read = await ReadCollections();
-        var hidden = Collections.Where(c => !c.IsShown).Select(c => c.Id).ToHashSet();
+        if (request != latestLists) return;
         // If nothing can be changed at all, that is about the account, and a note says it.
         var canWrite = read.Any(c => c.CanWrite);
         Collections = [.. read.Select(c => new Collection(c, !hidden.Contains(c.Id), canWrite && !c.CanWrite))];
@@ -112,8 +127,67 @@ public abstract partial class Section : UserControl
         Page.Try(LoadItems);
     }
 
+    internal ListKind Kind => this switch
+    {
+        CalendarSection => ListKind.Event,
+        TaskSection => ListKind.Task,
+        ContactSection => ListKind.Contact,
+        NoteSection => ListKind.Note,
+        _ => throw new InvalidOperationException(),
+    };
+
+    private string Key(string name) => $"{name}.{Kind.ToString().ToLowerInvariant()}";
+
+    private async Task ReadChoices()
+    {
+        var ids = await Core.DeviceValue(Key("hidden"));
+        preferred = await Core.DeviceValue(Key("default"));
+        try
+        {
+            if (ids is not null) hidden.UnionWith(JsonSerializer.Deserialize<string[]>(ids) ?? []);
+        }
+        catch (JsonException)
+        {
+            // An unreadable preference should not hide the user's data.
+        }
+    }
+
+    internal string? Preferred => Collections.FirstOrDefault(c => c.CanWrite && c.Id == preferred)?.Id
+        ?? (this is CalendarSection ? Collections.FirstOrDefault(c => c.CanWrite)?.Id : null);
+
+    internal void SetDefault(Collection list)
+    {
+        if (!list.CanWrite) return;
+        preferred = list.Id;
+        StoreChoice("default", preferred);
+        Page.ShowCollections(this);
+    }
+
+    internal void Toggle(Collection list)
+    {
+        if (list.IsShown) hidden.Remove(list.Id);
+        else hidden.Add(list.Id);
+        StoreChoice("hidden", JsonSerializer.Serialize(hidden));
+        ShowItems();
+    }
+
+    private void StoreChoice(string name, string value)
+    {
+        // Keep quick toggles in order, even when a write fails.
+        var previous = writingChoices;
+        writingChoices = Write();
+        async Task Write()
+        {
+            await previous;
+            if (!Page.IsLoaded) return;
+            try { await Core.SetDeviceValue(Key(name), value); }
+            catch (CoreException error) { Page.Tell(Messages.For(error)); }
+        }
+    }
+
     // Where something new goes. Null if nothing can be changed.
-    private protected string? DefaultCollection => (Collections.FirstOrDefault(c => c.CanWrite && c.IsShown)
+    private protected string? DefaultCollection => (Collections.FirstOrDefault(c => c.CanWrite && c.IsShown && c.Id == preferred)
+        ?? Collections.FirstOrDefault(c => c.CanWrite && c.IsShown)
         ?? Collections.FirstOrDefault(c => c.CanWrite))?.Id;
 
     private protected static Visibility VisibleIf(bool visible) =>

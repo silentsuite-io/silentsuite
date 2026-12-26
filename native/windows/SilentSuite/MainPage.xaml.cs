@@ -64,8 +64,9 @@ public sealed partial class MainPage : UserControl
     private void ShowSidebar(CalendarSection calendar)
     {
         Side.PlaceChosen += Show;
-        Side.ListToggled += () => Current?.ShowItems();
-        Side.NotYetRequested += TellNotYet;
+        Side.ListToggled += list => Current?.Toggle(list);
+        Side.ActionsRequested += row => Try(() => ListMenu(row));
+        Side.AddRequested += AddList;
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
         // The web app starts without it in a window that is not wide.
         Loaded += (_, _) =>
@@ -108,7 +109,7 @@ public sealed partial class MainPage : UserControl
 
     private ItemEditor? Editor => EditorArea.Content as ItemEditor;
     internal bool IsEditing => Editor is not null;
-    internal bool CanEditNotes => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
+    internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
     internal bool IsSaving => Editor?.IsSaving == true;
@@ -135,6 +136,7 @@ public sealed partial class MainPage : UserControl
     {
         (session, isStored) = (newSession, isNowStored);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
+        Side.AllowListCreation(CanManageLists);
         ShowAccount();
         if (session is SessionState.SignedIn) Editor?.OnSignedIn();
     }
@@ -304,8 +306,6 @@ public sealed partial class MainPage : UserControl
 
     private async void OpenReminders() => await Messages.Show(XamlRoot, "Reminders", new SettingsView(reminders));
 
-    private async void TellNotYet() => await Messages.NotYet(XamlRoot);
-
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
@@ -394,7 +394,12 @@ public sealed partial class MainPage : UserControl
         if (section == Current) ShowLists();
     }
 
-    private void ShowLists() => Side.ShowLists(place, Current?.Collections ?? [], id => Current?.CountOf(id));
+    private void ShowLists()
+    {
+        Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId));
+        if (Current is { } section && unconfirmedLists.TryGetValue(section, out var pending)
+            && section.Collections.Any(list => list.Id == pending.Id)) unconfirmedLists.Remove(section);
+    }
 
     internal static void Unless(bool condition, Action action)
     {

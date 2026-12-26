@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using SilentSuite.Core;
 
 namespace SilentSuite;
 
@@ -16,12 +17,11 @@ public sealed partial class ListRow : UserControl
     private readonly Collection list;
     private readonly Place place;
     private readonly bool isDefault;
-    private readonly bool isOnly;
 
     // `count` is how many are in it, if the row shows that.
-    internal ListRow(Collection list, Place place, bool isDefault, bool isOnly, int? count)
+    internal ListRow(Collection list, Place place, bool isDefault, int? count)
     {
-        (this.list, this.place, this.isDefault, this.isOnly) = (list, place, isDefault, isOnly);
+        (this.list, this.place, this.isDefault) = (list, place, isDefault);
         InitializeComponent();
         NameText.Text = PaleName.Text = list.Name;
         Square.BorderBrush = list.Brush;
@@ -41,7 +41,9 @@ public sealed partial class ListRow : UserControl
 
     internal event Action? Toggled;
 
-    internal event Action? NotYetRequested;
+    internal Collection List => list;
+    internal event Action<ListRow>? ActionsRequested;
+    internal void FocusMenu() => MenuButton.Focus(FocusState.Keyboard);
 
     private void ShowState()
     {
@@ -62,35 +64,52 @@ public sealed partial class ListRow : UserControl
 
     private void OnExited(object sender, PointerRoutedEventArgs e) => Hover.Visibility = Visibility.Collapsed;
 
-    private void OnMenu(object sender, RoutedEventArgs e)
+    private void OnMenu(object sender, RoutedEventArgs e) => ActionsRequested?.Invoke(this);
+
+    internal void ShowMenu(ListControls controls, bool writable, Action rename, Action choose, Action color, Action delete)
     {
+        if (!IsLoaded) return;
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = StyleFor("ListMenu") };
-        Add(menu, "pencil", "Rename", "SmallMenuItem");
-        var star = Add(menu, "star", isDefault ? $"Default {place.List}" : "Set as default", "SmallMenuItem");
+        var canEdit = writable && controls.CanEdit && controls.DeleteBlock != ListBlock.Generated;
+        Add("pencil", "Rename", canEdit, rename);
+        var star = Add("star", isDefault ? $"Default {place.List}" : "Set as default",
+            !isDefault && list.CanWrite && controls.DeleteBlock != ListBlock.Generated, choose);
         if (isDefault)
         {
-            (star.IsEnabled, star.IsFilled) = (false, true);
+            star.IsFilled = true;
             star.IconForeground = Star.Foreground;
         }
-        Add(menu, "palette", "Change color", "SmallMenuItem");
-        var mayDelete = list.CanWrite && !isOnly;
-        Add(menu, "trash-2", $"Delete {place.List}", mayDelete ? "DangerMenuItem" : "SmallMenuItem").IsEnabled = mayDelete;
-        // Why it cannot be deleted.
-        var reason = !list.CanWrite ? $"Only an admin of this shared {place.List} can delete it."
-            : isOnly ? $"Create another {place.List} before deleting." : null;
+        Add("palette", "Change color", canEdit, color);
+        var mayDelete = writable && controls.DeleteBlock is null;
+        Add("trash-2", $"Delete {place.List}", mayDelete, delete, mayDelete);
+        var reason = controls.DeleteBlock switch
+        {
+            ListBlock.LastOne => $"Create another {place.List} before deleting.",
+            ListBlock.NotAdmin => $"Only an admin of this shared {place.List} can delete it.",
+            ListBlock.Generated => "Managed automatically.",
+            ListBlock.WaitingChanges => "Wait for pending changes to sync.",
+            ListBlock.NotLoaded => "Wait for the list to load.",
+            ListBlock.Unreadable => "Some items could not be read.",
+            ListBlock.ReadOnly => "Read-only",
+            _ => null,
+        };
         if (reason is not null) menu.Items.Add(new MenuFlyoutItem { Style = StyleFor("MenuHint"), Text = reason });
         MenuItem.EnableNavigation(menu, MenuButton);
         menu.Opened += (_, _) => Open.Visibility = Visibility.Visible;
         menu.Closed += (_, _) => Open.Visibility = Visibility.Collapsed;
         menu.ShowAt(Line, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-    }
 
-    private MenuItem Add(MenuFlyout menu, string symbol, string text, string style)
-    {
-        var item = new MenuItem { Symbol = symbol, Text = text, Style = StyleFor(style) };
-        item.Click += (_, _) => NotYetRequested?.Invoke();
-        menu.Items.Add(item);
-        return item;
+        MenuItem Add(string symbol, string text, bool enabled, Action action, bool danger = false)
+        {
+            var item = new MenuItem
+            {
+                Symbol = symbol, Text = text, IsEnabled = enabled,
+                Style = StyleFor(danger ? "DangerMenuItem" : "SmallMenuItem"),
+            };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+            return item;
+        }
     }
 
     private static Style StyleFor(string key) => (Style)Application.Current.Resources[key];

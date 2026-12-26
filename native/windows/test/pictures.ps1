@@ -162,9 +162,9 @@ foreach ($theme in 'light', 'dark') {
         Take 'app-settings'
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
-        Wait-Name 'Not available yet' | Out-Null
-        Take 'app-not-yet'
-        Close-Menu 'Not available yet'
+        Wait-Id 'ListName' | Out-Null
+        Take 'calendar-add'
+        Send '{ESC}'
 
         Click-On 'Collapse sidebar'
         Wait-Name 'Expand sidebar' | Out-Null

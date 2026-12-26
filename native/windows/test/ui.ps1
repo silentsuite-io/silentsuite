@@ -59,6 +59,44 @@ function Set-Theme([bool] $Light) {
 }
 
 Set-Theme $true
+Check 'calendar actions, default and confirmed deletion' {
+    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Set-Text 'ListName' 'New calendar'
+    Send '{ESC}'
+    Assert (-not (Find-Name 'Hide New calendar')) 'cancel does not create a calendar'
+    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Set-Text 'ListName' 'Travel'
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Open Travel actions' $types::Button)
+    Invoke-Element (Wait-Name 'Rename' $types::MenuItem)
+    Set-Text 'ListName' 'Trips'
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Open Trips actions' $types::Button)
+    Invoke-Element (Wait-Name 'Set as default' $types::MenuItem)
+    Invoke-Element (Wait-Id 'NewButton')
+    Assert ((Get-Choice 'Calendar') -eq 'Trips') 'the calendar for a new event'
+    Send '{ESC}'
+    Wait-Closed
+    Invoke-Element (Wait-Name 'Open Trips actions' $types::Button)
+    Invoke-Element (Wait-Name 'Delete calendar' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Invoke-Element (Wait-Name 'Open Trips actions' $types::Button)
+    Invoke-Element (Wait-Name 'Delete calendar' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Delete calendar' $types::Button)
+    Wait-For 'the calendar to go' { -not (Find-Name 'Hide Trips') } | Out-Null
+}
+
+Check 'calendar choices stay with the signed-in account' {
+    Wait-Event 'Stand-up' | Out-Null
+    Hide-List 'Familie'
+    Open-Section 'Notes'
+    Choose-Page 'Calendar'
+    Wait-Name 'Show Familie' $types::Button | Out-Null
+    Switch-Account 'other'
+    Wait-Name 'Hide Familie' $types::Button | Out-Null
+    Assert (-not (Wait-Name 'Add calendar' $types::Button).Current.IsEnabled) 'no hosted list writes'
+}
+
 Check 'the month shows the core''s events' {
     Open-Month
     foreach ($name in 'Personal', 'Work', 'Familie', 'Team holidays') { Wait-Name $name | Out-Null }
