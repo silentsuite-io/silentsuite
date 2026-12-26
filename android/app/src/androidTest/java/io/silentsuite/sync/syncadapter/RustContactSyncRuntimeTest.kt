@@ -343,6 +343,29 @@ class RustContactSyncRuntimeTest {
         assertTrue(restored.sent.isEmpty())
         assertTrue("NOTE:Restored" in restored.rows.single { name(it.text) == "Fixed" }.text)
         assertTrue(restored.rows.none { it.deleted || it.pending })
+
+        // Custom FN with only a family name, then an FN without any supplied name parts.
+        for ((original, editedName, family) in listOf(Triple("Grace", "Grace", "Smith"), Triple("Fixed", "Blue Sky", null))) {
+            for (side in sides) side.changeOnServer(original) { "not a vCard" }
+            assertEquals(1, both(kotlin, rust).failed)
+            for (side in sides) side.edit(original) {
+                givenName = null
+                familyName = family
+                displayName = editedName
+            }
+            // Android can derive N on first storing a display-only name. Preserve what it stored.
+            val pending = both(kotlin, rust).rows.single { it.pending }.text
+            val parts = pending.lines().filter { it.startsWith("N:") }
+            if (family != null) assertEquals("N:$family", parts.single().trimEnd(';'))
+            for (side in sides) side.changeOnServer(null) { card(original, "NOTE:Repaired") }
+            val label = "$editedName (conflict copy)"
+            val conflict = both(kotlin, rust).rows.single { it.pending }.text
+            assertEquals(label, name(conflict))
+            assertEquals(parts, conflict.lines().filter { it.startsWith("N:") })
+            val uploaded = both(kotlin, rust)
+            assertEquals(listOf(1), uploaded.sent)
+            assertEquals(parts, uploaded.card(label).filter { it.startsWith("N:") })
+        }
     }
 
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {

@@ -947,9 +947,12 @@ mod tests {
         row(run, 21, 31, false);
         row(run, 22, 32, false);
         row(run, 23, 33, true);
-        // Edited since the page arrived, so neither the edit nor the cached copy is touched.
+        // An edit since the page arrived still requires validation of a failed live item.
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
-        assert_eq!(advance(run, YES), (APPLY, 1));
+        assert_eq!(advance(run, YES), (APPLY, 0));
+        assert_eq!(advance(run, APPLY_INVALID), (MARK_FAILED, 21));
+        // No local lookup for the ordinary item. A pending edit still blocks a deletion.
+        assert_eq!(advance(run, 0), (APPLY, 1));
         assert_eq!(advance(run, 0), (LOCAL, 2));
         assert_eq!(advance(run, YES), (DONE, 1 << KIND_BITS | UNRESOLVED));
         close(run);
