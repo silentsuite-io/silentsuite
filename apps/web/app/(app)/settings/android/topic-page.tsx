@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { AndroidExtras } from '../extras/android-extras'
+import { SharedExtras } from '../extras/shared-extras'
 import { CalendarSettings, ContactsMapRows, DateTimeSettings } from './calendar-contacts'
 import { AndroidSettingsControls } from './settings-controls'
 import { androidSettingsTopic, useAndroidSettingsHash } from './settings-list'
@@ -24,11 +24,10 @@ export function AndroidSettingsTopicPage() {
   if (topic === 'calendar') return <CalendarSettings />
   if (topic === 'date-time') return <DateTimeSettings />
   if (topic === 'extras') return (
-    <div className="space-y-4">
+    <SharedExtras>
       <ContactsMapRows />
       <AndroidSettingsControls topic="extras" />
-      <AndroidExtras />
-    </div>
+    </SharedExtras>
   )
   return <AndroidSettingsControls key={topic} topic={topic} />
 }

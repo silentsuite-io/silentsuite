@@ -148,7 +148,7 @@ restore your hosted account, you’ll see a short tour the first time you open
 the new overview. You can skip it. Your sync settings stay the same.
 
 If you already chose a home screen, the app keeps your choice. To return to
-the classic overview, open **Settings → Experimental** and turn off
+the classic overview, open **Settings → Android home** and turn off
 **Use web app as Android home**. This also turns off web home reminders.
 To switch back from the classic overview, use **Settings → Experimental →
 Web home**. You may need to sign in separately.

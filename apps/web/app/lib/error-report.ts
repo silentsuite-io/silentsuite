@@ -49,7 +49,7 @@ export const ROUTE_TEMPLATES = [
   '/', '/calendar', '/contacts', '/tasks', '/notes', '/admin',
   '/settings', '/settings/account', '/settings/desktop', '/settings/experimental', '/settings/export',
   '/settings/import', '/settings/mobile', '/settings/report', '/settings/security', '/settings/sharing',
-  '/settings/subscription',
+  '/settings/subscription', '/settings/appearance', '/settings/calendar', '/settings/extras', '/settings/region',
   '/login', '/verify-email', '/confirm-login-email', '/offline',
   '/signup', '/signup/plan', '/signup/verify-email', '/signup/pending-payment', '/signup/success', '/signup/cancel',
   'other',

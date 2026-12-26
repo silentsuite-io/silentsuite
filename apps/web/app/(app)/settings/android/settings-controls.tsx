@@ -9,6 +9,7 @@ import { useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
+import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
@@ -563,11 +564,6 @@ export function AndroidSettingsControls({ topic, plan }: {
   function extrasRows() {
     return (
       <>
-        <Group id="connected-calendars">
-          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
-            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
-            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-        </Group>
         <Group>
           <SwitchRow label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null}
             describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
@@ -582,6 +578,12 @@ export function AndroidSettingsControls({ topic, plan }: {
           <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
             checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
         </Group>
+        <Group id="connected-calendars">
+          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
+            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
+            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
+        </Group>
+        <ConnectedCalendarsSetting />
       </>
     )
   }

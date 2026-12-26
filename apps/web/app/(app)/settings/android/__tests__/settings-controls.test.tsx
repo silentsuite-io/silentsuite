@@ -374,6 +374,34 @@ describe('Android Settings', () => {
     expect(androidSettingsTopic('#extras')).toBe('extras')
   })
 
+  it('reads the new topic even when a birthday change is pending', async () => {
+    const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    function open(hash: string) {
+      window.history.replaceState(null, '', '/settings/android/' + hash)
+      fireEvent(window, new Event('hashchange'))
+    }
+    try {
+      open('#extras')
+      render(
+        <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+          <AndroidSettingsTopicPage />
+        </NextIntlClientProvider>,
+      )
+      const birthdays = () => screen.getByRole('switch', { name: 'Birthdays calendar' })
+      await waitFor(() => expect(birthdays()).toBeEnabled())
+      fireEvent.click(birthdays())
+      expect(bridge.commands.at(-1)?.operation).toBe('setBirthdaysEnabled')
+      open('#appearance')
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Notify about changes' })).toBeEnabled())
+      expect(bridge.commands.some(command => command.operation === 'readReminders')).toBe(true)
+      open('#caldav-connections')
+      await waitFor(() => expect(birthdays()).toBeEnabled())
+      expect(bridge.commands.filter(command => command.operation === 'readBirthdaysState')).toHaveLength(2)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
   it('keeps network and diagnostics together on the legacy advanced link', () => {
     window.history.replaceState(null, '', '/settings/android/#advanced')
     try {

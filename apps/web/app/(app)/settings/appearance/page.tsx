@@ -1,11 +1,14 @@
 'use client'
 
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { AppearanceSetting } from '../experimental/appearance-setting'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 
 export default function AppearancePage() {
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
   const setNotificationSound = usePreferencesStore((s) => s.setNotificationSound)
+
+  if (isDesktopBundle) return <AppearanceSetting />
 
   return (
     <div className="space-y-4">

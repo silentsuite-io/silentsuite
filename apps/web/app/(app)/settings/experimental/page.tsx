@@ -5,20 +5,17 @@ import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
 import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { BrowserExperiments } from '@/app/(app)/settings/experimental/browser-experiments'
 import { AndroidSettingsControls } from '../android/settings-controls'
-import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, useExperimentalStore, type PlanningDisposition } from '@/app/stores/use-experimental-store'
 import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
-import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
@@ -32,9 +29,16 @@ function ExperimentalSettings() {
   const t = useTranslations('SettingsNavigation')
   const router = useRouter()
   useEffect(() => {
-    if (isAndroidBundle || isIOSStore) return
+    if (isIOSStore) return
     const followLink = () => {
-      if (window.location.hash === '#external-calendar-sharing') router.replace('/settings/external-sharing?mode=dav')
+      const hash = window.location.hash
+      if (hash === '#caldav-connections' || hash === '#connected-calendars') {
+        router.replace(isAndroidBundle ? '/settings/android/#caldav-connections' : '/settings/extras#caldav-connections')
+      }
+      if (hash === '#enable-planning') router.replace(isAndroidBundle ? '/settings/android/#extras' : '/settings/extras#enable-planning')
+      if (isAndroidBundle) return
+      if (hash === '#appearance-title' || hash === '#increase-contrast' || hash === '#accent-colour-title') router.replace('/settings/appearance' + hash)
+      if (hash === '#external-calendar-sharing') router.replace('/settings/external-sharing?mode=dav')
     }
     followLink()
     window.addEventListener('hashchange', followLink)
@@ -52,187 +56,17 @@ function ExperimentalSettings() {
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}
-      {!isIOSStore && <ConnectedCalendarsSetting />}
       <SecurityKeysExperiment />
-      <CalendarViewsSetting />
+      {isIOSStore && <CalendarViewsSetting />}
       <EventInvitationsSetting />
-      {!isIOSStore && <PlanningSetting />}
       {!isAndroidBundle && (
         <>
-          <AppearanceSetting />
+          {isIOSStore && <AppearanceSetting />}
           {!isIOSStore && <GoogleImportSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}
         </>
       )}
     </section>
-  )
-}
-
-const PLANNING_CHOICES: Array<{ value: PlanningDisposition; label: string }> = [
-  { value: 'label', label: 'Keep it open and add the label \u201cScheduled\u201d' },
-  { value: 'complete', label: 'Mark it completed' },
-  { value: 'delete', label: 'Delete the task' },
-]
-
-function PlanningSetting() {
-  const t = useTranslations('Experiments')
-  const enabled = usePlanningEnabled()
-  const disposition = usePlanningDisposition()
-  const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
-  const hydrated = useExperimentalStore((state) => state.hydrated)
-  const [error, setError] = useState('')
-  const disabled = !fingerprint || !hydrated
-
-  const save = (change: () => void) => {
-    if (disabled) return
-    setError('')
-    try {
-      change()
-    } catch {
-      setError('Could not save this setting. Check that browser storage is available and try again.')
-    }
-  }
-
-  return (
-    <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor="enable-planning" className="font-medium text-[rgb(var(--foreground))]">{t('planningTitle')}</label>
-        <input
-          id="enable-planning"
-          type="checkbox"
-          role="switch"
-          checked={enabled}
-          disabled={disabled}
-          onChange={() => save(() => useExperimentalStore.getState().setPlanningEnabled(fingerprint!, !enabled))}
-          aria-describedby="planning-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
-        />
-      </div>
-      <p id="planning-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-        {t('planning')}
-      </p>
-      {enabled && <PlanningDurationSetting disabled={disabled} save={save} fingerprint={fingerprint} />}
-      {enabled && (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium text-[rgb(var(--foreground))]">When a task is added to the calendar</legend>
-          {PLANNING_CHOICES.map(({ value, label }) => (
-            <label key={value} className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
-              <input
-                type="radio"
-                name="planning-disposition"
-                value={value}
-                checked={disposition === value}
-                disabled={disabled}
-                onChange={() => save(() => useExperimentalStore.getState().setPlanningDisposition(fingerprint!, value))}
-                className="accent-emerald-600"
-              />
-              {label}
-            </label>
-          ))}
-          <p className="text-sm text-[rgb(var(--muted))]">
-            The task is only changed after the event is saved to the server. If you are offline, the event is saved for
-            later and the task is left as it is. Changes to the task sync to your other devices.
-          </p>
-          {disposition === 'delete' && (
-            <p role="note" className="text-sm text-[rgb(var(--foreground))]">
-              Deleting cannot be undone. The event keeps the task&rsquo;s title, notes, link, location and labels, but not
-              its list, priority, due date, progress or reminders.
-            </p>
-          )}
-        </fieldset>
-      )}
-      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{error}</p>}
-    </div>
-  )
-}
-
-const DURATION_PRESETS = [10, 30, 60] as const
-
-function PlanningDurationSetting({ disabled, save, fingerprint }: {
-  disabled: boolean
-  save: (change: () => void) => void
-  fingerprint: string | null | undefined
-}) {
-  const duration = usePlanningDuration()
-  const isPreset = (DURATION_PRESETS as readonly number[]).includes(duration)
-  // A saved length that is not a preset shows as Custom, also when settings load after the first render.
-  const [customChosen, setCustomChosen] = useState(false)
-  const custom = customChosen || !isPreset
-  const [customText, setCustomText] = useState<string | null>(null)
-  const [invalid, setInvalid] = useState(false)
-
-  const choosePreset = (minutes: number) => {
-    setCustomChosen(false)
-    setCustomText(null)
-    setInvalid(false)
-    save(() => useExperimentalStore.getState().setPlanningDuration(fingerprint!, minutes))
-  }
-  const saveCustom = (text: string) => {
-    setCustomText(text)
-    const minutes = Number(text)
-    const valid = text.trim() !== '' && isValidPlanningDuration(minutes)
-    setInvalid(!valid)
-    if (valid) save(() => useExperimentalStore.getState().setPlanningDuration(fingerprint!, minutes))
-  }
-
-  return (
-    <fieldset className="space-y-2">
-      <legend className="text-sm font-medium text-[rgb(var(--foreground))]">Event length</legend>
-      {DURATION_PRESETS.map((minutes) => (
-        <label key={minutes} className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
-          <input
-            type="radio"
-            name="planning-duration"
-            checked={!custom && duration === minutes}
-            disabled={disabled}
-            onChange={() => choosePreset(minutes)}
-            className="accent-emerald-600"
-          />
-          {minutes} minutes
-        </label>
-      ))}
-      <div className="flex flex-wrap items-center gap-2 text-sm text-[rgb(var(--foreground))]">
-        <label className="flex items-center gap-2">
-          <input
-            type="radio"
-            name="planning-duration"
-            checked={custom}
-            disabled={disabled}
-            onChange={() => {
-              setCustomChosen(true)
-              setInvalid(false)
-            }}
-            className="accent-emerald-600"
-          />
-          Custom
-        </label>
-        {custom && (
-          <>
-            <input
-              id="planning-duration-custom"
-              type="number"
-              inputMode="numeric"
-              min={PLANNING_DURATION_MIN}
-              max={PLANNING_DURATION_MAX}
-              step={1}
-              value={customText ?? String(duration)}
-              disabled={disabled}
-              onChange={(e) => saveCustom(e.target.value)}
-              aria-label="Custom event length in minutes"
-              aria-invalid={invalid}
-              aria-describedby={invalid ? 'planning-duration-error' : undefined}
-              className="w-24 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1 text-sm"
-            />
-            <span className="text-[rgb(var(--muted))]">minutes</span>
-          </>
-        )}
-      </div>
-      {custom && invalid && (
-        <p id="planning-duration-error" role="alert" className="text-sm text-[rgb(var(--foreground))]">
-          Enter a whole number of minutes from {PLANNING_DURATION_MIN} to {PLANNING_DURATION_MAX}. The last valid length is kept until then.
-        </p>
-      )}
-    </fieldset>
   )
 }
