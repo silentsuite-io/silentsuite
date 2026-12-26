@@ -115,7 +115,13 @@ foreach ($theme in 'light', 'dark') {
 
         Click-On 'Collapse sidebar'
         Wait-Name 'Expand sidebar' | Out-Null
-        Start-Sleep -Milliseconds 500 # The buttons still say that they are where they were.
+        # The accessible name changes before the buttons move into the narrow rail.
+        Wait-For 'Contacts in the collapsed sidebar' {
+            $item = Find-Id 'ContactsItem'
+            if (-not $item) { return $false }
+            $box = $item.Current.BoundingRectangle
+            $box.Width -gt 0 -and $box.Width -le 56 -and $box.Bottom -lt ($corner.Top + 300)
+        } | Out-Null
         Point-At 'Contacts' $types::RadioButton
         Take 'shell-collapsed-hover' -KeepsPointer
         foreach ($page in $pages) {
