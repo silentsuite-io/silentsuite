@@ -374,9 +374,12 @@ fn tasks_and_contacts_go_both_ways() {
     let body = "# Café\n\n- [ ] Milk\n";
     other_client(LISTER, &["notes", "add"], body);
     other_client(LISTER, &["notes", "add", "attachment"], "Not a note");
-    let client = open(&data_folder(LISTER), &Arc::default());
+    let folder = data_folder(LISTER);
+    let secrets = Arc::default();
+    let client = open(&folder, &secrets);
     let password = setting("SS_FIXTURE_PASSWORD");
-    assert_eq!(sign_in(&client, LISTER, password), Ok(SignInStep::Done));
+    let signed_in = sign_in_with(&client, LISTER, password, true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
 
     let tasks = || block_on(client.tasks(String::new(), today, BERLIN.to_owned())).unwrap();
     wait_until("the task", || tasks().iter().any(|one| one.title == "Milk"));
@@ -478,6 +481,9 @@ fn tasks_and_contacts_go_both_ways() {
     assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");
     wait_until("the complete list", || phase(&client) == SyncPhase::Idle);
+    drop(client);
+    let client = open(&folder, &secrets);
+    wait_until("the restored account", || phase(&client) == SyncPhase::Idle);
     let last = block_on(client.list_controls(lists[0].id.clone())).unwrap();
     assert_eq!(last.delete_block, Some(ListBlock::LastOne));
     let create = client.create_list(ListKind::Note, "Ideas".into(), "#975310".into());
@@ -507,6 +513,36 @@ fn tasks_and_contacts_go_both_ways() {
     let delete = client.delete_list(id.clone(), controls().revision);
     assert_eq!(block_on(delete).unwrap().status, ListStatus::Done);
     wait_until("the removed notebook", || {
+        books().iter().all(|book| book.id != id)
+    });
+    // A rename can be newer than the last item in the notebook.
+    let create = client.create_list(ListKind::Note, "Ideas".into(), "#975310".into());
+    let id = block_on(create).unwrap().id;
+    let controls = || block_on(client.list_controls(id.clone())).unwrap();
+    wait_until("another notebook", || {
+        books().iter().any(|book| book.id == id) && controls().can_edit
+    });
+    let draft = NoteDraft {
+        notebook_id: id.clone(),
+        title: "Plan".into(),
+        text: "One".into(),
+    };
+    let saved = block_on(client.create_note(draft, None)).unwrap();
+    assert_eq!(saved.result, SaveResult::Saved);
+    wait_until("the saved note", || {
+        controls().count == 1 && controls().can_edit
+    });
+    let change = client.change_list(id.clone(), controls().revision, Some("Later".into()), None);
+    assert_eq!(block_on(change).unwrap().status, ListStatus::Done);
+    wait_until("renamed after saving", || {
+        books()
+            .iter()
+            .any(|book| book.id == id && book.name == "Later")
+            && controls().can_edit
+    });
+    let delete = client.delete_list(id.clone(), controls().revision);
+    assert_eq!(block_on(delete).unwrap().status, ListStatus::Done);
+    wait_until("the removed populated notebook", || {
         books().iter().all(|book| book.id != id)
     });
     block_on(client.sign_out(false)).unwrap();
