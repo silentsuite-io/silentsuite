@@ -2,14 +2,14 @@
 
 The SilentSuite server can save an encrypted copy of your account to your own Nextcloud or another WebDAV server, even while your devices are off. You open a backup with your SilentSuite password.
 
-The feature is off by default. It is under **Settings → Experimental → Automatic backups**. If it isn't there, your server doesn't offer it.
+The feature is off by default. It is under **Settings → Experimental → Automatic backups**. If it isn't there, it isn't available for your account on this server.
 
 ::: warning Before you turn it on
 - The server keeps a login to your cloud. With a Nextcloud folder link it can reach that one folder. With an app password it can reach all your files there.
 - Anyone who gets a backup file can try to guess your password, as often as they like. Two-factor authentication does not protect the file. Use a long password that you use nowhere else.
 :::
 
-Google Drive, Dropbox and Proton Drive are not supported.
+These steps are for Nextcloud and WebDAV.
 
 ## Connect Nextcloud with a folder link (recommended)
 
@@ -107,7 +107,7 @@ Backups already in your cloud stay there. SilentSuite no longer deletes old ones
 
 Turn backups off yourself first, then delete the link or app password in your cloud. **Delete my account** also tries to switch backups off, but it needs a working sync session for that. If your session has ended, it deletes the account, leaves backups on and doesn't tell you.
 
-If the account is already gone, delete the link or app password in your cloud. The next backup then fails and the server stops trying. Email info@silentsuite.io if you want the stored login deleted too.
+If the account is already gone, delete the link or app password in your cloud. After that the server can no longer save anything there. Email info@silentsuite.io if you want the stored login deleted too.
 
 ## Who can see what
 

@@ -58,6 +58,22 @@ The Compose file passes on `ETEBASE_CLOUD_BACKUP_ENABLED`, `ETEBASE_CLOUD_BACKUP
 (umask 077 && docker compose run --rm -T cloud-backup cat /backup-key/keyring.json > /path/to/safe/place/keyring.json)
 ```
 
+To restore a saved keyring or install a new one, stop the worker first. Keep a separate copy of the current file. Run this from the Compose directory with the path to the replacement file. The container writes a private file and checks that it can read the key before replacing the old file.
+
+```bash
+docker compose stop cloud-backup
+docker compose run --rm -T cloud-backup sh -ec '
+  umask 077
+  file=$(mktemp /backup-key/keyring.XXXXXX)
+  trap "rm -f -- $file" EXIT
+  cat > "$file"
+  ETEBASE_CLOUD_BACKUP_KEYRING="$file" python manage.py cloud_backup_worker --public-key
+  mv "$file" /backup-key/keyring.json
+' < /path/to/safe/place/keyring.json
+```
+
+Check that the printed public key matches the one you intend to use before restarting the worker.
+
 ### Before an upgrade
 
 The updater refuses to run while the worker is running. Stop the worker first:
@@ -73,14 +89,13 @@ After the upgrade, start it again with `docker compose --profile cloud-backup up
 Stop the worker before you change the setting. A plain `docker compose up -d` leaves a running worker alone, so it would go on uploading.
 
 1. Run `docker compose stop cloud-backup`.
-2. If you don't plan to turn the feature on again, delete the stored logins:
+2. Set `ETEBASE_CLOUD_BACKUP_ENABLED=false` in `.env`.
+3. Run `docker compose up -d` and wait for the server to be healthy.
+4. If you don't plan to turn the feature on again, delete the stored logins:
 
    ```bash
    docker compose run --rm cloud-backup python manage.py cloud_backup_worker --purge
    ```
-
-3. Set `ETEBASE_CLOUD_BACKUP_ENABLED=false` in `.env`.
-4. Run `docker compose up -d`.
 
 [Turn it off](#turn-it-off) says what stays behind.
 
@@ -162,7 +177,7 @@ A backup with missing stored files is reported as "Parts of some items could not
 2. Run `python manage.py hosted_caldav_keygen NEW_FILE --extend READERS_FILE --activate VERSION`, with the number of the new version.
 3. Give the worker `NEW_FILE` and restart it. Then print the public key again, set it for the API and restart the API.
 
-With Docker Compose, the worker reads the keyring from `/backup-key/keyring.json` in the `cloud_backup_key` volume, so the new file has to replace that one.
+With Docker Compose, the worker reads the keyring from `/backup-key/keyring.json` in the `cloud_backup_key` volume, so use the [replacement steps](#keep-a-copy-of-the-key) above.
 
 Existing logins stay locked with the old key until the user connects again. No command re-encrypts them, so keep the old version in the keyring. If the old key may have leaked, remove all connections as described below and ask users to replace their folder links and app passwords.
 
