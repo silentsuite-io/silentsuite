@@ -143,9 +143,9 @@ impl Destination for Fake {
         })
     }
 
-    async fn apply(&mut self, item: &Item<'_>, _: Action) -> Result<Applied<()>, ()> {
+    async fn apply(&mut self, item: &Item<'_>, _: Action) -> Result<Applied, ()> {
         if self.malformed == Some(item.uid) {
-            return Ok(Applied::Invalid(()));
+            return Ok(Applied::Invalid);
         }
         self.record(format!("persist {}", item.uid))?;
         Ok(Applied::Persisted)
@@ -359,13 +359,13 @@ fn skipped_fetch_reports_unresolved_items_from_the_previous_page() {
 }
 
 #[test]
-fn invalid_task_aborts_before_marking_or_applying_later_items() {
+fn invalid_task_is_marked_and_later_items_are_applied() {
     let mut dest = Fake {
         malformed: Some("a"),
         ..Fake::default()
     };
     let run = listing(Collection::Tasks, false, &[]);
     let page = run.apply_page(&[LIVE, OTHER], Some("end"), true, &mut dest).now();
-    assert!(page.is_err());
-    assert!(dest.events.is_empty());
+    assert!(matches!(page, Ok(Progress::Unresolved(1))));
+    assert_eq!(dest.events, ["failed a", "persist b"]);
 }

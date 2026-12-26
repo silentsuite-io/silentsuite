@@ -19,6 +19,7 @@ import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.utils.EventEmailInvitation
 import io.silentsuite.sync.wake.CalendarWake
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.*
@@ -37,6 +38,7 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             if (!extras.containsKey(ContentResolver.SYNC_EXTRAS_MANUAL) && !checkSyncConditions(settings))
                 return Completion.SKIPPED
 
+            EventEmailInvitation.removeExpired(context)
             RefreshCollections(
                 account,
                 CollectionInfo.Type.CALENDAR,

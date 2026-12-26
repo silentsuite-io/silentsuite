@@ -57,12 +57,11 @@ pub enum Action {
     KeepEdit,
 }
 
-pub enum Applied<E> {
+pub enum Applied {
     /// Provider work and persistItem (including its equal-etag check) succeeded.
     Persisted,
-    /// Invalid item or oversized provider row. The listing decides whether to
-    /// mark it failed or propagate the original error for tasks.
-    Invalid(E),
+    /// Invalid item or oversized provider row.
+    Invalid,
 }
 
 /// All errors, including cancellation, abort the run. Check cancellation before
@@ -77,7 +76,7 @@ pub trait Destination {
         &mut self,
         item: &Item<'_>,
         action: Action,
-    ) -> Result<Applied<Self::Error>, Self::Error>;
+    ) -> Result<Applied, Self::Error>;
     async fn mark_failure(&mut self, uid: &str) -> Result<(), Self::Error>;
     async fn save_cursor(&mut self, cursor: &str) -> Result<(), Self::Error>;
     /// Reconcile memberships even when the collection token skipped the fetch.
@@ -107,7 +106,7 @@ pub enum Progress {
 }
 
 impl Listing {
-    /// Supply the failed UID set read at run start (empty for tasks).
+    /// Supply the failed UID set read at run start.
     pub fn new(
         collection: Collection,
         shared: Option<String>,
@@ -197,10 +196,7 @@ impl Listing {
                     Applied::Persisted => {
                         self.unresolved.remove(item.uid);
                     }
-                    Applied::Invalid(error) => {
-                        if matches!(self.collection, Collection::Tasks) {
-                            return Err(error);
-                        }
+                    Applied::Invalid => {
                         dest.check_run()?;
                         dest.mark_failure(item.uid).await?;
                         self.unresolved.insert(item.uid.to_owned());

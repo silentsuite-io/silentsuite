@@ -26,6 +26,7 @@ import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.setup.SharedSessionRows
 import io.silentsuite.sync.ui.webapp.DeviceSignOut
 import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.utils.EventEmailInvitation
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import java.util.logging.Level
@@ -115,12 +116,15 @@ class SyncNotification(internal val context: Context, internal val notificationT
             }
         }
 
-        builder .setContentTitle(title)
+        val invitation = intent.action == Intent.ACTION_SEND
+        if (invitation) builder.setTimeoutAfter(EventEmailInvitation.LIFETIME_MS)
+        builder.setContentTitle(title)
                 .setContentText(content)
                 .setAutoCancel(true)
                 .setCategory(category)
                 .setSmallIcon(icon)
-                .setContentIntent(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(context, if (invitation) notificationId else 0,
+                        intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
 
         if (bigText != null)
             builder.setStyle(NotificationCompat.BigTextStyle()

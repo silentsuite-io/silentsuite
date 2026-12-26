@@ -13,7 +13,6 @@ import android.content.Context
 import android.content.SyncResult
 import android.os.Bundle
 import at.bitfire.ical4android.CalendarStorageException
-import at.bitfire.ical4android.InvalidCalendarException
 import at.bitfire.ical4android.Task
 import com.etebase.client.Item
 import io.silentsuite.sync.AccountSettings
@@ -126,6 +125,9 @@ class TasksSyncManager(
         return cached.item.etag
     }
 
+    override fun hasLocalChange(item: Item): Boolean =
+        localCollection!!.findByFilename(item.uid)?.id?.let { localTaskList().hasPendingChange(it) } == true
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
@@ -143,23 +145,7 @@ class TasksSyncManager(
         if (!item.isDeleted) {
             val inputReader = StringReader(String(item.content))
 
-            val tasks = try {
-                Task.tasksFromReader(inputReader)
-            } catch (e: InvalidCalendarException) {
-                // Failing here would end every later sync of this list too, over a task it already shows.
-                if (local?.eTag != item.etag)
-                    throw e
-                Logger.log.warning("Keeping the stored task because its server copy can't be read")
-                return
-            }
-            if (tasks.size == 0) {
-                Logger.log.warning("Received VTODO without data, ignoring")
-                return
-            } else if (tasks.size > 1) {
-                Logger.log.warning("Received multiple VCALs, using first one")
-            }
-
-            val task = tasks[0]
+            val task = decodeRemoteItem { Task.tasksFromReader(inputReader) }
             processTask(item, task, local)
         } else {
             if (local != null) {

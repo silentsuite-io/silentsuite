@@ -94,6 +94,26 @@ class RustTaskSyncRuntimeTest {
         assertEquals("nothing is sent or applied again", sent.copy(sent = emptyList()), both(kotlin, rust))
     }
 
+    @Test fun anUnreadableTaskDoesNotStopLaterPagesAndIsRetriedAfterRepair() {
+        fake.itemPageSize = 1
+        val (kotlin, rust) = pair("unreadable", todo("Later"))
+        val partial = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, partial.outcome)
+        assertEquals(listOf("Later"), partial.rows.map { title(it.text) })
+        assertEquals(1, partial.failed)
+
+        val repaired = todo("Repaired")
+        for (side in listOf(kotlin, rust)) {
+            val items = fixture.items(side.remote)
+            items.batch(arrayOf(items.fetch(side.failed.single()).apply { setContent(repaired) }))
+        }
+        val complete = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, complete.outcome)
+        assertEquals(0, complete.failed)
+        assertTrue(complete.completed)
+        assertEquals(listOf("Later", "Repaired"), complete.rows.map { title(it.text) }.sorted())
+    }
+
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
         val (kotlin, rust) = pair()
         for (reached in listOf(true, false)) {
@@ -219,7 +239,7 @@ class RustTaskSyncRuntimeTest {
 
     /** What a side's phone and its server list hold after a sync, without the ids that differ by side. */
     private data class Result(val outcome: SyncManager.ProviderOutcome, val rows: List<Row>, val server: List<String>,
-        val sent: List<Int>, val completed: Boolean) {
+        val sent: List<Int>, val failed: Int, val completed: Boolean) {
         val titles get() = server.filter { it != DELETED }.map(::title).sorted()
     }
 
@@ -228,6 +248,7 @@ class RustTaskSyncRuntimeTest {
         private val account = fixture.newAccount()
         private val settings = AccountSettings(context, account)
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
+        val failed get() = synchronized(cache) { cache.failedItems(remote.uid) }
         private val list: LocalTaskList
         val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
@@ -271,7 +292,7 @@ class RustTaskSyncRuntimeTest {
             return Result(outcome,
                 rows.map { Row(comparable(it.content), pending.getValue(it), it.id in deleted) }.sortedBy { it.toString() },
                 stored.map { if (it.isDeleted) DELETED else comparable(String(it.content, Charsets.UTF_8)) }.sorted(),
-                sent,
+                sent, failed.size,
                 listing.populated && listing.token == synchronized(cache) { cache.collectionLoadStoken(remote.uid) })
         }
 

@@ -9,14 +9,19 @@
 package io.silentsuite.sync.utils
 
 import android.accounts.Account
+import android.app.PendingIntent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import at.bitfire.ical4android.Event
+import io.silentsuite.sync.EtebaseLocalCache
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class CalendarInvitationFileProviderTest {
@@ -42,6 +47,41 @@ class CalendarInvitationFileProviderTest {
             invitationRoot.listFiles()
                 ?.filterNot(existingDirectories::contains)
                 ?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun invitationActionsStayDistinctAndAttachmentsExpirePerAccount() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "calendar-invitations")
+        val existing = root.listFiles()?.toSet().orEmpty()
+        val actions = mutableListOf<PendingIntent>()
+        val owner = "invitation-${java.util.UUID.randomUUID()}"
+        fun invitation(name: String): File {
+            val before = root.listFiles()?.toSet().orEmpty()
+            val ics = listOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:test", "BEGIN:VEVENT",
+                "DTSTAMP:20300201T100000Z", "UID:$name", "SUMMARY:$name", "DTSTART:20300301T100000Z", "DTEND:20300301T110000Z",
+                "ATTENDEE:mailto:$name@example.invalid", "END:VEVENT", "END:VCALENDAR").joinToString("\r\n")
+            val event = Event.eventsFromReader(ics.reader()).single()
+            val draft = EventEmailInvitation(context, Account(name, "test"))
+            val intent = requireNotNull(draft.createIntent(event, ics))
+            actions += requireNotNull(PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            return root.listFiles()!!.single { it !in before }
+        }
+        try {
+            val old = invitation("old")
+            val first = invitation(owner)
+            val second = invitation("second")
+            assertNotEquals(actions[1], actions[2])
+            assertTrue(old.setLastModified(1L))
+            EventEmailInvitation.removeExpired(context)
+            assertTrue(!old.exists() && first.exists() && second.exists())
+            EtebaseLocalCache.clearUserCache(context, owner)
+            assertTrue(!first.exists() && second.exists())
+        } finally {
+            actions.forEach { it.cancel() }
+            root.listFiles()?.filterNot(existing::contains)?.forEach { it.deleteRecursively() }
         }
     }
 

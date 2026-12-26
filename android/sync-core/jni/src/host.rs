@@ -288,14 +288,14 @@ impl Destination for Host {
         &mut self,
         item: &Item<'_>,
         action: Action,
-    ) -> Result<Applied<Failure>, Failure> {
+    ) -> Result<Applied, Failure> {
         // The provider still makes its own reuse checks, so may_reuse is not sent.
         let code = match action {
             Action::Apply { .. } => APPLY,
             Action::KeepEdit => KEEP_EDIT,
         };
         Ok(match self.ask(code, self.row(item)).await.value {
-            APPLY_INVALID => Applied::Invalid(Failure::Stopped),
+            APPLY_INVALID => Applied::Invalid,
             _ => Applied::Persisted,
         })
     }
