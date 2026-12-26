@@ -398,6 +398,15 @@ fn tasks_and_contacts_go_both_ways() {
     let note = block_on(client.note_details(visible[0].id.clone())).unwrap();
     assert_eq!(note.draft.text, body);
     assert_eq!(note.revision, visible[0].revision);
+    let exported = block_on(client.export_data(ListKind::Note, None)).unwrap();
+    assert_eq!((exported.count, exported.skipped), (1, 0));
+    assert_eq!(exported.files.len(), 1);
+    assert!(exported.files[0].bytes.ends_with(body.as_bytes()));
+    let list = Some(lists[0].id.clone());
+    let exported = block_on(client.export_data(ListKind::Task, list)).unwrap();
+    assert_eq!((exported.count, exported.skipped), (1, 0));
+    let calendar = std::str::from_utf8(&exported.files[0].bytes).unwrap();
+    assert!(calendar.contains("X-OTHER;X-A=1:kept"));
     let mut renamed = note.draft;
     renamed.title = "A new title".to_owned();
     let result = block_on(client.update_note(note.note_id, note.revision, renamed, None));
