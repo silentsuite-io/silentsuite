@@ -32,9 +32,11 @@ impl RealAccount {
                 || row.items.values().any(|item| item.is_damaged)
             {
                 Some(ListBlock::Unreadable)
-            } else if !view.collections.iter().any(|(key, other)| {
-                key != id && row.kind == other.kind && other.can_write
-            }) {
+            } else if !view
+                .collections
+                .iter()
+                .any(|(key, other)| key != id && row.kind == other.kind && other.can_write)
+            {
                 Some(ListBlock::LastOne)
             } else {
                 None
@@ -60,7 +62,7 @@ impl RealAccount {
         if open.next_check.is_some() {
             return Err(CoreError::ReadOnly);
         }
-        if !open.is_listed || !open.is_connected || !open.is_proven {
+        if !open.is_listed || !open.is_connected {
             return Err(CoreError::ServerUnreachable {
                 detail: "sync before changing lists".to_owned(),
             });
@@ -73,6 +75,9 @@ impl RealAccount {
             ListEdit::Delete(id, revision) => self.change_list(id, &revision, None, None)?,
         };
         if let Some(open) = &mut self.open {
+            if matches!(result, Err(Failure::Offline)) {
+                open.is_connected = false;
+            }
             open.hurry();
         }
         result.map_err(|failure| self.report(&failure))
@@ -118,10 +123,15 @@ impl Open {
             .create(kind.collection_type(), &meta, b"")
             .map_err(|e| self.failure(&e))?;
         self.admit(std::slice::from_ref(&new))?;
-        Ok(outcome(&new, manager.transaction(&new, None)))
+        self.outcome(&new, manager.transaction(&new, None))
     }
 
-    fn write_list(&self, id: &str, name: Option<&str>, color: Option<&str>) -> Attempt<ListOutcome> {
+    fn write_list(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        color: Option<&str>,
+    ) -> Attempt<ListOutcome> {
         let known = &self.collections[id];
         let manager = self
             .account
@@ -145,7 +155,7 @@ impl Open {
             let after =
                 crate::note::edit_metadata(&before, name, color, now()).ok_or(Failure::Other)?;
             root.set_meta_raw(&after).map_err(|_| Failure::Other)?;
-            return Ok(outcome(&root, manager.transaction(&root, None)));
+            return self.outcome(&root, manager.transaction(&root, None));
         }
 
         // Recheck the other list too. A generated calendar cannot replace a user's own.
@@ -164,17 +174,22 @@ impl Open {
             return Ok(conflict());
         }
         let items = manager.item_manager(&root).map_err(|e| self.failure(&e))?;
-        let Some(token) = self.checked_contents(&items, known)? else {
+        // Use the collection token from before the scan. The last item page can
+        // predate a rename or membership change, or have no token on an empty list.
+        let Some(token) = root.stoken().map(str::to_owned) else {
             return Ok(conflict());
         };
+        if !self.checked_contents(&items, known)? {
+            return Ok(conflict());
+        }
         root.delete().map_err(|_| Failure::Other)?;
         let options = FetchOptions::new().stoken(Some(&token));
-        Ok(outcome(&root, manager.transaction(&root, Some(&options))))
+        self.outcome(&root, manager.transaction(&root, Some(&options)))
     }
 
     // The local view can omit unreadable items. Check every live server item and use
-    // the final page's token so even a write after this scan stops the deletion.
-    fn checked_contents(&self, manager: &ItemManager, known: &Synced) -> Attempt<Option<String>> {
+    // the root token so even a write during this scan stops the deletion.
+    fn checked_contents(&self, manager: &ItemManager, known: &Synced) -> Attempt<bool> {
         let mut token: Option<String> = None;
         let mut unseen: HashSet<_> = known.items.keys().map(String::as_str).collect();
         for _ in 0..MOST_COLLECTION_PAGES {
@@ -184,35 +199,52 @@ impl Open {
             let page = manager.list(Some(&options)).map_err(|e| self.failure(&e))?;
             for item in page.data() {
                 if !matches!(item.verify(), Ok(true)) {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 if !item.is_deleted()
                     && (!unseen.remove(item.uid()) || known.items[item.uid()].etag() != item.etag())
                 {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
             let next = page.stoken().map(str::to_owned);
             if page.done() {
-                return Ok(next.filter(|_| unseen.is_empty()));
+                return Ok(unseen.is_empty());
             }
             if next.is_none() || next == token {
-                return Ok(None);
+                return Ok(false);
             }
             token = next;
         }
-        Ok(None)
+        Ok(false)
     }
-}
 
-fn outcome(root: &Collection, result: std::result::Result<(), SdkError>) -> ListOutcome {
-    let status = match result {
-        Ok(()) => ListStatus::Done,
-        Err(SdkError::Conflict(_)) => ListStatus::Conflict,
-        Err(_) => ListStatus::Unconfirmed,
-    };
-    ListOutcome {
-        id: root.uid().to_owned(),
-        status,
+    fn outcome(
+        &self,
+        root: &Collection,
+        result: std::result::Result<(), SdkError>,
+    ) -> Attempt<ListOutcome> {
+        let status = match result {
+            Ok(()) => ListStatus::Done,
+            Err(error) => {
+                let failure = self.failure(&error);
+                if matches!(failure, Failure::SessionEnded) {
+                    return Err(failure);
+                }
+                if self.session.last_was_unanswered() {
+                    ListStatus::Unconfirmed
+                } else if matches!(failure, Failure::Offline) {
+                    return Err(failure);
+                } else if matches!(error, SdkError::Conflict(_)) {
+                    ListStatus::Conflict
+                } else {
+                    ListStatus::Refused
+                }
+            }
+        };
+        Ok(ListOutcome {
+            id: root.uid().to_owned(),
+            status,
+        })
     }
 }
