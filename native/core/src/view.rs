@@ -668,7 +668,7 @@ impl View {
 }
 
 /// `#RRGGBB`. Some clients add the opacity, which is left out.
-fn read_color(color: &str) -> Option<String> {
+pub(crate) fn read_color(color: &str) -> Option<String> {
     let digits = color.strip_prefix('#')?;
     let is_color =
         matches!(digits.len(), 6 | 8) && digits.bytes().all(|digit| digit.is_ascii_hexdigit());

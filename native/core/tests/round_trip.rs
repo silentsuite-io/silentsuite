@@ -477,6 +477,38 @@ fn tasks_and_contacts_go_both_ways() {
     let deleted = client.delete_contact(shown.contact_id, shown.revision, None);
     assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");
+    wait_until("the complete list", || phase(&client) == SyncPhase::Idle);
+    let last = block_on(client.list_controls(lists[0].id.clone())).unwrap();
+    assert_eq!(last.delete_block, Some(ListBlock::LastOne));
+    let create = client.create_list(ListKind::Note, "Ideas".into(), "#975310".into());
+    let created = block_on(create).unwrap();
+    assert_eq!(created.status, ListStatus::Done);
+    let id = created.id;
+    let books = || block_on(client.notebooks()).unwrap();
+    let controls = || block_on(client.list_controls(id.clone())).unwrap();
+    wait_until("the new notebook", || {
+        books().iter().any(|book| book.id == id) && controls().can_edit
+    });
+    let original = block_on(client.list_controls(visible[0].notebook_id.clone())).unwrap();
+    assert_eq!(original.delete_block, Some(ListBlock::Unreadable));
+    let change = client.change_list(
+        id.clone(),
+        controls().revision,
+        Some("Plans".into()),
+        Some("#112233".into()),
+    );
+    assert_eq!(block_on(change).unwrap().status, ListStatus::Done);
+    wait_until("the renamed notebook", || {
+        books()
+            .iter()
+            .any(|book| book.id == id && book.name == "Plans" && book.color == "#112233")
+            && controls().can_edit
+    });
+    let delete = client.delete_list(id.clone(), controls().revision);
+    assert_eq!(block_on(delete).unwrap().status, ListStatus::Done);
+    wait_until("the removed notebook", || {
+        books().iter().all(|book| book.id != id)
+    });
     block_on(client.sign_out(false)).unwrap();
 }
 

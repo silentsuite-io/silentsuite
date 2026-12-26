@@ -115,15 +115,27 @@ impl Pending {
 /// Keep other clients' fields byte for byte, including nested values. Refuse a
 /// malformed map instead of replacing it with a new one.
 fn replace_fields(before: &[u8], title: &str, edited_ms: i64) -> Option<Vec<u8>> {
+    edit_metadata(before, Some(title), None, edited_ms)
+}
+
+pub(crate) fn edit_metadata(
+    before: &[u8],
+    name: Option<&str>,
+    color: Option<&str>,
+    edited_ms: i64,
+) -> Option<Vec<u8>> {
     let mut reader = std::io::Cursor::new(before);
     let count = rmp::decode::read_map_len(&mut reader).ok()?;
     let mut kept = Vec::new();
-    let mut size = 2u32;
+    let mut size = 1 + u32::from(name.is_some()) + u32::from(color.is_some());
     for _ in 0..count {
         let start = usize::try_from(reader.position()).ok()?;
         let key: String = rmp_serde::from_read(&mut reader).ok()?;
         let _: serde::de::IgnoredAny = rmp_serde::from_read(&mut reader).ok()?;
-        if key != "name" && key != "mtime" {
+        if key != "mtime"
+            && (key != "name" || name.is_none())
+            && (key != "color" || color.is_none())
+        {
             let end = usize::try_from(reader.position()).ok()?;
             kept.extend_from_slice(before.get(start..end)?);
             size = size.checked_add(1)?;
@@ -135,8 +147,12 @@ fn replace_fields(before: &[u8], title: &str, edited_ms: i64) -> Option<Vec<u8>>
     let mut result = Vec::new();
     rmp::encode::write_map_len(&mut result, size).ok()?;
     result.extend(kept);
-    result.extend(rmp_serde::to_vec(&"name").ok()?);
-    result.extend(rmp_serde::to_vec(&title).ok()?);
+    for (key, value) in [("name", name), ("color", color)] {
+        if let Some(value) = value {
+            result.extend(rmp_serde::to_vec(&key).ok()?);
+            result.extend(rmp_serde::to_vec(&value).ok()?);
+        }
+    }
     result.extend(rmp_serde::to_vec(&"mtime").ok()?);
     result.extend(rmp_serde::to_vec(&edited_ms).ok()?);
     Some(result)

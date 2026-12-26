@@ -145,6 +145,29 @@ pub(crate) fn keep_change<T: Clone + PartialEq>(typed: &mut T, base: &T, now: &T
     }
 }
 
+pub(crate) enum ListEdit {
+    Create(ListKind, String, String),
+    Change(String, String, Option<String>, Option<String>),
+    Delete(String, String),
+}
+
+impl ListEdit {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let (name, color) = match self {
+            Self::Create(_, name, color) => (Some(name), Some(color)),
+            Self::Change(_, _, name, color) => (name.as_ref(), color.as_ref()),
+            Self::Delete(..) => return Ok(()),
+        };
+        if (name.is_none() && color.is_none())
+            || name.is_some_and(|s| s.trim().is_empty())
+            || color.is_some_and(|s| s.len() != 7 || crate::view::read_color(s).is_none())
+        {
+            return Err(crate::days::invalid("invalid list name or color"));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
