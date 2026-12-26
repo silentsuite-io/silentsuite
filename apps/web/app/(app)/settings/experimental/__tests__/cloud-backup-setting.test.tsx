@@ -138,6 +138,19 @@ describe('connecting', () => {
     expect(sent[0]!.body.target).toMatchObject({ url, username: '', nextcloud: true })
   })
 
+  it.each(['/remote.php/dav/files/me/s/Archive/', '/remote.php/dav/files/s/Archive', '/public.php/dav/files/token/s/Archive'])(
+    'keeps the user name for the explicit DAV path %s', async (path) => {
+      await openForm()
+      const url = 'https://cloud.example.test' + path
+      type('Server address or folder link', url)
+      type('User name', 's')
+      type('App password', SECRET)
+      press('Connect')
+      await waitFor(() => expect(sent).toHaveLength(1))
+      expect(sent[0]!.body.target).toMatchObject({ url, username: 's', nextcloud: true })
+    },
+  )
+
   it('takes the full folder address of another WebDAV server', async () => {
     await openForm()
     fireEvent.change(screen.getByLabelText('Cloud'), { target: { value: 'webdav' } })
