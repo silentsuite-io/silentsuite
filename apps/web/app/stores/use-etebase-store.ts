@@ -7536,7 +7536,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // A conflict can refresh the cache before the list, or the list refresh can fail.
       if (options?.expectedRevision && options.expectedRevision !== revision) return refuseChanged()
       if (options?.shownTask) {
-        const matches = await holdsTaskBase(core, item, core.serializeTask(options.shownTask)).catch(() => false)
+        const shown = core.serializeTask(options.shownTask)
+        let matches = await holdsTaskBase(core, item, shown).catch(() => false)
+        // The list can show our own queued edit over the saved revision. Only that
+        // exact edit on this revision can be replaced by the delete.
+        if (!matches && revision && get().offlineCopy) {
+          const pending = await readOutstanding({ collectionType: 'tasks', itemUid }, offlineQueueGuard).catch(() => [])
+          const edit = pending.length === 1 ? pending[0] : undefined
+          matches = edit?.type === 'sealed-update' && edit.collectionUid === collection.uid &&
+            edit.expectedEtag === revision && await taskEditContent(edit, offlineQueueGuard).catch(() => undefined) === shown
+        }
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         if (!matches) return refuseChanged()
       }

@@ -401,7 +401,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
 
       deleteTask: async (id: string) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
-        const taskToDelete = get().tasks.find((t) => t.id === id)
+        const shown = get().tasks.find((t) => t.id === id)
         set((state) => ({ tasks: state.tasks.filter((t) => t.id !== id) }))
 
         // Yield only for a pending create, and drop the sync if another account
@@ -411,11 +411,12 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return false
         // An edit made here just before is no other device's: the delete follows it.
-        const saving = taskToDelete && savingTaskEdits.get(taskToDelete)
+        const saving = shown && savingTaskEdits.get(shown)
         if (saving) {
           await saving.catch(() => false)
           if (!isCurrentAccountEpoch(accountEpoch)) return false
         }
+        const taskToDelete = shown && beforeRefusedEdits(shown)
         // Sync to Etebase
         const etebase = useEtebaseStore.getState()
         if (etebase.account) {

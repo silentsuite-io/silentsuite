@@ -369,3 +369,15 @@ it('refuses a second task delete if the changed version could not be displayed',
   await item.remove()
   expect(await item.read()).toBeNull()
 })
+
+it.each(['offline', 'denied'])('allows a delete after a pending task edit fails (%s)', async failure => {
+  const item = await bothDevicesShow('task')
+  if (failure === 'offline') server.offline = true
+  else server.writeDenied.add(useEtebaseStore.getState().itemCollectionMap.get(item.id)!)
+  const saving = item.save({ title: 'Local edit' })
+  const removing = item.remove()
+  expect(await saving).toBe(false)
+  expect(await removing).toBe(failure === 'offline' ? 'queued' : false)
+  expect(item.shown()).toEqual(failure === 'offline' ? [] : [{ title: 'Base', description: 'Base text' }])
+  expect(showErrorToast).not.toHaveBeenCalledWith('Not deleted: this task changed on another device.')
+})

@@ -1935,6 +1935,27 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect((await serverTexts())[0]?.text).toContain('STATUS:COMPLETED')
     })
 
+    it('replaces a queued task edit with a delete at the same revision', async () => {
+      const { task } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local edit' })).toBe('queued')
+      const [edit] = await getAll(queueGuard())
+      expect(await useTaskStore.getState().deleteTask(task.id)).toBe('queued')
+      expect(await getAll(queueGuard())).toMatchObject([{ type: 'delete', expectedEtag: edit!.expectedEtag }])
+    })
+
+    it('does not use a queued task edit to delete a newer revision', async () => {
+      const { task, peerEdit, manager, serverTexts } = await existingTask()
+      fault = 'offline-before-apply'
+      expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local edit' })).toBe('queued')
+      fault = 'none'
+      await peerEdit()
+      const fresh = await manager.fetch(task.id)
+      useEtebaseStore.setState(s => ({ itemCache: new Map(s.itemCache).set(task.id, fresh) }))
+      expect(await useTaskStore.getState().deleteTask(task.id)).toBe(false)
+      expect((await serverTexts())[0]?.text).toContain('SUMMARY:Peer edit')
+    })
+
     it.each([false, true])('keeps an existing task edit encrypted when the network drops (conflict %s)', async conflict => {
       const { task, serverTexts, peerEdit } = await existingTask()
       fault = 'offline-before-apply'
