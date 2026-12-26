@@ -110,8 +110,7 @@ final class KeyboardTests: AppTestCase {
         var reached: Set<[Int]> = []
         var way: [String] = []
         var first: Set<[Int]>?
-        // The contact card also has selectable text stops between its links.
-        for _ in 0..<(all.count * 2 + 10) {
+        for _ in 0..<all.count + 10 {
             app.typeKey(.tab, modifierFlags: [])
             let focused = controls().filter(\.hasFocus)
             let here = Set(focused.map(\.path))

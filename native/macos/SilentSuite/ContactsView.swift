@@ -9,7 +9,9 @@ struct ContactsView: View {
 
     var body: some View {
         let shown = model.contacts.filter { !state.hidden.contains($0.bookId) }
-        HSplitView {
+        // Keep both columns in the window's Tab order. A split view creates a separate
+        // key loop for the card, trapping focus after the last contact link.
+        HStack(spacing: 0) {
             List(shown, id: \.id, selection: $selection) { row($0) }
                 .scrollContentBackground(.hidden)
                 .accessibilityLabel("Contacts")
@@ -30,7 +32,9 @@ struct ContactsView: View {
                     open(contact)
                     return .handled
                 }
-                .frame(minWidth: 200, idealWidth: 260, maxWidth: 360)
+                .frame(minWidth: 200, idealWidth: 320, maxWidth: 384)
+                .focusSection()
+            Look.border.frame(width: 1)
             Group {
                 if let contact = shown.first(where: { $0.id == selection }) {
                     ContactCard(client: model.client, contact: contact, edit: { open(contact) },
@@ -41,6 +45,7 @@ struct ContactsView: View {
                 }
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            .focusSection()
         }
         .overlay {
             if shown.isEmpty {
