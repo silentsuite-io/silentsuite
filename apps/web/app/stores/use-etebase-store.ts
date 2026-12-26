@@ -2343,7 +2343,7 @@ async function readNotebookFresh(core: typeof import('@silentsuite/core'), accou
 
 // Only the client knows which items are notes. Count against a fresh
 // notebook and submit its stoken so two devices cannot both take slot ten.
-async function commitNewNotes(
+export async function commitNewNotes(
   core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void,
 ) {
   assertGuard()
@@ -3747,13 +3747,17 @@ function collectionItemNoun(type: CollectionTypeKey): string {
 }
 
 async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAccountGuard, replay = false) {
+  return count <= await remainingNotePlaces(uid, guard, replay)
+}
+
+export async function remainingNotePlaces(uid: string, guard: OfflineQueueAccountGuard, replay = false) {
   const usage = currentUsage()
-  if (usage?.incomingCollections.includes(uid)) return true
+  if (usage?.incomingCollections.includes(uid)) return Infinity
   const { useNoteStore } = await import('./use-note-store')
   const entries = replay ? [] : await getQueuedMutations(guard)
   const state = useEtebaseStore.getState()
   assertOfflineQueueAccountGuard(guard, state)
-  if (state.domainLoadState.notes !== 'loaded') return false
+  if (state.domainLoadState.notes !== 'loaded') return -1
   const ids = new Set(ownNotes(useNoteStore.getState().notes, usage).map(note => note.id))
   // A replayed create is in the SDK cache before the Notes view refreshes.
   for (const [id, type] of state.itemTypeMap) {
@@ -3763,7 +3767,7 @@ async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAc
     if (entry.type === 'create' && entry.collectionType === 'notes'
       && !usage?.incomingCollections.includes(entry.collectionUid ?? '')) ids.add(entry.confirmedTargetUid ?? entry.tempId ?? entry.id)
   }
-  return ids.size + count <= FREE_NOTES
+  return Math.max(0, FREE_NOTES - ids.size)
 }
 
 function freeLimit(message: string, feature?: PremiumFeature) {
@@ -3903,7 +3907,7 @@ function withRequestTimeout<T>(request: Promise<T>, ms: number, error: Error): P
   return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
 }
 
-function withFileImportTimeout<T>(request: Promise<T>): Promise<T> {
+export function withFileImportTimeout<T>(request: Promise<T>): Promise<T> {
   return withRequestTimeout(request, FILE_IMPORT_TIMEOUT_MS, new FileImportTimeoutError())
 }
 

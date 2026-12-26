@@ -73,7 +73,10 @@ export default defineConfig({
             {
               text: 'Notes',
               link: '/user-guide/notes',
-              items: [{ text: 'What the Server Sees', link: '/user-guide/notes-server-sees' }],
+              items: [
+                { text: 'Import Markdown Notes', link: '/user-guide/import-notes' },
+                { text: 'What the Server Sees', link: '/user-guide/notes-server-sees' },
+              ],
             },
             { text: 'External Sharing', link: '/user-guide/external-sharing' },
             { text: 'Connected Calendars', link: '/user-guide/connected-calendars' },

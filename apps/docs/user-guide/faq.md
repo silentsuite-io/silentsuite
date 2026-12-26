@@ -49,7 +49,7 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 ### Are imports and exports also private?
 
-Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
+Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Your browser also encrypts [Markdown notes you import](./import-notes.md) and decrypts notes you export.
 
 ## Apps & Devices
 
@@ -104,4 +104,4 @@ No. An account belongs to a single server, which you pick when you sign up. To m
 
 If you import your contacts and turn on **Birthdays** on the new server, skip the old Birthdays calendar file. SilentSuite generates those events from contacts, so importing the file too can give you duplicate birthdays.
 
-SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [open Notes](./notes.md#open-notes) there and [create the note](./notes.md#create-a-note). Then type its title and paste in the text that follows the header at the top of its file.
+Before leaving the old server, [export your notebooks](./notes.md#export). Unzip the archive and [import the Markdown files](./import-notes.md) on the new server. Select **Restore SilentSuite export headers** to recover the original titles and dates.

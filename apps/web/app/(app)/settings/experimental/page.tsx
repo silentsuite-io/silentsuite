@@ -16,6 +16,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
+import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
@@ -62,6 +63,7 @@ function ExperimentalSettings() {
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}
+          <NoteImportSetting />
           {!isIOSStore && <GoogleImportSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}
