@@ -71,10 +71,9 @@ SIGN_IN_FAILED_MESSAGE = (
 _WRONG_CREDENTIALS_DETAILS = frozenset(
     {"User not found", "Wrong password for user.", "Unauthorized"}
 )
-# Connection, DNS, TLS and timeout failures carry reqwest's error text, which
-# starts with one of these. The two exact texts are the SDK's fallback for a
-# 5xx (gateway or server down) without a readable detail.
-_UNREACHABLE_PREFIXES = ("error sending request", "request or response body error")
+# The SDK's fallback for a 5xx (gateway or server down) without a readable
+# detail. Failures without a reply start with
+# ``etebase_transport.UNREACHABLE_PREFIXES``.
 _UNREACHABLE_DETAILS = frozenset({"Temporary server error", "Server error"})
 # Replies that cannot come from a SilentSuite server are recognized by
 # ``etebase_transport.is_not_silentsuite_reply``, which the relayed sign-in
@@ -91,10 +90,10 @@ def _auth_error_message(exc):
     if isinstance(exc, (etebase_transport.ClientCertificateError, etebase_transport.MfaError)):
         return exc.user_message
     if isinstance(exc, _etebase_sdk.Error):
-        error_text = str(exc)
+        error_text = etebase_transport.sdk_error_detail(exc)
         if error_text in _WRONG_CREDENTIALS_DETAILS:
             return WRONG_CREDENTIALS_MESSAGE
-        if error_text in _UNREACHABLE_DETAILS or error_text.startswith(_UNREACHABLE_PREFIXES):
+        if error_text in _UNREACHABLE_DETAILS or error_text.startswith(etebase_transport.UNREACHABLE_PREFIXES):
             return UNREACHABLE_MESSAGE
         if etebase_transport.is_not_silentsuite_reply(error_text):
             return NOT_SILENTSUITE_MESSAGE

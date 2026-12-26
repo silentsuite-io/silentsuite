@@ -1,21 +1,11 @@
 import type { AnnualOffer } from './billing-v2'
 import { annualOfferAnalyticsDimensions, type AnnualOfferAnalyticsDimensions } from './annual-offer-presentation'
 
-// The fixed channel and link labels a signup page address may keep in its pageview,
-// the same list silentsuite.io uses. Matching is exact and anything else is dropped,
-// so no free text, person or account can be named here.
-export const CAMPAIGN_SOURCES = [
-  'selfhst', 'x', 'twitter', 'hacker-news', 'lobsters', 'reddit', 'alternativeto', 'product-hunt',
-  'privacytools', 'indie-media', 'privacy-media', 'silent-suite', 'mastodon', 'nostr', 'bluesky', 'lemmy', 'ads',
-] as const
-export const CAMPAIGN_NAMES = [
-  'beta-2026-q2',
-  'c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12',
-  'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24',
-  'c25', 'c26', 'c27', 'c28', 'c29', 'c30', 'c31', 'c32', 'c33', 'c34', 'c35', 'c36',
-  'c37', 'c38', 'c39', 'c40', 'c41', 'c42', 'c43', 'c44', 'c45', 'c46', 'c47', 'c48',
-  'c49', 'c50', 'c51', 'c52', 'c53', 'c54', 'c55', 'c56', 'c57', 'c58', 'c59', 'c60',
-] as const
+// The source and link labels a signup page address may keep in its pageview, by the
+// same rules as silentsuite.io. A value has to look like a label: email addresses,
+// UUIDs and free text do not match and are dropped.
+const CAMPAIGN_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const CAMPAIGN_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
@@ -32,7 +22,7 @@ export type SignupPageviewPayload = {
   domain: 'app.silentsuite.io'
   name: 'pageview'
   url: string
-  referrer?: CanonicalReferrer
+  referrer?: string
 }
 
 export const SIGNUP_ANALYTICS_PATHS = ['/signup', '/signup/pending-payment', '/signup/success', '/signup/cancel'] as const
@@ -40,23 +30,6 @@ type SignupAnalyticsPath = typeof SIGNUP_ANALYTICS_PATHS[number]
 
 export type PaymentMethod = 'stripe' | 'btcpay' | 'unknown'
 export type CheckoutOutcome = 'returned' | 'cancelled' | 'failed' | 'pending'
-export const CANONICAL_REFERRERS = [
-  'https://www.google.com/',
-  'https://www.bing.com/',
-  'https://duckduckgo.com/',
-  'https://search.brave.com/',
-  'https://www.ecosia.org/',
-  'https://x.com/',
-  'https://www.reddit.com/',
-  'https://github.com/',
-  'https://mastodon.social/',
-  'https://bsky.app/',
-  'https://alternativeto.net/',
-  'https://www.privacyguides.org/',
-  'https://news.ycombinator.com/',
-] as const
-export type CanonicalReferrer = typeof CANONICAL_REFERRERS[number]
-
 // Fixed hosted signup milestones, in funnel order. Values name a step only; they
 // never carry an email, an identifier, an error or a form value. A finished signup
 // sends `completed` and, when it is Free or Premium paid upfront, the matching value.
@@ -108,18 +81,20 @@ type SignupStepPayload = {
 }
 export type CommercialEventPayload = PlanSelectedPayload | CheckoutInitiatedPayload | CheckoutReturnedPayload | SubscriptionManagementEntryPayload | SignupStepPayload
 
-// A repeated key is ambiguous and dropped; case and encoding variants do not match.
-function listedValue(params: URLSearchParams, key: string, allowed: readonly string[]): string | undefined {
+// A repeated key is ambiguous and dropped.
+function campaignLabel(params: URLSearchParams, key: string): string | undefined {
   const values = params.getAll(key)
-  return values.length === 1 && allowed.includes(values[0]) ? values[0] : undefined
+  if (values.length !== 1) return undefined
+  const value = values[0].toLowerCase()
+  return CAMPAIGN_LABEL.test(value) && !CAMPAIGN_ID.test(value) ? value : undefined
 }
 
 export function sanitizedSignupPageUrl(rawUrl: string): string {
   const current = new URL(rawUrl)
   if (current.origin === 'https://app.silentsuite.io' && current.pathname === '/signup') {
     return taggedSignupUrl(
-      listedValue(current.searchParams, 'utm_source', CAMPAIGN_SOURCES),
-      listedValue(current.searchParams, 'utm_campaign', CAMPAIGN_NAMES),
+      campaignLabel(current.searchParams, 'utm_source'),
+      campaignLabel(current.searchParams, 'utm_campaign'),
     )
   }
   const path: SignupAnalyticsPath = SIGNUP_ANALYTICS_PATHS.includes(current.pathname as SignupAnalyticsPath)
@@ -166,14 +141,23 @@ function hasNonCanonicalAuthoritySyntax(raw: string): boolean {
   return !authority || !isCanonicalDnsAuthority(authority)
 }
 
-export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined {
+// IP addresses and names that only exist inside a private network do not match.
+const SITE_REFERRER = /^https:\/\/(?!.*\.(?:local|localdomain|lan|internal|home|home\.arpa)\/$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
+const APP_REFERRER = /^android-app:\/\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\/?$/
+
+/**
+ * The site or Android app a visit came from: a bare origin or package, never a path,
+ * query, credential, port or IP address. Services with several domains share one origin.
+ */
+export function canonicalizeReferrer(raw: string): string | undefined {
   if (!raw) return undefined
   if (hasNonCanonicalRawSyntax(raw)) return undefined
+  if (APP_REFERRER.test(raw)) return raw.endsWith('/') ? raw : `${raw}/`
   try {
     const url = new URL(raw)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
     const host = url.hostname.toLowerCase()
-    if (url.username || url.password || hasExplicitPort(raw) || hasNonCanonicalAuthoritySyntax(raw) || host === 'localhost' || host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host) || host.includes('xn--')) return undefined
+    if (url.username || url.password || hasExplicitPort(raw) || hasNonCanonicalAuthoritySyntax(raw)) return undefined
     if (GOOGLE_SEARCH_DOMAINS.some((domain) => hostMatches(host, domain))) return 'https://www.google.com/'
     if (hostMatches(host, 'bing.com')) return 'https://www.bing.com/'
     if (hostMatches(host, 'duckduckgo.com')) return 'https://duckduckgo.com/'
@@ -187,7 +171,8 @@ export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined
     if (hostMatches(host, 'alternativeto.net')) return 'https://alternativeto.net/'
     if (hostMatches(host, 'privacyguides.org')) return 'https://www.privacyguides.org/'
     if (host === 'news.ycombinator.com') return 'https://news.ycombinator.com/'
-    return undefined
+    const origin = `https://${host}/`
+    return SITE_REFERRER.test(origin) ? origin : undefined
   } catch {
     return undefined
   }
@@ -195,8 +180,8 @@ export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined
 
 export function buildSignupPageviewPayload(rawUrl: string, rawReferrer: string): SignupPageviewPayload {
   const url = sanitizedSignupPageUrl(rawUrl)
-  // The label already names the channel; without a referrer the relay's list stays short.
-  const referrer = url.includes('?') ? undefined : canonicalizeReferrer(rawReferrer)
+  // The other pages are reached from a payment provider, which is not where the visit came from.
+  const referrer = new URL(url).pathname === '/signup' ? canonicalizeReferrer(rawReferrer) : undefined
   return {
     domain: 'app.silentsuite.io',
     name: 'pageview',

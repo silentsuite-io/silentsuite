@@ -130,7 +130,7 @@ SYNC_CORE_DOWNLOAD = {
     "uses": DOWNLOAD,
     "with": {"name": SYNC_CORE_ARTIFACT, "path": "android/app/src/androidTest/jniLibs"},
 }
-SYNC_CORE_CONSUMERS = ("build-pr", "account-recreation-runtime")
+SYNC_CORE_CONSUMERS = ("build-pr", "account-recreation-runtime", "registry-process-boundary")
 CONCURRENCY = {
     "group": (
         "${{ github.workflow }}-${{ github.event_name == 'pull_request' && "

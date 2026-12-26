@@ -146,7 +146,7 @@ internal class WebSettingsActions(
 
     fun systemOnly(row: ExactAccountIdentity, type: String): Boolean {
         val state = SystemSyncPolicy(activity).read(Account(row.name, row.type), row.creationId) ?: return false
-        return state.readable && state.types[SystemSyncPolicy.Type.valueOf(type.uppercase())]?.mode == SystemSyncPolicy.Mode.ANDROID_ONLY
+        return state.readable && !state.visible(SystemSyncPolicy.Type.valueOf(type.uppercase()))
     }
 
     fun resume() {
@@ -222,10 +222,10 @@ internal class WebSettingsActions(
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
                 Operation.saveSetupModes -> {
-                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                    val modes = SystemSyncPolicy.setupModes(SystemSyncPolicy.Type.entries.associateWith { type ->
                         if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
                         else SystemSyncPolicy.Mode.WEB_ONLY
-                    }
+                    }, taskApp = TaskProviderHandling.wantedForSyncPolicy(activity) != null)
                     if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
                         done()
                         activity.endSetup(WebAppActivity.SetupOutcome.SAVED)
@@ -312,9 +312,9 @@ internal class WebSettingsActions(
                         if (!allowed()) return
                         // Read the current modes after any disk work, never before it.
                         val result = runCatching {
-                            val types = sync().types
+                            val state = sync()
                             JSONObject().apply {
-                                types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
+                                state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
                                 put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                                 if (binding != null) put("offlineBinding", binding)

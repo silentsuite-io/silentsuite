@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Could not sync your dismissal. You may see these notes on another device."
   },
+  "PastDueCancel": {
+    "endsNow": "Your subscription ends now and nothing more is charged.",
+    "cancelled": "Your subscription was cancelled."
+  },
   "NowFree": {
     "title": "SilentSuite is now free",
     "keep": "Keep using SilentSuite on the Free plan. No card and no time limit.",
@@ -21,6 +25,8 @@
     "close": "Close"
   },
   "Premium": {
+    "yourPlan": "Your plan",
+    "storage": "Storage",
     "title": "Get more with Premium",
     "short": "Premium",
     "price": "{price} a month, billed yearly",
@@ -164,8 +170,7 @@
     "attention": "Needs attention",
     "syncFailed": "Sync failed",
     "off": "Off",
-    "editMenu": "Edit menu",
-    "finishMenu": "Done",
+    "syncOverview": "Sync overview",
     "webOnly": "In app",
     "androidOnly": "External app",
     "both": "Both",
@@ -569,7 +574,7 @@
     },
     "syncNow": "Sync now",
     "permissions": "Check permissions",
-    "lastSuccess": "Last successful sync · {time}",
+    "lastSuccess": "Last synced · {time}",
     "allTypes": "All synced types",
     "noApp": "Couldn’t open a compatible app.",
     "loadFailed": "Sync information is unavailable.",
@@ -620,7 +625,6 @@
     "next": "Next"
   },
   "AndroidSettings": {
-    "notRecommended": "Not recommended",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
@@ -1005,6 +1009,8 @@
   "CalendarViewsConnected": {
     "label": "Connected calendars",
     "unavailable": "Connected calendars could not be refreshed.",
+    "unrestoredDraft": "An unconfirmed calendar change could not be restored. Check this calendar before creating another event.",
+    "dismissError": "Could not dismiss this draft. Sync and try again.",
     "lastConfirmed": "Last confirmed exchange {date}",
     "awaitingFirst": "Awaiting first exchange",
     "controlStates": {
@@ -1598,7 +1604,7 @@
     "welcomeTitle": "Welcome to SilentSuite",
     "recommended": "Recommended",
     "usual": "Use the recommended setup",
-    "usualDetail": "Calendar and contacts in your phone’s apps. Tasks and notes in SilentSuite.",
+    "usualDetail": "Calendar, contacts and tasks in your phone’s apps. Notes in SilentSuite.",
     "custom": "Choose yourself",
     "customDetail": "Decide for each one.",
     "contacts": "Contacts",
@@ -1627,8 +1633,8 @@
         "detail": "Your SilentSuite contacts appear in the contacts app you already use, and their names show when they call. View, add, change and delete them there. Other apps with contacts access can read them too."
       },
       "tasks": {
-        "lead": "Stay in SilentSuite",
-        "detail": "View, add, change and delete your tasks here in this app. Other apps on your phone cannot read them."
+        "lead": "Synced with your tasks app",
+        "detail": "View, add, change and delete them in Tasks.org or OpenTasks. Without one of these apps, your tasks stay in SilentSuite. Other apps with tasks access can read them too."
       },
       "notes": {
         "lead": "Stay in SilentSuite",

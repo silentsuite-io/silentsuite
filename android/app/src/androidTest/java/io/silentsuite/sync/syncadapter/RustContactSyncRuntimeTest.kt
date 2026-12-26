@@ -176,6 +176,99 @@ class RustContactSyncRuntimeTest {
         assertTrue(next.rows.none { it.pending })
     }
 
+    /** Rust learns with each page which contacts have changes on the phone. These changes come after that. */
+    @Test fun editsAfterThePageWasReadAreKept() {
+        val (kotlin, rust) = pair(card("First"), card("Edited"), card("Edited and gone"))
+        both(kotlin, rust)
+        for (side in listOf(kotlin, rust)) {
+            side.changeOnServer("First") { it.replace("FN:First", "FN:First\r\nNOTE:From the server") }
+            side.changeOnServer("Edited") { it.replace("FN:Edited", "FN:Edited\r\nNOTE:From the server") }
+            side.removeOnServer("Edited and gone")
+            side.forgetListing()
+        }
+        val kept = listOf(kotlin, rust).map { side ->
+            fixture.atLog("Updating local address book resource", 1, {
+                side.edit("Edited") { note = "Meanwhile" }
+                side.edit("Edited and gone") { note = "Still wanted" }
+            }) { side.sync() }
+        }
+        assertEquals(kept[0], kept[1])
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(listOf("Edited", "Edited and gone"), kept[0].rows.filter { it.pending }.map { name(it.text) }.sorted())
+        val next = both(kotlin, rust)
+        assertTrue("NOTE:From the server" in next.card("First"))
+        assertTrue("NOTE:Meanwhile" in next.card("Edited"))
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
+        assertTrue(next.rows.none { it.pending })
+    }
+
+    /** The first side always syncs with Kotlin. The other two switch after every sync, one the other way round. */
+    @Test fun anAddressBookCanSwitchBetweenTheTwoAfterEverySync() {
+        fake.itemPageSize = 2
+        val sides = List(3) {
+            Side(false, fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK).also {
+                fixture.add(it, card("Ada", "CATEGORIES:Home"), "not a vCard", card("Grace"), card("Removed"), group("Team", "Ada", "Grace"))
+            })
+        }
+        var round = 0
+        fun sync(before: (Side) -> Unit = {}): Result {
+            val results = sides.mapIndexed { index, side ->
+                side.rust = index > 0 && (round + index) % 2 == 0
+                side.sync { before(side) }
+            }
+            round++
+            assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
+            for (result in results) assertEquals("sync $round", results[0], result)
+            return results[0]
+        }
+        val first = sync()
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, first.outcome)
+        assertEquals(1, first.failed)
+
+        for (side in sides) {
+            side.edit("Ada") { note = "Edited"; categories += "Work" }
+            side.remove("Removed")
+            side.insert("New", "Home")
+            side.join("New", "Team")
+            side.changeOnServer(null) { card("Repaired") }
+            side.changeOnServer("Grace") { it.replace("FN:Grace", "FN:Grace\r\nNOTE:From the server") }
+        }
+        val second = sync()
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, second.outcome)
+        assertEquals(0, second.failed)
+        assertEquals(listOf("Ada", "Grace", "New", "Repaired", "Team"), second.names)
+        // The first sync never got to the group's members, so the group itself waits for the next upload.
+
+        // The server takes the upload, but its answer is lost: the other sync must not send a second copy.
+        for (side in sides) {
+            side.insert("Newer")
+            side.leave("Grace", "Team")
+            side.join("Newer", "Team")
+        }
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, sync { fake.loseAnswer("POST", it.batchPath) }.outcome)
+        for (side in sides) side.edit("Newer") { note = "Edited" }
+        val repeated = sync()
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, repeated.outcome)
+        assertEquals(1, repeated.names.count { it == "Newer" })
+        assertTrue("NOTE:Edited" in repeated.card("Newer"))
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:New", "MEMBER:Newer"), repeated.members("Team"))
+
+        // A listing that stops after its first page.
+        for (side in sides) {
+            fixture.add(side.remote, card("Late 1"), card("Late 2"), card("Late 3"))
+            side.renameGroup("Work", "Office")
+            fake.stallItemList(side.remote.uid, FakeEtebaseServer.Stall.NO_CURSOR)
+        }
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, sync().outcome)
+        for (side in sides) fake.stallItemList(side.remote.uid, null)
+        val complete = sync()
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, complete.outcome)
+        assertEquals(listOf("Home", "Office"), complete.labels)
+        assertEquals(9, complete.rows.size)
+        assertTrue(complete.rows.none { it.pending })
+        assertEquals("nothing is sent or applied again", complete.copy(sent = emptyList()), sync())
+    }
+
     @Test fun anEditWithUnknownLabelsWaitsForTheServersLabels() {
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"), group("Team", "Grace"))
         both(kotlin, rust)
@@ -252,13 +345,13 @@ class RustContactSyncRuntimeTest {
         assertTrue(sent.rows.none { it.pending })
     }
 
-    /** Times whole first downloads. `-e listingEvents 500` sets the size. */
+    /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
         fixture.add(remote, *Array(count) { card("Contact $it", "TEL;TYPE=cell:+1555$it", "CATEGORIES:Label ${it % 5}") })
         val times = Bundle()
-        val results = listOf(false, true, true, false).mapIndexed { index, rust ->
+        val results = fixture.timedOrder.mapIndexed { index, rust ->
             val side = Side(rust, remote)
             side.sync().also { times.putLong("contacts${index}${side.label}Ms", side.lastMs) }
         }
@@ -281,8 +374,8 @@ class RustContactSyncRuntimeTest {
         fun members(group: String) = card(group).filter { it.startsWith("MEMBER:") }
     }
 
-    private inner class Side(private val rust: Boolean, val remote: Collection) {
-        val label = if (rust) "Rust" else "Kotlin"
+    private inner class Side(var rust: Boolean, val remote: Collection) {
+        val label get() = if (rust) "Rust" else "Kotlin"
         private val account = fixture.newAccount()
         private val settings = AccountSettings(context, account)
         private val cache = EtebaseLocalCache.getInstance(context, account.name)

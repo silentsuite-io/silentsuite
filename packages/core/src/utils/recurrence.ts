@@ -209,33 +209,245 @@ function moveUntil(value: string, days: number, from: number, to: number, zone: 
   return !/T/i.test(value) ? text.slice(0, 8) : utc ? `${text}Z` : text;
 }
 
+const dayOf = (civil: number): number => Math.floor(civil / DAY_MS);
+const weekdayOf = (day: number): string => Object.keys(DAY_MAP)[new Date(day * DAY_MS).getUTCDay()]!;
+
+/** A rule's new BY parts after one of its dates moved, and where each of its dates goes. Dates are civil day numbers. */
+interface MovedSelectors {
+  parts: string[];
+  /** Undefined when the moved date does not exist in that month (a 31st). */
+  target: (day: number) => number | undefined;
+  /** The rule names several days, and only one of them moved. */
+  several: boolean;
+  /** Days (at most) by which the days that did not move follow. */
+  others: number;
+}
+
+/** `parts` with the `name` part set in place, or added. */
+function withPart(parts: string[], name: string, value: string): string[] {
+  const own = (part: string) => part.toUpperCase().startsWith(`${name}=`);
+  return parts.some(own) ? parts.map((part) => (own(part) ? `${name}=${value}` : part)) : [...parts, `${name}=${value}`];
+}
+
+/** Weekly rules (and daily ones on named weekdays): only the weekday of `slot` changes. */
+function moveWeekday(parts: string[], rule: RRuleParts, slot: number, days: number): MovedSelectors | undefined {
+  const named = [...new Set(rule.byday!.map((value) => value.toUpperCase()))];
+  const from = weekdayOf(slot);
+  if (named.some((value) => !(value in DAY_MAP)) || !named.includes(from)) return undefined;
+  // The same weekdays in another week: the whole series moves there.
+  if (days % 7 === 0) return { parts, target: (day) => day + days, several: false, others: 0 };
+  const others = named.filter((value) => value !== from);
+  let next = withPart(parts, 'BYDAY', [...new Set(named.map((value) => (value === from ? weekdayOf(slot + days) : value)))].join(','));
+  let otherDays = 0;
+  if (rule.interval > 1 && others.length > 0) {
+    // "Every second week" counts weeks from WKST, so one repetition must stay inside one such week.
+    const inWeek = (value: string) => (DAY_MAP[value]! - (DAY_MAP[rule.wkst!] ?? 1) + 7) % 7;
+    const moved = inWeek(from) + days;
+    const first = Math.min(moved, ...others.map(inWeek));
+    const last = Math.max(moved, ...others.map(inWeek));
+    // A week that starts on the first of the days keeps the others on their dates. When the days no
+    // longer fit in seven, the others follow to the week the date was moved to.
+    if (last - first > 6) otherDays = Math.floor(moved / 7) * 7;
+    else if (first < 0 || last > 6) next = withPart(next, 'WKST', weekdayOf(slot + days + first - moved));
+  }
+  return {
+    parts: next,
+    target: (day) => day + (weekdayOf(day) === from ? days : named.includes(weekdayOf(day)) ? otherDays : 0),
+    several: others.length > 0,
+    others: otherDays,
+  };
+}
+
+/** A day of the month (negative from its end), or with `weekday` its nth such weekday. */
+interface MonthDay { n: number; weekday?: string }
+
+const monthOf = (day: number): number => {
+  const date = new Date(day * DAY_MS);
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
+};
+const monthStart = (month: number): number => dayOf(civilAt(Math.floor(month / 12), month - Math.floor(month / 12) * 12, 1));
+
+function monthDayIn({ n, weekday }: MonthDay, month: number): number | undefined {
+  const first = monthStart(month);
+  const end = monthStart(month + 1);
+  let day = n > 0 ? first + n - 1 : end + n;
+  if (weekday !== undefined) {
+    const ahead = (from: number) => (DAY_MAP[weekday]! - new Date(from * DAY_MS).getUTCDay() + 7) % 7;
+    day = n > 0 ? first + ahead(first) + (n - 1) * 7 : end - 7 + ahead(end - 7) + (n + 1) * 7;
+  }
+  return n !== 0 && day >= first && day < end ? day : undefined;
+}
+
+/** What `old` becomes on the date `day`: the same kind of day, still counted from the month's end where that fits. */
+function monthDayAt(old: MonthDay, day: number): MonthDay {
+  const n = day - monthStart(monthOf(day)) + 1;
+  const left = monthStart(monthOf(day) + 1) - day;
+  if (old.weekday === undefined) return { n: old.n < 0 && left <= 7 ? -left : n };
+  const nth = Math.ceil(n / 7);
+  // Most months have no fifth weekday, so a move onto one means the last.
+  const last = nth === 5 && old.n !== 5;
+  return { n: last ? -1 : old.n < 0 && Math.ceil(left / 7) === -old.n ? old.n : nth, weekday: weekdayOf(day) };
+}
+
+/** Monthly and yearly rules on days of the month or on nth weekdays: only the one on `slot` changes. */
+function moveMonthDay(parts: string[], rule: RRuleParts, start: number, slot: number, days: number): MovedSelectors | undefined {
+  const months = monthOf(slot + days) - monthOf(slot);
+  const yearly = rule.freq === 'YEARLY';
+  const setpos = rule.bysetpos;
+  let items: MonthDay[];
+  if (rule.byday) {
+    if (rule.bymonthday || (setpos && (setpos.length !== 1 || rule.byday.length !== 1))) return undefined;
+    items = rule.byday.map((value) => {
+      const match = /^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/i.exec(value);
+      // "BYDAY=TU;BYSETPOS=2" is another spelling of "BYDAY=2TU".
+      return { n: setpos && match?.[1] ? NaN : Number(setpos ? setpos[0] : match?.[1]), weekday: match?.[2]?.toUpperCase() ?? '' };
+    });
+  } else {
+    if (setpos) return undefined;
+    items = (rule.bymonthday ?? [new Date(start * DAY_MS).getUTCDate()]).map((n) => ({ n }));
+  }
+  if (items.some(({ n }) => !Number.isInteger(n))) return undefined;
+  // Without BYMONTH a yearly rule's days are counted in the year or repeat every month.
+  if (yearly && !rule.bymonth && (rule.byday || rule.bymonthday)) return undefined;
+  let next = parts;
+  if (rule.bymonth && months !== 0) {
+    if (!yearly || rule.bymonth.length > 1) return undefined;
+    next = withPart(next, 'BYMONTH', String(new Date((slot + days) * DAY_MS).getUTCMonth() + 1));
+  }
+  const isOn = (item: MonthDay, day: number) => monthDayIn(item, monthOf(day)) === day;
+  const old = items.find((item) => isOn(item, slot));
+  if (!old) return undefined;
+  const moved = monthDayAt(old, slot + days);
+  const text = (item: MonthDay) => `${setpos ? '' : item.n}${item.weekday ?? ''}`;
+  const values = [...new Set(items.map((item) => text(item === old ? moved : item)))].join(',');
+  if (rule.byday) next = withPart(next, 'BYDAY', values);
+  else if (rule.bymonthday) next = withPart(next, 'BYMONTHDAY', values);
+  if (setpos) next = withPart(next, 'BYSETPOS', String(moved.n));
+  // The other days stay in their months unless the rule only has the months it was moved to.
+  const otherMonths = yearly || rule.interval > 1 ? months : 0;
+  return {
+    parts: next,
+    target: (day) => {
+      if (isOn(old, day)) return monthDayIn(moved, monthOf(day) + months);
+      const other = items.find((item) => isOn(item, day));
+      return other ? monthDayIn(other, monthOf(day) + otherMonths) : day;
+    },
+    several: items.length > 1,
+    others: otherMonths * 31,
+  };
+}
+
+function moveSelectors(rrule: string, start: number, slot: number, days: number): MovedSelectors | undefined {
+  const rule = parseRRule(rrule);
+  const parts = rrule.split(';');
+  const selectors = parts.filter((part) => /^BY/i.test(part)).map((part) => part.split('=')[0]!.toUpperCase());
+  if (rule.freq === 'MONTHLY' || rule.freq === 'YEARLY') {
+    return selectors.every((name) => ['BYMONTH', 'BYMONTHDAY', 'BYDAY', 'BYSETPOS'].includes(name))
+      ? moveMonthDay(parts, rule, start, slot, days)
+      : undefined;
+  }
+  if (selectors.length === 0) return { parts, target: (day) => day + days, several: false, others: 0 };
+  const weekdays = selectors.length === 1 && rule.byday && (rule.freq === 'WEEKLY' || (rule.freq === 'DAILY' && rule.interval === 1));
+  return weekdays ? moveWeekday(parts, rule, slot, days) : undefined;
+}
+
+/** A series after one of its dates was moved to another day. Times are civil ms. */
+export interface RecurrenceMove {
+  rule: string;
+  /** The first date of the new series, a date of `rule`. */
+  start: number;
+  /** Where the date at `civil` goes. */
+  at: (civil: number) => number;
+  /** Whether a date that was not removed goes to the day of `civil`, possibly together with a removed one. */
+  isLive: (civil: number) => boolean;
+  /** Dates `rule` has beyond the moved ones, at either end of the series: they must be removed. */
+  extra: number[];
+}
+
 /**
- * `rrule` for a series whose first wall clock moved from `from` to `to` (civil ms, each in its own
- * zone). A weekly rule on just the weekday of `from` takes the weekday of `to`, and with `withUntil`
- * the end moves by the same days, so the series keeps its number of occurrences. Undefined when the
- * day did not change, or when the rule names days that have no single meaning after the move
- * (one of several weekdays, "the second Tuesday").
+ * The series `rrule` when its date at `slot` moved to another day, by the days between its first
+ * wall clock `from` and `to`. A rule that names several days changes only the moved one, and the
+ * other dates stay. With `keepUntil` the end is not touched. `removed` are the dates taken out of
+ * the series, and `taken` those that already exist outside it, which it must not repeat. Undefined
+ * when the day did not change, or when the rule names its days in a way that has no single meaning
+ * after the move ("the last working day").
  */
-export function moveRecurrenceRule(
+export function moveRecurrence(
   rrule: string,
   from: number,
   to: number,
+  slot: number,
   timeZone: string | undefined,
-  withUntil: boolean,
-): string | undefined {
-  const days = Math.floor(to / DAY_MS) - Math.floor(from / DAY_MS);
-  if (!days) return undefined;
-  const parts = rrule.split(';');
-  const selectors = parts.filter((part) => /^BY/i.test(part));
-  const weekday = (civil: number) => Object.keys(DAY_MAP)[new Date(civil).getUTCDay()]!;
-  const weekly = parseRRule(rrule).freq === 'WEEKLY' && selectors.length === 1 && /^BYDAY=/i.test(selectors[0]!);
-  const oneWeekday = weekly && selectors[0]!.toUpperCase() === `BYDAY=${weekday(from)}`;
-  if (selectors.length > 0 && !oneWeekday && !(weekly && days % 7 === 0)) return undefined;
-  return parts.map((part) => {
-    if (oneWeekday && part === selectors[0]) return `BYDAY=${weekday(to)}`;
-    if (withUntil && /^UNTIL=/i.test(part)) return `UNTIL=${moveUntil(part.slice(6), days, from, to, resolveZone(timeZone))}`;
-    return part;
-  }).join(';');
+  { keepUntil = false, removed = [], taken = [] }: { keepUntil?: boolean; removed?: number[]; taken?: number[] },
+): RecurrenceMove | undefined {
+  const start = dayOf(from);
+  const days = dayOf(to) - start;
+  const moved = days ? moveSelectors(rrule, start, dayOf(slot), days) : undefined;
+  if (!moved) return undefined;
+  const { target, several, others } = moved;
+  const zone = resolveZone(timeZone);
+  const { until, count } = parseRRule(rrule);
+  const time = from - start * DAY_MS;
+  const newTime = to - dayOf(to) * DAY_MS;
+  const datesOf = (parts: string[], first: number, begin: number, end: number) => expandRecurrence(
+    parts.join(';'), new Date(first * DAY_MS), { start: new Date(begin * DAY_MS), end: new Date(end * DAY_MS) }, [], { timeZone: 'UTC' },
+  ).map((date) => dayOf(date.getTime()));
+
+  // The last day an occurrence can have. An UNTIL earlier in the day than the series ends it the day before.
+  const untilMs = until === undefined ? NaN : parseUntil(until, zone);
+  const untilCivil = Number.isFinite(untilMs) ? zone.toCivil(untilMs) : NaN;
+  const end = dayOf(untilCivil) - (untilCivil - dayOf(untilCivil) * DAY_MS >= time ? 0 : 1);
+  const finite = Number.isFinite(count) || Number.isFinite(end);
+
+  // Every date of a series that ends; otherwise enough of them to see where it starts, and which
+  // removed dates another date is moved onto.
+  const through = Number.isFinite(end) ? end
+    : finite ? dayOf(Date.UTC(9999, 0))
+      : Math.max(start, ...removed.map(dayOf)) + 3 * Math.abs(days) + 80;
+  const old = datesOf(rrule.split(';').filter((part) => !/^UNTIL=/i.test(part)), start, start, through);
+  const gone = new Set(removed.map(dayOf));
+  const elsewhere = new Set(taken);
+  const dates = new Set<number>();
+  const live = new Set<number>();
+  for (const day of old) {
+    const next = target(day);
+    if (next === undefined) continue;
+    dates.add(next);
+    if (!gone.has(day)) live.add(next);
+  }
+  const own = [...dates].filter((day) => !elsewhere.has(day * DAY_MS + newTime));
+  const sorted = (own.length > 0 ? own : [...dates]).sort((a, b) => a - b);
+  if (sorted.length === 0) return undefined;
+  const first = sorted[0]!;
+  const last = sorted.at(-1)!;
+
+  let { parts } = moved;
+  const endless = parts.filter((part) => !/^(?:UNTIL|COUNT)=/i.test(part));
+  if (Number.isFinite(end) && !keepUntil) {
+    // The end keeps its distance to the last date, or its day when only one of several days moved,
+    // but never admits a date the series did not have.
+    const wanted = Math.max(end + (several ? 0 : days), last);
+    const next = datesOf(endless, first, last + 1, wanted)[0];
+    parts = withPart(parts, 'UNTIL', moveUntil(until!, (next === undefined ? wanted : next - 1) - end, from, to, zone));
+  }
+  let extra: number[] = [];
+  if (several) {
+    // Only near the two ends can the rule name a day whose original lies outside the series.
+    const lead = start + Math.max(0, days, others) + 7;
+    const tail = old.at(-1)! + Math.min(0, days, others) - 7;
+    const generated = datesOf(endless, first, first, finite ? last : lead);
+    const known = new Set(sorted);
+    extra = generated.filter((day) => !known.has(day) && (day < lead || day > tail)).map((day) => day * DAY_MS + newTime);
+    // COUNT also counts removed dates. Dates that fell together are made up for at the end.
+    if (Number.isFinite(count)) parts = withPart(parts, 'COUNT', String(generated.length + old.length - sorted.length));
+  }
+  return {
+    rule: parts.join(';'),
+    start: first * DAY_MS + newTime,
+    at: (civil) => civil + ((target(dayOf(civil)) ?? dayOf(civil) + days) - dayOf(civil)) * DAY_MS + newTime - time,
+    isLive: (civil) => live.has(dayOf(civil)),
+    extra,
+  };
 }
 
 /**

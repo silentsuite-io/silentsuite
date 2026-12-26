@@ -3,7 +3,7 @@
 # An installed Bridge keeps an Account.save() session and cache_save() collection/item
 # blobs in its SQLite cache. This proves that data written by the previous stack (Python
 # 3.10 with etebase 0.31.5, or the 0.31.9 git build on macOS arm64) works under this
-# commit's stack (Python 3.15.3, etebase 0.32.0), and that the previous stack still works
+# commit's stack (Python 3.15.3, etebase 0.32.1), and that the previous stack still works
 # on the same data afterwards (rollback). Everything runs through the Bridge's own cache
 # and DAV storage code (bridge/scripts/sdk_continuity/continuity.py) against a throwaway
 # self-host server built from this commit's Dockerfile.server, with a synthetic account.
@@ -15,7 +15,7 @@
 #                     (incl. new stored sessions), then the old stack restores and pushes
 #   offline           every release lane with the SDK it ships: restore and cache_load
 #                     every fixture blob, write with the new SDK, read back with the old
-#                     (also roundtrip's 0.32.0 writes and sessions); the default per-OS
+#                     (also roundtrip's 0.32.1 writes and sessions); the default per-OS
 #                     data directory is the same under both stacks
 #
 # No secrets, no production servers, nothing releasable.
@@ -52,7 +52,7 @@ env:
   OLD_REF: 6bd0ab5bff9c82e25660855ebf3308092a3def78
   OLD_SDK: '0.31.5'
   OLD_ARM64_SDK: '0.31.9'
-  NEW_SDK: '0.32.0'
+  NEW_SDK: '0.32.1'
 
 jobs:
   old-linux:
@@ -242,7 +242,7 @@ jobs:
             "$NEW_PY" "$c" session "$d" --sdk "$NEW_SDK" --out "$d/session.txt"
             "$NEW_PY" "$c" session "$d" --sdk "$NEW_SDK" --login --out "$d/session-login.txt"
             "$NEW_PY" "$c" check "$d" --sdk "$NEW_SDK"
-            # 0.32.0-written state (blobs, re-saved and fresh-sign-in sessions) for the
+            # 0.32.1-written state (blobs, re-saved and fresh-sign-in sessions) for the
             # offline lanes' old SDKs, 0.31.9 on macOS arm64 included.
             mkdir -p "$RUNNER_TEMP/rt" && cp -R "$d" "$RUNNER_TEMP/rt/$fx-new"
             echo "=== $fx: old stack back on the same directory (rollback) ==="
@@ -263,8 +263,8 @@ jobs:
 
   offline:
     name: Offline restore on ${{ matrix.lane }}
-    # 0.31.9 is checked here offline on 0.32.0-written data; an online 0.31.9 push stays
-    # deferred (macOS runners can't reach the Linux server; same etebase-rs 0.6.1 core as 0.32.0).
+    # 0.31.9 is checked here offline on 0.32.1-written data; an online 0.31.9 push stays
+    # deferred (macOS runners can't reach the Linux server).
     needs: [old-linux, old-macos-arm64, roundtrip]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -324,7 +324,7 @@ jobs:
         with:
           toolchain: '1.96.0'
       # Same sdist build as build-bridge.yml's macOS x86_64 lane.
-      - name: Build etebase 0.32.0 from the pinned sdist (macOS x86_64)
+      - name: Build etebase 0.32.1 from the pinned sdist (macOS x86_64)
         if: matrix.lane == 'macos-x86_64'
         working-directory: bridge
         run: |

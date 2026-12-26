@@ -2,14 +2,14 @@
 # Offline half on one release lane, with the SDK that lane ships. No network is used.
 # Run from the repository root, where the workflow put the fixtures:
 #   work/     written by the old SDKs (0.31.5 on Linux, 0.31.9 on macOS arm64)
-#   work-rt/  written by 0.32.0 in the roundtrip job, incl. a fresh-sign-in session
+#   work-rt/  written by 0.32.1 in the roundtrip job, incl. a fresh-sign-in session
 #
 #   offline.sh new PYTHON           new stack: default data dir; restore + cache_load
 #                                   every blob of work/, then write with the new SDK
 #                                   (pending create, edit, delete, collection meta) and
 #                                   re-save the session
 #   offline.sh old PYTHON OLD_SDK   old stack: same default data dir; restore and read
-#                                   back everything 0.32.0 wrote (work/ and work-rt/),
+#                                   back everything 0.32.1 wrote (work/ and work-rt/),
 #                                   with every stored session the fixture has
 set -euo pipefail
 phase="$1" py="$2"

@@ -33,8 +33,12 @@ const utcDisplay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 const ACCESS: Access[] = ['full', 'read_only', 'scheduler']
 // A server without per-kind sharing takes one calendar with full access, or a scheduling share, in the original request shape.
 const LEGACY_ACCESS: Access[] = ['full', 'scheduler']
-const LEGACY_HINT = 'This server can share one calendar with full access, or calendars with scheduling access.'
-const READ_ONLY_HINT = "The recipient can see everything in these collections but can't add, change or delete anything."
+const LEGACY_HINT = 'This server can share one calendar with full access, or calendars with availability + bookings.'
+const ACCESS_HINTS: Partial<Record<Access, string>> = {
+  read_only: "The recipient can see everything in these collections but can't add, change or delete anything.",
+  availability: "Shows when you're busy, never event names or details.",
+  scheduler: "Shows when you're busy, never event names or details. The app can also add and manage its own bookings.",
+}
 const KINDS: Record<SourceKind, { group: string; one: string; untitled: string }> = {
   events: { group: 'Calendars', one: 'Calendar', untitled: 'Untitled calendar' },
   tasks: { group: 'Task lists', one: 'Task list', untitled: 'Untitled task list' },
@@ -81,7 +85,7 @@ const APPROVAL_NAMES = {
 const stillShared = (grant: Grant) => grant.phase === 'fresh' || grant.phase === 'conflict'
 
 function accessName(grant: Grant) {
-  if (grant.mode === 'scheduler') return grant.accessLevel === 'read_only' ? 'Availability only' : 'Scheduling access'
+  if (grant.mode === 'scheduler') return grant.accessLevel === 'read_only' ? 'Availability only' : 'Availability + bookings'
   return grant.accessLevel === 'read_only' ? 'Read only' : 'Full access'
 }
 
@@ -455,10 +459,10 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
                   {accessChoices.includes('full') && <option value="full">Full access</option>}
                   {!legacy && <option value="read_only">Read only</option>}
                   {accessChoices.includes('availability') && <option value="availability">Availability only</option>}
-                  {!review && <option value="scheduler">Scheduling access</option>}
+                  {!review && <option value="scheduler">Availability + bookings</option>}
                 </select>
               </label>
-              {access === 'read_only' && <p className="text-sm text-[rgb(var(--muted))]">{READ_ONLY_HINT}</p>}
+              {ACCESS_HINTS[access] && <p className="text-sm text-[rgb(var(--muted))]">{ACCESS_HINTS[access]}</p>}
               {legacy && <p className="text-sm text-[rgb(var(--muted))]">{LEGACY_HINT}</p>}
             </div>
             {scheduler ? (
@@ -510,7 +514,6 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={availability || access === 'read_only'} />
             {review && <p className={WARNING}>Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
-            {access === 'scheduler' && <p className="text-sm">Busy shows availability without event details. The app can add and manage appointments in Bookings.</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
               <span>{scheduler ? 'I confirm these calendars, recipient, access and timezone.' : 'I confirm these collections, recipient and access.'}</span>

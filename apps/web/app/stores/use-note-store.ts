@@ -1,6 +1,6 @@
 'use client'
 
-import { collectionPaused, currentUsage, editableNotes, FREE_NOTES, ownNotes } from '@/app/lib/hosted-plan'
+import { collectionPaused, currentUsage, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds } from '@/app/lib/hosted-plan'
 import { create } from 'zustand'
 import type { ItemMeta, Note, SyncStatus } from '@silentsuite/core'
 import {
@@ -1688,7 +1688,7 @@ async function runNoteCopy(
     if (!notebookId) return failed(ownGone ? 'notebook-deleted' : 'no-notebook')
     if (!notebook) return failed('no-notebook')
     if (!useAuthStore.getState().canWrite() || !canWriteNotebook(notebook)) return failed('read-only')
-    const blocked = freeNoteBlock(notebookId, id)
+    const blocked = freeNoteBlock(notebookId)
     if (blocked) return failed(blocked)
     // Nothing is built or sent while the browser knows it is offline.
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return failed('offline')
@@ -1828,8 +1828,8 @@ async function runNoteCopy(
 }
 
 /**
- * A note the list has only from its held record leaves the list once that text is in its copy: the server
- * does not list it, and it would count as one of the notes Free includes. Text typed since stays listed.
+ * A note the list has only from its held record leaves the list once that text is in its copy, as the
+ * server does not list it. Text typed since stays listed.
  */
 function dropReopenedRow(id: string): void {
   const reopened = reopenedHeldRows.get(id)?.row
@@ -1962,6 +1962,7 @@ export function resetNoteLifecycle(): void {
   letGoHeldTexts.clear()
   heldRecordWrites.clear()
   reopenedHeldRows.clear()
+  unlistedNoteIds.clear()
   ownNoteWrites.clear()
   replayProofs.clear()
   replayedNoteWrites.clear()
@@ -2120,9 +2121,11 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
   // A held note the loaded list does not show is listed from its record, as a held note the server
   // stops listing stays listed; before the list loads, the load lists it (syncFromRemote).
   if (useEtebaseStore.getState().domainLoadState.notes === 'loaded') {
-    useNoteStore.setState((state) => ({
-      notes: [...state.notes, ...rows.filter((row) => !state.notes.some((n) => n.id === row.id))],
-    }))
+    useNoteStore.setState((state) => {
+      const unlisted = rows.filter((row) => !state.notes.some((n) => n.id === row.id))
+      for (const row of unlisted) unlistedNoteIds.add(row.id)
+      return { notes: [...state.notes, ...unlisted] }
+    })
   }
   if (refusal) {
     // Taken in mid-session: only these notes' editors reopen, never another note's open editor.
@@ -2560,17 +2563,11 @@ function defaultNotebookId(): string | undefined {
   return newNoteNotebook(lists, activeListId)?.id
 }
 
-/**
- * With `copyOf`, the note whose held text goes into a copy. Shown only from its held record, because the
- * list does not have it (deleted elsewhere), it takes up none of the notes Free includes.
- */
-function freeNoteBlock(notebookId: string, copyOf?: string): 'read-only' | 'note-limit' | null {
+function freeNoteBlock(notebookId: string): 'read-only' | 'note-limit' | null {
   if (useAuthStore.getState().hostedPlan !== 'free') return null
   const usage = currentUsage()
   if (collectionPaused(notebookId, usage)) return 'read-only'
-  const reopened = copyOf === undefined ? undefined : reopenedHeldRows.get(copyOf)?.row
-  const listed = useNoteStore.getState().notes.filter((note) => note !== reopened)
-  if (!usage?.incomingCollections.includes(notebookId) && ownNotes(listed, usage).length >= FREE_NOTES) return 'note-limit'
+  if (!usage?.incomingCollections.includes(notebookId) && ownNotes(useNoteStore.getState().notes, usage).length >= FREE_NOTES) return 'note-limit'
   return null
 }
 
@@ -3031,7 +3028,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const notebook = useNotebookStore.getState().lists.find((list) => list.id === note.notebookId)
       if (useAuthStore.getState().hostedPlan === 'free') {
         if (collectionPaused(note.notebookId)) return false
-        if (!currentUsage()?.incomingCollections.includes(note.notebookId ?? '') && !editableNotes(get().notes).includes(note.id)) return false
+        // The kept text of a note deleted elsewhere stays editable: it is none of the notes Free counts.
+        if (!unlistedNoteIds.has(note.id) && !currentUsage()?.incomingCollections.includes(note.notebookId ?? '') && !editableNotes(get().notes).includes(note.id)) return false
       }
       return canWriteNotebook(notebook)
     },
@@ -3087,6 +3085,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         if (!isCurrentAccountEpoch(entry.accountEpoch)) reopenedHeldRows.delete(id)
         else if (!listed.has(id) && getHeldNoteDraft(id)) reopened.push(entry.row)
       }
+      for (const id of remoteIds) unlistedNoteIds.delete(id)
+      // A listing of some notes only says nothing about the others.
+      for (const { id } of kept) if (!touched || touched.has(id)) unlistedNoteIds.add(id)
+      for (const { id } of reopened) unlistedNoteIds.add(id)
       let next = [...rows, ...kept, ...reopened]
       if (touched) {
         const incoming = new Map(next.map(row => [row.id, row]))

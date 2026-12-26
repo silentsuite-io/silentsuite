@@ -13,10 +13,11 @@ import { isConnectedId } from '@/app/lib/connected-calendar-id'
 
 type Core = typeof import('@silentsuite/core')
 export type Proposal = { uid: string; calendarId: string; body: ReplicaOperation; local: boolean; held?: boolean; reviewed?: ReturnType<Core['reviewReplicaOperation']> }
+export type UnrestoredDraft = { id: string; rev: number; calendarId: string }
 type LinkedEvent = CalendarEvent & { revision?: string; linked: { update: boolean; delete: boolean; scheduled: boolean; participants: string[] } }
 type Calendar = CalendarList & { control: ReplicaSnapshot['control'] }
-type State = { calendars: Calendar[]; events: LinkedEvent[]; proposals: Proposal[]; unavailable: boolean }
-const empty: State = { calendars: [], events: [], proposals: [], unavailable: false }
+type State = { calendars: Calendar[]; events: LinkedEvent[]; proposals: Proposal[]; unrestoredDrafts: UnrestoredDraft[]; unavailable: boolean }
+const empty: State = { calendars: [], events: [], proposals: [], unrestoredDrafts: [], unavailable: false }
 export const useConnectedCalendars = create<State>(() => empty)
 
 let opened = new WeakMap<CalendarEvent, { epoch: number; snapshot: ReplicaSnapshot; record: ReplicaEvent }>()
@@ -47,8 +48,11 @@ function associatedData(server: string, guard: OfflineQueueAccountGuard, entry: 
   return JSON.stringify([server, guard.accountFingerprint, 'external-caldav-v1', entry.collectionUid, entry.itemUid])
 }
 
+const UNREADABLE_DRAFT = 'This encrypted calendar draft can no longer be opened.'
+
 async function unpack(entry: QueueEntry, snapshot: ReplicaSnapshot, guard: OfflineQueueAccountGuard, server: string, core: Core) {
   const opened = await openQueuePayload(entry.sealed, associatedData(server, guard, entry), guard.accountEpoch)
+  if (opened.kind === 'unreadable') throw new ReplayNotConfirmedError(UNREADABLE_DRAFT)
   if (opened.kind !== 'opened') throw new ReplayNotConfirmedError('Unlock the encrypted calendar draft.')
   let rev = entry.rev
   if (opened.resealed) {
@@ -79,7 +83,24 @@ export function toggleConnectedVisibility(calendarId: string) {
   useConnectedCalendars.setState(s => ({ calendars: s.calendars.map(c => c.id === calendarId ? { ...c, visible: !c.visible } : c) }))
 }
 
-function publish(core: Core, local: Proposal[], unavailable: boolean) {
+export async function dismissUnrestoredConnectedDraft(draft: UnrestoredDraft) {
+  const { guard, check } = boundary()
+  const current = useConnectedCalendars.getState().unrestoredDrafts.some(item =>
+    item.id === draft.id && item.rev === draft.rev && item.calendarId === draft.calendarId)
+  if (!current) return
+  const removed = await casStub(draft.id, draft.rev, 'delete', guard)
+  check()
+  if (!removed) {
+    await refreshConnectedCalendars()
+    throw new Error('The encrypted calendar draft changed. Refresh and review it again.')
+  }
+  generation++
+  useConnectedCalendars.setState(state => ({
+    unrestoredDrafts: state.unrestoredDrafts.filter(item => item.id !== draft.id || item.rev !== draft.rev),
+  }))
+}
+
+function publish(core: Core, local: Proposal[], unavailable: boolean, unrestoredDrafts: UnrestoredDraft[]) {
   const events: LinkedEvent[] = []
   const calendars: Calendar[] = []
   const proposals: Proposal[] = []
@@ -135,7 +156,7 @@ function publish(core: Core, local: Proposal[], unavailable: boolean) {
       } catch { /* An unsupported component never enters native parsers or mutation paths. */ }
     }
   }
-  useConnectedCalendars.setState({ calendars, events, proposals, unavailable })
+  useConnectedCalendars.setState({ calendars, events, proposals, unrestoredDrafts, unavailable })
 }
 
 /** Independent of native provisioning and domain caches, including the default calendar. */
@@ -153,6 +174,7 @@ export async function refreshConnectedCalendars() {
   const core = await import('@silentsuite/core')
   const next = new Map<string, ReplicaSnapshot>()
   const local: Proposal[] = []
+  const unrestoredDrafts: UnrestoredDraft[] = []
   let unavailable = false
   try {
     check()
@@ -173,9 +195,13 @@ export async function refreshConnectedCalendars() {
       try {
         const { op, body, ownerHostId } = await unpack(entry, snapshot, guard, account.serverUrl, core)
         local.push({ calendarId: entry.collectionUid!, uid: op.uid, body, local: true, held: !!entry.held || ownerHostId !== snapshot.control.ownerHostId })
-      } catch {
+      } catch (error) {
         check()
-        unavailable = true
+        if (error instanceof Error && error.message === UNREADABLE_DRAFT && typeof entry.rev === 'number') {
+          unrestoredDrafts.push({ id: entry.id, rev: entry.rev, calendarId: entry.collectionUid! })
+        } else {
+          unavailable = true
+        }
       }
     }
   } catch (error) {
@@ -197,7 +223,7 @@ export async function refreshConnectedCalendars() {
   for (const id of snapshots.keys()) if (!next.has(id)) engine?.untrackCollection(id.slice(7))
   snapshotOwner = owner
   snapshots = next
-  publish(core, local, unavailable)
+  publish(core, local, unavailable, unrestoredDrafts)
 }
 
 export async function saveConnectedEvent(action: 'create' | 'update' | 'delete', event: CalendarEvent, patch: Partial<CalendarEvent> = {}, slot?: Date) {
@@ -214,6 +240,9 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
       base.snapshot.collection.uid !== snapshot.collection.uid || base.snapshot.header.connectionId !== snapshot.header.connectionId || base.snapshot.control.epoch !== snapshot.control.epoch ||
       base.snapshot.control.ownerHostId !== snapshot.control.ownerHostId))) throw new Error('Reopen the event before editing.')
   const current = useConnectedCalendars.getState().events.find(e => e.id === event.id)
+  if (action === 'create' && useConnectedCalendars.getState().unrestoredDrafts.some(draft => draft.calendarId === calendarId)) {
+    throw new Error('An earlier calendar change could not be restored. Check this calendar and dismiss the warning before creating another event.')
+  }
   if (action !== 'create' && !current?.linked[action]) {
     throw new Error('The event changed. Your input is still here. Reopen it to review the provider version.')
   }
@@ -240,8 +269,8 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
   if (!inserted) throw new Error(draftNotSaved)
   check()
   generation++
-  const local = useConnectedCalendars.getState().proposals.filter(p => p.local)
-  publish(core, [...local, { uid: op.uid, body, calendarId, local: true }], false)
+  const { proposals, unrestoredDrafts } = useConnectedCalendars.getState()
+  publish(core, [...proposals.filter(p => p.local), { uid: op.uid, body, calendarId, local: true }], false, unrestoredDrafts)
   if (navigator.onLine) {
     const { useSyncStore } = await import('./use-sync-store')
     check()

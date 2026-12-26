@@ -675,10 +675,14 @@ enable_web_app() {
   token="$(sed -n 's/^ETEBASE_REGISTRATION_TOKEN=//p' .env | tail -n 1)"
   [[ "$password" =~ ^[0-9a-f]{32}$ ]] || password="$(openssl rand -hex 16)"
   [[ "$token" =~ ^[0-9a-f]{64}$ ]] || token="$(openssl rand -hex 32)"
-  # The web app cannot send the bootstrap token, so that one goes.
+  # The web app cannot send the bootstrap token, so that one goes, with the
+  # installer's advice to use it.
   {
     sed -E -e '/^(SILENTSUITE_WEB_IMAGE|WEB_PORT|ETEBASE_OWNER_PASSWORD|ETEBASE_REGISTRATION_TOKEN)=/d' \
-      -e 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=.*/ETEBASE_BOOTSTRAP_ADMIN_TOKEN=/' .env
+      -e 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=.*/ETEBASE_BOOTSTRAP_ADMIN_TOKEN=/' \
+      -e 's/^# One-time first-signup token\. Use this only for .*/# Not used with your own web app: every signup needs the installation password./' \
+      -e '/^# entering https:.*bootstrap_token=/d' \
+      -e '/^# server URL in the app\. After the first account exists/d' .env
     cat <<EOF
 
 # Web app on this server (used by docker-compose.override.yml).

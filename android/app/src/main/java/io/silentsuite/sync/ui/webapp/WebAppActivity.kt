@@ -17,6 +17,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -38,6 +39,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -318,7 +320,7 @@ class WebAppActivity : BaseActivity() {
         }
         val channel = try {
             WebSystemBars.listen(view, bundle) { dark ->
-                if (webView === view) webDarkTheme = dark
+                if (webView === view) applyPageTheme(dark)
             }
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 WebSettingsChannel(view, bundle, row, currentRow = {
@@ -458,6 +460,8 @@ class WebAppActivity : BaseActivity() {
         }
         setContentView(container)
         webView = view
+        // Until the page reports its own choice it follows Android's.
+        applyPageTheme((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
         // A broken page or missing bridge must never strand an existing user at sign-in.
         if (upgrading) {
             view.alpha = 0f
@@ -495,6 +499,13 @@ class WebAppActivity : BaseActivity() {
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
             else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
+    }
+
+    private fun applyPageTheme(dark: Boolean) {
+        webDarkTheme = dark
+        val colors = pageColors(dark)
+        webView?.setBackgroundColor(ContextCompat.getColor(colors, R.color.semantic_background))
+        homeStatus?.applyColors(colors)
     }
 
     private fun resultIsStillBound(view: WebView, bundle: WebAppBundle, row: ExactAccountIdentity, profile: String): Boolean =
@@ -587,6 +598,7 @@ class WebAppActivity : BaseActivity() {
         val container = view.parent as LinearLayout
         container.removeViewAt(0)
         homeStatus = WebHomeStatus(this, row, container).also { it.refresh() }
+        webDarkTheme?.let(::applyPageTheme)
         view.bringToFront()
         view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         view.setOnTouchListener(null)

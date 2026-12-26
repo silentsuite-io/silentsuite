@@ -102,7 +102,7 @@ type EventTimeFormat = '12h' | '24h'
 interface EventDialogProps {
   /** 'create' or 'edit' mode */
   mode: 'create' | 'edit'
-  /** Pre-filled start date (from clicked time slot) */
+  /** Pre-filled start date (from the clicked time slot, or where an existing event was dragged) */
   startDate?: Date
   /** Pre-filled end date */
   endDate?: Date
@@ -460,20 +460,22 @@ export function EventDialog({
       endTime: formatTimeForInput(defaultEnd, initialFormTz),
     }
   }, [formEvent, initialFormTz, initialStartDate, initialEndDate])
-  const initialStartTime = initialInputs.startTime
-  const initialEndTime = initialInputs.endTime
-  const initialStartDateIso = initialInputs.startDate
-  const initialEndDateIso = initialInputs.endDate
-  const [startDate, setStartDate] = useState(initialStartDateIso)
-  const [startDateInput, setStartDateInput] = useState(() => formatEventDateInput(initialStartDateIso, dateFormat))
+  // An event dragged or resized in the grid opens with its new times, as if they had been typed.
+  const [opened] = useState((): WallInputs => ({
+    ...initialInputs,
+    ...(isEdit && initialStartDate && { startDate: formatDateForInput(initialStartDate, initialFormTz), startTime: formatTimeForInput(initialStartDate, initialFormTz) }),
+    ...(isEdit && initialEndDate && { endDate: formatDateForInput(initialEndDate, initialFormTz), endTime: formatTimeForInput(initialEndDate, initialFormTz) }),
+  }))
+  const [startDate, setStartDate] = useState(opened.startDate)
+  const [startDateInput, setStartDateInput] = useState(() => formatEventDateInput(opened.startDate, dateFormat))
   const [startDateError, setStartDateError] = useState<string | null>(null)
-  const [startTime, setStartTime] = useState(initialStartTime)
-  const [startTimeInput, setStartTimeInput] = useState(() => formatEventTimeInput(initialStartTime, timeFormat))
-  const [endDate, setEndDate] = useState(initialEndDateIso)
-  const [endDateInput, setEndDateInput] = useState(() => formatEventDateInput(initialEndDateIso, dateFormat))
+  const [startTime, setStartTime] = useState(opened.startTime)
+  const [startTimeInput, setStartTimeInput] = useState(() => formatEventTimeInput(opened.startTime, timeFormat))
+  const [endDate, setEndDate] = useState(opened.endDate)
+  const [endDateInput, setEndDateInput] = useState(() => formatEventDateInput(opened.endDate, dateFormat))
   const [endDateError, setEndDateError] = useState<string | null>(null)
-  const [endTime, setEndTime] = useState(initialEndTime)
-  const [endTimeInput, setEndTimeInput] = useState(() => formatEventTimeInput(initialEndTime, timeFormat))
+  const [endTime, setEndTime] = useState(opened.endTime)
+  const [endTimeInput, setEndTimeInput] = useState(() => formatEventTimeInput(opened.endTime, timeFormat))
   const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
     isEdit ? event.recurrenceRule : null,
   )

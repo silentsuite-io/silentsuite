@@ -9,6 +9,10 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "PastDueCancel": {
+    "endsNow": "Il tuo abbonamento termina ora e non ti verrà addebitato altro.",
+    "cancelled": "Il tuo abbonamento è stato annullato."
+  },
   "NowFree": {
     "title": "SilentSuite ora è gratuito",
     "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",
@@ -21,6 +25,8 @@
     "close": "Chiudi"
   },
   "Premium": {
+    "yourPlan": "Il tuo piano",
+    "storage": "Spazio",
     "title": "Di più con Premium",
     "short": "Premium",
     "price": "{price} al mese, pagamento annuale",
@@ -164,8 +170,7 @@
     "attention": "Da controllare",
     "syncFailed": "Sincronizzazione non riuscita",
     "off": "Disattivata",
-    "editMenu": "Modifica menu",
-    "finishMenu": "Fine",
+    "syncOverview": "Riepilogo sincronizzazione",
     "webOnly": "Nell’app",
     "androidOnly": "App esterna",
     "both": "Entrambe",
@@ -569,7 +574,7 @@
     },
     "syncNow": "Sincronizza ora",
     "permissions": "Controlla autorizzazioni",
-    "lastSuccess": "Ultima sincronizzazione riuscita · {time}",
+    "lastSuccess": "Ultima sincronizzazione · {time}",
     "allTypes": "Tutti i tipi sincronizzati",
     "noApp": "Impossibile aprire un’app compatibile.",
     "loadFailed": "Dati di sincronizzazione non disponibili.",
@@ -620,7 +625,6 @@
     "next": "Avanti"
   },
   "AndroidSettings": {
-    "notRecommended": "Non consigliato",
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
@@ -1005,6 +1009,8 @@
   "CalendarViewsConnected": {
     "label": "Calendari collegati",
     "unavailable": "Impossibile aggiornare i calendari collegati.",
+    "unrestoredDraft": "Impossibile ripristinare una modifica del calendario non confermata. Controlla questo calendario prima di creare un altro evento.",
+    "dismissError": "Impossibile ignorare questa bozza. Sincronizza e riprova.",
     "lastConfirmed": "Ultimo scambio confermato {date}",
     "awaitingFirst": "In attesa del primo scambio",
     "controlStates": {
@@ -1598,7 +1604,7 @@
     "welcomeTitle": "Ti diamo il benvenuto in SilentSuite",
     "recommended": "Consigliato",
     "usual": "Usa la configurazione consigliata",
-    "usualDetail": "Calendario e contatti nelle app del telefono. Attività e note in SilentSuite.",
+    "usualDetail": "Calendario, contatti e attività nelle app del telefono. Note in SilentSuite.",
     "custom": "Scegli tu",
     "customDetail": "Decidi per ogni voce.",
     "contacts": "Contatti",
@@ -1627,8 +1633,8 @@
         "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso ai contatti possono leggerli."
       },
       "tasks": {
-        "lead": "Restano in SilentSuite",
-        "detail": "Vedi, aggiungi, modifichi ed elimini le attività qui in questa app. Le altre app del telefono non possono leggerle."
+        "lead": "Sincronizzate con la tua app per le attività",
+        "detail": "In Tasks.org o OpenTasks puoi vederle, aggiungerle, modificarle ed eliminarle. Senza una di queste app, le attività restano in SilentSuite. Anche altre app con accesso alle attività possono leggerle."
       },
       "notes": {
         "lead": "Restano in SilentSuite",

@@ -83,7 +83,7 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_block(
     let _ = catch_unwind(|| host::block(handle, uid));
 }
 
-/// `RustSync.row(long, long, long, boolean)`
+/// `RustSync.row(long, long, long, int)`
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
@@ -92,12 +92,12 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
     handle: i64,
     uid: i64,
     etag: i64,
-    deleted: u8,
+    flags: i32,
 ) {
-    let _ = catch_unwind(|| host::row(handle, uid, etag, deleted != 0));
+    let _ = catch_unwind(|| host::row(handle, uid, etag, flags));
 }
 
-/// `RustSync.next(long, long)`. Blocks until the runner needs the caller again.
+/// `RustSync.next(long, long)`. Runs until the runner needs the caller again.
 #[allow(unsafe_code, non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_next(

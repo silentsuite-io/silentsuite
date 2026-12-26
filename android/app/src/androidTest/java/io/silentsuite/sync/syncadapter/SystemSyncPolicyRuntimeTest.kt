@@ -33,6 +33,7 @@ import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
 import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.widgets.WidgetSettings
 import io.silentsuite.sync.widgets.WidgetOptions
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -455,13 +456,17 @@ class SystemSyncPolicyRuntimeTest {
         val syncable = ContentResolver.getIsSyncable(account, authority)
         assertTrue(syncable > 0)
         assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, raw))
-        assertFalse(requireNotNull(policy.read(account, generation)).readable)
+        val unreadable = requireNotNull(policy.read(account, generation))
+        assertFalse(unreadable.readable)
+        assertTrue("unreadable choices hide no type", Type.entries.all(unreadable::visible))
 
         assertEquals(Result.STALE, policy.resetUnreadable(account, "obsolete-generation"))
         assertEquals(raw, manager.getUserData(account, SystemSyncPolicy.KEY))
         assertEquals(Result.APPLIED, policy.resetUnreadable(account, generation))
         assertNull(manager.getUserData(account, SystemSyncPolicy.KEY))
-        assertTrue(requireNotNull(policy.read(account, generation)).readable)
+        val default = requireNotNull(policy.read(account, generation))
+        assertTrue(default.readable)
+        assertTrue(default.types.values.all { it.mode == Mode.ANDROID_ONLY })
         assertEquals(syncable, ContentResolver.getIsSyncable(account, authority))
         assertTrue(ContentResolver.getSyncAutomatically(account, authority))
         assertTrue(context.contentResolver.query(calendar, arrayOf(Calendars._ID), null, null, null)
@@ -472,6 +477,38 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(Result.UNAVAILABLE, policy.resetUnreadable(account, generation))
         assertEquals(validRecord, manager.getUserData(account, SystemSyncPolicy.KEY))
         assertEquals(Mode.ANDROID_ONLY, requireNotNull(policy.read(account, generation)).types.getValue(Type.CALENDAR).mode)
+
+        // Records of earlier versions: BOTH was the default there, and only some were chosen.
+        fun modes() = requireNotNull(policy.read(account, generation)).also { assertTrue(it.readable) }
+            .types.mapValues { it.value.mode }
+        fun earlier(vararg settings: Pair<Mode, Long>): String {
+            val record = JSONObject(validRecord).apply { remove("bothChosen") }
+            Type.entries.zip(settings).forEach { (type, setting) ->
+                record.getJSONObject(type.name).put("mode", setting.first.name).put("revision", setting.second)
+            }
+            return record.toString().also {
+                assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, it))
+            }
+        }
+        val phoneOnly = Type.entries.associateWith { Mode.ANDROID_ONLY }
+        val periodic = ContentResolver.getPeriodicSyncs(account, authority).size
+        val untouched = earlier(Mode.BOTH to 0L, Mode.BOTH to 0L, Mode.BOTH to 0L)
+        assertEquals("never chosen", phoneOnly, modes())
+        assertEquals("reading writes nothing", untouched, manager.getUserData(account, SystemSyncPolicy.KEY))
+        assertTrue(ContentResolver.getSyncAutomatically(account, authority))
+        assertEquals(periodic, ContentResolver.getPeriodicSyncs(account, authority).size)
+        earlier(Mode.BOTH to 1L, Mode.BOTH to 1L, Mode.BOTH to 1L)
+        assertEquals("the old setup dialog confirmed as it opened", phoneOnly, modes())
+        earlier(Mode.BOTH to 1L, Mode.ANDROID_ONLY to 1L, Mode.BOTH to 1L)
+        assertEquals("answered in the old setup dialog",
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.BOTH), modes())
+        earlier(Mode.BOTH to 2L, Mode.BOTH to 0L, Mode.BOTH to 0L)
+        assertEquals("turned back on in Settings",
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.ANDROID_ONLY), modes())
+        // A choice made from now on stays, also for a type that never left Android sync.
+        assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CONTACTS, Mode.BOTH))
+        assertEquals(
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.BOTH, Type.TASKS to Mode.ANDROID_ONLY), modes())
     }
 
     @Test fun releasingTheOnlyBirthdaysWriterSettlesContactsPauseWithoutManualReconcile() = withAccount { account ->

@@ -1,12 +1,15 @@
 package io.silentsuite.sync.ui.importlocal
 
+import android.accounts.Account
 import android.app.Dialog
+import android.content.Context
 import android.content.DialogInterface
 import android.os.Bundle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.fragment.app.DialogFragment
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.requestSync
 import java.io.Serializable
 
 /**
@@ -64,7 +67,7 @@ class ResultFragment : DialogFragment() {
             return MaterialAlertDialogBuilder(requireActivity())
                     .setTitle(R.string.import_dialog_title)
                     .setIcon(R.drawable.ic_import_export_black)
-                    .setMessage(message)
+                    .setMessage(if (result!!.changed) message + "\n\n" + getString(R.string.import_dialog_after_sync) else message)
                     .setPositiveButton(android.R.string.ok) { dialog, which ->
                         // dismiss
                     }
@@ -85,6 +88,9 @@ class ResultFragment : DialogFragment() {
         val isFailed: Boolean
             get() = e != null
 
+        val changed: Boolean
+            get() = added + updated > 0
+
         val skipped: Long
             get() = total - (added + updated + failed)
 
@@ -102,6 +108,14 @@ class ResultFragment : DialogFragment() {
             val fragment = ResultFragment()
             fragment.arguments = args
             return fragment
+        }
+
+        /**
+         * An import only writes dirty rows on this phone, and the providers don't report those to the sync framework.
+         * Without this request they stay invisible in SilentSuite until the next periodic sync, which can be hours away.
+         */
+        fun syncAfterImport(context: Context, account: Account, result: ImportResult) {
+            if (result.changed) requestSync(context, account)
         }
     }
 }

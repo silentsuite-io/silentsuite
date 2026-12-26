@@ -40,6 +40,8 @@ interface SubscriptionCapabilities {
   canReactivate: boolean
   canRetryPayment: boolean
   canResumeCancellation: boolean
+  /** After a failed renewal: cancelling ends the subscription at once. Absent on older servers. */
+  canCancelNow?: boolean
 }
 
 interface SubscriptionData {
@@ -195,9 +197,15 @@ function ActionFailure({ message }: { message: string }) {
   )
 }
 
+/** Until Billing records the end of a past-due subscription the customer just cancelled. */
+function EndedHere() {
+  return <>{useTranslations('PastDueCancel')('cancelled')}</>
+}
+
 function CancelDialog({
   error,
   accessUntil,
+  endsNow,
   returnsToFree,
   cancelling,
   onConfirm,
@@ -206,17 +214,19 @@ function CancelDialog({
 }: {
   error: string | null
   accessUntil: string
+  endsNow: boolean
   returnsToFree: boolean
   cancelling: boolean
   onConfirm: () => void
   onClose: () => void
   restoreFocusTo: HTMLElement | null
 }) {
+  const t = useTranslations('PastDueCancel')
   const afterwards = returnsToFree ? 'your account returns to Free' : 'your account becomes read-only'
   return (
     <ModalDialog
       title="Cancel your subscription"
-      description={`Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
+      description={endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
       onClose={onClose}
       closeOnEscape={!cancelling}
       closeOnBackdrop={!cancelling}
@@ -224,7 +234,7 @@ function CancelDialog({
     >
       <div className="space-y-4">
         <div className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-          <p>Your access continues until {accessUntil}. After that, {afterwards}, and you can subscribe again from this page.</p>
+          <p>{endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards}, and you can subscribe again from this page.`}</p>
           <p>Your data stays safe and encrypted. You can export it anytime.</p>
         </div>
         {error !== null && <ActionFailure message={error} />}
@@ -356,6 +366,7 @@ export default function SubscriptionPage() {
 }
 
 function HostedSubscriptionPage() {
+  const t = useTranslations('Premium')
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'
       ? { hasStripeParameters: false, paymentIntent: null, redirectStatus: null }
@@ -490,7 +501,8 @@ function HostedSubscriptionPage() {
   useEffect(() => {
     const sequence = ++offerSequenceRef.current
     setOfferQuote(null)
-    if (!purchaseAction) return
+    // A Free account sees its price in the checkout, not on this card.
+    if (!purchaseAction || data?.hostedPlan === 'free') return
     const owner = captureOwner()
     if (!owner) return
     const live = () => sequence === offerSequenceRef.current && ownerCurrent(owner)
@@ -690,6 +702,7 @@ function HostedSubscriptionPage() {
     if (!owner) return
     setCancelError(null)
     setCancelling(true)
+    const wasPastDue = data?.status === 'past_due'
     try {
       const res = await fetch(`${BILLING_API_URL}/subscription/cancel`, {
         method: 'POST',
@@ -702,12 +715,14 @@ function HostedSubscriptionPage() {
           if (delayMs > 0) await new Promise(resolve => window.setTimeout(resolve, delayMs))
           if (!captureOwner()) return
           const nextData = await fetchSubscription()
-          if (nextData && (nextData.cancelAtPeriodEnd || nextData.hostedPlan === 'free' || (nextData.status !== 'active' && nextData.status !== 'trialing'))) break
+          if (nextData && (nextData.cancelAtPeriodEnd || nextData.hostedPlan === 'free' || (nextData.status !== 'active' && nextData.status !== 'trialing' && !(wasPastDue && nextData.status === 'past_due')))) break
         }
         if (!captureOwner()) return
         setShowCancelDialog(false)
         setCancelledHere(true)
         setKeeping('idle')
+        // This cancellation ends paid access at once, so the rest of the app must know too.
+        if (wasPastDue && owner.user) void useAuthStore.getState().fetchSubscription()
       } else {
         const message = await readFailureDetail(res)
         if (ownerCurrent(owner)) setCancelError({ owner, message })
@@ -861,8 +876,10 @@ function HostedSubscriptionPage() {
     && !capabilities.trialExpired
     && !capabilities.canRetryPayment
     && !capabilities.canStartPaidSubscription
+  const endedHere = pageOwned && cancelledHere
+  const canCancelNow = data.status === 'past_due' && capabilities.canCancelNow === true && !endedHere
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
-  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? 'Upgrade to Premium' : capabilities.canRetryPayment
+  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
     ? 'Retry payment'
     : endedHistory === 'subscription'
       ? 'Reactivate'
@@ -884,7 +901,7 @@ function HostedSubscriptionPage() {
       {/* Subscription details card */}
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
+          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : 'Subscription'}</h2>
           {!notice && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
@@ -917,7 +934,7 @@ function HostedSubscriptionPage() {
         {!notice && data.status === 'past_due' && !capabilities.canRetryPayment && (
           <p className="text-sm text-[rgb(var(--muted))]">
             {/* Only a confirmed open flow changes what Subscribe does; a failed or pending read keeps the plain sentence. */}
-            Your last payment didn&apos;t go through.{showPaidRecovery && (showCryptoFlowNotice
+            {endedHere ? <EndedHere /> : <>Your last payment didn&apos;t go through.</>}{showPaidRecovery && (showCryptoFlowNotice
               ? ` ${paidRecoveryLabel} to open the cryptocurrency payment you already started.`
               : ` ${paidRecoveryLabel} to start a new yearly plan.`)}
           </p>
@@ -1031,15 +1048,15 @@ function HostedSubscriptionPage() {
           </p>
         )}
 
-        {purchaseAction && (!free || offerPrice) && (
+        {purchaseAction && !free && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            {!free && <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>}
+            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
 
         {showAddCard && (
-          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} onChoosePayment={openPaymentRecovery} />
+          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} returnsToFree={data.hostedPlan === 'premium'} onChoosePayment={openPaymentRecovery} />
         )}
 
         {showCryptoFlowNotice && (
@@ -1069,14 +1086,21 @@ function HostedSubscriptionPage() {
           </div>
         )}
 
-        {(showPaidRecovery || hasLiveSubscriptionActions) && (
+        {free && purchaseAction && (
+          <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
+            <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h3>
+            <PremiumBenefits />
+          </div>
+        )}
+
+        {(showPaidRecovery || hasLiveSubscriptionActions || canCancelNow) && (
           <div className="flex flex-col gap-3 sm:flex-row">
             {showPaidRecovery && (
               <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}
-            {hasLiveSubscriptionActions && (
+            {(hasLiveSubscriptionActions || canCancelNow) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1129,6 +1153,7 @@ function HostedSubscriptionPage() {
         <CancelDialog
           error={cancelError && ownerCurrent(cancelError.owner) ? cancelError.message : null}
           accessUntil={accessUntilFormatted}
+          endsNow={data.status === 'past_due'}
           returnsToFree={data.hostedPlan === 'premium'}
           cancelling={cancelling}
           onConfirm={handleCancel}

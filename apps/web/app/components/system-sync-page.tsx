@@ -111,7 +111,11 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
   const Icon = icons[data.type]
   const active = ['CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED'].includes(data.label)
   const repair = data.permissionRequired || data.label === 'PERMISSION_NEEDED'
-  const StatusIcon = active ? RefreshCw : data.label === 'SYNCED' ? CheckCircle2 : AlertCircle
+  const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
+  const lastSuccess = last && t('lastSuccess', { time: last.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })
+  // The header shows a sync in progress. The card keeps the last success, so nothing moves twice.
+  const settled = last && (active || data.label === 'SYNCED')
+  const StatusIcon = settled ? CheckCircle2 : active ? RefreshCw : AlertCircle
   const interval = data.interval === -1 ? settings('manual')
     : data.interval % 3600 === 0 ? settings('hours', { count: data.interval / 3600 })
     : settings('minutes', { count: data.interval / 60 })
@@ -133,17 +137,16 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
       window.removeEventListener('resize', fill)
     }
   }, [data, onMore])
-  const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
 
   return (
     <section className="mx-auto max-w-xl space-y-6 py-2 text-[rgb(var(--foreground))] md:py-6">
       <div className="space-y-4 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:p-5">
-        <div role="status" className="space-y-1">
-          <p className="flex items-center gap-2 font-medium">
-            <StatusIcon aria-hidden className={`h-4 w-4 shrink-0 ${active ? 'motion-safe:animate-spin' : data.label === 'SYNCED' ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
-            {t(`status.${data.label}`)}
+        <div role="status" aria-live={active ? 'off' : undefined} className="space-y-1">
+          <p className={`flex items-center gap-2 ${settled ? 'text-sm' : 'font-medium'}`}>
+            <StatusIcon aria-hidden className={`h-4 w-4 shrink-0 ${settled ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+            {settled ? lastSuccess : t(`status.${data.label}`)}
           </p>
-          {last && <p className={muted}>{t('lastSuccess', { time: last.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })}</p>}
+          {last && !settled && <p className={muted}>{lastSuccess}</p>}
           {!data.master && data.label !== 'SYNC_PAUSED' && <p className={muted}>{t('status.SYNC_PAUSED')}</p>}
           {data.master && !data.automatic && data.interval > 0 && <p className={muted}>{settings('automaticSyncOff')}</p>}
         </div>

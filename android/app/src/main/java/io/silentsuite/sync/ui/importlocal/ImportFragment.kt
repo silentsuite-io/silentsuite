@@ -201,6 +201,7 @@ class ImportFragment : DialogFragment() {
 
     fun loadFinished(data: ImportResult) {
         activeProcessWork = false
+        ResultFragment.syncAfterImport(requireContext().applicationContext, account, data)
         onImportResult(data)
 
         Logger.log.info("Finished import")

@@ -59,11 +59,17 @@ internal class SystemSyncPolicy(
         /** Web-only since setup: Android never held a copy of this type for the row. */
         val webFromSetup: Boolean = false,
     )
-    data class Snapshot(val types: Map<Type, Effective>, val interval: Long, val readable: Boolean)
+    data class Snapshot(val types: Map<Type, Effective>, val interval: Long, val readable: Boolean) {
+        /** Tasks also show in SilentSuite while no permitted task app can: Android has no built-in one. */
+        fun visible(type: Type): Boolean = types.getValue(type).let {
+            it.mode.visible || (type == Type.TASKS && !it.permissionGranted)
+        }
+    }
 
     private enum class Change { PAUSE, ENABLE, SCHEDULE }
     private data class Setting(
-        val mode: Mode = Mode.BOTH,
+        // The phone's own apps are the owner's default, also after an update; BOTH is only ever chosen.
+        val mode: Mode = Mode.ANDROID_ONLY,
         val change: Change? = null,
         val revision: Long = 0,
         val webFromSetup: Boolean = false,
@@ -102,7 +108,7 @@ internal class SystemSyncPolicy(
         check(row.generation != null && json.getString("generation") == row.generation)
         val interval = json.getLong("interval")
         check(interval == AccountSettings.SYNC_INTERVAL_MANUALLY || interval > 0)
-        val settings = Type.entries.associateWith { type ->
+        val stored = Type.entries.associateWith { type ->
             val item = json.getJSONObject(type.name)
             check(item.has("change"))
             val mode = Mode.valueOf(item.getString("mode"))
@@ -112,16 +118,33 @@ internal class SystemSyncPolicy(
             check(change == null || (change == Change.PAUSE) == !mode.allowsAndroid)
             Setting(mode, change, revision, item.opt("webFromSetup") == true && mode == Mode.WEB_ONLY && revision == 1L)
         }
+        val settings = if (json.opt(BOTH_CHOSEN) == true) stored else replaceOldDefault(stored)
         check(json.has("taskAuthority"))
         val taskAuthority = if (json.isNull("taskAuthority")) null else json.getString("taskAuthority")
         check(taskAuthority == null || TaskProvider.TASK_PROVIDERS.any { it.authority == taskAuthority })
         return Record(interval, settings, taskAuthority)
     }
 
+    /**
+     * Up to 0.6.0-beta, BOTH was the default and was also stored for types nobody chose. Revision 0
+     * means a type was neither set up nor ever paused. BOTH everywhere without a later change is the
+     * old setup dialog, confirmed as it opened. Android sync is the same in both modes, so only the
+     * page in the app changes.
+     */
+    private fun replaceOldDefault(stored: Map<Type, Setting>): Map<Type, Setting> {
+        val untouched = stored.values.all { it.mode == Mode.BOTH && it.revision <= 1L }
+        return stored.mapValues { (_, setting) ->
+            if (setting.mode == Mode.BOTH && (untouched || setting.revision == 0L)) setting.copy(mode = Mode.ANDROID_ONLY)
+            else setting
+        }
+    }
+
     private fun persist(row: Row, record: Record): Boolean {
         if (row(row.account) != row || row.generation == null) return false
         val json = JSONObject().put("generation", row.generation).put("interval", record.interval)
             .put("taskAuthority", record.taskAuthority ?: JSONObject.NULL)
+            // Every BOTH in memory was chosen, so the next read must keep it.
+            .put(BOTH_CHOSEN, true)
         for ((type, setting) in record.settings) {
             json.put(type.name, JSONObject()
                 .put("mode", setting.mode.name)
@@ -151,7 +174,10 @@ internal class SystemSyncPolicy(
         runCatching {
             val row = current(account, creationId) ?: return@synchronized null
             val persisted = runCatching { load(row) }
-            val record = persisted.getOrNull() ?: initial(row)
+            // Unreadable choices hide nothing: the types stay in SilentSuite until the person resets them.
+            val record = persisted.getOrElse {
+                initial(row).copy(settings = Type.entries.associateWith { Setting(Mode.BOTH) })
+            } ?: initial(row)
             val types = record.settings.mapValues { (type, setting) ->
                 val available = providerAvailable(type)
                 val permitted = available && hasPermissions(type)
@@ -620,7 +646,15 @@ internal class SystemSyncPolicy(
             permissionGrantedForTesting?.invoke(permission)
                 ?: (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED)
 
+        /**
+         * Setup on a phone without a task app keeps Tasks in SilentSuite. Reminders and background refresh run
+         * here only for a web-only type, and no other app could remind the person.
+         */
+        internal fun setupModes(chosen: Map<Type, Mode>, taskApp: Boolean): Map<Type, Mode> =
+            if (!taskApp) chosen + (Type.TASKS to Mode.WEB_ONLY) else chosen
+
         internal const val KEY = "android_system_sync_v1"
+        private const val BOTH_CHOSEN = "bothChosen"
         internal const val EXTRA_USER_REQUEST = "io.silentsuite.sync.SYSTEM_USER_REQUEST"
         private val INTERVALS = setOf(-1L, 900L, 1800L, 3600L, 7200L, 14400L, 86400L)
         private val lock = Any()

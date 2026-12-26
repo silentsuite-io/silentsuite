@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AndroidDrawer } from '../android-drawer'
+import { systemTone, worseTone } from '../android-sync-status'
 import { AndroidShortcuts } from '../android-tabs'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
@@ -142,22 +143,24 @@ describe('BottomNav', () => {
   })
 })
 
-it('manages hidden pages in the drawer without duplicating navigation in Settings', () => {
+it('shows every page, also one hidden with the former menu editor, and no navigation in Settings', () => {
   nav.android = true
+  localStorage.setItem('silentsuite-hidden-tabs', 'tasks')
   const view = renderWithIntl(<AndroidShortcuts />)
   expect(screen.queryByText('Mobile navigation')).toBeNull()
   view.unmount()
-  const menu = renderWithIntl(<AndroidDrawer email="person@example.test" close={vi.fn()} signOut={vi.fn()} />)
+  renderWithIntl(<AndroidDrawer email="person@example.test" close={vi.fn()} signOut={vi.fn()} />)
   expect(screen.getByText('SilentSuite.io')).toBeVisible()
   expect(screen.getByText('person@example.test')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit menu' }))
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
-  menu.unmount()
-  renderWithIntl(drawer)
-  expect(screen.queryByRole('link', { name: 'Tasks' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit menu' }))
   expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/tasks/')
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-  expect(screen.getByRole('link', { name: 'Tasks' })).toBeVisible()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
+
+it.each([
+  ['SYNCED', 'SETTLING', 'busy'],
+  ['SYNCED', 'NEVER_SYNCED', 'off'],
+  ['NETWORK', 'SYNCING', 'attention'],
+] as const)('ranks %s and %s as %s', (a, b, worse) => {
+  expect(worseTone(systemTone(a), systemTone(b))).toBe(worse)
+  expect(worseTone(systemTone(b), systemTone(a))).toBe(worse)
 })

@@ -1,6 +1,6 @@
 import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import { describe, expect, it, vi } from 'vitest'
-import { readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
+import { affiliateCodeFrom, readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
 
 const requestId = 'e91a6d70-0d4e-4352-9bdc-426d1f76d771'
 const requestKey = '5fd4d86d-34de-4b82-9a66-9598ddf6e02f'
@@ -151,6 +151,23 @@ describe('billing v2 public authority client', () => {
     const fetcher = vi.fn<BillingV2Fetch>().mockResolvedValue(new Response('{}', { status: 200 }))
     await expect(requestSignupEmailOwnership({ fetcher, billingApiUrl: 'https://billing.example.test', email: 'customer@example.test', requestId }))
       .rejects.toThrow('acknowledge')
+  })
+
+  it('sends an affiliate link code only when there is one', async () => {
+    const fetcher = vi.fn<BillingV2Fetch>().mockImplementation(async () => new Response('{}', { status: 202 }))
+    const params = { fetcher, billingApiUrl: 'https://billing.example.test', email: 'customer@example.test', requestId }
+    await requestSignupEmailOwnership({ ...params, affiliateCode: 'abcdefgh' })
+    await requestSignupEmailOwnership(params)
+    const body = { contractVersion: 2, email: 'customer@example.test', requestId }
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ ...body, affiliateCode: 'abcdefgh' }, body])
+  })
+
+  it.each([
+    ['?via=k7m2q3xd', 'k7m2q3xd'], ['?utm_source=x&via=abcdefgh', 'abcdefgh'],
+    ['?via=ABCDEFGH', undefined], ['?via=abcdefg', undefined], ['?via=abcdefghi', undefined], ['?via=abcdefg1', undefined],
+    ['?via=', undefined], ['', undefined],
+  ])('reads the affiliate link code from "%s" as %s', (search, code) => {
+    expect(affiliateCodeFrom(search)).toBe(code)
   })
 
   it('keeps status and problem type for recovery decisions', async () => {

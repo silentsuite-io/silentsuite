@@ -2,14 +2,13 @@
 // analytics upstream, with every other request falling through to the static assets
 // binding. The browser never learns the upstream host, and the relay never trusts a
 // browser-supplied measurement identity: admitted requests are rebuilt from the closed
-// route, referrer, event, and property vocabularies that the docs theme already owns.
+// route, event, and property vocabularies and the referrer rule that the docs theme already owns.
 import {
   DOCS_ANALYTICS_DOMAIN,
   DOCS_ANALYTICS_ORIGIN,
-  DOCS_CANONICAL_REFERRERS,
   REGISTERED_DOCS_PATHS,
+  canonicalizeDocsReferrer,
   classifyDocsOutboundEvent,
-  type DocsCanonicalReferrer,
 } from '../.vitepress/theme/public-analytics.mts'
 
 export const DOCS_RELAY_PATH = '/api/event'
@@ -32,7 +31,7 @@ export type DocsUpstreamFetch = (url: string, init: RequestInit) => Promise<Resp
 type JsonRecord = Record<string, unknown>
 
 type DocsRelayPayload =
-  | { domain: typeof DOCS_ANALYTICS_DOMAIN; name: 'pageview'; url: string; referrer?: DocsCanonicalReferrer }
+  | { domain: typeof DOCS_ANALYTICS_DOMAIN; name: 'pageview'; url: string; referrer?: string }
   | { domain: typeof DOCS_ANALYTICS_DOMAIN; name: string; url: string; props: Record<string, string> }
 
 function isPlainRecord(value: unknown): value is JsonRecord {
@@ -59,8 +58,8 @@ function rebuildPageview(payload: JsonRecord): DocsRelayPayload | undefined {
   }
   if (!('referrer' in payload)) return rebuilt
 
-  const referrer = DOCS_CANONICAL_REFERRERS.find((candidate) => candidate === payload.referrer)
-  return referrer ? { ...rebuilt, referrer } : undefined
+  const { referrer } = payload
+  return typeof referrer === 'string' && canonicalizeDocsReferrer(referrer) === referrer ? { ...rebuilt, referrer } : undefined
 }
 
 function rebuildOutboundEvent(payload: JsonRecord): DocsRelayPayload | undefined {
