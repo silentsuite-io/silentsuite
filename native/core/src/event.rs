@@ -90,6 +90,7 @@ pub(crate) struct Event {
     location: Option<String>,
     labels: Vec<String>,
     has_guests: bool,
+    chose_utc: bool,
     description: Option<String>,
     cancelled: bool,
     all_day: bool,
@@ -143,6 +144,7 @@ impl Event {
             location: None,
             labels: Vec::new(),
             has_guests: false,
+            chose_utc: false,
             description: None,
             cancelled: false,
             all_day: false,
@@ -167,7 +169,15 @@ impl Event {
                 "ATTENDEE" => event.has_guests = true,
                 "SUMMARY" => event.title = Some(property.text()),
                 "LOCATION" => event.location = Some(property.text()),
-                "CATEGORIES" => event.labels.extend(property.texts()),
+                "CATEGORIES" => {
+                    let labels = property.texts().map(|label| label.trim().to_owned());
+                    event.labels.extend(labels.filter(|label| !label.is_empty()));
+                }
+                "X-SILENTSUITE-TZID" => {
+                    let zone = value.to_ascii_uppercase();
+                    let name = zone.strip_prefix("ETC/").unwrap_or(&zone);
+                    event.chose_utc |= matches!(name, "UTC" | "UCT" | "UNIVERSAL" | "ZULU");
+                }
                 "DESCRIPTION" => event.description = Some(property.text()),
                 "STATUS" => event.cancelled = value.eq_ignore_ascii_case("CANCELLED"),
                 "DTSTART" => {
@@ -546,8 +556,12 @@ impl Shown<'_> {
     }
 
     pub(crate) fn own_zone(&self) -> Option<String> {
-        let zone = known_zone(self.event.repeat_zone()?);
-        Some(zone_name(&zone, self.event.zone()))
+        // A Z by itself means an instant, not a request for a UTC badge.
+        if let Some(name) = self.event.zone() {
+            return Some(name.to_owned());
+        }
+        let utc = self.event.chose_utc && self.event.start.is_utc() && !self.event.all_day;
+        utc.then(|| "UTC".to_owned())
     }
 
     /// Seen in `host`, which is called `name`.
