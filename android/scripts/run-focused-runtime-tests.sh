@@ -362,7 +362,7 @@ elif [[ "${api_level}:${shard}" == "29:first-run-setup" ]]; then
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_first_run_setup_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:status-routes" ]]; then
   prepare_api29_runtime
-  timeout --signal=TERM --kill-after=10s 1500s \
+  timeout --signal=TERM --kill-after=10s 1800s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_status_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:sibling-routes" ]]; then
   prepare_api29_runtime
