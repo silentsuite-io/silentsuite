@@ -149,6 +149,7 @@ struct World {
     sent: HashSet<usize>,
     stuck: usize,
     log: Vec<String>,
+    trace: bool,
 }
 
 impl Drop for World {
@@ -194,6 +195,7 @@ impl World {
             writing: false,
             stuck: 0,
             log: Vec::new(),
+            trace: false,
         }
     }
 
@@ -205,6 +207,9 @@ impl World {
         self.counter += 1;
         copy.etag = format!("r{}", self.counter);
         let etag = copy.etag.clone();
+        if self.trace {
+            self.log.push(format!("revision {} item={} v={} deleted={}", copy.etag, copy.item, copy.version, copy.deleted));
+        }
         self.server.insert(copy.uid.clone(), (self.counter, copy));
         etag
     }
@@ -402,6 +407,9 @@ impl World {
             };
             if !allowed {
                 assert!(track.raced.contains(&shown), "item {item} ends as {shown:?}, but {track:?}");
+                if self.trace {
+                    self.log.push(format!("loss item={item} shown={shown:?} {track:?}"));
+                }
                 self.raced_losses += 1;
             }
             self.tracks[item].base = shown;
@@ -419,8 +427,9 @@ impl World {
         }
     }
 
-    fn play(seed: u64) -> Self {
+    fn play(seed: u64, trace: bool) -> Self {
         let mut world = Self::new(seed);
+        world.trace = trace;
         for _ in 0..world.random.below(8) {
             world.change();
         }
@@ -598,6 +607,10 @@ impl Destination for World {
         if reuse && row.as_ref().is_some_and(|row| row.etag.as_ref() == Some(&copy.etag)) {
             self.store(copy);
             return Ok(Applied::Persisted);
+        }
+        if self.trace {
+            self.log.push(format!("apply item={} rev={} v={} deleted={} replay={} waited={} prior={row:?}",
+                copy.item, copy.etag, copy.version, copy.deleted, self.replaying, waited));
         }
         self.writes += 1;
         match row {
@@ -797,6 +810,9 @@ impl upload::Adapter for World {
         self.uploads += chunk.len();
         for push in chunk.iter_mut() {
             push.item.etag = self.put(push.item.clone());
+            if self.trace {
+                self.log.push(format!("own {} item={} lost_reply={}", push.item.etag, push.item.item, lost.is_some()));
+            }
             self.sent.insert(push.item.item);
         }
         // A change while the answer is on its way.
@@ -912,7 +928,7 @@ fn random_orders_end_with_the_same_items_on_both_sides() {
     let cases = setting("RANDOM_CASES", 5_000);
     let (mut raced, mut stuck, mut syncs, mut failing) = (0, 0, 0, Vec::new());
     for seed in first..first + cases {
-        match std::panic::catch_unwind(|| World::play(seed)) {
+        match std::panic::catch_unwind(|| World::play(seed, false)) {
             Ok(world) => {
                 raced += world.raced_losses;
                 stuck += world.stuck;
@@ -921,6 +937,9 @@ fn random_orders_end_with_the_same_items_on_both_sides() {
                 }
                 if world.raced_losses > 0 {
                     println!("RACE seed {seed}: {}", world.raced_losses);
+                    let replay = World::play(seed, true);
+                    assert_eq!(world.raced_losses, replay.raced_losses);
+                    println!("TRACE {seed}\n{}\nEND {seed}", replay.log.join("\n"));
                 }
                 syncs += world.log.iter().filter(|line| line.starts_with("sync")).count();
             }
