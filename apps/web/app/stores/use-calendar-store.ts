@@ -996,11 +996,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const move = recurrenceMovedWith(newRecurringBase, newRecurring, instanceDate, updatedMaster)
         newRecurring.exceptions = patch.exceptions
           ?? shiftRecurrenceExclusions(master, newRecurringBase, newRecurring, laterExclusions, move)
-        Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move))
+        Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move, retainedDates.fromInstants))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
         else newRecurring.recurrenceRule = retimedRecurrenceRule(newRecurringBase, newRecurring)
         if (patch.recurrenceRule && patch.recurrenceRule !== newRecurringBase.recurrenceRule && newRecurring.overrides?.length) {
-          Object.assign(newRecurring, overridesInSeries(newRecurring))
+          Object.assign(newRecurring, overridesInSeries(newRecurring, retainedDates.fromInstants))
         }
         return saveScopedEdit(updatedMaster, newRecurring)
       }
