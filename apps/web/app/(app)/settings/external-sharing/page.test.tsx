@@ -4,6 +4,7 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
@@ -1218,6 +1219,38 @@ it('limits agent approval to requested and supported collections without showing
   expect(approval.write).toHaveBeenCalledTimes(1)
   expect(screen.queryByLabelText('Password')).toBeNull()
   expect(screen.queryByText(sampleCode)).toBeNull()
+})
+
+it('clears a stale cancellation action when the agent picked up access offline', async () => {
+  const { state, waiting, paths } = useAgentFetch()
+  state.waiting = [waiting]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('Waiting for your agent to collect access')
+  act(() => useSyncStore.setState({ isOnline: false }))
+  expect(screen.queryByRole('button', { name: 'Cancel pairing for My desk' })).toBeNull()
+  state.waiting = []
+  state.grants = [pairedGrant]
+  paths.length = 0
+  act(() => useSyncStore.setState({ isOnline: true }))
+  await screen.findByRole('button', { name: 'Revoke access for My desk' })
+  await waitFor(() => expect(paths).toContain('/pairings'))
+  expect(screen.queryByRole('button', { name: 'Cancel pairing for My desk' })).toBeNull()
+  expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('recovers a waiting agent when the connection drops during approval', async () => {
+  const { routes } = useAgentFetch()
+  const finish = routes['/pairings/finish']!
+  routes['/pairings/finish'] = () => {
+    const response = finish()
+    useSyncStore.setState({ isOnline: false })
+    return response
+  }
+  await selectForAgent()
+  await screen.findByText(/Could not confirm the approval/)
+  act(() => useSyncStore.setState({ isOnline: true }))
+  await screen.findByText('Waiting for your agent to collect access')
 })
 
 it('recovers a lost finish via both lists and cancels the waiting grant even after opt-out', async () => {
