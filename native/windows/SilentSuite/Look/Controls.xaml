@@ -546,15 +546,24 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="SidebarHint" TargetType="ContentControl">
+    <Setter Property="FontFamily" Value="{StaticResource Inter}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{ThemeResource background}" />
+    <Setter Property="Background" Value="{ThemeResource foreground}" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="CornerRadius" Value="{StaticResource radius-md}" />
+  </Style>
   <!-- With a line around it and a small arrow on top. -->
-  <Style x:Key="SyncHint" TargetType="ToolTip">
+  <Style x:Key="SyncHint" TargetType="ContentControl">
     <Setter Property="FontFamily" Value="{StaticResource Inter}" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="Foreground" Value="{ThemeResource foreground}" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="Template">
       <Setter.Value>
-        <ControlTemplate TargetType="ToolTip">
+        <ControlTemplate TargetType="ContentControl">
           <StackPanel x:Name="LayoutRoot">
             <Path
                 Width="8"

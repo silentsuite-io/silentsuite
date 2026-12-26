@@ -49,7 +49,7 @@ public sealed partial class Sidebar : UserControl
         };
         AutomationProperties.SetAutomationId(button, $"{place.Title}Item");
         button.Checked += (_, _) => PlaceChosen?.Invoke(place);
-        Hint.Add(button, PlacementMode.Right, 0, null, () => isCollapsed ? place.Title : null);
+        Hint.Add(button, PlacementMode.Right, () => isCollapsed ? place.Title : null);
         buttons.Add(place, button);
         return button;
     }

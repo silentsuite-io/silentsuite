@@ -2,47 +2,57 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.Foundation;
 
 namespace SilentSuite;
 
-// A hint that is there at once, under the pointer or the keys, as in the web app.
-internal sealed class Hint
+// A non-interactive popup stays visible under the pointer without taking focus from the button.
+internal static class Hint
 {
-    private readonly ToolTip tip;
-    private readonly Func<string?> text;
-    // It may say how long ago something was.
-    private readonly DispatcherTimer second = new() { Interval = TimeSpan.FromSeconds(1) };
-
-    private Hint(ToolTip tip, Func<string?> text)
+    public static void Add(Control target, PlacementMode place, Func<string?> text)
     {
-        (this.tip, this.text) = (tip, text);
-        second.Tick += (_, _) => tip.Content = text();
-    }
+        bool beside = place == PlacementMode.Right;
+        var label = new ContentControl
+        {
+            Style = (Style)Application.Current.Resources[beside ? "SidebarHint" : "SyncHint"],
+            IsTabStop = false,
+            IsHitTestVisible = false,
+        };
+        var popup = new Popup { Child = label, IsHitTestVisible = false };
+        var second = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        second.Tick += (_, _) => Show();
 
-    // None while there is no text.
-    public static void Add(FrameworkElement target, PlacementMode place, double distance, string? style, Func<string?> text)
-    {
-        var tip = new ToolTip { Placement = place, PlacementTarget = target, IsHitTestVisible = false };
-        if (style is not null) tip.Style = (Style)Application.Current.Resources[style];
-        if (place == PlacementMode.Right) tip.HorizontalOffset = distance;
-        else tip.VerticalOffset = distance;
-        // These hints open immediately. Registering a second, delayed owner can close them under the pointer.
-        target.Loaded += (_, _) => tip.XamlRoot = target.XamlRoot;
-        var hint = new Hint(tip, text);
-        target.PointerEntered += (_, _) => hint.Show(true);
-        target.PointerExited += (_, _) => hint.Show(false);
-        target.GotFocus += (_, _) => hint.Show(target is Control { FocusState: FocusState.Keyboard });
-        target.LostFocus += (_, _) => hint.Show(false);
-        tip.Closed += (_, _) => hint.second.Stop();
-        target.Unloaded += (_, _) => hint.Show(false);
-    }
+        void Hide()
+        {
+            second.Stop();
+            popup.IsOpen = false;
+        }
 
-    private void Show(bool isWanted)
-    {
-        var words = isWanted ? text() : null;
-        if (words is not null) tip.Content = words;
-        tip.IsOpen = words is not null;
-        if (tip.IsOpen) second.Start();
-        else second.Stop();
+        void Show()
+        {
+            if (target.XamlRoot is not { } root || text() is not { } words)
+            {
+                Hide();
+                return;
+            }
+            if (!popup.IsOpen) popup.XamlRoot = root;
+            label.RequestedTheme = target.ActualTheme;
+            label.Content = words;
+            label.Measure(root.Size);
+            var position = target.TransformToVisual(root.Content).TransformPoint(new Point());
+            popup.HorizontalOffset = position.X + (beside
+                ? target.ActualWidth + 8 : (target.ActualWidth - label.DesiredSize.Width) / 2);
+            popup.VerticalOffset = position.Y + (beside
+                ? (target.ActualHeight - label.DesiredSize.Height) / 2 : target.ActualHeight + 4);
+            popup.IsOpen = true;
+            if (!beside && !second.IsEnabled) second.Start();
+        }
+
+        target.PointerEntered += (_, _) => Show();
+        target.PointerExited += (_, _) => Hide();
+        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard) Show(); };
+        target.LostFocus += (_, _) => Hide();
+        target.Unloaded += (_, _) => Hide();
+        target.SizeChanged += (_, _) => Hide();
     }
 }
