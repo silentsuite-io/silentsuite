@@ -2,7 +2,7 @@
 
 The SilentSuite server can save an encrypted copy of your account to your own Nextcloud or another WebDAV server, even while your devices are off. You open a backup with your SilentSuite password.
 
-The feature is off by default. It is under **Settings → Experimental → Automatic backups**. If it isn't there, it isn't available for your account on this server.
+On the hosted service, automatic backups require Premium. On a self-hosted server, the operator decides whether to offer them. The feature is off by default. It is under **Settings → Experimental → Automatic backups**. If it isn't there, it isn't available for your account on this server.
 
 ::: warning Before you turn it on
 - The server keeps a login to your cloud. With a Nextcloud folder link it can reach that one folder. With an app password it can reach all your files there.
@@ -53,7 +53,9 @@ Each backup file holds your calendars, task lists, address books and notebooks, 
 
 Deleted items and older versions are not in it. Neither are [connected calendars](./connected-calendars.md), which stay with their provider.
 
-You can back up daily, weekly or monthly and keep 7, 14, 30 or 60 copies. If nothing changed since the last backup, the server doesn't upload a new file. It deletes old copies only after it has uploaded a newer one and read it back. It never deletes files it didn't create.
+By default the server checks daily and keeps up to seven copies. It removes an older version once its replacement is seven days old. The latest complete copy stays, even if nothing changes for weeks. You can also keep 14, 30 or 60 copies, or switch to weekly or monthly backups and keep 7, 14, 30 or 60 copies.
+
+If nothing changed since the last backup, the server doesn't upload a new file. It deletes old copies only after it has uploaded a newer one and read it back. It never deletes files it didn't create.
 
 ## Open a backup
 

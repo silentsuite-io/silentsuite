@@ -53,7 +53,7 @@ Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed an
 
 ### Can SilentSuite back up my data automatically?
 
-Yes, as an experimental feature, if your server offers it. The server saves encrypted copies to your own Nextcloud or another WebDAV server. Google Drive, Dropbox and Proton Drive are not supported. You open a copy on your computer with your password, without a SilentSuite server. The server keeps a login to your cloud for this, and anyone who gets a backup file can try to guess your password. See [Automatic backups](./automatic-backups.md) before you turn it on.
+Automatic backups are experimental and off by default. They require Premium on the hosted service. Self-hosted servers can offer them too. The server saves encrypted copies to your own Nextcloud or another WebDAV server. You open a copy on your computer with your password, without a SilentSuite server. The server keeps a login to your cloud for this, and anyone who gets a backup file can try to guess your password. See [Automatic backups](./automatic-backups.md) before you turn it on.
 
 You can also save a copy yourself at any time under **Settings → Export**. Those files are not encrypted.
 
