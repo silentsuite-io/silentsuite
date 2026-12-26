@@ -2,7 +2,7 @@
 //! The other client uses the web app's library. `round-trip.mjs` starts the server and this test.
 
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,6 +20,9 @@ const WRITER: &str = "writer@example.test";
 const UNLUCKY: &str = "unlucky@example.test";
 const RETURNER: &str = "returner@example.test";
 const SUBSCRIBER: &str = "subscriber@example.test";
+const TRAVELLER: &str = "traveller@example.test";
+const COLLEAGUE: &str = "colleague@example.test";
+const LISTER: &str = "lister@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -245,7 +248,7 @@ impl Writer {
 
     fn create(&self, title: &str, day: i32) -> SaveResult {
         let draft = draft(&self.calendar, title, day);
-        block_on(self.client.create_event(draft)).unwrap()
+        block_on(self.client.create_event(draft, None)).unwrap()
     }
 
     /// Saves what the editor opened under another title.
@@ -255,15 +258,31 @@ impl Writer {
             ..opened.draft.clone()
         };
         let (id, revision) = (opened.occurrence_id.clone(), opened.revision.clone());
-        block_on(self.client.update_event(id, revision, draft, scope)).unwrap()
+        block_on(self.client.update_event(id, revision, draft, scope, None)).unwrap()
     }
 
-    fn retry(&self, save_id: &str) -> SaveResult {
-        block_on(self.client.retry_save(save_id.to_owned())).unwrap()
+    /// The next sync does the same by itself, so it can be done already.
+    fn retry(&self, change_id: &str) {
+        let retried = block_on(self.client.retry_change(change_id.to_owned()));
+        let is_done = matches!(retried, Ok(SaveResult::Saved) | Err(CoreError::NotFound));
+        assert!(is_done, "{retried:?}");
     }
 
-    fn unconfirmed(&self) -> Vec<String> {
-        let saves = block_on(self.client.unconfirmed_saves()).unwrap();
+    /// A whole sync. After a lost answer the app only sends again once the server has answered.
+    fn sync(&self) {
+        block_on(self.client.sync_now()).unwrap();
+        wait_until("the sync", || {
+            let phase = phase(&self.client);
+            if phase == SyncPhase::Offline {
+                // One that began without a connection.
+                block_on(self.client.sync_now()).unwrap();
+            }
+            phase == SyncPhase::Idle
+        });
+    }
+
+    fn waiting(&self) -> Vec<String> {
+        let saves = block_on(self.client.waiting_changes()).unwrap();
         saves.into_iter().map(|save| save.title).collect()
     }
 
@@ -324,9 +343,114 @@ fn stored_with(line: &str) -> Value {
     event
 }
 
-fn save_id(result: SaveResult) -> String {
+/// The only thing in the other client's `tasks` or `contacts`, as it is stored.
+fn only_stored(list: &str) -> Value {
+    let stored = other_client(LISTER, &[list, "show"], "");
+    let stored: Vec<Value> = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored.len(), 1);
+    stored[0].clone()
+}
+
+fn has_line(stored: &Value, line: &str) -> bool {
+    let mut lines = stored["content"].as_str().unwrap().split("\r\n");
+    lines.any(|stored| stored == line)
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn tasks_and_contacts_go_both_ways() {
+    let today = CivilDate {
+        year: 2026,
+        month: 6,
+        day: 2,
+    };
+    other_client(LISTER, &["signup"], "");
+    for list in ["tasks", "contacts"] {
+        other_client(LISTER, &[list, "make"], "");
+    }
+    let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:one\r\nSUMMARY:Milk\r\n\
+                X-OTHER;X-A=1:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let task = other_client(LISTER, &["tasks", "add"], task);
+    let client = open(&data_folder(LISTER), &Arc::default());
+    let password = setting("SS_FIXTURE_PASSWORD");
+    assert_eq!(sign_in(&client, LISTER, password), Ok(SignInStep::Done));
+
+    let tasks = || block_on(client.tasks(String::new(), today, BERLIN.to_owned())).unwrap();
+    wait_until("the task", || tasks().iter().any(|one| one.title == "Milk"));
+    let lists = block_on(client.task_lists()).unwrap();
+    assert_eq!((lists.len(), lists[0].name.as_str()), (1, "Fixture tasks"));
+    // The calendar is still there, and only that.
+    assert_eq!(block_on(client.calendars()).unwrap().len(), 1);
+    let shown = tasks().remove(0);
+    let done = client.set_task_done(shown.id.clone(), shown.revision, true);
+    assert_eq!(block_on(done), Ok(SaveResult::Saved));
+    let stored = only_stored("tasks");
+    assert_eq!(stored["uid"], *task);
+    for line in ["SUMMARY:Milk", "STATUS:COMPLETED", "X-OTHER;X-A=1:kept"] {
+        assert!(has_line(&stored, line), "{stored}");
+    }
+    let changed = stored["content"]
+        .as_str()
+        .unwrap()
+        .replace("Milk", "Brot; 日本");
+    other_client(LISTER, &["tasks", "edit", &task], &changed);
+    block_on(client.sync_now()).unwrap();
+    wait_until("the other title", || tasks()[0].title == "Brot; 日本");
+    let shown = tasks().remove(0);
+    assert_eq!(shown.progress, TaskProgress::Completed);
+    let deleted = client.delete_task(shown.id, shown.revision, None);
+    assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    assert_eq!(other_client(LISTER, &["tasks", "show"], ""), "[]");
+
+    let book = block_on(client.address_books()).unwrap()[0].id.clone();
+    let draft = ContactDraft {
+        book_id: book,
+        shown_name: String::new(),
+        prefix: String::new(),
+        given: "Zoë".to_owned(),
+        family: "Müller; 日本".to_owned(),
+        suffix: String::new(),
+        company: String::new(),
+        job_title: String::new(),
+        notes: String::new(),
+        phones: vec![ContactRow {
+            stored_row: None,
+            kind: "cell".to_owned(),
+            value: "+49 30 1".to_owned(),
+        }],
+        emails: Vec::new(),
+        addresses: Vec::new(),
+        born: None,
+        labels: Vec::new(),
+        favorite: false,
+    };
+    let jpeg = include_bytes!("../src/fake/photo.jpg").to_vec();
+    let photo = PhotoEdit::Replace { jpeg: jpeg.clone() };
+    let created = client.create_contact(draft, photo, None);
+    assert_eq!(block_on(created), Ok(SaveResult::Saved));
+    let stored = only_stored("contacts");
+    assert_eq!(stored["meta"]["name"], stored["uid"]);
+    assert!(has_line(&stored, "TEL;TYPE=cell:+49 30 1"), "{stored}");
+    let uid = stored["uid"].as_str().unwrap();
+    let changed = stored["content"].as_str().unwrap();
+    let changed = changed.replace("END:VCARD", "NOTE:Theirs\r\nEND:VCARD");
+    other_client(LISTER, &["contacts", "edit", uid], &changed);
+    block_on(client.sync_now()).unwrap();
+    let contacts = || block_on(client.contacts("muller".to_owned())).unwrap();
+    let details = || block_on(client.contact_details(contacts()[0].id.clone())).unwrap();
+    wait_until("the note", || details().draft.notes == "Theirs");
+    let shown = details();
+    let photo = block_on(client.contact_photo(shown.contact_id.clone()));
+    assert_eq!(photo, Ok(Some(jpeg)));
+    let deleted = client.delete_contact(shown.contact_id, shown.revision, None);
+    assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");
+    block_on(client.sign_out(false)).unwrap();
+}
+
+fn change_id(result: SaveResult) -> String {
     match result {
-        SaveResult::Unconfirmed { save_id } => save_id,
+        SaveResult::Waiting { change_id } => change_id,
         other => panic!("{other:?}"),
     }
 }
@@ -396,7 +520,7 @@ fn changes_reach_the_other_client() {
     let content = changed["content"].as_str().unwrap();
     assert!(content.contains("\r\nX-OTHER;X-A=1:kept\r\n"));
     assert!(content.contains("\r\nX-MORE:kept\r\nEND:VALARM\r\n"));
-    assert_eq!(changed["meta"]["name"], "event");
+    assert_eq!(changed["meta"]["name"], "fixture");
     assert_eq!(changed["meta"]["other"]["kept"], true);
 
     // The editor's version is out of date now, which shows before the server is asked.
@@ -437,7 +561,7 @@ fn changes_reach_the_other_client() {
 
     for (title, day) in [("Theirs", 3), ("Moved", 3), ("Arzt; 日本", 2)] {
         let event = app.occurrence(title, day);
-        let deleted = app.client.delete_event(event.id, event.revision, ALL);
+        let deleted = app.client.delete_event(event.id, event.revision, ALL, None);
         assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     }
     assert!(app.shows(&[]));
@@ -464,7 +588,7 @@ fn changes_reach_the_other_client() {
         let is_own = calendar.name == "Fixture calendar";
         assert_eq!(calendar.can_write, is_own, "{}", calendar.name);
         if !is_own {
-            let refused = app.client.create_event(draft(&calendar.id, "No", 1));
+            let refused = app.client.create_event(draft(&calendar.id, "No", 1), None);
             assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
         }
     }
@@ -488,12 +612,12 @@ fn dates_without_a_rule_are_read_only(app: &Writer) {
         let rev = opened.revision.clone();
         let mut moved = opened.draft.clone();
         moved.span = draft(&app.calendar, "Extra date", 2).span;
-        let update = client.update_event(id.clone(), rev.clone(), moved, scope);
+        let update = client.update_event(id.clone(), rev.clone(), moved, scope, None);
         assert!(matches!(
             block_on(update),
             Err(CoreError::Unsupported { .. })
         ));
-        let delete = client.delete_event(id, rev, scope);
+        let delete = client.delete_event(id, rev, scope, None);
         assert!(matches!(
             block_on(delete),
             Err(CoreError::Unsupported { .. })
@@ -510,78 +634,162 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
 
     // Saved, but the app does not know. It finds the event and does not save it twice.
     let lost = Lost::answers();
-    let save = save_id(app.create("Two", 2));
-    assert_eq!(app.unconfirmed(), ["Two"]);
-    assert_eq!(
-        block_on(app.client.sign_out(false)),
-        Err(CoreError::WaitingChanges { count: 1 })
-    );
-    assert_eq!(app.retry(&save), SaveResult::Saved);
-    assert!(app.unconfirmed().is_empty());
+    let save = change_id(app.create("Two", 2));
+    app.retry(&save);
+    assert!(app.waiting().is_empty());
     // Without the user, the next sync finds it.
-    save_id(app.create("Three", 3));
-    assert_eq!(app.unconfirmed(), ["Three"]);
+    change_id(app.create("Three", 3));
+    wait_until("the end of the doubt", || {
+        // One to send it, one to look for it.
+        block_on(app.client.sync_now()).unwrap();
+        app.waiting().is_empty()
+    });
     drop(lost);
-    app.sync_until("the end of the doubt", || app.unconfirmed().is_empty());
-    let three = [(1, "Renewed"), (2, "Two"), (3, "Three")];
-    wait_until("all events", || app.shows(&three));
+    app.sync();
+    assert!(app.shows(&[(1, "Renewed"), (2, "Two"), (3, "Three")]));
     assert_eq!(stored().len(), 3);
 
     // Not saved.
     let lost = Lost::requests();
-    let save = save_id(app.rename(&app.open("Two", 2), "Second", ALL));
+    let save = change_id(app.rename(&app.open("Two", 2), "Second", ALL));
+    let retried = block_on(app.client.retry_change(save.clone())).unwrap();
+    assert_eq!(change_id(retried), save);
+    assert_eq!(app.waiting(), ["Second"]);
+    // The user sees it all the same.
+    assert!(app.occurrence("Second", 2).waiting);
     assert_eq!(
-        app.retry(&save),
-        SaveResult::Unconfirmed {
-            save_id: save.clone()
-        }
+        block_on(app.client.sign_out(false)),
+        Err(CoreError::WaitingChanges { count: 1 })
     );
-    assert_eq!(app.unconfirmed(), ["Second"]);
     drop(lost);
-    assert_eq!(app.retry(&save), SaveResult::Saved);
+    app.retry(&save);
     stored_with("SUMMARY:Second");
+    app.sync();
 
     // Not saved, and then someone else changed the event.
     let lost = Lost::requests();
     let opened = app.open("Three", 3);
-    let save = save_id(app.rename(&opened, "Third", ALL));
-    drop(lost);
+    let save = change_id(app.rename(&opened, "Third", ALL));
     let uid = stored_with("SUMMARY:Three")["uid"]
         .as_str()
         .unwrap()
         .to_owned();
     other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
-    assert_eq!(app.retry(&save), SaveResult::Conflict);
+    drop(lost);
+    app.sync();
     // What the user typed stays until the user no longer needs it.
-    let kept = block_on(app.client.unconfirmed_saves()).unwrap();
-    assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
-    assert_eq!(kept[0].occurrence_id, Some(opened.occurrence_id));
-    assert_eq!(kept[0].scope, ALL);
-    assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
-    assert!(app.unconfirmed().is_empty());
+    let kept = block_on(app.client.waiting_changes()).unwrap();
+    assert_eq!(kept[0].state, WaitingState::Conflict);
+    let WaitingContent::ForEvent {
+        occurrence_id: Some(id),
+        revision: Some(revision),
+        scope: ALL,
+        draft: Some(typed),
+        schedule_replaced,
+    } = kept[0].content.clone()
+    else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(
+        (typed.title.as_str(), &id),
+        ("Third", &opened.occurrence_id)
+    );
+    // The other client moved it, and the user did not.
+    assert_eq!(typed.span, app.open("Theirs", 2).draft.span);
+    assert!(!schedule_replaced);
+    assert!(app.shows(&[(1, "Renewed"), (2, "Second"), (2, "Theirs")]));
+
+    // As long as the event is there, the kept text cannot become a second one.
+    let replaces = Some(save.clone());
+    let another = app.client.create_event(typed.clone(), replaces.clone());
+    assert_eq!(block_on(another), Ok(SaveResult::Conflict));
+    // An answer that saves nothing leaves the kept text alone.
+    let old = app
+        .client
+        .update_event(id.clone(), opened.revision, typed, ALL, replaces.clone());
+    assert_eq!(block_on(old), Ok(SaveResult::Conflict));
+    assert_eq!(app.waiting(), ["Third"]);
+    let now = block_on(app.client.event_details(id.clone())).unwrap();
+    assert_eq!(now.revision, revision);
+    let saved = app
+        .client
+        .update_event(id, revision, now.draft, ALL, replaces);
+    assert_eq!(block_on(saved), Ok(SaveResult::Saved));
+    assert!(app.waiting().is_empty());
+    let gone = app.client.discard_change(save);
+    assert_eq!(block_on(gone), Err(CoreError::NotFound));
     stored_with("SUMMARY:Theirs");
 
-    let left = [(1, "Renewed"), (2, "Second"), (2, "Theirs")];
-    app.sync_until("the other version", || app.shows(&left));
+    one_occurrence_is_kept_while_the_rule_changes(app);
     for title in ["Second", "Theirs"] {
         let event = app.occurrence(title, 2);
-        let deleted = app.client.delete_event(event.id, event.revision, ALL);
+        let deleted = app.client.delete_event(event.id, event.revision, ALL, None);
+        assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    }
+}
+
+fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
+    const ONE: EditScope = EditScope::ThisOccurrence;
+    let has_daily = |on: i32| week(&app.client).contains(&(on, "Daily".to_owned()));
+    let series = |days: i32| event("Daily", &format!("RRULE:FREQ=DAILY;COUNT={days}\r\n"));
+
+    let uid = other_client(WRITER, &["add"], &series(3));
+    app.sync_until("the series", || has_daily(4));
+    let lost = Lost::requests();
+    let save = change_id(app.rename(&app.open("Daily", 3), "Once", ONE));
+    other_client(WRITER, &["edit", &uid], &series(4));
+    drop(lost);
+    app.sync();
+    assert!(has_daily(5));
+
+    let kept = block_on(app.client.waiting_changes()).unwrap();
+    let WaitingContent::ForEvent {
+        occurrence_id: Some(id),
+        revision: Some(revision),
+        scope: ONE,
+        draft: Some(typed),
+        ..
+    } = kept[0].content.clone()
+    else {
+        panic!("{kept:?}");
+    };
+    // The app offers to change only this one if the rule is the one the series has now.
+    let now = block_on(app.client.event_details(id.clone())).unwrap();
+    assert_eq!(typed.repeat, now.draft.repeat);
+    // If it changes between the two calls, it does not count.
+    let typed = EventDraft {
+        repeat: RepeatRule::Never,
+        ..typed
+    };
+    let saved = app
+        .client
+        .update_event(id, revision, typed, ONE, Some(save));
+    assert_eq!(block_on(saved), Ok(SaveResult::Saved));
+    assert!(app.waiting().is_empty());
+    stored_with("SUMMARY:Once");
+    assert!([2, 4, 5].into_iter().all(has_daily) && !has_daily(3));
+    for (title, on) in [("Once", 3), ("Daily", 2)] {
+        let event = app.occurrence(title, on);
+        let deleted =
+            app.client
+                .delete_event(event.id, event.revision, EditScope::AllOccurrences, None);
         assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     }
 }
 
 /// A change without an answer outlives the end of the session.
 fn two_factor_ends_the_session(app: &Writer, password: String) {
+    app.sync();
     let lost = Lost::requests();
-    let save = save_id(app.create("Waiting", 5));
-    drop(lost);
+    change_id(app.create("Waiting", 5));
     let codes = other_client(WRITER, &["two-factor"], "");
+    drop(lost);
     let session = || block_on(app.client.session_state()).unwrap();
     app.sync_until("the end of the session", || {
         matches!(session(), SessionState::Ended { .. })
     });
-    assert!(app.shows(&[(1, "Renewed")]));
-    let refused = app.client.create_event(draft(&app.calendar, "No", 1));
+    assert!(app.shows(&[(1, "Renewed"), (5, "Waiting")]));
+    let refused = app.client.create_event(draft(&app.calendar, "No", 1), None);
     assert_eq!(block_on(refused), Err(CoreError::SessionEnded));
 
     assert_eq!(
@@ -597,9 +805,132 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     let code = codes.lines().next().unwrap();
     assert_eq!(confirm(TwoFactorMethod::RecoveryCode, code), Ok(()));
     wait_until("the sync", || phase(&app.client) == SyncPhase::Idle);
-    assert_eq!(app.unconfirmed(), ["Waiting"]);
-    assert_eq!(app.retry(&save), SaveResult::Saved);
+    assert!(app.waiting().is_empty());
     stored_with("SUMMARY:Waiting");
+}
+
+/// Titles of what the server has of this user.
+fn titles_of(user: &str) -> Vec<String> {
+    let events: Vec<Value> = serde_json::from_str(&other_client(user, &["show"], "")).unwrap();
+    let title = |event: &Value| {
+        let mut lines = event["content"].as_str().unwrap().split("\r\n");
+        let title = lines.find_map(|line| line.strip_prefix("SUMMARY:"));
+        title.unwrap().to_owned()
+    };
+    let mut titles: Vec<String> = events.iter().map(title).collect();
+    titles.sort();
+    titles
+}
+
+/// In the files of the app and their names.
+fn nothing_can_be_read(folder: &Path, words: &[&str]) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            nothing_can_be_read(&path, words);
+            continue;
+        }
+        let mut content = match fs::read(&path) {
+            // The app that was just closed is deleting its log.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            content => content.unwrap(),
+        };
+        content.extend(path.file_name().unwrap().as_encoded_bytes());
+        for word in words
+            .iter()
+            .chain(&[TRAVELLER, "SUMMARY", "Fixture calendar"])
+        {
+            let mut parts = content.windows(word.len());
+            assert!(
+                !parts.any(|part| part == word.as_bytes()),
+                "{} can be read",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn changes_made_on_the_way_are_sent_at_home() {
+    const ALL: EditScope = EditScope::AllOccurrences;
+    let password = || setting("SS_FIXTURE_PASSWORD");
+    for user in [TRAVELLER, COLLEAGUE] {
+        other_client(user, &["signup"], "");
+    }
+    let uid = other_client(TRAVELLER, &["add"], &event("Here", ""));
+    let store = Arc::<Store>::default();
+    let start = |store: &Arc<Store>| {
+        let client = open(&data_folder(TRAVELLER), store);
+        let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+        wait_until("the account", || !is_opening());
+        let calendars = block_on(client.calendars()).unwrap_or_default();
+        let calendar = calendars.first().map(|one| one.id.clone());
+        Writer {
+            calendar: calendar.unwrap_or_default(),
+            client,
+        }
+    };
+    let app = start(&store);
+    let signed_in = sign_in_with(&app.client, TRAVELLER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    app.sync();
+    drop(app);
+
+    // Without a connection, and after another start.
+    let lost = Lost::everything();
+    let app = start(&store);
+    assert!(app.shows(&[(2, "Here")]));
+    let first = change_id(app.create("New", 3));
+    let second = change_id(app.rename(&app.open("Here", 2), "There", ALL));
+    let same = change_id(app.rename(&app.open("There", 2), "Away", ALL));
+    assert!(first != second && second == same);
+    drop(app);
+    nothing_can_be_read(&data_folder(TRAVELLER), &["There", "Away", &password()]);
+    let app = start(&store);
+    let changes = block_on(app.client.waiting_changes()).unwrap();
+    assert!(changes.iter().all(|change| change.stored));
+    assert_eq!(app.waiting(), ["New", "Away"]);
+    assert!(app.shows(&[(2, "Away"), (3, "New")]));
+    drop(app);
+
+    // Someone else signs in on this device. The changes are not theirs.
+    let other = start(&Arc::default());
+    drop(lost);
+    let refused = sign_in(&other.client, COLLEAGUE, password());
+    assert_eq!(refused, Err(CoreError::WaitingChanges { count: 2 }));
+    drop(other);
+
+    let app = start(&store);
+    app.sync();
+    assert!(app.waiting().is_empty());
+    assert_eq!(titles_of(TRAVELLER), ["Away", "New"]);
+
+    // A lost request and an edit after it, a restart, and someone else was faster.
+    let lost = Lost::requests();
+    let first = change_id(app.rename(&app.open("Away", 2), "Mine", ALL));
+    let second = change_id(app.rename(&app.open("Mine", 2), "Mine too", ALL));
+    drop(app);
+    other_client(TRAVELLER, &["edit", &uid], &event("Theirs", ""));
+    drop(lost);
+    let app = start(&store);
+    app.sync();
+    let changes = block_on(app.client.waiting_changes()).unwrap();
+    let kept: Vec<_> = changes
+        .iter()
+        .map(|change| (change.change_id.as_str(), change.state))
+        .collect();
+    let conflict = WaitingState::Conflict;
+    assert_eq!(kept, [(&*first, conflict), (&*second, conflict)]);
+    assert!(app.shows(&[(2, "Theirs"), (3, "New")]));
+
+    // Only the known keys stay on the device.
+    assert_eq!(block_on(app.client.sign_out(true)), Ok(()));
+    assert_eq!(store.content(), None);
+    let left = fs::read_dir(data_folder(TRAVELLER)).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["collection-keys"]);
+    assert_eq!(titles_of(TRAVELLER), ["New", "Theirs"]);
 }
 
 #[test]
@@ -616,7 +947,7 @@ fn a_damaged_event_does_not_hide_the_others() {
     wait_until("the other event", || week(&client) == whole);
     wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
     let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
-    let saved = block_on(client.create_event(draft(&calendar, "New", 1)));
+    let saved = block_on(client.create_event(draft(&calendar, "New", 1), None));
     assert_eq!(saved, Ok(SaveResult::Saved));
     block_on(client.sign_out(false)).unwrap();
 }
@@ -672,6 +1003,20 @@ fn a_session_outlives_the_app_if_the_user_wants() {
         other_client(RETURNER, &["expire"], "");
     }
 
+    // Without a connection the app shows what it has read before.
+    let lost = Lost::everything();
+    let client = reopen(&store);
+    assert_eq!(week(&client), here);
+    wait_until("the failed sync", || phase(&client) == SyncPhase::Offline);
+    assert_eq!(week(&client), here);
+    let status = block_on(client.sync_status()).unwrap();
+    assert_eq!(status.copy_state, OfflineCopy::Kept);
+    assert!(status.last_synced.is_some());
+    drop(lost);
+    block_on(client.sync_now()).unwrap();
+    wait_until("the sync", || shows_it(&client));
+    drop(client);
+
     // Neither is the session deleted, nor can the server be asked to end it.
     let client = reopen(&store);
     wait_until("the event", || shows_it(&client));
@@ -687,10 +1032,7 @@ fn a_session_outlives_the_app_if_the_user_wants() {
     drop(client);
     assert!(store.content().is_some());
     let client = reopen(&store);
-    wait_until("the end of the session", || {
-        let state = block_on(client.session_state());
-        matches!(state, Ok(SessionState::Ended { .. }))
-    });
+    assert_eq!(remembered(&client), None);
 
     // The store does not take the new session.
     let signed_in = sign_in_with(&client, RETURNER, password(), true);
@@ -707,6 +1049,8 @@ fn a_session_outlives_the_app_if_the_user_wants() {
     block_on(client.sign_out(false)).unwrap();
     drop(client);
     assert_eq!(remembered(&reopen(&store)), None);
+    let pins = only_file(&data_folder(RETURNER));
+    assert!(pins.starts_with(data_folder(RETURNER).join("collection-keys")));
 }
 
 /// What the hosted service's Billing says from now on.
@@ -750,7 +1094,7 @@ fn a_hosted_account_may_do_what_billing_says() {
     };
     let add = |client: &CoreClient| {
         let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
-        block_on(client.create_event(draft(&calendar, "New", 1)))
+        block_on(client.create_event(draft(&calendar, "New", 1), None))
     };
     let shows = |client: &CoreClient, titles: usize| {
         week(client).len() == titles && phase(client) == SyncPhase::Idle

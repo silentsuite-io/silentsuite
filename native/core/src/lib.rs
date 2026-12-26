@@ -5,18 +5,29 @@
 
 mod account;
 mod admission;
+mod contact;
+mod copy;
 mod days;
 mod event;
 mod fake;
+mod files;
 mod ical;
+mod kind;
+mod lists;
 mod pins;
+mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
+mod reminders;
 mod server;
 mod sign_in;
+mod store;
+mod task;
 mod transport;
 mod types;
+mod vcard;
 mod view;
+mod wipe;
 mod zones;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -25,12 +36,13 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use account::RealAccount;
 use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;
+use kind::Kind;
 use server::Hosted;
 use transport::HttpClient;
 pub use types::*;
@@ -48,9 +60,13 @@ const ACCOUNT_CHANGES: &[CoreChange] = &[
     CoreChange::Session,
     CoreChange::Calendars,
     CoreChange::Events,
+    CoreChange::Tasks,
+    CoreChange::Contacts,
     CoreChange::Sync,
 ];
 const EVENT_CHANGES: &[CoreChange] = &[CoreChange::Events, CoreChange::Sync];
+/// How long the made-up account takes for a late answer.
+const LATE: Duration = Duration::from_secs(4);
 
 /// Called on a thread of the core, never on the caller's. It may call the core. What it throws is dropped.
 #[uniffi::export(rust, foreign)]
@@ -108,16 +124,33 @@ impl CoreClient {
     /// uses the network.
     ///
     /// To try the other cases: signing in takes any name, the password `wrong` is refused, and the
-    /// name `two-factor` needs the code `123456`. The names `no-access`, `read-only` and
-    /// `unconfirmed` are such accounts on the hosted service.
+    /// name `two-factor` needs the code `123456`. These names are such accounts on the hosted service:
+    /// - `no-access`, `read-only`, `unconfirmed`
+    /// - `offline`: every change waits.
+    /// - `kept`: there is an entry of each kind in `waiting_changes`.
+    /// - `locked`: `OfflineCopy::Locked` until `sync_now`.
+    /// - `full-disk`: `OfflineCopy::Failed`.
     ///
-    /// Saving an event with one of these titles gives that result:
-    /// - `refused`
-    /// - `conflict`: for an event that exists, the other version is there two seconds later.
-    /// - `unconfirmed`: trying it again saves it.
-    /// - `unconfirmed conflict`: trying it again finds a conflict.
+    /// Without `remember` it is `OfflineCopy::NotKept`.
+    ///
+    /// Three seconds after the first `take_due_reminders` two reminders are due, one for an event and
+    /// one for a task.
+    ///
+    /// Saving an event, a task or a contact with one of these titles gives that result. Deleting
+    /// always works.
+    /// - `refused`, `read only`, `plan limit`, `not stored`: refused for that reason.
+    /// - `conflict`: if it is not new, the other version is there two seconds later.
+    /// - `unconfirmed`: `retry_change` saves it.
+    /// - `unconfirmed conflict`, `unconfirmed conflict late`: `retry_change` finds a conflict. The
+    ///   second one takes four seconds for it.
+    /// - `unconfirmed refused`: the first `retry_change` is refused, the second one saves it.
     /// - `unconfirmed found`: a sync finds five seconds later that it was saved.
     /// - `ended`: the session ends, and nothing is saved.
+    /// - `locked`: the account becomes `OfflineCopy::Locked`, and nothing is saved.
+    /// - `ended later`, `locked later`: it is saved, and three seconds later the same happens.
+    /// - `locked and ended later`: `locked later`, and eight seconds after that the session ends.
+    /// - `online`, in the account `offline`: a second later there is a connection, and everything
+    ///   that waits gets the result of its title.
     #[uniffi::constructor]
     pub fn fake(today: CivilDate) -> Result<Arc<Self>> {
         Self::start(None, move |_| {
@@ -165,11 +198,9 @@ impl CoreClient {
                     return account.sign_in(&server, &username, password, remember)
                 }
             };
-            let step = account.sign_in(server, username, &password)?;
-            if step == SignInStep::Done {
-                worker.changed(ACCOUNT_CHANGES);
-            }
-            Ok(step)
+            let step = account.sign_in(server, username, &password, remember);
+            worker.tell_fake_changes();
+            step
         })
         .await
     }
@@ -181,7 +212,7 @@ impl CoreClient {
                 Account::Fake(account) => account.confirm_two_factor(method, &code)?,
                 Account::Real(account) => return account.confirm_two_factor(method, &code),
             }
-            worker.changed(ACCOUNT_CHANGES);
+            worker.tell_fake_changes();
             Ok(())
         })
         .await
@@ -195,7 +226,7 @@ impl CoreClient {
                 Account::Fake(account) => account.sign_out(discard_waiting_changes)?,
                 Account::Real(account) => return account.sign_out(discard_waiting_changes),
             }
-            worker.changed(ACCOUNT_CHANGES);
+            worker.tell_fake_changes();
             Ok(())
         })
         .await
@@ -233,8 +264,26 @@ impl CoreClient {
         .await
     }
 
-    pub async fn create_event(&self, draft: EventDraft) -> Result<SaveResult> {
-        self.save(move |account| account.create_event(draft)).await
+    /// `replaces` is for saving a kept draft: the entry of `waiting_changes` it came from. That entry
+    /// goes together with the `Saved` or `Waiting` of this call and stays after any other answer.
+    /// `NotFound` if there is no such entry, and `InvalidInput` for one that is still `Waiting`; then
+    /// nothing is saved. All calls that change something take it like this.
+    ///
+    /// If the entry is about a whole event that still exists and can be changed, the answer is
+    /// `Conflict`. Read `waiting_changes` again. The same if the server turns out to have saved the
+    /// entry; then it is gone, and the event is shown. While it is not known whether the server has
+    /// it, the answer is `ServerUnreachable`; nothing is saved and the entry stays. `create_task` and
+    /// `create_contact` do the same.
+    pub async fn create_event(
+        &self,
+        draft: EventDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_event(draft, replaces.as_deref()),
+            Account::Real(account) => account.create_event(&draft, replaces.as_deref()),
+        })
+        .await
     }
 
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
@@ -248,18 +297,28 @@ impl CoreClient {
     /// possible for editable series.
     ///
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
-    /// its own. `Unsupported` for one occurrence of an event with guests, and for moving an event to
-    /// another calendar. Events with RDATE but no RRULE return `Unsupported` in both scopes
-    /// because only their first date is shown.
+    /// its own. With `replaces` as well, the rule in the draft is ignored. `Unsupported` for one
+    /// occurrence of an event with guests, and for moving an event to another calendar.
+    /// Events with RDATE but no RRULE return `Unsupported` in both scopes because only their first
+    /// date is shown.
     pub async fn update_event(
         &self,
         occurrence_id: String,
         revision: String,
         draft: EventDraft,
         scope: EditScope,
+        replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save(move |account| account.update_event(&occurrence_id, &revision, draft, scope))
-            .await
+        let id = occurrence_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_event(&id, &revision, draft, scope, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_event(&id, &revision, &draft, scope, replaces.as_deref())
+            }
+        })
+        .await
     }
 
     /// Events with RDATE but no RRULE return `Unsupported` in both scopes.
@@ -268,45 +327,292 @@ impl CoreClient {
         occurrence_id: String,
         revision: String,
         scope: EditScope,
+        replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save(move |account| account.delete_event(&occurrence_id, &revision, scope))
-            .await
+        let id = occurrence_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.delete_event(&id, &revision, scope, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.delete_event(&id, &revision, scope, replaces.as_deref())
+            }
+        })
+        .await
     }
 
-    /// Finds out whether an `Unconfirmed` change reached the server and sends it again only if it
-    /// did not. After any answer but `Saved` the change stays in `unconfirmed_saves`.
-    pub async fn retry_save(&self, save_id: String) -> Result<SaveResult> {
-        self.save(move |account| account.retry_save(&save_id)).await
-    }
-
-    /// The changes that got no answer when they were saved. Each stays until it is found on the
-    /// server, by `retry_save` or a sync, or until `dismiss_save`. A sync never sends one again: the
-    /// event may have changed since, so that is for the user to decide. They are gone when the app is
-    /// closed.
-    pub async fn unconfirmed_saves(&self) -> Result<Vec<UnconfirmedSave>> {
+    /// By name.
+    pub async fn task_lists(&self) -> Result<Vec<ItemList>> {
         self.read(
-            |fake| Ok(fake.unconfirmed_saves()),
-            |view| Ok(view.unconfirmed.clone()),
+            |fake| fake.task_lists(),
+            |view| view.lists(Kind::Task, "Tasks"),
         )
         .await
     }
 
-    /// Forgets one of the `unconfirmed_saves` and its draft, once the user no longer needs them. It
-    /// changes nothing on the server.
-    pub async fn dismiss_save(&self, save_id: String) -> Result<()> {
+    /// By group, then by due date and priority. `today` and `display_zone` decide which group a task
+    /// is in. `search` looks in titles, notes, places and labels; an empty one finds all.
+    pub async fn tasks(
+        &self,
+        search: String,
+        today: CivilDate,
+        display_zone: String,
+    ) -> Result<Vec<TaskEntry>> {
+        self.read(
+            {
+                let (search, display_zone) = (search.clone(), display_zone.clone());
+                move |fake| fake.tasks(&search, today, &display_zone)
+            },
+            move |view| view.tasks(&search, today, &display_zone),
+        )
+        .await
+    }
+
+    pub async fn task_details(&self, task_id: String) -> Result<TaskDetails> {
+        let id = task_id.clone();
+        self.read(
+            move |fake| fake.task_details(&id),
+            move |view| view.task_details(&task_id),
+        )
+        .await
+    }
+
+    pub async fn create_task(
+        &self,
+        draft: TaskDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_task(draft, replaces.as_deref()),
+            Account::Real(account) => account.create_task(draft, replaces.as_deref()),
+        })
+        .await
+    }
+
+    /// A date the user did not change keeps its time and zone. `Unsupported` for moving a task to
+    /// another list.
+    pub async fn update_task(
+        &self,
+        task_id: String,
+        revision: String,
+        draft: TaskDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        let id = task_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_task(&id, &revision, draft, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_task(&id, &revision, draft, replaces.as_deref())
+            }
+        })
+        .await
+    }
+
+    /// The box in the list. Taking it back makes the task `NeedsAction` with 0 percent.
+    pub async fn set_task_done(
+        &self,
+        task_id: String,
+        revision: String,
+        done: bool,
+    ) -> Result<SaveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.set_task_done(&task_id, &revision, done),
+            Account::Real(account) => account.set_task_done(&task_id, &revision, done),
+        })
+        .await
+    }
+
+    pub async fn delete_task(
+        &self,
+        task_id: String,
+        revision: String,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        let id = task_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.delete_task(&id, &revision, replaces.as_deref()),
+            Account::Real(account) => account.delete_task(&id, &revision, replaces.as_deref()),
+        })
+        .await
+    }
+
+    /// By name.
+    pub async fn address_books(&self) -> Result<Vec<ItemList>> {
+        self.read(
+            |fake| fake.address_books(),
+            |view| view.lists(Kind::Contact, "Contacts"),
+        )
+        .await
+    }
+
+    /// By family name, then by given name. `search` looks in names, companies, phone numbers, email
+    /// addresses and labels; an empty one finds all.
+    pub async fn contacts(&self, search: String) -> Result<Vec<ContactEntry>> {
+        let typed = search.clone();
+        self.read(
+            move |fake| fake.contacts(&typed),
+            move |view| view.contacts(&search),
+        )
+        .await
+    }
+
+    pub async fn contact_details(&self, contact_id: String) -> Result<ContactDetails> {
+        let id = contact_id.clone();
+        self.read(
+            move |fake| fake.contact_details(&id),
+            move |view| view.contact_details(&contact_id),
+        )
+        .await
+    }
+
+    /// `None` without a photo, and for one that is only linked.
+    pub async fn contact_photo(&self, contact_id: String) -> Result<Option<Vec<u8>>> {
+        let id = contact_id.clone();
+        self.read(
+            move |fake| fake.contact_photo(&id),
+            move |view| view.contact_photo(&contact_id),
+        )
+        .await
+    }
+
+    /// `InvalidInput` without any name and company.
+    pub async fn create_contact(
+        &self,
+        draft: ContactDraft,
+        photo: PhotoEdit,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_contact(draft, photo, replaces.as_deref()),
+            Account::Real(account) => account.create_contact(draft, &photo, replaces.as_deref()),
+        })
+        .await
+    }
+
+    /// What the draft does not show stays in the card. `Unsupported` for moving a contact to another
+    /// address book.
+    pub async fn update_contact(
+        &self,
+        contact_id: String,
+        revision: String,
+        draft: ContactDraft,
+        photo: PhotoEdit,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_contact(&id, &revision, draft, photo, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_contact(&id, &revision, draft, &photo, replaces.as_deref())
+            }
+        })
+        .await
+    }
+
+    pub async fn set_contact_favorite(
+        &self,
+        contact_id: String,
+        revision: String,
+        favorite: bool,
+    ) -> Result<SaveResult> {
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.set_contact_favorite(&id, &revision, favorite),
+            Account::Real(account) => account.set_contact_favorite(&id, &revision, favorite),
+        })
+        .await
+    }
+
+    pub async fn delete_contact(
+        &self,
+        contact_id: String,
+        revision: String,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        let id = contact_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.delete_contact(&id, &revision, replaces.as_deref()),
+            Account::Real(account) => account.delete_contact(&id, &revision, replaces.as_deref()),
+        })
+        .await
+    }
+
+    /// The changes that the server has not confirmed or not taken, oldest first. An entry stays until
+    /// nothing is left to do for it, see `WaitingChange::change_id`.
+    ///
+    /// Each sync sends those that wait. They are stored, see `WaitingChange::stored`, so closing the app
+    /// or signing in again loses none of them. A kept draft fits the event, task or contact as it
+    /// is shown now; read them again after every `CoreChange::Events`, `Tasks` and `Contacts`.
+    pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
+        self.read(
+            |fake| fake.waiting_changes(),
+            |view| Ok(view.waiting_changes()),
+        )
+        .await
+    }
+
+    /// Finds out whether the server has the change and sends it, and what it is based on, if not.
+    /// Without a connection the answer is `Waiting`. A conflict stays a conflict: open the current
+    /// version and save with `replaces`. After any answer but `Saved` the entry stays. `InvalidInput` for
+    /// one that is `Unreadable`.
+    pub async fn retry_change(&self, change_id: String) -> Result<SaveResult> {
+        if self.reads.is_none() {
+            let id = change_id.clone();
+            let is_late = self.run(move |worker| Ok(worker.answers_late(&id)));
+            if is_late.await? {
+                // Not on the core's thread, which goes on meanwhile.
+                let (over, wait) = oneshot::channel();
+                start("core-fake-late", move || {
+                    thread::sleep(LATE);
+                    let _ = over.send(());
+                })?;
+                let _ = wait.await;
+            }
+        }
+        self.save(move |account| match account {
+            Account::Fake(account) => account.retry_change(&change_id),
+            Account::Real(account) => account.retry_change(&change_id),
+        })
+        .await
+    }
+
+    /// Forgets one of the `waiting_changes` and its draft, once the user no longer needs them. It
+    /// changes nothing on the server. `WaitingChanges` if other waiting changes are based on it; then
+    /// nothing is removed. Entries based on one that had failed become a `Conflict`.
+    pub async fn discard_change(&self, change_id: String) -> Result<()> {
         self.run(move |worker| {
             match &mut worker.account {
-                Account::Fake(account) => account.dismiss_save(&save_id)?,
-                Account::Real(account) => account.dismiss_save(&save_id)?,
+                Account::Fake(account) => account.discard_change(&change_id)?,
+                Account::Real(account) => account.discard_change(&change_id)?,
             }
-            worker.changed(&[CoreChange::Sync]);
+            worker.tell_fake_changes();
             Ok(())
         })
         .await
     }
 
+    /// What is due now, the oldest first. Each is given once, so show them all. The core looks for the
+    /// next ones after the first call in a run, and says `CoreChange::Reminders` when there are some.
+    ///
+    /// Call it at the start and after that change, but only while the user wants reminders. When they
+    /// turn them on, call it once and drop what it gives. It gives what fell due while the app was
+    /// closed or the device slept, if that is less than an hour ago or still ahead. `Locked`: nothing
+    /// until the account is confirmed. After a sign-in nothing until the first sync is through. If the
+    /// time cannot be stored, some can come again after the next start.
+    pub async fn take_due_reminders(&self, display_zone: String) -> Result<Vec<Reminder>> {
+        self.run(move |worker| match &mut worker.account {
+            Account::Fake(account) => account.take_due_reminders(&display_zone),
+            Account::Real(account) => account.take_due_reminders(&display_zone),
+        })
+        .await
+    }
+
     pub async fn sync_status(&self) -> Result<SyncStatus> {
-        self.read(|fake| Ok(fake.sync.clone()), |view| Ok(view.sync.clone()))
+        self.read(|fake| Ok(fake.sync_status()), |view| Ok(view.sync.clone()))
             .await
     }
 
@@ -319,12 +625,10 @@ impl CoreClient {
                 Account::Fake(account) => account,
                 Account::Real(account) => return account.sync_now(),
             };
-            account.require_session()?;
-            if account.sync.phase == SyncPhase::Syncing {
+            if !account.begin_sync()? {
                 return Ok(());
             }
-            account.sync.phase = SyncPhase::Syncing;
-            worker.changed(&[CoreChange::Sync]);
+            worker.tell_fake_changes();
             start("core-fake-sync", move || {
                 thread::sleep(Duration::from_millis(300));
                 let _ = jobs.send(Box::new(Worker::end_fake_sync));
@@ -469,56 +773,10 @@ impl CoreClient {
     ) -> Result<SaveResult> {
         self.run(move |worker| {
             let result = change(&mut worker.account);
-            let is_fake = matches!(worker.account, Account::Fake(_));
-            if result.is_ok() {
-                worker.changed(EVENT_CHANGES);
-            } else if is_fake && result == Err(CoreError::SessionEnded) {
-                worker.changed(ACCOUNT_CHANGES);
-            }
+            worker.tell_fake_changes();
             result
         })
         .await
-    }
-}
-
-impl Account {
-    fn create_event(&mut self, draft: EventDraft) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.create_event(draft),
-            Self::Real(account) => account.create_event(&draft),
-        }
-    }
-
-    fn update_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        draft: EventDraft,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.update_event(occurrence_id, revision, draft, scope),
-            Self::Real(account) => account.update_event(occurrence_id, revision, &draft, scope),
-        }
-    }
-
-    fn delete_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.delete_event(occurrence_id, revision, scope),
-            Self::Real(account) => account.delete_event(occurrence_id, revision, scope),
-        }
-    }
-
-    fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.retry_save(save_id),
-            Self::Real(account) => account.retry_save(save_id),
-        }
     }
 }
 
@@ -529,41 +787,52 @@ impl Worker {
             account.load();
         }
         loop {
-            let due = match &self.account {
-                Account::Fake(account) => account.due(),
-                Account::Real(account) => account.due(),
+            let (due, look) = match &self.account {
+                Account::Fake(account) => (account.due(), None),
+                Account::Real(account) => (account.due(), account.next_look()),
             };
-            let job = match due {
+            let job = match due.into_iter().chain(look).min() {
                 None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 // A job that waits already comes first, even when the time is over.
                 Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
             };
+            if let Account::Real(account) = &mut self.account {
+                account.look();
+            }
             match job {
                 Ok(job) => job(self),
+                // It was only time to look for reminders.
+                Err(RecvTimeoutError::Timeout) if due.is_none_or(|due| due > Instant::now()) => {}
                 Err(RecvTimeoutError::Timeout) => match &mut self.account {
                     Account::Fake(account) => {
-                        let changes = account.step();
-                        self.changed(changes);
+                        account.step();
+                        self.tell_fake_changes();
                     }
                     Account::Real(account) => account.step(),
                 },
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if let Account::Real(account) = &self.account {
-                account.show_remembered();
+                account.show_state();
             }
         }
     }
 
     fn end_fake_sync(&mut self) {
-        let Account::Fake(account) = &mut self.account else {
-            return;
-        };
-        // The user may have signed out meanwhile.
-        if account.sync.phase == SyncPhase::Syncing {
-            account.sync.phase = SyncPhase::Idle;
-            account.sync.last_synced = Some(SystemTime::now());
-            self.changed(&[CoreChange::Sync]);
+        if let Account::Fake(account) = &mut self.account {
+            account.end_sync();
+        }
+        self.tell_fake_changes();
+    }
+
+    fn answers_late(&self, change_id: &str) -> bool {
+        matches!(&self.account, Account::Fake(account) if account.answers_late(change_id))
+    }
+
+    fn tell_fake_changes(&mut self) {
+        if let Account::Fake(account) = &mut self.account {
+            let changes = std::mem::take(&mut account.changed);
+            self.changed(changes);
         }
     }
 
@@ -613,12 +882,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The IANA name of this device's time zone, or `UTC` if it has none.
+/// The IANA name of this device's time zone now, or `UTC` if it has none.
 #[uniffi::export]
 pub fn device_zone() -> String {
-    let zone = TimeZone::system();
+    let zone = reminders::device_zone_now();
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 
+#[cfg(test)]
+mod test_server;
 #[cfg(test)]
 mod tests;

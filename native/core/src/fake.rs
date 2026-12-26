@@ -1,32 +1,58 @@
 //! Made-up data for building and testing the apps. Nothing here is part of the real core: its
 //! repeat rules cover only what `RepeatRule::Every` can say.
 
-use std::collections::BTreeMap;
+mod contacts;
+mod events;
+mod reminders;
+mod samples;
+mod tasks;
+mod waiting;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use jiff::Span;
 
 use crate::days::*;
 use crate::types::*;
 use crate::Result;
+use contacts::FakeContact;
+use events::FakeEvent;
+use tasks::FakeTask;
+use waiting::Change;
 
-const ZONE: &str = "Europe/Berlin";
 /// Long enough to see the app before and after.
 const FOUND_AFTER: Duration = Duration::from_secs(5);
 const CHANGED_AFTER: Duration = Duration::from_secs(2);
+const ONLINE_AFTER: Duration = Duration::from_secs(1);
+/// Long enough to hide the window first.
+const CLOSED_AFTER: Duration = Duration::from_secs(3);
+/// Long enough to hide the window again in between.
+const ENDED_AFTER_LOCK: Duration = Duration::from_secs(8);
 
 pub(crate) struct FakeAccount {
     pub(crate) session: SessionState,
-    pub(crate) sync: SyncStatus,
+    /// What the last call or step changed. Whoever tells the listener takes it.
+    pub(crate) changed: &'static [CoreChange],
+    phase: SyncPhase,
+    last_synced: Option<SystemTime>,
+    copy_state: OfflineCopy,
+    is_online: bool,
     today: Date,
     signing_in: Option<SessionState>,
     calendars: Vec<Calendar>,
-    events: BTreeMap<u32, FakeEvent>,
-    unconfirmed: BTreeMap<String, (Pending, UnconfirmedSave)>,
+    task_lists: Vec<ItemList>,
+    address_books: Vec<ItemList>,
+    /// What is on the made-up server.
+    items: BTreeMap<u32, Item>,
+    /// Oldest first.
+    changes: Vec<Change>,
     later: Vec<(Instant, Later)>,
-    next_id: u32,
+    /// Whether the app has asked for reminders in this run.
+    gives_reminders: bool,
+    /// The made-up reminders are due.
+    has_rung: bool,
+    next_number: u32,
 }
 
 /// What a sync brings some time after a save.
@@ -34,38 +60,47 @@ pub(crate) struct FakeAccount {
 enum Later {
     /// The change without an answer was saved after all.
     Found(String),
-    /// Someone else has changed the event.
+    /// Someone else has changed it.
     Changed(u32),
+    Online,
+    Rings,
+    Ends,
+    Locks,
 }
 
 #[derive(Clone)]
-struct FakeEvent {
+struct Item {
     revision: u32,
-    /// The first occurrence.
-    draft: EventDraft,
-    /// Occurrences changed on their own, by the day the rule puts them on; `None` was deleted.
-    changed: BTreeMap<Date, Option<EventDraft>>,
+    content: Content,
 }
 
-/// The event as it will be once the write is confirmed; `None` deletes it.
-type Pending = (u32, Option<FakeEvent>);
+#[derive(Clone)]
+enum Content {
+    Event(FakeEvent),
+    Task(FakeTask),
+    Contact(FakeContact),
+}
 
 impl FakeAccount {
     pub(crate) fn new(today: CivilDate) -> Result<Self> {
         let mut account = Self {
-            session: signed_in("demo@example.com", "https://sync.example.com", false),
-            sync: SyncStatus {
-                phase: SyncPhase::Idle,
-                last_synced: None,
-                waiting_changes: 0,
-            },
+            session: signed_in("demo@example.com", "https://sync.example.com", false, true),
+            changed: &[],
+            phase: SyncPhase::Idle,
+            last_synced: None,
+            copy_state: OfflineCopy::Kept,
+            is_online: true,
             today: date(today)?,
             signing_in: None,
             calendars: Vec::new(),
-            events: BTreeMap::new(),
-            unconfirmed: BTreeMap::new(),
+            task_lists: Vec::new(),
+            address_books: Vec::new(),
+            items: BTreeMap::new(),
+            changes: Vec::new(),
             later: Vec::new(),
-            next_id: 1,
+            gives_reminders: false,
+            has_rung: false,
+            next_number: 1,
         };
         account.fill()?;
         Ok(account)
@@ -76,13 +111,16 @@ impl FakeAccount {
         server: ServerChoice,
         username: String,
         password: &str,
+        remember: bool,
     ) -> Result<SignInStep> {
         self.signing_in = None;
         if matches!(self.session, SessionState::SignedIn { .. }) {
             return Err(invalid("sign out first"));
         }
         let session = match server {
-            ServerChoice::Hosted => signed_in(&username, "https://sync.example.com", true),
+            ServerChoice::Hosted => {
+                signed_in(&username, "https://sync.example.com", true, remember)
+            }
             ServerChoice::SelfHosted { url } => {
                 let host = url.strip_prefix("https://").unwrap_or_default();
                 if host.is_empty() {
@@ -90,7 +128,7 @@ impl FakeAccount {
                         detail: "the address must start with https://".to_owned(),
                     });
                 }
-                signed_in(&username, url.trim_end_matches('/'), false)
+                signed_in(&username, url.trim_end_matches('/'), false, remember)
             }
         };
         if username.is_empty() || password.is_empty() || password == "wrong" {
@@ -114,23 +152,69 @@ impl FakeAccount {
     }
 
     pub(crate) fn sign_out(&mut self, discard_waiting_changes: bool) -> Result<()> {
-        if self.sync.waiting_changes > 0 && !discard_waiting_changes {
+        if !self.changes.is_empty() && !discard_waiting_changes {
             return Err(CoreError::WaitingChanges {
-                count: self.sync.waiting_changes,
+                count: self.count(),
             });
         }
         self.session = SessionState::SignedOut;
         self.signing_in = None;
-        self.calendars.clear();
-        self.events.clear();
-        self.unconfirmed.clear();
-        self.later.clear();
-        self.sync = SyncStatus {
-            phase: SyncPhase::Idle,
-            last_synced: None,
-            waiting_changes: 0,
-        };
+        self.forget();
+        self.last_synced = None;
+        self.changed = crate::ACCOUNT_CHANGES;
         Ok(())
+    }
+
+    fn forget(&mut self) {
+        self.calendars.clear();
+        self.task_lists.clear();
+        self.address_books.clear();
+        self.items.clear();
+        self.changes.clear();
+        self.later.clear();
+        self.has_rung = false;
+        self.is_online = true;
+        self.phase = SyncPhase::Idle;
+        self.copy_state = OfflineCopy::NotKept;
+    }
+
+    pub(crate) fn sync_status(&self) -> SyncStatus {
+        SyncStatus {
+            phase: self.phase,
+            last_synced: self.last_synced,
+            waiting_changes: self.count(),
+            copy_state: self.copy_state,
+        }
+    }
+
+    /// Whether a sync has begun. [`Self::end_sync`] ends it.
+    pub(crate) fn begin_sync(&mut self) -> Result<bool> {
+        self.require_session()?;
+        if self.phase == SyncPhase::Syncing {
+            return Ok(false);
+        }
+        self.phase = SyncPhase::Syncing;
+        self.changed = &[CoreChange::Sync];
+        Ok(true)
+    }
+
+    pub(crate) fn end_sync(&mut self) {
+        // The user may have signed out meanwhile.
+        if self.phase != SyncPhase::Syncing {
+            return;
+        }
+        self.changed = &[CoreChange::Sync];
+        if !self.is_online {
+            self.phase = SyncPhase::Offline;
+            return;
+        }
+        self.phase = SyncPhase::Idle;
+        self.last_synced = Some(SystemTime::now());
+        if self.is_locked() {
+            self.copy_state = OfflineCopy::Kept;
+            self.set_access(AccountAccess::ReadWrite);
+            self.changed = crate::ACCOUNT_CHANGES;
+        }
     }
 
     /// When a sync brings something. None does before the user is signed in again.
@@ -139,31 +223,26 @@ impl FakeAccount {
         self.later.iter().map(|(at, _)| *at).min()
     }
 
-    pub(crate) fn step(&mut self) -> &'static [CoreChange] {
+    pub(crate) fn step(&mut self) {
         let now = Instant::now();
         let Some(index) = self.later.iter().position(|(at, _)| *at <= now) else {
-            return &[];
+            return;
         };
         match self.later.swap_remove(index).1 {
-            Later::Found(save_id) => {
-                let Some((pending, _)) = self.unconfirmed.remove(&save_id) else {
-                    return &[];
-                };
-                self.store(pending);
-                self.sync.waiting_changes -= 1;
-                self.sync.last_synced = Some(SystemTime::now());
-                crate::EVENT_CHANGES
-            }
+            Later::Found(change_id) => self.found(&change_id),
             Later::Changed(id) => {
-                let Some(event) = self.events.get_mut(&id) else {
-                    return &[];
-                };
-                event.revision += 1;
-                let changed = event.changed.values_mut().flatten();
-                for draft in changed.chain([&mut event.draft]) {
-                    draft.location = "Changed elsewhere".to_owned();
+                let revision = self.number();
+                if let Some(item) = self.items.get_mut(&id) {
+                    item.revision = revision;
+                    self.changed = item.content.change_elsewhere();
                 }
-                &[CoreChange::Events]
+            }
+            Later::Online => self.connect(),
+            Later::Ends => self.end_session(),
+            Later::Locks => self.lock(),
+            Later::Rings => {
+                self.has_rung = true;
+                self.changed = &[CoreChange::Reminders];
             }
         }
     }
@@ -176,7 +255,7 @@ impl FakeAccount {
         }
     }
 
-    pub(crate) fn require_session(&self) -> Result<()> {
+    fn require_session(&self) -> Result<()> {
         match self.session {
             SessionState::SignedIn { .. } => Ok(()),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
@@ -184,213 +263,152 @@ impl FakeAccount {
         }
     }
 
+    fn require_access(&self) -> Result<()> {
+        self.require_session()?;
+        if self.has_access(AccountAccess::Unconfirmed) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        if self.has_access(AccountAccess::ReadOnly) {
+            return Err(CoreError::ReadOnly);
+        }
+        Ok(())
+    }
+
+    fn has_access(&self, kind: AccountAccess) -> bool {
+        matches!(self.session, SessionState::SignedIn { access, .. } if access == kind)
+    }
+
+    fn set_access(&mut self, now: AccountAccess) {
+        if let SessionState::SignedIn { access, .. } = &mut self.session {
+            *access = now;
+        }
+    }
+
+    fn is_locked(&self) -> bool {
+        self.copy_state == OfflineCopy::Locked
+    }
+
+    /// As if the last account check were more than seven days ago.
+    fn lock(&mut self) {
+        self.copy_state = OfflineCopy::Locked;
+        self.set_access(AccountAccess::Unconfirmed);
+        self.changed = crate::ACCOUNT_CHANGES;
+    }
+
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
         self.require_account()?;
+        if self.is_locked() {
+            return Ok(Vec::new());
+        }
         let mut calendars = self.calendars.clone();
         for calendar in &mut calendars {
-            calendar.can_write = self.can_write(calendar);
+            calendar.can_write &= self.require_access().is_ok();
         }
         Ok(calendars)
     }
 
-    pub(crate) fn days(
-        &self,
-        first_day: CivilDate,
-        day_count: i32,
-        display_zone: &str,
-    ) -> Result<Vec<DayEvents>> {
+    fn lists(&self, lists: &[ItemList]) -> Result<Vec<ItemList>> {
         self.require_account()?;
-        let zone = time_zone(display_zone)?;
-        let (first, last) = range(first_day, day_count)?;
-
-        let mut shown = Vec::new();
-        for (id, event) in &self.events {
-            // A day of margin on both sides, because the event's zone can be a day off.
-            for (day, draft) in event.occurrences(add_days(first, -1)?, add_days(last, 1)?)? {
-                let span = in_zone(&draft.span, display_zone, &zone)?;
-                shown.push(Occurrence {
-                    id: occurrence_id(*id, day),
-                    revision: event.revision.to_string(),
-                    calendar_id: draft.calendar_id,
-                    title: draft.title,
-                    location: draft.location,
-                    span,
-                    repeats: event.draft.repeat != RepeatRule::Never,
-                });
-            }
+        if self.is_locked() {
+            return Ok(Vec::new());
         }
-        arrange(first, day_count, shown)
+        let mut lists = lists.to_vec();
+        for list in &mut lists {
+            list.can_write &= self.require_access().is_ok();
+        }
+        Ok(lists)
     }
 
-    pub(crate) fn event_details(&self, occurrence_id: &str) -> Result<EventDetails> {
-        self.require_account()?;
-        let (id, day) = self.find(occurrence_id)?;
-        let event = &self.events[&id];
-        let draft = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
-        Ok(EventDetails {
-            occurrence_id: occurrence_id.to_owned(),
-            revision: event.revision.to_string(),
-            repeats: event.draft.repeat != RepeatRule::Never,
-            can_write: self.can_write(self.calendar(&draft.calendar_id)?),
-            draft,
-        })
+    /// Whether changes in the calendar or list are possible at all.
+    fn is_writable(&self, list_id: &str) -> Result<bool> {
+        let calendars = self.calendars.iter();
+        let lists = self.task_lists.iter().chain(&self.address_books);
+        calendars
+            .map(|calendar| (&calendar.id, calendar.can_write))
+            .chain(lists.map(|list| (&list.id, list.can_write)))
+            .find(|(id, _)| *id == list_id)
+            .map(|(_, can_write)| can_write)
+            .ok_or(CoreError::NotFound)
     }
 
-    pub(crate) fn create_event(&mut self, draft: EventDraft) -> Result<SaveResult> {
-        self.check_writable(&draft.calendar_id)?;
-        check(&draft)?;
-        if draft.repeat == RepeatRule::Custom {
-            return Err(invalid("a new event cannot have a custom repeat rule"));
-        }
-        check_end(&draft.repeat, civil(start_day(&draft.span)?))?;
-        let id = self.next_id;
-        self.next_id += 1;
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
-            occurrence_id: None,
-            scope: EditScope::AllOccurrences,
-        };
-        let event = FakeEvent {
-            revision: 1,
-            draft,
-            changed: BTreeMap::new(),
-        };
-        self.write(change, (id, Some(event)))
+    fn can_write(&self, list_id: &str) -> bool {
+        self.require_access().is_ok() && self.is_writable(list_id) == Ok(true)
     }
 
-    pub(crate) fn update_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        draft: EventDraft,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        let (id, day) = self.find_writable(occurrence_id)?;
-        self.check_writable(&draft.calendar_id)?;
-        check(&draft)?;
-        let mut event = self.events[&id].clone();
-        if event.revision.to_string() != revision {
-            return Ok(SaveResult::Conflict);
-        }
-        let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
-            occurrence_id: Some(occurrence_id.to_owned()),
-            scope,
-        };
-        let repeats = event.draft.repeat != RepeatRule::Never;
-        if repeats && scope == EditScope::ThisOccurrence {
-            if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
-                return Err(invalid(
-                    "one occurrence cannot change its calendar or repeat rule",
-                ));
-            }
-            event.changed.insert(day, Some(draft));
-        } else {
-            // The draft has the opened occurrence's dates, so the series moves by the difference.
-            let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
-            let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
-                return Ok(SaveResult::Refused {
-                    reason: RefusalReason::RepeatDaysFixed,
-                    detail: String::new(),
-                });
-            };
-            let first = add_days(start_day(&event.draft.span)?, moved)?;
-            check_end(&repeat, civil(first))?;
-            let offset = days_between(start_day(&draft.span)?, first);
-            event.draft = EventDraft {
-                span: move_span(&draft.span, offset)?,
-                repeat,
-                ..draft
-            };
-            event.changed = event
-                .changed
-                .into_iter()
-                .map(|(day, draft)| Ok((add_days(day, moved)?, draft)))
-                .collect::<Result<_>>()?;
-        }
-        event.revision += 1;
-        self.write(change, (id, Some(event)))
-    }
-
-    pub(crate) fn delete_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        let (id, day) = self.find_writable(occurrence_id)?;
-        let mut event = self.events[&id].clone();
-        if event.revision.to_string() != revision {
-            return Ok(SaveResult::Conflict);
-        }
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: event.draft.title.clone(),
-            draft: None,
-            occurrence_id: Some(occurrence_id.to_owned()),
-            scope,
-        };
-        let repeats = event.draft.repeat != RepeatRule::Never;
-        let left = if repeats && scope == EditScope::ThisOccurrence {
-            event.changed.insert(day, None);
-            event.revision += 1;
-            Some(event)
-        } else {
-            None
-        };
-        self.write(change, (id, left))
-    }
-
-    pub(crate) fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
-        self.require_account()?;
-        let (pending, change) = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
+    fn require_writable(&self, list_id: &str) -> Result<()> {
         self.require_access()?;
-        if change.title == "unconfirmed conflict" {
-            return Ok(SaveResult::Conflict);
+        if self.is_writable(list_id)? {
+            Ok(())
+        } else {
+            Err(CoreError::ReadOnly)
         }
-        let pending = pending.clone();
-        self.dismiss_save(save_id)?;
-        self.store(pending);
-        Ok(SaveResult::Saved)
     }
 
-    pub(crate) fn dismiss_save(&mut self, save_id: &str) -> Result<()> {
-        self.unconfirmed
-            .remove(save_id)
-            .ok_or(CoreError::NotFound)?;
-        self.sync.waiting_changes -= 1;
-        Ok(())
+    /// The version the user sees, and whether it still waits for the server.
+    fn current(&self, id: u32) -> Option<(&Item, bool)> {
+        match self.last_waiting(id) {
+            Some(index) => self.changes[index].after.as_ref().map(|item| (item, true)),
+            None => self.items.get(&id).map(|item| (item, false)),
+        }
     }
 
-    pub(crate) fn unconfirmed_saves(&self) -> Vec<UnconfirmedSave> {
-        self.unconfirmed
-            .values()
-            .map(|(_, shown)| shown.clone())
-            .collect()
+    /// Everything the user sees.
+    fn all(&self) -> Result<Vec<(u32, &Item, bool)>> {
+        self.require_account()?;
+        if self.is_locked() {
+            return Ok(Vec::new());
+        }
+        let changed = self.changes.iter().map(|change| change.item);
+        let ids: BTreeSet<u32> = self.items.keys().copied().chain(changed).collect();
+        let found = ids.into_iter().filter_map(|id| {
+            let (item, is_waiting) = self.current(id)?;
+            Some((id, item, is_waiting))
+        });
+        Ok(found.collect())
+    }
+
+    /// For one the user opens.
+    fn opened(&self, id: u32) -> Result<&Item> {
+        self.require_account()?;
+        if self.is_locked() {
+            return Err(CoreError::ServerUnreachable {
+                detail: "the account must be confirmed first".to_owned(),
+            });
+        }
+        let (item, _) = self.current(id).ok_or(CoreError::NotFound)?;
+        Ok(item)
+    }
+
+    fn number(&mut self) -> u32 {
+        let number = self.next_number;
+        self.next_number += 1;
+        number
     }
 
     /// In the order of the real core. The state stays as it was if this fails.
     fn open(&mut self, mut session: SessionState) -> Result<()> {
         // After the session ended, the same user signs in again and goes on.
         let goes_on = owner(&self.session) == owner(&session);
-        if !goes_on && self.sync.waiting_changes > 0 {
+        if !goes_on && !self.changes.is_empty() {
             return Err(CoreError::WaitingChanges {
-                count: self.sync.waiting_changes,
+                count: self.count(),
             });
         }
+        let mut kind = String::new();
+        let mut is_kept = false;
         if let SessionState::SignedIn {
             username,
-            hosted: true,
+            hosted,
             access,
+            remembered,
             ..
         } = &mut session
         {
-            match username.as_str() {
+            is_kept = *remembered;
+            if *hosted {
+                kind.clone_from(username);
+            }
+            match kind.as_str() {
                 "no-access" => return Err(CoreError::NoHostedAccess),
                 "read-only" => *access = AccountAccess::ReadOnly,
                 "unconfirmed" => *access = AccountAccess::Unconfirmed,
@@ -398,13 +416,41 @@ impl FakeAccount {
             }
         }
         self.session = session;
-        self.sync.phase = SyncPhase::Idle;
-        self.sync.last_synced = Some(SystemTime::now());
+        self.phase = SyncPhase::Idle;
+        self.last_synced = Some(SystemTime::now());
         if goes_on {
+            if self.is_locked() {
+                self.copy_state = OfflineCopy::Kept;
+            }
+            self.changed = crate::ACCOUNT_CHANGES;
             return Ok(());
         }
-        self.later.clear();
-        self.fill()
+        self.forget();
+        if is_kept {
+            self.copy_state = OfflineCopy::Kept;
+        }
+        self.fill()?;
+        if self.gives_reminders {
+            self.ring_later();
+        }
+        match kind.as_str() {
+            "offline" => {
+                self.is_online = false;
+                self.phase = SyncPhase::Offline;
+            }
+            "locked" => {
+                self.keep_new_event()?;
+                self.lock();
+            }
+            "kept" => self.keep_samples()?,
+            "full-disk" => {
+                self.copy_state = OfflineCopy::Failed;
+                self.keep_unreadable();
+            }
+            _ => {}
+        }
+        self.changed = crate::ACCOUNT_CHANGES;
+        Ok(())
     }
 
     fn end_session(&mut self) {
@@ -420,339 +466,41 @@ impl FakeAccount {
                 server_url,
                 hosted,
             };
-            self.sync.phase = SyncPhase::Failed;
+            self.phase = SyncPhase::Failed;
+            self.changed = crate::ACCOUNT_CHANGES;
         }
-    }
-
-    fn write(&mut self, mut change: UnconfirmedSave, pending: Pending) -> Result<SaveResult> {
-        // Deleting always works.
-        let title = change.draft.as_ref().map(|draft| draft.title.clone());
-        let title = title.unwrap_or_default();
-        Ok(match title.as_str() {
-            "ended" => {
-                self.end_session();
-                return Err(CoreError::SessionEnded);
-            }
-            "conflict" => {
-                let changed = Later::Changed(pending.0);
-                let is_known = self.later.iter().any(|(_, later)| *later == changed);
-                if change.occurrence_id.is_some() && !is_known {
-                    self.later.push((Instant::now() + CHANGED_AFTER, changed));
-                }
-                SaveResult::Conflict
-            }
-            "refused" => SaveResult::Refused {
-                reason: RefusalReason::Server,
-                detail: "refused by the fake".to_owned(),
-            },
-            "unconfirmed" | "unconfirmed conflict" | "unconfirmed found" => {
-                let save_id = format!("save-{}", self.next_id);
-                self.next_id += 1;
-                change.save_id.clone_from(&save_id);
-                self.unconfirmed.insert(save_id.clone(), (pending, change));
-                self.sync.waiting_changes += 1;
-                if title == "unconfirmed found" {
-                    let found = Later::Found(save_id.clone());
-                    self.later.push((Instant::now() + FOUND_AFTER, found));
-                }
-                SaveResult::Unconfirmed { save_id }
-            }
-            _ => {
-                self.store(pending);
-                SaveResult::Saved
-            }
-        })
-    }
-
-    fn store(&mut self, (id, event): Pending) {
-        match event {
-            Some(event) => self.events.insert(id, event),
-            None => self.events.remove(&id),
-        };
-    }
-
-    fn calendar(&self, id: &str) -> Result<&Calendar> {
-        self.calendars
-            .iter()
-            .find(|calendar| calendar.id == id)
-            .ok_or(CoreError::NotFound)
-    }
-
-    fn require_access(&self) -> Result<()> {
-        self.require_session()?;
-        if self.has_access(AccountAccess::Unconfirmed) {
-            return Err(CoreError::AccessUnconfirmed);
-        }
-        if self.has_access(AccountAccess::ReadOnly) {
-            return Err(CoreError::ReadOnly);
-        }
-        Ok(())
-    }
-
-    fn can_write(&self, calendar: &Calendar) -> bool {
-        self.require_access().is_ok() && calendar.can_write
-    }
-
-    fn check_writable(&self, calendar_id: &str) -> Result<()> {
-        self.require_access()?;
-        if self.calendar(calendar_id)?.can_write {
-            Ok(())
-        } else {
-            Err(CoreError::ReadOnly)
-        }
-    }
-
-    fn find(&self, occurrence_id: &str) -> Result<(u32, Date)> {
-        let (id, day) = occurrence_id.split_once('/').ok_or(CoreError::NotFound)?;
-        let id = id.parse().map_err(|_| CoreError::NotFound)?;
-        let day = day.parse().map_err(|_| CoreError::NotFound)?;
-        if self.events.contains_key(&id) {
-            Ok((id, day))
-        } else {
-            Err(CoreError::NotFound)
-        }
-    }
-
-    fn has_access(&self, kind: AccountAccess) -> bool {
-        matches!(self.session, SessionState::SignedIn { access, .. } if access == kind)
-    }
-
-    fn find_writable(&self, occurrence_id: &str) -> Result<(u32, Date)> {
-        self.require_access()?;
-        let (id, day) = self.find(occurrence_id)?;
-        self.check_writable(&self.events[&id].draft.calendar_id)?;
-        Ok((id, day))
-    }
-
-    fn fill(&mut self) -> Result<()> {
-        self.calendars = [
-            ("personal", "Personal", "#10B981", true),
-            ("work", "Work", "#3B82F6", true),
-            ("family", "Familie", "#F59E0B", true),
-            ("holidays", "Team holidays", "#8B5CF6", false),
-        ]
-        .map(|(id, name, color, can_write)| Calendar {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            color: color.to_owned(),
-            can_write,
-        })
-        .to_vec();
-        self.events.clear();
-        self.sync.last_synced = Some(SystemTime::now());
-
-        let month = self.today.first_of_month();
-        let monday = add_days(month, -i64::from(month.weekday().to_monday_zero_offset()))?;
-        let every = |frequency, interval, weekdays: &[Weekday], ends| RepeatRule::Every {
-            frequency,
-            interval,
-            weekdays: weekdays.to_vec(),
-            ends,
-        };
-        let forever = RepeatEnd::Forever;
-        let once = RepeatRule::Never;
-
-        let samples = [
-            sample(
-                "work",
-                "Stand-up",
-                "",
-                timed(monday, (9, 30), (9, 45)),
-                every(
-                    RepeatFrequency::Weekly,
-                    1,
-                    &[Weekday::Monday, Weekday::Wednesday, Weekday::Friday],
-                    forever,
-                ),
-            ),
-            sample(
-                "work",
-                "Planning",
-                "Room 2",
-                timed(add_days(monday, 8)?, (14, 0), (15, 30)),
-                every(RepeatFrequency::Weekly, 2, &[], forever),
-            ),
-            sample(
-                "personal",
-                "Zahnarzt Müller",
-                "Hauptstraße 12",
-                timed(add_days(monday, 10)?, (11, 15), (12, 0)),
-                once.clone(),
-            ),
-            sample(
-                "personal",
-                "日本語レッスン",
-                "",
-                timed(add_days(monday, 3)?, (18, 0), (19, 0)),
-                every(
-                    RepeatFrequency::Weekly,
-                    1,
-                    &[],
-                    RepeatEnd::AfterCount { count: 6 },
-                ),
-            ),
-            sample(
-                "personal",
-                "Late train",
-                "",
-                EventSpan::Timed {
-                    start: clock(add_days(monday, 18)?, (22, 40)),
-                    end: clock(add_days(monday, 19)?, (1, 10)),
-                    zone: Some(ZONE.to_owned()),
-                },
-                once.clone(),
-            ),
-            sample(
-                "family",
-                "🎂 Zoë",
-                "",
-                all_day(add_days(monday, 16)?, 1)?,
-                every(RepeatFrequency::Yearly, 1, &[], forever),
-            ),
-            sample(
-                "family",
-                "Lisbon",
-                "",
-                all_day(add_days(monday, 18)?, 5)?,
-                once.clone(),
-            ),
-            sample(
-                "holidays",
-                "Office closed",
-                "",
-                all_day(add_days(monday, 25)?, 2)?,
-                once,
-            ),
-        ];
-        for draft in samples {
-            self.events.insert(
-                self.next_id,
-                FakeEvent {
-                    revision: 1,
-                    draft,
-                    changed: BTreeMap::new(),
-                },
-            );
-            self.next_id += 1;
-        }
-        Ok(())
     }
 }
 
-impl FakeEvent {
-    /// The occurrence the rule puts on `day`, with its own changes.
-    fn occurrence(&self, day: Date) -> Result<Option<EventDraft>> {
-        if let Some(changed) = self.changed.get(&day) {
-            return Ok(changed.clone());
+impl Content {
+    fn title(&self) -> &str {
+        match self {
+            Self::Event(event) => &event.draft.title,
+            Self::Task(task) => &task.draft.title,
+            Self::Contact(contact) => &contact.draft.shown_name,
         }
-        if !self.rule_days(day)?.contains(&day) {
-            return Ok(None);
-        }
-        self.unchanged(day).map(Some)
     }
 
-    fn unchanged(&self, day: Date) -> Result<EventDraft> {
-        let offset = days_between(start_day(&self.draft.span)?, day);
-        Ok(EventDraft {
-            span: move_span(&self.draft.span, offset)?,
-            ..self.draft.clone()
-        })
-    }
-
-    /// Every occurrence that touches `first` to `last`, with the day its rule puts it on.
-    fn occurrences(&self, first: Date, last: Date) -> Result<Vec<(Date, EventDraft)>> {
-        let mut found = Vec::new();
-        for day in self.rule_days(last)? {
-            if !self.changed.contains_key(&day) {
-                found.push((day, self.unchanged(day)?));
+    /// What someone else does to it. Returns what the app has to read again.
+    fn change_elsewhere(&mut self) -> &'static [CoreChange] {
+        const ELSEWHERE: &str = "Changed elsewhere";
+        match self {
+            Self::Event(event) => {
+                let changed = event.changed.values_mut().flatten();
+                for draft in changed.chain([&mut event.draft]) {
+                    draft.location = ELSEWHERE.to_owned();
+                }
+                &[CoreChange::Events]
+            }
+            Self::Task(task) => {
+                task.draft.place = ELSEWHERE.to_owned();
+                &[CoreChange::Tasks]
+            }
+            Self::Contact(contact) => {
+                contact.draft.company = ELSEWHERE.to_owned();
+                &[CoreChange::Contacts]
             }
         }
-        for (day, changed) in &self.changed {
-            if let Some(draft) = changed {
-                found.push((*day, draft.clone()));
-            }
-        }
-        let mut touching = Vec::new();
-        for (day, draft) in found {
-            if start_day(&draft.span)? <= last && end_day(&draft.span)? >= first {
-                touching.push((day, draft));
-            }
-        }
-        Ok(touching)
-    }
-
-    /// The days the rule puts an occurrence on, up to `until`.
-    fn rule_days(&self, until: Date) -> Result<Vec<Date>> {
-        let start = start_day(&self.draft.span)?;
-        let RepeatRule::Every {
-            frequency,
-            interval,
-            weekdays,
-            ends,
-        } = &self.draft.repeat
-        else {
-            return Ok(vec![start]);
-        };
-        let (last, count) = match ends {
-            RepeatEnd::Forever => (until, usize::MAX),
-            RepeatEnd::AfterCount { count } => (until, usize::try_from(*count).unwrap_or(0)),
-            RepeatEnd::OnDate { last_day } => (until.min(date(*last_day)?), usize::MAX),
-        };
-        let mut days = Vec::new();
-        if last < start {
-            return Ok(days);
-        }
-        for step in (0_i64..).map(|step| step * i64::from(*interval)) {
-            // The first day of this step's day, week or month. Months a day is missing from,
-            // such as the 31st, are left out.
-            let (begin, candidates) = match frequency {
-                RepeatFrequency::Daily => {
-                    let day = add_days(start, step)?;
-                    (day, vec![day])
-                }
-                RepeatFrequency::Weekly => {
-                    let offset = i64::from(start.weekday().to_monday_zero_offset());
-                    let monday = add_days(start, step * 7 - offset)?;
-                    let mut offsets: Vec<i64> =
-                        weekdays.iter().map(|weekday| *weekday as i64).collect();
-                    if offsets.is_empty() {
-                        offsets.push(offset);
-                    }
-                    offsets.sort_unstable();
-                    offsets.dedup();
-                    let days = offsets
-                        .into_iter()
-                        .map(|offset| add_days(monday, offset))
-                        .collect::<Result<_>>()?;
-                    (monday, days)
-                }
-                RepeatFrequency::Monthly | RepeatFrequency::Yearly => {
-                    let months = if *frequency == RepeatFrequency::Yearly {
-                        step * 12
-                    } else {
-                        step
-                    };
-                    let month = Span::new()
-                        .try_months(months)
-                        .and_then(|span| start.first_of_month().checked_add(span))
-                        .map_err(|_| invalid("the date is out of range"))?;
-                    let day = Date::new(month.year(), month.month(), start.day());
-                    (month, day.into_iter().collect())
-                }
-            };
-            if begin > last {
-                break;
-            }
-            for day in candidates {
-                if day > last || days.len() >= count {
-                    return Ok(days);
-                }
-                if day >= start {
-                    days.push(day);
-                }
-            }
-        }
-        Ok(days)
     }
 }
 
@@ -772,117 +520,15 @@ fn owner(session: &SessionState) -> Option<(&str, &str)> {
     }
 }
 
-fn signed_in(username: &str, server_url: &str, hosted: bool) -> SessionState {
+fn signed_in(username: &str, server_url: &str, hosted: bool, remembered: bool) -> SessionState {
     SessionState::SignedIn {
         username: username.to_owned(),
         server_url: server_url.to_owned(),
         hosted,
         access: AccountAccess::ReadWrite,
-        remembered: true,
+        remembered,
     }
 }
 
-fn sample(
-    calendar_id: &str,
-    title: &str,
-    location: &str,
-    span: EventSpan,
-    repeat: RepeatRule,
-) -> EventDraft {
-    EventDraft {
-        calendar_id: calendar_id.to_owned(),
-        title: title.to_owned(),
-        location: location.to_owned(),
-        description: String::new(),
-        span,
-        repeat,
-    }
-}
-
-fn timed(day: Date, start: (i32, i32), end: (i32, i32)) -> EventSpan {
-    EventSpan::Timed {
-        start: clock(day, start),
-        end: clock(day, end),
-        zone: Some(ZONE.to_owned()),
-    }
-}
-
-fn clock(day: Date, (hour, minute): (i32, i32)) -> CivilDateTime {
-    CivilDateTime {
-        date: civil(day),
-        hour,
-        minute,
-        second: 0,
-    }
-}
-
-fn all_day(first: Date, days: i64) -> Result<EventSpan> {
-    Ok(EventSpan::AllDay {
-        first_day: civil(first),
-        last_day: civil(add_days(first, days - 1)?),
-    })
-}
-
-fn occurrence_id(event: u32, day: Date) -> String {
-    format!("{event}/{day}")
-}
-
-fn in_zone(span: &EventSpan, name: &str, display: &TimeZone) -> Result<EventSpan> {
-    let EventSpan::Timed { start, end, zone } = span else {
-        return Ok(span.clone());
-    };
-    let shown = |clock: CivilDateTime| -> Result<CivilDateTime> {
-        let Some(zone) = zone else {
-            return Ok(clock);
-        };
-        let instant = time_zone(zone)?
-            .to_zoned_datetime(date_time(clock)?)
-            .map_err(|_| invalid("the date is out of range"))?;
-        Ok(civil_time(
-            instant.with_time_zone(display.clone()).datetime(),
-        ))
-    };
-    Ok(EventSpan::Timed {
-        start: shown(*start)?,
-        end: shown(*end)?,
-        zone: Some(name.to_owned()),
-    })
-}
-
-fn start_day(span: &EventSpan) -> Result<Date> {
-    match span {
-        EventSpan::AllDay { first_day, .. } => date(*first_day),
-        EventSpan::Timed { start, .. } => date(start.date),
-    }
-}
-
-fn end_day(span: &EventSpan) -> Result<Date> {
-    match span {
-        EventSpan::AllDay { last_day, .. } => date(*last_day),
-        EventSpan::Timed { end, .. } => date(end.date),
-    }
-}
-
-fn move_span(span: &EventSpan, days: i64) -> Result<EventSpan> {
-    let moved = |day: CivilDate| -> Result<CivilDate> { Ok(civil(add_days(date(day)?, days)?)) };
-    Ok(match span {
-        EventSpan::AllDay {
-            first_day,
-            last_day,
-        } => EventSpan::AllDay {
-            first_day: moved(*first_day)?,
-            last_day: moved(*last_day)?,
-        },
-        EventSpan::Timed { start, end, zone } => EventSpan::Timed {
-            start: CivilDateTime {
-                date: moved(start.date)?,
-                ..*start
-            },
-            end: CivilDateTime {
-                date: moved(end.date)?,
-                ..*end
-            },
-            zone: zone.clone(),
-        },
-    })
-}
+#[cfg(test)]
+mod tests;

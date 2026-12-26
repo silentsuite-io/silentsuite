@@ -1,10 +1,17 @@
 //! The values that cross into the apps.
 //!
 //! Names avoid two C# traps: a field named like its own type, and an error field named `message`.
+//!
+//! Those with `Serialize` are stored in waiting changes, see `queue.rs`. Their names are a part of that
+//! format.
 
 use std::time::SystemTime;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, uniffi::Record)]
+use serde::{Deserialize, Serialize};
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, uniffi::Record,
+)]
 pub struct CivilDate {
     pub year: i32,
     /// 1 to 12.
@@ -14,7 +21,9 @@ pub struct CivilDate {
 }
 
 /// A wall clock reading. The value that holds it says in which time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, uniffi::Record)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, uniffi::Record,
+)]
 pub struct CivilDateTime {
     pub date: CivilDate,
     pub hour: i32,
@@ -22,7 +31,7 @@ pub struct CivilDateTime {
     pub second: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum EventSpan {
     /// Both days are included: a one-day event has the same first and last day.
     AllDay {
@@ -62,6 +71,8 @@ pub struct Occurrence {
     /// Timed spans are in the zone the caller asked for.
     pub span: EventSpan,
     pub repeats: bool,
+    /// Shows a change that the server has not confirmed.
+    pub waiting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -72,7 +83,7 @@ pub struct DayEvents {
 }
 
 /// What the event editor shows and saves.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct EventDraft {
     pub calendar_id: String,
     pub title: String,
@@ -92,7 +103,7 @@ pub struct EventDetails {
     pub draft: EventDraft,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatRule {
     Never,
     Every {
@@ -107,7 +118,7 @@ pub enum RepeatRule {
     Custom,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatFrequency {
     Daily,
     Weekly,
@@ -115,19 +126,19 @@ pub enum RepeatFrequency {
     Yearly,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RepeatEnd {
     Forever,
     AfterCount {
         count: i32,
     },
-    /// The last day an occurrence can start on. Not before the series starts, or it is `InvalidInput`.
+    /// The last day an occurrence can start on. `InvalidInput` if the series then has no occurrence.
     OnDate {
         last_day: CivilDate,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Weekday {
     Monday,
     Tuesday,
@@ -140,7 +151,7 @@ pub enum Weekday {
 
 /// Which occurrences of a repeating event an edit or a delete applies to. An event that does not
 /// repeat has one occurrence, so both mean the same.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum EditScope {
     ThisOccurrence,
     AllOccurrences,
@@ -183,8 +194,8 @@ pub enum AccountAccess {
     ReadWrite,
     /// The account can be read but not changed, for example after a hosted trial ended.
     ReadOnly,
-    /// The hosted service has not confirmed the account yet, or could not be asked. No changes until
-    /// then. Each start of the app begins like this for a moment.
+    /// The hosted service has not confirmed the account, and no earlier answer counts any more. No
+    /// changes until then.
     Unconfirmed,
 }
 
@@ -201,26 +212,29 @@ pub enum TwoFactorMethod {
     RecoveryCode,
 }
 
-/// What became of a change. Keep the editor open with what the user typed unless it is `Saved`.
+/// What became of a change. Close the editor on `Saved` and `Waiting`, and keep it open with what the
+/// user typed on everything else.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum SaveResult {
     Saved,
-    /// The event changed since the editor read it. Nothing was saved.
+    /// The core keeps the change until the server has confirmed it, see
+    /// `CoreClient::waiting_changes`. Do not save again: that could make a second event. The entry
+    /// can be an older one that took in this change.
+    Waiting {
+        change_id: String,
+    },
+    /// It changed since the editor read it. Nothing was saved, and `waiting_changes` does not have
+    /// this change. Older entries stay.
     Conflict,
-    /// The change cannot be made. Nothing was saved. `detail` is for a bug report.
+    /// The change cannot be made. Nothing was saved, and `waiting_changes` does not have this change.
+    /// `detail` is for a bug report.
     Refused {
         reason: RefusalReason,
         detail: String,
     },
-    /// The change was sent and no answer came, so it may be saved. Do not save again: that could
-    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change, also if the
-    /// editor is closed, see `CoreClient::unconfirmed_saves`.
-    Unconfirmed {
-        save_id: String,
-    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RefusalReason {
     /// The server answered no.
     Server,
@@ -228,21 +242,312 @@ pub enum RefusalReason {
     /// several weekdays, or in a way the editor cannot show, so its days would not move along.
     /// The user can change the repeat days instead, or move only this occurrence.
     RepeatDaysFixed,
+    /// The calendar or list was made read-only, or is gone.
+    NotWritable,
+    /// The hosted plan does not allow it.
+    PlanLimit,
+    /// The change could be neither sent nor stored on this device.
+    NotStored,
+}
+
+/// A change the server has not confirmed, or has not taken, with what the user typed.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WaitingChange {
+    /// Stays the same while the entry exists. The entry is gone when nothing is left to do for it:
+    /// saved, replaced, undone, discarded, or taken in by the entry it was based on.
+    pub change_id: String,
+    pub state: WaitingState,
+    /// False means that it is lost when the app closes. Ask before quitting only for these.
+    pub stored: bool,
+    /// Of what was changed or deleted. Empty while `OfflineCopy` is `Locked`.
+    pub title: String,
+    pub content: WaitingContent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum WaitingState {
+    /// Not sent yet, or no answer came.
+    Waiting,
+    /// It was changed on the server meanwhile. Open the current version with the kept draft and save
+    /// it with `replaces`.
+    Conflict,
+    /// `CoreClient::retry_change` sends it again.
+    Refused { reason: RefusalReason },
+    /// What is stored on this device cannot be read. It has no draft.
+    Unreadable,
+}
+
+/// What the user typed. Without a draft it is a deletion, and without an ID something new.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WaitingContent {
+    /// With `ThisOccurrence` the draft has the series' current repeat rule, the same as
+    /// `event_details`. If that says `NotFound`, the occurrence is gone: set `Never` and save the
+    /// draft as a new event.
+    ///
+    /// The scope is `AllOccurrences` for a new event, for one that does not repeat, and for a whole
+    /// series. Then `occurrence_id` names an occurrence that exists now, and the time and rule in the
+    /// draft fit it. Open the editor with both. `NotFound` means that the event is gone. Then, and if it
+    /// cannot be changed any more, the draft is the series the user left, for `create_event`.
+    ///
+    /// `revision` is the version that both fit. Pass this one to `update_event` or `delete_event`, not
+    /// the one from `event_details`, and read `waiting_changes` again after a `Conflict`. `None` if the
+    /// event is new, gone, not read yet or cannot be changed; `event_details` says which.
+    ///
+    /// `schedule_replaced`: the user had chosen another time or rule than the one in the draft, or the
+    /// draft of a new event lacks days that were deleted or changed on their own. Say so in the editor.
+    ForEvent {
+        occurrence_id: Option<String>,
+        revision: Option<String>,
+        scope: EditScope,
+        draft: Option<EventDraft>,
+        schedule_replaced: bool,
+    },
+    /// `revision` is the version that the draft fits, with what the user did not change taken from there.
+    /// Pass this one to `update_task` or `delete_task`, not the one from `task_details`, and read
+    /// `waiting_changes` again after a `Conflict`. `None` if the task is new, gone or not read yet;
+    /// `task_details` says which.
+    ForTask {
+        task_id: Option<String>,
+        revision: Option<String>,
+        draft: Option<TaskDraft>,
+    },
+    /// `revision` is the version that the rows of the draft fit. Pass this one to `update_contact` or
+    /// `delete_contact`, not the one from `contact_details`, and read `waiting_changes` again after a
+    /// `Conflict`. `None` if the contact is new, gone or not read yet; `contact_details` says which.
+    /// Rows another client has added are in the draft too; leaving one out deletes it.
+    ///
+    /// `photo_lost`: it can only become a new contact, and its picture cannot be saved there. Say so in
+    /// the editor.
+    ForContact {
+        contact_id: Option<String>,
+        revision: Option<String>,
+        draft: Option<ContactDraft>,
+        photo: PhotoEdit,
+        photo_lost: bool,
+    },
+    /// It cannot be read, or `OfflineCopy` is `Locked`.
+    Unknown,
+}
+
+/// A list of tasks or an address book.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ItemList {
+    pub id: String,
+    pub name: String,
+    /// Always `#RRGGBB`.
+    pub color: String,
+    /// As `Calendar::can_write`.
+    pub can_write: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskDate {
+    Day {
+        on: CivilDate,
+    },
+    /// Without a zone it is that wall clock time wherever the user is.
+    Timed {
+        at: CivilDateTime,
+        zone: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
+pub enum TaskPriority {
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskProgress {
+    NeedsAction,
+    InProgress,
+    Completed,
+    Cancelled,
+}
+
+/// The headings of the task list, in their order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
+pub enum TaskGroup {
+    Overdue,
+    Today,
+    /// The six days after today.
+    NextDays,
+    Later,
+    NoDate,
+    Completed,
+    Cancelled,
+}
+
+/// One line of the task list. A repeating task has one line, not one for each time.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TaskEntry {
+    /// Opaque. Stays the same while the task does.
+    pub id: String,
+    /// See `Occurrence::revision`.
+    pub revision: String,
+    pub list_id: String,
+    pub title: String,
+    /// In the display zone, as `Occurrence::span`.
+    pub due: Option<TaskDate>,
+    pub priority: Option<TaskPriority>,
+    pub progress: TaskProgress,
+    pub group: TaskGroup,
+    pub labels: Vec<String>,
+    pub repeats: bool,
+    /// False in a read-only list, and for a single task that cannot be changed safely.
+    pub can_write: bool,
+    /// See `Occurrence::waiting`.
+    pub waiting: bool,
+}
+
+/// What the task editor shows and saves.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TaskDraft {
+    pub list_id: String,
+    pub title: String,
+    pub notes: String,
+    pub place: String,
+    pub link: String,
+    pub start: Option<TaskDate>,
+    pub due: Option<TaskDate>,
+    pub priority: Option<TaskPriority>,
+    pub progress: TaskProgress,
+    /// 0 to 100. The core makes it 100 for `Completed`, and at most 99 for everything else.
+    pub percent: i32,
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct UnconfirmedSave {
-    pub save_id: String,
-    /// Of the event that was changed or deleted.
-    pub title: String,
-    /// What the user typed. `None` if the event or an occurrence was deleted.
-    pub draft: Option<EventDraft>,
-    /// What was changed or deleted, for `event_details`, which says `NotFound` if it is gone by now.
-    /// `None` for a new event.
-    pub occurrence_id: Option<String>,
-    /// As the app passed it, and `AllOccurrences` for a new event. With `ThisOccurrence` the draft
-    /// still has the repeat rule of the series, so a new event made from it needs `Never`.
-    pub scope: EditScope,
+pub struct TaskDetails {
+    pub task_id: String,
+    pub revision: String,
+    pub can_write: bool,
+    /// The rule cannot be changed. Marking the task as done ends all of it, as in the web app.
+    pub repeats: bool,
+    pub draft: TaskDraft,
+}
+
+/// One line of the contact list.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactEntry {
+    /// Opaque. Stays the same while the contact does.
+    pub id: String,
+    /// See `Occurrence::revision`.
+    pub revision: String,
+    pub book_id: String,
+    pub name: String,
+    pub company: String,
+    /// The first one, or empty. So is `phone`.
+    pub email: String,
+    pub phone: String,
+    pub labels: Vec<String>,
+    pub favorite: bool,
+    /// Whether `contact_photo` has one. A photo that is only linked is never loaded and does not count.
+    pub has_photo: bool,
+    /// A group of contacts, which can only be shown.
+    pub is_group: bool,
+    /// False in a read-only address book, and for a single card that cannot be changed safely.
+    pub can_write: bool,
+    /// See `Occurrence::waiting`.
+    pub waiting: bool,
+}
+
+/// A phone number or an email address.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactRow {
+    /// The place in `ContactDetails::draft` that this row came from. Keep it when the user edits the
+    /// row, so that its parts that are not shown stay. `None` for a row the user added. A place that
+    /// no row names is a row the user deleted.
+    pub stored_row: Option<i32>,
+    /// For a phone `cell`, `home`, `work`, `voice`, `fax`, `home,fax`, `work,fax`, `pager`, `text`,
+    /// `video`, `textphone`, `callback`, `main`, `car`, `msg`, `bbs`, `modem`, `isdn`, `pcs` or `other`;
+    /// for an email or postal address `home`, `work` or `other`. New rows take one of these. Any other
+    /// value is a label from the card: show it as it is and hand it back unchanged.
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AddressRow {
+    /// See `ContactRow::stored_row`.
+    pub stored_row: Option<i32>,
+    /// See `ContactRow::kind`.
+    pub kind: String,
+    pub street: String,
+    pub city: String,
+    pub region: String,
+    pub postal_code: String,
+    pub country: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Birthday {
+    Date {
+        year: Option<i32>,
+        month: i32,
+        day: i32,
+    },
+    /// Some cards have a text here, which can only be shown or removed.
+    Text { words: String },
+}
+
+/// What the contact editor shows and saves.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactDraft {
+    pub book_id: String,
+    /// The name in the list. If it is empty, the core makes it of the given and family name, or the
+    /// company.
+    pub shown_name: String,
+    pub prefix: String,
+    pub given: String,
+    pub family: String,
+    pub suffix: String,
+    pub company: String,
+    pub job_title: String,
+    pub notes: String,
+    pub phones: Vec<ContactRow>,
+    pub emails: Vec<ContactRow>,
+    pub addresses: Vec<AddressRow>,
+    pub born: Option<Birthday>,
+    pub labels: Vec<String>,
+    pub favorite: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactDetails {
+    pub contact_id: String,
+    pub revision: String,
+    pub can_write: bool,
+    pub draft: ContactDraft,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PhotoEdit {
+    Keep,
+    Remove,
+    /// At most 749,980 bytes. Scale it down to 256 pixels first, as the web app does.
+    Replace {
+        jpeg: Vec<u8>,
+    },
+}
+
+/// Whether the account's data and waiting changes are kept on this device, encrypted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum OfflineCopy {
+    Kept,
+    /// In memory only, by choice or because the `SecretStore` did not take the session.
+    NotKept,
+    /// The data is here, but the hosted service has not confirmed the account for more than seven
+    /// days. Lists are empty and details answer `ServerUnreachable`, so say that a connection is
+    /// needed. `waiting_changes` keeps its entries and IDs, without title and content. Saving, retrying
+    /// and discarding answer `AccessUnconfirmed`; signing out works. It stays if the session ends.
+    Locked,
+    /// The file cannot be written or opened. Reading goes on, and new changes are not stored. If
+    /// changes may wait in the file, there is an `Unreadable` entry.
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -258,9 +563,9 @@ pub enum SyncPhase {
 pub struct SyncStatus {
     pub phase: SyncPhase,
     pub last_synced: Option<SystemTime>,
-    /// Changes made on this device that the server has not confirmed, as many as
-    /// `unconfirmed_saves` returns.
+    /// As many as `CoreClient::waiting_changes` returns.
     pub waiting_changes: i32,
+    pub copy_state: OfflineCopy,
 }
 
 /// Something to read again. It carries no data, and the order of two of them means nothing.
@@ -269,7 +574,31 @@ pub enum CoreChange {
     Session,
     Calendars,
     Events,
+    /// The lists of tasks and what is in them.
+    Tasks,
+    /// The address books and what is in them.
+    Contacts,
     Sync,
+    /// Something is due, see `take_due_reminders`.
+    Reminders,
+}
+
+/// To be shown now.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Reminder {
+    /// Names the notification. The same reminder has the same one if it is given again.
+    pub id: String,
+    pub title: String,
+    /// When the event starts or the task is due. Nothing if there is no such time.
+    pub when: Option<TaskDate>,
+    pub target: ReminderTarget,
+}
+
+/// What a click opens.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReminderTarget {
+    ForEvent { occurrence_id: String },
+    ForTask { task_id: String },
 }
 
 /// A call that throws changed nothing. `detail` is for a bug report, in English, and never holds
@@ -291,7 +620,7 @@ pub enum CoreError {
     InvalidServer {
         detail: String,
     },
-    /// Also after a sign-in or a start, for an event whose calendar was not read yet. It may exist.
+    /// Also after a sign-in or a start, for something whose list was not read yet. It may exist.
     ServerUnreachable {
         detail: String,
     },
@@ -302,7 +631,7 @@ pub enum CoreError {
     ReadOnly,
     /// See `AccountAccess::Unconfirmed`.
     AccessUnconfirmed,
-    /// It does not exist. For an event: its calendar was read, and it is not in there.
+    /// It does not exist. For an event, a task or a contact: its list was read, and it is not in there.
     NotFound,
     /// Signing out now would lose changes the server does not have.
     WaitingChanges {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::transport::{Answer, Http, Method, Request, Session};
+use crate::transport::{code_of, Answer, Http, Method, Request, Session};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// The sync server gives one account at most one proof per second.
@@ -76,10 +76,22 @@ pub(crate) fn check(
             429 => limited(&answer),
             500..=599 => Verdict::Unavailable { wait: None },
             // With 404 the sign-up was never finished.
-            _ => Verdict::Refused,
+            _ if is_from_billing(&answer) => Verdict::Refused,
+            _ => Verdict::Unavailable { wait: None },
         };
     }
     Verdict::Refused
+}
+
+/// Billing repeats the status in each no. A proxy in front of it does not, and it cannot take the
+/// access away, which would end the session and remove what is stored on this device.
+fn is_from_billing(answer: &Answer) -> bool {
+    #[derive(Deserialize)]
+    struct Problem {
+        status: u16,
+    }
+    let problem = serde_json::from_slice::<Problem>(&answer.body);
+    problem.is_ok_and(|problem| problem.status == answer.status)
 }
 
 fn account_id(session: &Session) -> Result<u64, Verdict> {
@@ -100,7 +112,7 @@ fn account_id(session: &Session) -> Result<u64, Verdict> {
             .filter(|identity: &Identity| identity.id > 0 && !identity.username.is_empty())
             .map(|identity| identity.id)
             .ok_or(Verdict::Unproven),
-        403 => Err(Verdict::Refused),
+        403 if code_of(&answer).is_some() => Err(Verdict::Refused),
         _ => Err(Verdict::Unproven),
     }
 }
@@ -180,7 +192,7 @@ pub(crate) mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::transport::script::{answer, Script};
+    use crate::transport::script::{answer, refused, Script};
     use crate::transport::{NoAnswer, Tokens};
 
     pub(crate) type Reply = Result<Answer, NoAnswer>;
@@ -191,6 +203,11 @@ pub(crate) mod tests {
             body: body.as_bytes().to_vec(),
             retry_after: None,
         })
+    }
+
+    /// Billing's no.
+    pub(crate) fn problem(status: u16) -> Reply {
+        json(status, &format!(r#"{{"title":"No","status":{status}}}"#))
     }
 
     pub(crate) fn whoami() -> Reply {
@@ -207,6 +224,13 @@ pub(crate) mod tests {
         json(200, &body.replace("READ_ONLY", &read_only.to_string()))
     }
 
+    pub(crate) fn admission(read_only: bool) -> Admission {
+        Admission {
+            account_id: 7,
+            read_only,
+        }
+    }
+
     fn limited_for(seconds: u32) -> Reply {
         let mut limited = json(429, "")?;
         limited.retry_after = Some(seconds);
@@ -214,10 +238,7 @@ pub(crate) mod tests {
     }
 
     fn admitted(read_only: bool) -> Verdict {
-        Verdict::Admitted(Admission {
-            account_id: 7,
-            read_only,
-        })
+        Verdict::Admitted(admission(read_only))
     }
 
     fn check_with(
@@ -289,8 +310,11 @@ pub(crate) mod tests {
             ),
             (changed(":2", ":3"), Verdict::Refused),
             (json(200, "<html>"), Verdict::Refused),
-            (json(404, ""), Verdict::Refused),
-            (json(400, ""), Verdict::Refused),
+            (problem(404), Verdict::Refused),
+            (problem(400), Verdict::Refused),
+            // From a proxy.
+            (json(404, "404 page not found"), unavailable()),
+            (json(403, r#"{"status":"denied"}"#), unavailable()),
             (json(503, ""), unavailable()),
             (Err(NoAnswer::NotSent), unavailable()),
             (Err(NoAnswer::Unanswered), unavailable()),
@@ -304,11 +328,15 @@ pub(crate) mod tests {
 
     #[test]
     fn an_old_proof_is_replaced_once() {
-        let old = || json(401, "");
+        let old = || problem(401);
         let answers = [whoami(), proof(), old(), proof(), summary(false)];
         assert_eq!(check_with(answers, None).0, admitted(false));
         let answers = [whoami(), proof(), old(), proof(), old()];
         assert_eq!(check_with(answers, None).0, Verdict::Refused);
+        let from_proxy = || json(401, "");
+        let answers = [whoami(), proof(), from_proxy(), proof(), from_proxy()];
+        let unavailable = Verdict::Unavailable { wait: None };
+        assert_eq!(check_with(answers, None).0, unavailable);
     }
 
     #[test]
@@ -320,11 +348,15 @@ pub(crate) mod tests {
             vec![whoami(), json(503, "")],
             vec![whoami(), json(200, r#"{"statusProof":""}"#)],
             // The session has ended.
-            vec![json(401, ""), json(401, "")],
+            vec![refused(), refused()],
+            // From a proxy.
+            vec![json(401, "")],
+            vec![json(403, "")],
         ] {
             assert_eq!(check_with(answers, None).0, Verdict::Unproven);
         }
-        assert_eq!(check_with([json(403, "")], None).0, Verdict::Refused);
+        let denied = answer(403, &[("code", "permission_denied")]);
+        assert_eq!(check_with([denied], None).0, Verdict::Refused);
         let limited = check_with([whoami(), limited_for(1)], None).0;
         assert_eq!(
             limited,
@@ -343,7 +375,7 @@ pub(crate) mod tests {
                 ("refreshToken", "grant-bbbbbbbbbbbbbbbbbbbb"),
             ],
         );
-        let answers = [json(401, ""), renewed, whoami(), proof(), summary(false)];
+        let answers = [refused(), renewed, whoami(), proof(), summary(false)];
         let (verdict, http) = check_with(answers, None);
         assert_eq!(verdict, admitted(false));
         assert_eq!(http.asked.borrow()[3].2, "Token second");

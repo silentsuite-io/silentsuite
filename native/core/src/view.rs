@@ -7,14 +7,26 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 
 use crate::days::{arrange, invalid, range, time_zone};
+use crate::event::alarms::rings;
+use crate::event::edit::Stamp;
+use crate::event::kept::{self, Versions};
 use crate::event::Event;
+use crate::kind::{Kind, Parsed};
+use crate::queue::Change;
+use crate::reminders::{Mark, LATE_MS};
 use crate::types::*;
 use crate::zones::{civil_at, wall_time_to_instant, DAY_MS};
 use crate::Result;
 
+pub(crate) mod items;
+
 pub(crate) type SharedView = Arc<Mutex<View>>;
 
-/// For calendars without a color, as in the web app.
+/// Whether changes can be made after a start without a connection. They wait on this device. The web
+/// app only shows its offline copy until the server has answered.
+const EDIT_BEFORE_THE_SERVER_ANSWERS: bool = true;
+
+/// For collections without a color, as in the web app.
 const COLORS: [&str; 8] = [
     "#10B981", "#3B82F6", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4", "#F97316",
 ];
@@ -22,27 +34,63 @@ const COLORS: [&str; 8] = [
 pub(crate) struct View {
     pub(crate) session: SessionState,
     pub(crate) sync: SyncStatus,
-    pub(crate) unconfirmed: Vec<UnconfirmedSave>,
-    /// By their Etebase UID.
-    pub(crate) calendars: BTreeMap<String, CalendarView>,
-    /// Calendars with changes that are not here yet. `None` before the first list of calendars.
+    /// The changes the server does not have, oldest first. See [`View::set_waiting`].
+    waiting: Vec<Change>,
+    /// What those that still wait make of items, by the UIDs of the collection and the item. `None`
+    /// was deleted.
+    changed: BTreeMap<(String, String), Option<StoredItem>>,
+    /// As the server has them, by their Etebase UID.
+    pub(crate) collections: BTreeMap<String, CollectionView>,
+    /// Collections with changes that are not here yet. `None` before the first list of them.
     pub(crate) behind: Option<BTreeSet<String>>,
+    /// Too much time has passed since the hosted service has confirmed the account. Nothing of it is
+    /// shown until it does.
+    pub(crate) is_locked: bool,
+    /// The app was started, and the server has not answered yet. All this is from the disk.
+    pub(crate) is_from_disk: bool,
 }
 
+/// A calendar, a task list or an address book.
 #[derive(Default)]
-pub(crate) struct CalendarView {
+pub(crate) struct CollectionView {
+    pub(crate) kind: Kind,
     pub(crate) name: String,
     /// As stored, which can be anything.
     pub(crate) color: String,
     /// What this user may do in it, whatever the account may do.
     pub(crate) can_write: bool,
     /// By their Etebase UID.
-    pub(crate) events: BTreeMap<String, StoredEvent>,
+    pub(crate) items: BTreeMap<String, StoredItem>,
 }
 
-pub(crate) struct StoredEvent {
-    pub(crate) revision: String,
-    pub(crate) event: Event,
+pub(crate) struct StoredItem {
+    revision: String,
+    content: String,
+    parsed: Parsed,
+    /// Some of its bytes are not text. A change would lose them.
+    pub(crate) is_damaged: bool,
+}
+
+impl StoredItem {
+    /// `None` for content that is not of this kind.
+    pub(crate) fn read(kind: Kind, revision: String, content: String) -> Option<Self> {
+        Some(Self {
+            parsed: Parsed::read(kind, &content)?,
+            revision,
+            content,
+            is_damaged: false,
+        })
+    }
+}
+
+/// An item as the user sees it.
+struct Shown<'a> {
+    collection_id: &'a str,
+    collection: &'a CollectionView,
+    uid: &'a str,
+    item: &'a StoredItem,
+    /// Whether a change of it still waits.
+    is_waiting: bool,
 }
 
 impl Default for View {
@@ -53,15 +101,27 @@ impl Default for View {
                 phase: SyncPhase::Idle,
                 last_synced: None,
                 waiting_changes: 0,
+                copy_state: OfflineCopy::NotKept,
             },
-            unconfirmed: Vec::new(),
-            calendars: BTreeMap::new(),
+            waiting: Vec::new(),
+            changed: BTreeMap::new(),
+            collections: BTreeMap::new(),
             behind: None,
+            is_locked: false,
+            is_from_disk: false,
         }
     }
 }
 
 impl View {
+    /// Before anything of the account is read.
+    pub(crate) fn of(session: SessionState) -> Self {
+        Self {
+            session,
+            ..Self::default()
+        }
+    }
+
     /// What is on this device can still be read after the session has ended.
     fn require_account(&self) -> Result<()> {
         match self.session {
@@ -70,8 +130,19 @@ impl View {
         }
     }
 
-    fn can_write(&self, calendar: &CalendarView) -> bool {
-        self.require_access().is_ok() && calendar.can_write
+    /// The same for a single item.
+    fn require_shown(&self) -> Result<()> {
+        self.require_account()?;
+        if self.is_locked {
+            return Err(CoreError::ServerUnreachable {
+                detail: "the account was not confirmed for too long".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn can_write(&self, collection: &CollectionView) -> bool {
+        self.require_access().is_ok() && collection.can_write
     }
 
     pub(crate) fn require_access(&self) -> Result<()> {
@@ -79,6 +150,9 @@ impl View {
             SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
             SessionState::SignedIn { access, .. } => match access {
+                _ if self.is_locked || (self.is_from_disk && !EDIT_BEFORE_THE_SERVER_ANSWERS) => {
+                    Err(CoreError::AccessUnconfirmed)
+                }
                 AccountAccess::ReadWrite => Ok(()),
                 AccountAccess::ReadOnly => Err(CoreError::ReadOnly),
                 AccountAccess::Unconfirmed => Err(CoreError::AccessUnconfirmed),
@@ -86,57 +160,83 @@ impl View {
         }
     }
 
-    /// Every change of an event asks this first. What the buttons show is not relied on.
-    pub(crate) fn require_writable(&self, calendar_id: &str) -> Result<()> {
-        self.require_access()?;
-        match self.calendars.get(calendar_id) {
-            Some(calendar) if calendar.can_write => Ok(()),
-            Some(_) => Err(CoreError::ReadOnly),
-            None => Err(self.absent(calendar_id)),
+    fn can_change(&self, collection: &CollectionView, item: &StoredItem) -> bool {
+        self.can_write(collection) && !item.is_damaged
+    }
+
+    /// All of the collection was read.
+    pub(crate) fn was_read(&mut self, collection_id: &str) {
+        if let Some(behind) = &mut self.behind {
+            behind.remove(collection_id);
         }
     }
 
-    /// The error for a calendar or an event that is not here. Apps take `NotFound` as deleted, so
+    /// Every change of an item asks this first. What the buttons show is not relied on.
+    pub(crate) fn require_writable(&self, kind: Kind, collection_id: &str) -> Result<()> {
+        self.require_access()?;
+        let collection = self.collections.get(collection_id);
+        match collection.filter(|collection| collection.kind == kind) {
+            Some(collection) if collection.can_write => Ok(()),
+            Some(_) => Err(CoreError::ReadOnly),
+            None => Err(self.absent(collection_id)),
+        }
+    }
+
+    /// The error for a collection or an item that is not here. Apps take `NotFound` as deleted, so
     /// they must not get it for something that was only not read yet.
-    pub(crate) fn absent(&self, calendar_id: &str) -> CoreError {
+    pub(crate) fn absent(&self, collection_id: &str) -> CoreError {
         match &self.behind {
-            Some(behind) if !behind.contains(calendar_id) => CoreError::NotFound,
+            Some(behind) if !behind.contains(collection_id) => CoreError::NotFound,
             _ => CoreError::ServerUnreachable {
-                detail: "the calendars were not read yet".to_owned(),
+                detail: "this was not read yet".to_owned(),
             },
         }
     }
 
     /// By name.
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
+        let lists = self.lists(Kind::Event, "Calendar")?.into_iter();
+        let calendars = lists.map(|list| Calendar {
+            id: list.id,
+            name: list.name,
+            color: list.color,
+            can_write: list.can_write,
+        });
+        Ok(calendars.collect())
+    }
+
+    /// The collections of one kind, by name.
+    pub(crate) fn lists(&self, kind: Kind, unnamed: &str) -> Result<Vec<ItemList>> {
         self.require_account()?;
-        let colors: BTreeMap<&String, Option<String>> = self
-            .calendars
-            .iter()
-            .map(|(id, calendar)| (id, read_color(&calendar.color)))
-            .collect();
+        if self.is_locked {
+            return Ok(Vec::new());
+        }
+        let collections = self.collections.iter();
+        let collections = collections.filter(|(_, collection)| collection.kind == kind);
+        let colors = collections
+            .clone()
+            .map(|(id, collection)| (id, read_color(&collection.color)));
+        let colors: BTreeMap<&String, Option<String>> = colors.collect();
         let used: BTreeSet<&str> = colors.values().flatten().map(String::as_str).collect();
         let unused = COLORS.iter().filter(|color| !used.contains(**color));
         let mut next = unused.chain(COLORS.iter().cycle());
-        let mut calendars: Vec<Calendar> = self
-            .calendars
-            .iter()
-            .map(|(id, calendar)| Calendar {
+        let mut lists: Vec<ItemList> = collections
+            .map(|(id, collection)| ItemList {
                 id: id.clone(),
-                name: if calendar.name.is_empty() {
-                    "Calendar".to_owned()
+                name: if collection.name.is_empty() {
+                    unnamed.to_owned()
                 } else {
-                    calendar.name.clone()
+                    collection.name.clone()
                 },
                 color: colors[id].clone().unwrap_or_else(|| {
                     let color = next.next().expect("it goes on forever");
                     (*color).to_owned()
                 }),
-                can_write: self.can_write(calendar),
+                can_write: self.can_write(collection),
             })
             .collect();
-        calendars.sort_by_key(|calendar| calendar.name.to_lowercase());
-        Ok(calendars)
+        lists.sort_by_key(|list| list.name.to_lowercase());
+        Ok(lists)
     }
 
     pub(crate) fn days(
@@ -158,22 +258,321 @@ impl View {
         let range = wall_time_to_instant(&zone, from)..wall_time_to_instant(&zone, to);
 
         let mut shown = Vec::new();
-        for (calendar_id, calendar) in &self.calendars {
-            for (item, stored) in &calendar.events {
-                for occurrence in stored.event.shown_in(&range, &zone) {
-                    shown.push(Occurrence {
-                        id: occurrence_id(calendar_id, item, occurrence.key),
-                        revision: stored.revision.clone(),
-                        calendar_id: calendar_id.clone(),
-                        title: occurrence.title().to_owned(),
-                        location: occurrence.location().to_owned(),
-                        span: occurrence.span(&zone, display_zone),
-                        repeats: stored.event.repeats(),
-                    });
-                }
+        for one in self.all(Kind::Event) {
+            let Parsed::Event(event) = &one.item.parsed else {
+                continue;
+            };
+            for occurrence in event.shown_in(&range, &zone) {
+                shown.push(Occurrence {
+                    id: occurrence_id(one.collection_id, one.uid, occurrence.key),
+                    revision: one.item.revision.clone(),
+                    calendar_id: one.collection_id.to_owned(),
+                    title: occurrence.title().to_owned(),
+                    location: occurrence.location().to_owned(),
+                    span: occurrence.span(&zone, display_zone),
+                    repeats: event.repeats(),
+                    waiting: one.is_waiting,
+                });
             }
         }
         arrange(first, day_count, shown)
+    }
+
+    /// What has rung after `after`, but nothing that is late and over. `host` is this device's zone.
+    pub(crate) fn due_reminders(
+        &self,
+        after: Mark,
+        now: i64,
+        host: &TimeZone,
+        (zone, zone_name): (&TimeZone, &str),
+    ) -> Vec<Reminder> {
+        let mut due = Vec::new();
+        for one in self.all(Kind::Event).chain(self.all(Kind::Task)) {
+            let (alarms, event, task) = match &one.item.parsed {
+                Parsed::Event(event) => (&event.alarms, Some(&**event), None),
+                Parsed::Task(task) => (&task.alarms, task.as_event.as_deref(), Some(task)),
+                Parsed::Contact(_) => continue,
+            };
+            for ring in rings(alarms, event, after, now, host) {
+                let shown = ring.shown.as_ref();
+                let own = shown.filter(|_| ring.is_of_shown);
+                let is_task = task.is_some();
+                let is_ahead = own.is_some_and(|own| own.is_ahead(is_task, now, host));
+                if now - ring.at > LATE_MS && !is_ahead {
+                    continue;
+                }
+                let title = match (shown, task) {
+                    (Some(shown), _) => shown.title(),
+                    (None, Some(task)) => task.title(),
+                    (None, None) => continue,
+                };
+                // Two occurrences can have been moved to the same time.
+                let key = own.and_then(|own| own.key).unwrap_or_default();
+                let reminder = Reminder {
+                    id: format!("{}/{}/{key}/{}", one.uid, ring.index, ring.at),
+                    title: title.to_owned(),
+                    when: own.map(|own| own.when(is_task, host, zone, zone_name)),
+                    target: if is_task {
+                        ReminderTarget::ForTask {
+                            task_id: items::item_id(one.collection_id, one.uid),
+                        }
+                    } else {
+                        let key = shown.and_then(|shown| shown.key);
+                        ReminderTarget::ForEvent {
+                            occurrence_id: occurrence_id(one.collection_id, one.uid, key),
+                        }
+                    },
+                };
+                due.push((ring.at, reminder));
+            }
+        }
+        due.sort_by_key(|(at, _)| *at);
+        due.into_iter().map(|(_, reminder)| reminder).collect()
+    }
+
+    /// In one step with what they make of the items.
+    pub(crate) fn set_waiting(&mut self, changes: Vec<Change>) {
+        self.changed.clear();
+        for change in changes.iter().filter(|change| change.is_waiting()) {
+            for item in &change.items {
+                let content = item.text.clone();
+                let read = |text| StoredItem::read(change.kind, change.revision(), text);
+                let made = content.and_then(read);
+                let name = (change.calendar.clone(), item.uid.clone());
+                self.changed.insert(name, made);
+            }
+        }
+        self.waiting = changes;
+    }
+
+    /// The items of one kind, as the user sees them.
+    fn all(&self, kind: Kind) -> impl Iterator<Item = Shown<'_>> {
+        let collections = self.collections.iter();
+        let collections = collections.filter(move |_| !self.is_locked);
+        let collections = collections.filter(move |(_, collection)| collection.kind == kind);
+        collections.flat_map(move |(collection_id, collection)| {
+            let changed = self.changed.iter();
+            let changed = changed.filter(move |((id, _), _)| id == collection_id);
+            let changed: BTreeMap<_, _> = changed.map(|((_, uid), item)| (uid, item)).collect();
+            let hidden: BTreeSet<_> = changed.keys().copied().collect();
+            let stored = collection.items.iter();
+            let stored = stored.filter(move |(uid, _)| !hidden.contains(uid));
+            let changed = changed.into_iter();
+            let changed = changed.filter_map(|(uid, item)| Some((uid, item.as_ref()?, true)));
+            let all = stored.map(|(uid, item)| (uid, item, false)).chain(changed);
+            all.map(move |(uid, item, is_waiting)| Shown {
+                collection_id,
+                collection,
+                uid,
+                item,
+                is_waiting,
+            })
+        })
+    }
+
+    /// As the user sees it.
+    fn item(&self, collection_id: &str, uid: &str) -> Result<(&CollectionView, &StoredItem)> {
+        let collection = self.collections.get(collection_id);
+        let collection = collection.ok_or_else(|| self.absent(collection_id))?;
+        let name = (collection_id.to_owned(), uid.to_owned());
+        let item = match self.changed.get(&name) {
+            Some(changed) => changed.as_ref().ok_or(CoreError::NotFound)?,
+            None => {
+                let stored = collection.items.get(uid);
+                stored.ok_or_else(|| self.absent(collection_id))?
+            }
+        };
+        Ok((collection, item))
+    }
+
+    fn event(
+        &self,
+        calendar_id: &str,
+        uid: &str,
+    ) -> Result<(&CollectionView, &StoredItem, &Event)> {
+        let (calendar, item) = self.item(calendar_id, uid)?;
+        match &item.parsed {
+            Parsed::Event(event) => Ok((calendar, item, event)),
+            _ => Err(CoreError::NotFound),
+        }
+    }
+
+    pub(crate) fn waiting_changes(&self) -> Vec<WaitingChange> {
+        let host = TimeZone::system();
+        let shown = |change: &Change| WaitingChange {
+            change_id: change.name(),
+            state: change.state,
+            stored: change.is_stored,
+            title: if self.is_locked {
+                String::new()
+            } else {
+                change.title.clone()
+            },
+            content: self.content_of(change, &host),
+        };
+        self.waiting.iter().map(shown).collect()
+    }
+
+    /// Whether the whole event, the task or the contact that a kept change is about can still be
+    /// changed. Then it must not be made a second time.
+    pub(crate) fn is_still_there(&self, change: u32) -> Result<bool> {
+        let mut changes = self.waiting.iter();
+        let change = changes.find(|one| one.id == change);
+        let host = TimeZone::system();
+        let can_write = match change.map(|change| self.content_of(change, &host)) {
+            Some(WaitingContent::ForEvent {
+                occurrence_id: Some(id),
+                scope: EditScope::AllOccurrences,
+                ..
+            }) => self.event_details(&id, &host).map(|now| now.can_write),
+            Some(WaitingContent::ForTask {
+                task_id: Some(id), ..
+            }) => self.task_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForContact {
+                contact_id: Some(id),
+                ..
+            }) => self.contact_details(&id).map(|now| now.can_write),
+            _ => Ok(false),
+        };
+        match can_write {
+            Err(CoreError::NotFound) => Ok(false),
+            can_write => can_write,
+        }
+    }
+
+    /// What the user typed, made to fit the item as it is shown now.
+    fn content_of(&self, change: &Change, host: &TimeZone) -> WaitingContent {
+        if self.is_locked || change.state == WaitingState::Unreadable {
+            return WaitingContent::Unknown;
+        }
+        match change.kind {
+            Kind::Event => self.kept_event(change, host),
+            Kind::Task => self.kept_task(change),
+            Kind::Contact => self.kept_contact(change),
+        }
+    }
+
+    fn kept_event(&self, change: &Change, host: &TimeZone) -> WaitingContent {
+        let as_typed = |id: Option<String>| WaitingContent::ForEvent {
+            occurrence_id: id,
+            revision: None,
+            scope: change.scope,
+            draft: change.draft.clone(),
+            schedule_replaced: false,
+        };
+        let left = change.left();
+        // The user has nothing to choose from any more but to make it a new event.
+        let as_new = |id: Option<String>| {
+            let left = left.and_then(Event::read);
+            let Some((left, typed)) = left.zip(change.draft.as_ref()) else {
+                return as_typed(id);
+            };
+            let (draft, schedule_replaced) = kept::as_new(&left, typed, host);
+            WaitingContent::ForEvent {
+                occurrence_id: id,
+                revision: None,
+                scope: change.scope,
+                draft: Some(draft),
+                schedule_replaced,
+            }
+        };
+        let Some((calendar, uid, key)) = change.opened.as_deref().and_then(read_id) else {
+            return if change.is_waiting() || change.edits == 0 {
+                as_typed(None)
+            } else {
+                // It took in a later edit.
+                as_new(None)
+            };
+        };
+        let is_whole = change.scope == EditScope::AllOccurrences;
+        let (shown_calendar, stored, now) = match self.event(calendar, uid) {
+            Ok(event) => event,
+            Err(CoreError::NotFound) if is_whole && !change.is_waiting() => {
+                return as_new(change.opened.clone());
+            }
+            Err(_) => return as_typed(change.opened.clone()),
+        };
+        let revision = Some(stored.revision.clone());
+        if change.is_waiting() {
+            // Its ID leads to what is shown of it.
+            let made = change.made_id();
+            let id = made
+                .as_deref()
+                .and_then(read_id)
+                .and_then(|(calendar, uid, key)| {
+                    let (_, stored, now) = self.event(calendar, uid).ok()?;
+                    let shown = now.shown_near(key, host)?;
+                    Some((occurrence_id(calendar, uid, shown.key), stored))
+                });
+            return WaitingContent::ForEvent {
+                revision: id.as_ref().map(|(_, stored)| stored.revision.clone()),
+                occurrence_id: id.map(|(id, _)| id).or(change.opened.clone()),
+                scope: change.scope,
+                draft: change.draft.clone(),
+                schedule_replaced: false,
+            };
+        }
+
+        let can_write = self.can_change(shown_calendar, stored);
+        let base = change.base().and_then(Event::read);
+        if !is_whole {
+            let exists = now.occurrence(key, host).is_some();
+            let draft = change.draft.as_ref().map(|typed| {
+                let fitted = kept::fit_one(base.as_ref(), now, key, typed, host);
+                fitted.unwrap_or_else(|| typed.clone())
+            });
+            return WaitingContent::ForEvent {
+                occurrence_id: change.opened.clone(),
+                revision: revision.filter(|_| exists && can_write),
+                scope: change.scope,
+                draft,
+                schedule_replaced: false,
+            };
+        }
+        let near = now.shown_near(key, host).map(|shown| shown.key);
+        let near = near.map(|key| occurrence_id(calendar, uid, key));
+        if near.is_none() || !can_write {
+            return as_new(near.or(change.opened.clone()));
+        }
+        let Some(typed) = &change.draft else {
+            // A deletion only needs an occurrence that is there.
+            let exists = now.occurrence(key, host).is_some();
+            return WaitingContent::ForEvent {
+                occurrence_id: change.opened.clone().filter(|_| exists).or(near),
+                revision,
+                scope: change.scope,
+                draft: None,
+                schedule_replaced: false,
+            };
+        };
+        let stamp = Stamp {
+            uid: "trial",
+            now: 0,
+            host,
+        };
+        let edited = change.edited.as_deref().and_then(Event::read);
+        let fitted = base
+            .zip(left.and_then(Event::read))
+            .and_then(|(base, left)| {
+                let versions = Versions {
+                    base: &base,
+                    edited: edited.as_ref().unwrap_or(&base),
+                    left: &left,
+                    now,
+                    content: &stored.content,
+                };
+                kept::fit(&versions, key, typed, &stamp)
+            });
+        let Some(fitted) = fitted else {
+            return as_new(near);
+        };
+        WaitingContent::ForEvent {
+            occurrence_id: Some(occurrence_id(calendar, uid, fitted.key)),
+            revision,
+            scope: change.scope,
+            draft: Some(fitted.draft),
+            schedule_replaced: fitted.is_replaced,
+        }
     }
 
     /// `device` is only for reckoning; an all-day event has the same days in every zone.
@@ -182,18 +581,16 @@ impl View {
         occurrence_id: &str,
         device: &TimeZone,
     ) -> Result<EventDetails> {
-        self.require_account()?;
+        self.require_shown()?;
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        let absent = || self.absent(calendar_id);
-        let calendar = self.calendars.get(calendar_id).ok_or_else(absent)?;
-        let stored = calendar.events.get(item).ok_or_else(absent)?;
-        let occurrence = stored.event.occurrence(key, device);
-        let occurrence = occurrence.ok_or_else(absent)?;
+        let (calendar, stored, event) = self.event(calendar_id, item)?;
+        let occurrence = event.occurrence(key, device);
+        let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
-            repeats: stored.event.repeats(),
-            can_write: self.can_write(calendar),
+            repeats: event.repeats(),
+            can_write: self.can_change(calendar, stored),
             draft: occurrence.draft(calendar_id, device),
         })
     }
@@ -208,7 +605,7 @@ fn read_color(color: &str) -> Option<String> {
 }
 
 /// Etebase UIDs have no slash in them.
-fn occurrence_id(calendar: &str, item: &str, key: Option<i64>) -> String {
+pub(crate) fn occurrence_id(calendar: &str, item: &str, key: Option<i64>) -> String {
     match key {
         Some(key) => format!("{calendar}/{item}/{key}"),
         None => format!("{calendar}/{item}"),
@@ -231,16 +628,17 @@ mod tests {
 
     const BERLIN: &str = "Europe/Berlin";
 
-    fn calendar(name: &str, color: &str, events: &[&str]) -> CalendarView {
-        let stored = |lines: &&str| StoredEvent {
-            revision: "r1".to_owned(),
-            event: Event::read(&format!("BEGIN:VEVENT\nUID:1\n{lines}\nEND:VEVENT")).unwrap(),
+    fn calendar(name: &str, color: &str, events: &[&str]) -> CollectionView {
+        let stored = |lines: &&str| {
+            let content = format!("BEGIN:VEVENT\nUID:1\n{lines}\nEND:VEVENT");
+            StoredItem::read(Kind::Event, "r1".to_owned(), content).unwrap()
         };
-        CalendarView {
+        CollectionView {
+            kind: Kind::Event,
             name: name.to_owned(),
             color: color.to_owned(),
             can_write: true,
-            events: events
+            items: events
                 .iter()
                 .enumerate()
                 .map(|(index, lines)| (format!("item{index}"), stored(lines)))
@@ -248,7 +646,7 @@ mod tests {
         }
     }
 
-    fn view(access: AccountAccess, calendars: Vec<CalendarView>) -> View {
+    fn view(access: AccountAccess, calendars: Vec<CollectionView>) -> View {
         View {
             session: SessionState::SignedIn {
                 username: "ada".to_owned(),
@@ -257,7 +655,7 @@ mod tests {
                 access,
                 remembered: false,
             },
-            calendars: calendars
+            collections: calendars
                 .into_iter()
                 .enumerate()
                 .map(|(index, calendar)| (format!("calendar{index}"), calendar))
@@ -376,7 +774,7 @@ mod tests {
         assert!(!writable(&shared));
 
         // The core itself refuses, each time for its own reason.
-        let refusal = |view: &View| view.require_writable("calendar0");
+        let refusal = |view: &View| view.require_writable(Kind::Event, "calendar0");
         assert_eq!(refusal(&view(AccountAccess::ReadWrite, home())), Ok(()));
         assert_eq!(refusal(&shared), Err(CoreError::ReadOnly));
         let read_only = view(AccountAccess::ReadOnly, home());

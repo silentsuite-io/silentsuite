@@ -4,10 +4,13 @@
 //! All-day events and events without a time zone have no instant of their own. As in the web app
 //! they are read in `host`, the zone the calendar is shown in.
 
+pub(crate) mod alarms;
 pub(crate) mod edit;
+pub(crate) mod kept;
 
 use std::ops::Range;
 
+use alarms::Alarm;
 use jiff::tz::TimeZone;
 
 use crate::ical::{CalendarItem, Component, Property};
@@ -15,19 +18,19 @@ use crate::recurrence::{expand, Series};
 use crate::types::*;
 use crate::zones::{
     civil_at, decode_time_zone, fields, resolve_time_zone, wall_time_in_zone, wall_time_to_instant,
-    DAY_MS,
+    DAY_MS, MAX_MS,
 };
 
 /// A date or time as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct When {
+pub(crate) struct When {
     value: String,
     /// The TZID, which may be a name nobody knows.
-    zone: Option<String>,
+    pub(crate) zone: Option<String>,
 }
 
 impl When {
-    fn read(value: &str, property: &Property) -> Self {
+    pub(crate) fn read(value: &str, property: &Property) -> Self {
         // Everything but digits and the two letters is left out, as the web app does.
         let value = value
             .chars()
@@ -40,15 +43,15 @@ impl When {
         }
     }
 
-    fn is_date(&self) -> bool {
+    pub(crate) fn is_date(&self) -> bool {
         self.value.len() <= 8
     }
 
-    fn is_utc(&self) -> bool {
+    pub(crate) fn is_utc(&self) -> bool {
         self.value.ends_with('Z')
     }
 
-    fn civil(&self) -> Option<i64> {
+    pub(crate) fn civil(&self) -> Option<i64> {
         let part = |from: usize, to: usize| -> Option<i64> {
             let text = self.value.get(from..to.min(self.value.len()))?;
             let digits = text.trim_end_matches(|c: char| !c.is_ascii_digit());
@@ -63,7 +66,7 @@ impl When {
     }
 
     /// `zone` is for a time that names none itself.
-    fn instant(&self, zone: Option<&str>, host: &TimeZone) -> Option<i64> {
+    pub(crate) fn instant(&self, zone: Option<&str>, host: &TimeZone) -> Option<i64> {
         let civil = self.civil()?;
         if self.is_date() {
             return Some(wall_time_to_instant(host, civil));
@@ -92,9 +95,12 @@ pub(crate) struct Event {
     end: Option<When>,
     duration: Option<String>,
     rule: Option<String>,
-    /// More dates, which are kept but not shown yet, as in the web app.
-    has_more_dates: bool,
+    /// `RDATE`, which is kept but not shown yet, as in the web app. Sorted, as written.
+    more_dates: Vec<String>,
+    /// The same for `EXRULE`.
+    fewer_dates: Vec<String>,
     excluded: Vec<When>,
+    pub(crate) alarms: Vec<Alarm>,
     /// Only for a changed occurrence: the time the series had it at.
     replaces: Option<When>,
     overrides: Vec<Event>,
@@ -116,6 +122,7 @@ impl Event {
     pub(crate) fn read(content: &str) -> Option<Self> {
         let item = CalendarItem::read(content, "VEVENT")?;
         let mut event = Self::read_component(&item.main)?;
+        event.read_alarms(&item.main);
         if event.rule.is_some() {
             event.overrides = item
                 .overrides
@@ -142,8 +149,10 @@ impl Event {
             end: None,
             duration: None,
             rule: None,
-            has_more_dates: false,
+            more_dates: Vec::new(),
+            fewer_dates: Vec::new(),
             excluded: Vec::new(),
+            alarms: Vec::new(),
             replaces: None,
             overrides: Vec::new(),
         };
@@ -162,7 +171,12 @@ impl Event {
                 "DTEND" => event.end = filled(value).map(|end| When::read(&end, &property)),
                 "DURATION" => event.duration = filled(value),
                 "RRULE" => event.rule = filled(value),
-                "RDATE" => event.has_more_dates = true,
+                "RDATE" => {
+                    let zone = property.parameter("TZID").unwrap_or_default();
+                    let dates = value.split(',').map(|date| format!("{zone}:{date}"));
+                    event.more_dates.extend(dates);
+                }
+                "EXRULE" => event.fewer_dates.push(value.to_uppercase()),
                 "EXDATE" => event
                     .excluded
                     .extend(value.split(',').map(|date| When::read(date, &property))),
@@ -170,7 +184,11 @@ impl Event {
                 _ => {}
             }
         }
-        event.start = start?;
+        event.more_dates.sort();
+        event.fewer_dates.sort();
+        // A deleted occurrence may only say which one it is.
+        let own = || event.replaces.clone().filter(|_| event.cancelled);
+        event.start = start.or_else(own)?;
         event.start.civil()?;
         if let Some(end) = &event.end {
             end.civil()?;
@@ -258,6 +276,24 @@ impl Event {
         })
     }
 
+    /// Whether there is any occurrence. The start is always one, unless it was deleted. The next one
+    /// can be many years later.
+    fn takes_place(&self, host: &TimeZone) -> bool {
+        let Some(series) = self.series(host) else {
+            return true;
+        };
+        let replaced = self.replaced(host);
+        if replaced.iter().any(|(_, changed)| !changed.cancelled) {
+            return true;
+        }
+        let mut excluded = self.excluded(host);
+        excluded.extend(replaced.iter().map(|(instance, _)| *instance));
+        // Most are found in the first year.
+        let ends = [series.start + 366 * DAY_MS, MAX_MS];
+        ends.into_iter()
+            .any(|end| !expand(&series, series.start, end, &excluded).is_empty())
+    }
+
     fn excluded(&self, host: &TimeZone) -> Vec<i64> {
         self.excluded
             .iter()
@@ -305,12 +341,28 @@ impl Event {
             // Something without a length at the start of the range has no part of it, but shows.
             start < range.end && (end > range.start || start >= range.start)
         };
+        let mut shown = self.occurrences(range, host, touches);
+        let start = self.start_at(host);
+        if self.rule.is_some() && self.end_from(start, host) < start {
+            shown.retain(|one| !std::ptr::eq(one.event, self));
+        }
+        shown
+    }
+
+    /// Those with a start and an end that `is_wanted`. One of the two has to be in `range`, or the
+    /// range between them. A task can be due before it starts.
+    fn occurrences(
+        &self,
+        range: &Range<i64>,
+        host: &TimeZone,
+        is_wanted: impl Fn(i64, i64) -> bool,
+    ) -> Vec<Shown<'_>> {
         let start = self.start_at(host);
         let Some(series) = self.series(host) else {
             let end = self.end_from(start, host);
             // A cancelled occurrence that is stored alone only hides something.
             let hides = self.cancelled && self.replaces.is_some();
-            return (!hides && touches(start, end))
+            return (!hides && is_wanted(start, end))
                 .then_some(Shown {
                     key: None,
                     start,
@@ -327,7 +379,7 @@ impl Event {
             hidden.push(instance);
             let start = changed.start_at(host);
             let end = self.end_of_override(changed, start, host);
-            if !changed.cancelled && touches(start, end) {
+            if !changed.cancelled && is_wanted(start, end) {
                 shown.push(Shown {
                     key: Some(self.key(instance, host)),
                     start,
@@ -338,14 +390,12 @@ impl Event {
             }
         }
         let length = self.end_from(start, host) - start;
-        if length < 0 {
-            return shown;
-        }
         // An occurrence can be longer than the first one when the clocks change.
-        let from = start.max(range.start - length - DAY_MS);
-        for at in expand(&series, from, range.end, &self.excluded(host)) {
+        let from = start.max(range.start - length.max(0) - DAY_MS);
+        let to = range.end - length.min(0);
+        for at in expand(&series, from, to, &self.excluded(host)) {
             let end = self.end_from(at, host);
-            if !hidden.contains(&at) && touches(at, end) {
+            if !hidden.contains(&at) && is_wanted(at, end) {
                 shown.push(Shown {
                     key: Some(self.key(at, host)),
                     start: at,
@@ -399,9 +449,9 @@ impl Event {
 
     fn repeat_rule(&self, host: &TimeZone) -> RepeatRule {
         match &self.rule {
-            None if self.has_more_dates => RepeatRule::Custom,
+            None if !self.more_dates.is_empty() => RepeatRule::Custom,
             None => RepeatRule::Never,
-            Some(_) if self.has_more_dates => RepeatRule::Custom,
+            Some(_) if !self.more_dates.is_empty() => RepeatRule::Custom,
             Some(rule) => read_rule(rule, self, host).unwrap_or(RepeatRule::Custom),
         }
     }
@@ -453,11 +503,7 @@ impl Shown<'_> {
         let zone = self.event.repeat_zone().map(known_zone);
         let own = zone.as_ref().unwrap_or(host);
         let span = self.span_from(own, || {
-            let zone = zone.as_ref()?;
-            // An offset has no name, so it is given as it was written. So is UTC, which has two.
-            let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
-            let name = name.or(self.event.zone()).unwrap_or("UTC");
-            Some(name.to_owned())
+            Some(zone_name(zone.as_ref()?, self.event.zone()))
         });
         let text = |own: &Option<String>, series: &Option<String>| {
             own.as_ref()
@@ -477,7 +523,13 @@ impl Shown<'_> {
     }
 }
 
-fn day_of(civil: i64) -> CivilDate {
+/// An offset has no name, so it is given as it was written. So is UTC, which has two.
+pub(crate) fn zone_name(zone: &TimeZone, written: Option<&str>) -> String {
+    let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
+    name.or(written).unwrap_or("UTC").to_owned()
+}
+
+pub(crate) fn day_of(civil: i64) -> CivilDate {
     let day = fields(civil);
     let small = |number: i64| i32::try_from(number).unwrap_or_default();
     CivilDate {
@@ -487,7 +539,7 @@ fn day_of(civil: i64) -> CivilDate {
     }
 }
 
-fn time_of(civil: i64) -> CivilDateTime {
+pub(crate) fn time_of(civil: i64) -> CivilDateTime {
     let seconds = i32::try_from(fields(civil).time / 1000).unwrap_or_default();
     CivilDateTime {
         date: day_of(civil),
@@ -631,6 +683,9 @@ fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
         ends,
     })
 }
+
+#[cfg(test)]
+mod web_tests;
 
 #[cfg(test)]
 mod tests {

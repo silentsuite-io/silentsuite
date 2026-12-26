@@ -1,25 +1,44 @@
 # Desktop core
 
-The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows its
-calendars and changes their events. The app gives it a `SecretStore` for the session. On the hosted
-service Billing says whether the account may be used and changed; a self-hosted server is never asked
-that. `CoreClient::fake` keeps made-up data in memory, for building the screens. The interface is
-provisional.
+The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows
+its calendars, tasks and contacts and changes what is in them. The app gives it a `SecretStore` for
+the session. On the hosted service Billing says whether the account may be used and changed; a
+self-hosted server is never asked that. `CoreClient::fake` keeps made-up data in memory, for
+building the screens. The interface is provisional.
 
-The apps contain screens and platform integration. They do not read iCalendar, encrypt or talk to
-a server: three versions of that code could each damage the same calendar in their own way.
+The apps contain screens and platform integration. They do not read iCalendar or vCard, encrypt or
+talk to a server: three versions of that code could each damage the same data in their own way.
 
 ## Rules of the interface
 
 - No call blocks. Each is `async` in Rust and Swift and returns a `Task` in C#.
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
-- A save is one of four things: saved, a conflict, refused, or unconfirmed when no answer came. Only
-  `retry_save` may send an unconfirmed one again, because it first looks at what the server has. The
-  core keeps such a change with its draft until it is saved or the app calls `dismiss_save`.
+- A save is one of four things: saved, waiting, a conflict or refused. The core keeps a waiting
+  change with its draft in `waiting_changes` until it is saved, replaced or discarded, and sends it
+  by itself. Never save it a second time.
+- An entry that ended in a conflict or was refused keeps what the user typed. Open the editor with
+  its draft and save with its `revision` and `replaces`. If `schedule_replaced` is set, date and
+  repeat are not the ones the user typed: say so in the editor.
+- Without a `revision` a kept draft can only become something new: save it with `create_event`,
+  `create_task` or `create_contact` and `replaces`.
+- Each phone, email and address of a contact names the stored row it came from. Hand `stored_row`
+  back as it was, so that what is not shown of that row stays.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
-- Keep the editor open with what the user typed until a save answers `Saved`.
+- Show what `take_due_reminders` gives, once at the start and after each `CoreChange::Reminders`, while
+  the user wants reminders. The app has no timer and no rule for it.
+- Close the editor on `Saved` and `Waiting`. After any other answer keep it open with what the user
+  typed.
+
+## On the disk
+
+With a stored session the core keeps an encrypted copy of the account and of the changes that
+wait, so the app starts without a connection. `src/store.rs` says what someone who has the file can
+read without the key. Signing out deletes it.
+
+A change is stored before it is sent, and marked as sent before the server can have it. After a
+crash or a lost answer the core first looks for it on the server, so nothing is saved twice.
 
 ## Bindings
 

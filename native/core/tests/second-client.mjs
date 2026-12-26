@@ -10,9 +10,13 @@
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
+// With `tasks` or `contacts` before it, `make` creates such a list, and add, show, edit and delete are
+// about what is in it.
 import { createHmac } from 'node:crypto'
+import { lookup } from 'node:dns/promises'
 import { readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { BlockList } from 'node:net'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -20,21 +24,35 @@ const require = createRequire(new URL('../../../packages/core/package.json', imp
 const Etebase = require('etebase')
 const { decode, encode } = require('@msgpack/msgpack')
 const CALENDAR = 'etebase.vevent'
-const { SS_FIXTURE_SERVER: server, SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
-const [command, uid] = process.argv.slice(2)
+const { SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
+const LISTS = { tasks: ['etebase.vtodo', 'Fixture tasks'], contacts: ['etebase.vcard', 'Fixture contacts'] }
+const words = process.argv.slice(2)
+const [type, listName] = words[0] in LISTS ? LISTS[words.shift()] : [CALENDAR, 'Fixture calendar']
+const [command, uid] = words
+
+// Without an address the library would use its own default, a public server.
+const server = process.env.SS_FIXTURE_DIRECT ?? process.env.SS_FIXTURE_SERVER
+if (!server) throw new Error('SS_FIXTURE_SERVER is not set')
+const loopback = new BlockList()
+loopback.addSubnet('127.0.0.0', 8, 'ipv4')
+loopback.addAddress('::1', 'ipv6')
+for (const { address, family } of await lookup(new URL(server).hostname, { all: true })) {
+  if (!loopback.check(address, `ipv${family}`)) throw new Error('the server is not on this machine')
+}
+
 // The server limits how often one user signs in, so the session is kept between the commands.
 const session = path.join(work, `${user}.session`)
 
-async function addCalendar(account, name, content) {
+async function addList(account, name, content) {
   const manager = account.getCollectionManager()
-  const collection = await manager.create(CALENDAR, { name, color: '#3b82f6' }, content)
+  const collection = await manager.create(type, { name, color: '#3b82f6' }, content)
   await manager.upload(collection)
   return collection
 }
 
 async function signUp(username, name) {
   const account = await Etebase.Account.signup({ username, email: username }, password, server)
-  return { account, collection: await addCalendar(account, name, '') }
+  return { account, collection: await addList(account, name, '') }
 }
 
 function database(use) {
@@ -101,8 +119,10 @@ if (command === 'signup') {
       await known.setContent(marker)
       await manager.transaction(known)
     } else {
-      await addCalendar(account, 'Birthdays', marker)
+      await addList(account, 'Birthdays', marker)
     }
+  } else if (command === 'make') {
+    await addList(account, listName, '')
   } else if (command === 'two-factor') {
     const { response, signature } = await account.signMfaAction('mfaEnroll')
     const { secret, enrollmentToken } = await post(account, 'enroll', { response, signature })
@@ -110,15 +130,15 @@ if (command === 'signup') {
     console.log(recoveryCodes.join('\n'))
   } else {
     const manager = account.getCollectionManager()
-    const collections = await manager.list(CALENDAR)
-    const items = manager.getItemManager(collections.data.find(one => one.getMeta().name === 'Fixture calendar'))
+    const collections = await manager.list(type)
+    const items = manager.getItemManager(collections.data.find(one => one.getMeta().name === listName))
     if (command === 'show') {
       const all = (await items.list()).data.filter(item => !item.isDeleted)
       console.log(JSON.stringify(await Promise.all(all.map(async item => (
         { uid: item.uid, meta: item.getMeta(), content: await item.getContent(Etebase.OutputFormat.String) })))))
     } else {
       // The app does not know the last entry and must keep it.
-      const meta = { name: 'event', mtime: Date.now(), other: { kept: true } }
+      const meta = { name: 'fixture', mtime: Date.now(), other: { kept: true } }
       const item = command === 'add' ? await items.create(meta, readFileSync(0, 'utf8')) : await items.fetch(uid)
       if (command === 'edit') await item.setContent(readFileSync(0, 'utf8'))
       if (command === 'delete') item.delete()

@@ -1,0 +1,622 @@
+//! Made-up calendars. An occurrence is named by its event and the day its rule puts it on.
+
+use std::collections::BTreeMap;
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::Span;
+
+use super::waiting::{Change, Edit};
+use super::{Content, FakeAccount};
+use crate::days::*;
+use crate::event::kept::{merged_span, with_texts};
+use crate::types::*;
+use crate::Result;
+
+/// Most occurrences are found within that many days.
+const MANY_DAYS: i64 = 800;
+/// A rule can have its next occurrence many years later. No rule steps from here over the last year.
+const LAST_DAY: Date = Date::constant(9000, 1, 1);
+
+#[derive(Clone)]
+pub(super) struct FakeEvent {
+    /// The first occurrence.
+    pub(super) draft: EventDraft,
+    /// Occurrences changed on their own, by the day the rule puts them on; `None` was deleted.
+    pub(super) changed: BTreeMap<Date, Option<EventDraft>>,
+}
+
+impl FakeAccount {
+    pub(crate) fn days(
+        &self,
+        first_day: CivilDate,
+        day_count: i32,
+        display_zone: &str,
+    ) -> Result<Vec<DayEvents>> {
+        let items = self.all()?;
+        let zone = time_zone(display_zone)?;
+        let (first, last) = range(first_day, day_count)?;
+
+        let mut shown = Vec::new();
+        for (id, item, waiting) in items {
+            let Content::Event(event) = &item.content else {
+                continue;
+            };
+            // A day of margin on both sides, because the event's zone can be a day off.
+            for (day, draft) in event.occurrences(add_days(first, -1)?, add_days(last, 1)?)? {
+                let span = in_zone(&draft.span, display_zone, &zone)?;
+                shown.push(Occurrence {
+                    id: occurrence_id(id, day),
+                    revision: item.revision.to_string(),
+                    calendar_id: draft.calendar_id,
+                    title: draft.title,
+                    location: draft.location,
+                    span,
+                    repeats: event.repeats(),
+                    waiting,
+                });
+            }
+        }
+        arrange(first, day_count, shown)
+    }
+
+    pub(crate) fn event_details(&self, occurrence_id: &str) -> Result<EventDetails> {
+        let (id, day) = read_id(occurrence_id)?;
+        let (event, revision) = self.event(id)?;
+        let draft = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
+        Ok(EventDetails {
+            occurrence_id: occurrence_id.to_owned(),
+            revision,
+            repeats: event.repeats(),
+            can_write: self.can_write(&draft.calendar_id),
+            draft,
+        })
+    }
+
+    /// With its revision.
+    fn event(&self, id: u32) -> Result<(&FakeEvent, String)> {
+        let item = self.opened(id)?;
+        match &item.content {
+            Content::Event(event) => Ok((event, item.revision.to_string())),
+            _ => Err(CoreError::NotFound),
+        }
+    }
+
+    pub(crate) fn create_event(
+        &mut self,
+        draft: EventDraft,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        self.require_writable(&draft.calendar_id)?;
+        let replaces = self.replaced(replaces)?;
+        check(&draft)?;
+        if draft.repeat == RepeatRule::Custom {
+            return Err(invalid("a new event cannot have a custom repeat rule"));
+        }
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(SaveResult::Conflict);
+        }
+        let event = FakeEvent {
+            draft: draft.clone(),
+            changed: BTreeMap::new(),
+        };
+        event.check_takes_place()?;
+        let edit = Edit {
+            item: self.number(),
+            after: Some(Content::Event(event)),
+            title: draft.title.clone(),
+            content: WaitingContent::ForEvent {
+                occurrence_id: None,
+                revision: None,
+                scope: EditScope::AllOccurrences,
+                draft: Some(draft),
+                schedule_replaced: false,
+            },
+        };
+        self.write(edit, replaces)
+    }
+
+    pub(crate) fn update_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        mut draft: EventDraft,
+        scope: EditScope,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        self.require_access()?;
+        let (id, day) = read_id(occurrence_id)?;
+        let (event, current) = self.event(id)?;
+        self.require_writable(&event.draft.calendar_id)?;
+        self.require_writable(&draft.calendar_id)?;
+        let replaces = self.replaced(replaces)?;
+        check(&draft)?;
+        if current != revision {
+            return Ok(SaveResult::Conflict);
+        }
+        let mut event = event.clone();
+        let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
+        let scope = event.scope(scope);
+        if scope == EditScope::ThisOccurrence && replaces.is_some() {
+            // The rule can have changed after the app read the kept draft.
+            draft.repeat = opened.repeat.clone();
+        }
+        let typed = draft.clone();
+        if scope == EditScope::ThisOccurrence {
+            if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
+                return Err(invalid(
+                    "one occurrence cannot change its calendar or repeat rule",
+                ));
+            }
+            event.changed.insert(day, Some(draft));
+        } else {
+            let Some(moved) = event.with(&opened, draft)? else {
+                return Ok(SaveResult::Refused {
+                    reason: RefusalReason::RepeatDaysFixed,
+                    detail: String::new(),
+                });
+            };
+            event = moved;
+        }
+        let edit = Edit {
+            item: id,
+            after: Some(Content::Event(event)),
+            title: typed.title.clone(),
+            content: WaitingContent::ForEvent {
+                occurrence_id: Some(occurrence_id.to_owned()),
+                revision: None,
+                scope,
+                draft: Some(typed),
+                schedule_replaced: false,
+            },
+        };
+        self.write(edit, replaces)
+    }
+
+    pub(crate) fn delete_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        scope: EditScope,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        self.require_access()?;
+        let (id, day) = read_id(occurrence_id)?;
+        let (event, current) = self.event(id)?;
+        self.require_writable(&event.draft.calendar_id)?;
+        let replaces = self.replaced(replaces)?;
+        if current != revision {
+            return Ok(SaveResult::Conflict);
+        }
+        let mut event = event.clone();
+        let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
+        let scope = event.scope(scope);
+        let after = if scope == EditScope::ThisOccurrence {
+            event.changed.insert(day, None);
+            Some(Content::Event(event))
+        } else {
+            None
+        };
+        let edit = Edit {
+            item: id,
+            after,
+            title: opened.title,
+            content: WaitingContent::ForEvent {
+                occurrence_id: Some(occurrence_id.to_owned()),
+                revision: None,
+                scope,
+                draft: None,
+                schedule_replaced: false,
+            },
+        };
+        self.write(edit, replaces)
+    }
+}
+
+/// Makes what the user typed fit the event as it is shown now, by the rules of the real core, see
+/// `event/kept.rs`.
+impl FakeAccount {
+    pub(super) fn fit_event(&self, change: &Change, kept: &mut WaitingContent) -> Result<()> {
+        let WaitingContent::ForEvent {
+            occurrence_id: id,
+            revision,
+            scope,
+            draft,
+            schedule_replaced,
+        } = kept
+        else {
+            return Ok(());
+        };
+        let left = change
+            .after
+            .as_ref()
+            .and_then(|item| event_in(&item.content));
+        let is_waiting = change.shown.state == WaitingState::Waiting;
+        let Some(name) = id else {
+            if !is_waiting {
+                make_new(left, draft, schedule_replaced);
+            }
+            return Ok(());
+        };
+        let (item, opened) = read_id(name)?;
+        let is_whole = *scope == EditScope::AllOccurrences;
+        let now = self.current(item).map(|(item, _)| item);
+        let now = now.and_then(|item| Some((event_in(&item.content)?, item.revision)));
+        let Some((now, current)) = now else {
+            if is_whole && !is_waiting {
+                make_new(left, draft, schedule_replaced);
+            }
+            return Ok(());
+        };
+        let can_write = self.can_write(&now.draft.calendar_id);
+        let base = change.base.as_ref().and_then(event_in);
+        if !is_whole {
+            let Some(shown) = now.occurrence(opened)? else {
+                return Ok(());
+            };
+            *revision = can_write.then(|| current.to_string());
+            let before = base.map(|base| base.occurrence(opened)).transpose()?;
+            if let Some(typed) = draft {
+                *typed = match before.flatten().filter(|_| !is_waiting) {
+                    Some(before) => EventDraft {
+                        span: merged_span(&before.span, &typed.span, &shown.span),
+                        repeat: now.draft.repeat.clone(),
+                        ..with_texts(&before, typed, shown)
+                    },
+                    None => EventDraft {
+                        repeat: now.draft.repeat.clone(),
+                        ..typed.clone()
+                    },
+                };
+            }
+            return Ok(());
+        }
+        // Where a change that waits has moved it to.
+        let place = match draft.as_ref().filter(|_| is_waiting) {
+            Some(draft) => start_day(&draft.span)?,
+            None => opened,
+        };
+        let near = now.nearest(place)?;
+        if let Some(day) = near {
+            *name = occurrence_id(item, day);
+        }
+        let Some(near) = near.filter(|_| can_write) else {
+            make_new(left, draft, schedule_replaced);
+            return Ok(());
+        };
+        *revision = Some(current.to_string());
+        let (false, Some(typed), Some(left), Some(base)) = (is_waiting, draft, left, base) else {
+            return Ok(());
+        };
+        let before = match base.occurrence(opened)? {
+            Some(before) => before,
+            None => base.draft.clone(),
+        };
+        if base.has_same_schedule(now) {
+            if let Some(shown) = now.occurrence(opened)? {
+                let fitted = EventDraft {
+                    calendar_id: typed.calendar_id.clone(),
+                    span: typed.span.clone(),
+                    repeat: typed.repeat.clone(),
+                    ..with_texts(&before, typed, shown.clone())
+                };
+                let tried = now.with(&shown, fitted.clone());
+                if matches!(tried, Ok(Some(tried)) if tried.has_same_schedule(left)) {
+                    *name = occurrence_id(item, opened);
+                    *typed = fitted;
+                    return Ok(());
+                }
+            }
+        }
+        let edited = change.edited.as_ref().and_then(event_in).unwrap_or(base);
+        *schedule_replaced = !left.has_same_times(now)
+            && !(left.has_same_times(base) && left.has_same_times(edited));
+        let shown = now.occurrence(near)?.ok_or(CoreError::NotFound)?;
+        *typed = EventDraft {
+            calendar_id: typed.calendar_id.clone(),
+            repeat: now.draft.repeat.clone(),
+            ..with_texts(&before, typed, shown)
+        };
+        Ok(())
+    }
+}
+
+/// Then it can only become a new event, with the series the user left.
+fn make_new(left: Option<&FakeEvent>, draft: &mut Option<EventDraft>, is_replaced: &mut bool) {
+    let (Some(left), Some(draft)) = (left, draft) else {
+        return;
+    };
+    let is_custom = left.draft.repeat == RepeatRule::Custom;
+    draft.span = left.draft.span.clone();
+    draft.repeat = if is_custom {
+        RepeatRule::Never
+    } else {
+        left.draft.repeat.clone()
+    };
+    *is_replaced = is_custom || !left.changed.is_empty();
+}
+
+fn event_in(content: &Content) -> Option<&FakeEvent> {
+    match content {
+        Content::Event(event) => Some(event),
+        _ => None,
+    }
+}
+
+impl FakeEvent {
+    /// With the draft of the occurrence `opened` for all of them, which has the dates of that one. So
+    /// the series moves by the difference. `None` if the rule names the days.
+    fn with(&self, opened: &EventDraft, draft: EventDraft) -> Result<Option<Self>> {
+        let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
+        let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
+            return Ok(None);
+        };
+        let first = add_days(self.first_day()?, moved)?;
+        let offset = days_between(start_day(&draft.span)?, first);
+        let changed = self.changed.iter();
+        let event = Self {
+            draft: EventDraft {
+                span: move_span(&draft.span, offset)?,
+                repeat,
+                ..draft
+            },
+            changed: changed
+                .map(|(day, draft)| Ok((add_days(*day, moved)?, draft.clone())))
+                .collect::<Result<_>>()?,
+        };
+        event.check_takes_place()?;
+        Ok(Some(event))
+    }
+
+    fn has_same_times(&self, other: &Self) -> bool {
+        (&self.draft.span, &self.draft.repeat) == (&other.draft.span, &other.draft.repeat)
+    }
+
+    fn has_same_schedule(&self, other: &Self) -> bool {
+        let changed = |event: &Self| -> Vec<(Date, Option<EventSpan>)> {
+            let changed = event.changed.iter();
+            let span = |draft: &EventDraft| draft.span.clone();
+            changed
+                .map(|(day, draft)| (*day, draft.as_ref().map(span)))
+                .collect()
+        };
+        self.has_same_times(other) && changed(self) == changed(other)
+    }
+
+    /// The occurrence nearest to `day` that was not changed on its own. If all were, the nearest of
+    /// those.
+    fn nearest(&self, day: Date) -> Result<Option<Date>> {
+        let distance = |found: &Date| (days_between(day, *found).abs(), *found);
+        for end in [add_days(day, MANY_DAYS)?, LAST_DAY] {
+            let days = self.rule_days(end)?.into_iter();
+            let unchanged = days.filter(|day| !self.changed.contains_key(day));
+            if let Some(day) = unchanged.min_by_key(distance) {
+                return Ok(Some(day));
+            }
+        }
+        let changed = self.changed.iter().filter(|(_, draft)| draft.is_some());
+        Ok(changed.map(|(day, _)| *day).min_by_key(distance))
+    }
+
+    /// An event that does not repeat is always meant as a whole.
+    fn scope(&self, asked: EditScope) -> EditScope {
+        if self.repeats() {
+            asked
+        } else {
+            EditScope::AllOccurrences
+        }
+    }
+
+    fn repeats(&self) -> bool {
+        self.draft.repeat != RepeatRule::Never
+    }
+
+    pub(super) fn first_day(&self) -> Result<Date> {
+        start_day(&self.draft.span)
+    }
+
+    /// The occurrence the rule puts on `day`, with its own changes.
+    pub(super) fn occurrence(&self, day: Date) -> Result<Option<EventDraft>> {
+        if let Some(changed) = self.changed.get(&day) {
+            return Ok(changed.clone());
+        }
+        if !self.rule_days(day)?.contains(&day) {
+            return Ok(None);
+        }
+        self.unchanged(day).map(Some)
+    }
+
+    fn unchanged(&self, day: Date) -> Result<EventDraft> {
+        let offset = days_between(start_day(&self.draft.span)?, day);
+        Ok(EventDraft {
+            span: move_span(&self.draft.span, offset)?,
+            ..self.draft.clone()
+        })
+    }
+
+    /// Every occurrence that touches `first` to `last`, with the day its rule puts it on.
+    fn occurrences(&self, first: Date, last: Date) -> Result<Vec<(Date, EventDraft)>> {
+        let mut found = Vec::new();
+        for day in self.rule_days(last)? {
+            if !self.changed.contains_key(&day) {
+                found.push((day, self.unchanged(day)?));
+            }
+        }
+        for (day, changed) in &self.changed {
+            if let Some(draft) = changed {
+                found.push((*day, draft.clone()));
+            }
+        }
+        let mut touching = Vec::new();
+        for (day, draft) in found {
+            if start_day(&draft.span)? <= last && end_day(&draft.span)? >= first {
+                touching.push((day, draft));
+            }
+        }
+        Ok(touching)
+    }
+
+    /// A series that never takes place could be neither seen nor deleted.
+    fn check_takes_place(&self) -> Result<()> {
+        let deleted = |day: &Date| matches!(self.changed.get(day), Some(None));
+        for end in [add_days(self.first_day()?, MANY_DAYS)?, LAST_DAY] {
+            if !self.rule_days(end)?.iter().all(deleted) {
+                return Ok(());
+            }
+        }
+        Err(invalid("the event never takes place"))
+    }
+
+    /// The days the rule puts an occurrence on, up to `until`.
+    fn rule_days(&self, until: Date) -> Result<Vec<Date>> {
+        let start = start_day(&self.draft.span)?;
+        let RepeatRule::Every {
+            frequency,
+            interval,
+            weekdays,
+            ends,
+        } = &self.draft.repeat
+        else {
+            return Ok(vec![start]);
+        };
+        let (last, count) = match ends {
+            RepeatEnd::Forever => (until, usize::MAX),
+            RepeatEnd::AfterCount { count } => (until, usize::try_from(*count).unwrap_or(0)),
+            RepeatEnd::OnDate { last_day } => (until.min(date(*last_day)?), usize::MAX),
+        };
+        if last < start {
+            return Ok(Vec::new());
+        }
+        // The start always counts, as in the real core, even if the rule does not match it.
+        let mut days = vec![start];
+        for step in (0_i64..).map(|step| step * i64::from(*interval)) {
+            // The first day of this step's day, week or month. Months a day is missing from,
+            // such as the 31st, are left out.
+            let (begin, candidates) = match frequency {
+                RepeatFrequency::Daily => {
+                    let day = add_days(start, step)?;
+                    (day, vec![day])
+                }
+                RepeatFrequency::Weekly => {
+                    let offset = i64::from(start.weekday().to_monday_zero_offset());
+                    let monday = add_days(start, step * 7 - offset)?;
+                    let mut offsets: Vec<i64> =
+                        weekdays.iter().map(|weekday| *weekday as i64).collect();
+                    if offsets.is_empty() {
+                        offsets.push(offset);
+                    }
+                    offsets.sort_unstable();
+                    offsets.dedup();
+                    let days = offsets
+                        .into_iter()
+                        .map(|offset| add_days(monday, offset))
+                        .collect::<Result<_>>()?;
+                    (monday, days)
+                }
+                RepeatFrequency::Monthly | RepeatFrequency::Yearly => {
+                    let months = if *frequency == RepeatFrequency::Yearly {
+                        step * 12
+                    } else {
+                        step
+                    };
+                    let month = Span::new()
+                        .try_months(months)
+                        .and_then(|span| start.first_of_month().checked_add(span))
+                        .map_err(|_| invalid("the date is out of range"))?;
+                    let day = Date::new(month.year(), month.month(), start.day());
+                    (month, day.into_iter().collect())
+                }
+            };
+            if begin > last {
+                break;
+            }
+            for day in candidates {
+                if day > last || days.len() >= count {
+                    return Ok(days);
+                }
+                if day > start {
+                    days.push(day);
+                }
+            }
+        }
+        Ok(days)
+    }
+}
+
+pub(super) fn occurrence_id(event: u32, day: Date) -> String {
+    format!("{event}/{day}")
+}
+
+pub(super) fn read_id(occurrence_id: &str) -> Result<(u32, Date)> {
+    let read = || {
+        let (id, day) = occurrence_id.split_once('/')?;
+        Some((id.parse().ok()?, day.parse().ok()?))
+    };
+    read().ok_or(CoreError::NotFound)
+}
+
+fn in_zone(span: &EventSpan, name: &str, display: &TimeZone) -> Result<EventSpan> {
+    let EventSpan::Timed { start, end, zone } = span else {
+        return Ok(span.clone());
+    };
+    Ok(EventSpan::Timed {
+        start: shown_at(*start, zone.as_deref(), display)?,
+        end: shown_at(*end, zone.as_deref(), display)?,
+        zone: Some(name.to_owned()),
+    })
+}
+
+/// A wall clock time without a zone is the same everywhere.
+pub(super) fn shown_at(
+    clock: CivilDateTime,
+    zone: Option<&str>,
+    display: &TimeZone,
+) -> Result<CivilDateTime> {
+    let Some(zone) = zone else {
+        return Ok(clock);
+    };
+    let instant = time_zone(zone)?
+        .to_zoned_datetime(date_time(clock)?)
+        .map_err(|_| invalid("the date is out of range"))?;
+    Ok(civil_time(
+        instant.with_time_zone(display.clone()).datetime(),
+    ))
+}
+
+pub(super) fn start_day(span: &EventSpan) -> Result<Date> {
+    match span {
+        EventSpan::AllDay { first_day, .. } => date(*first_day),
+        EventSpan::Timed { start, .. } => date(start.date),
+    }
+}
+
+fn end_day(span: &EventSpan) -> Result<Date> {
+    match span {
+        EventSpan::AllDay { last_day, .. } => date(*last_day),
+        EventSpan::Timed { end, .. } => date(end.date),
+    }
+}
+
+pub(super) fn move_span(span: &EventSpan, days: i64) -> Result<EventSpan> {
+    let moved = |day: CivilDate| -> Result<CivilDate> { Ok(civil(add_days(date(day)?, days)?)) };
+    Ok(match span {
+        EventSpan::AllDay {
+            first_day,
+            last_day,
+        } => EventSpan::AllDay {
+            first_day: moved(*first_day)?,
+            last_day: moved(*last_day)?,
+        },
+        EventSpan::Timed { start, end, zone } => EventSpan::Timed {
+            start: CivilDateTime {
+                date: moved(start.date)?,
+                ..*start
+            },
+            end: CivilDateTime {
+                date: moved(end.date)?,
+                ..*end
+            },
+            zone: zone.clone(),
+        },
+    })
+}
