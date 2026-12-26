@@ -232,6 +232,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
     }
     await again(detached('20260602T100000Z'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     await screen.findByText('1 already imported event was skipped.')
     await again(master)
     await screen.findByText('1 events imported')
