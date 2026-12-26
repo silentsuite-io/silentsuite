@@ -207,7 +207,7 @@ export default function ImportPage() {
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Import Data</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">
           Import your existing calendar events, tasks, and contacts from other apps.
-          All parsing happens locally in your browser — no data leaves your device.
+          Files are parsed locally in your browser.
         </p>
       </div>
 

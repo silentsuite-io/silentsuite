@@ -171,6 +171,8 @@ function mergeEventPatch(base: CalendarEvent, patch: Partial<CalendarEvent>): Ca
   ) {
     delete merged.startWallClock
   }
+  // A full import supplies its own exceptions, including when the new series has none.
+  if ('overrides' in patch && 'overridesForm' in patch) return merged
   // Overrides follow a changed DTSTART form now, so the in-memory event holds them as written.
   return { ...merged, ...overridesInForm(base, merged) }
 }

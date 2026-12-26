@@ -7,7 +7,7 @@ import { useTaskStore } from '../use-task-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useAuthStore } from '../use-auth-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { _setEncryptedQueuePersistenceAvailableForTests, getAll, replay } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll, replay } from '@/app/lib/offline-queue'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, enqueueCreateFromStore, expectOwnedQueueEntry, expectQuietQueueCommitCancellation, queueGuard, replayOwnedEntry, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { EtebaseRequest, ReferenceServer, makeSavedNote } from './web744-sdk-fixture'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
@@ -773,6 +773,38 @@ describe('C3a import-store contract: importTasks', () => {
 
   afterEach(() => {
     EtebaseRequest.default = originalRequest
+  })
+
+  it('updates the matched revision in place and refuses a stale retry without queueing it', async () => {
+    const { collection, serverItems } = await installReferenceAccount('etebase.vtodo')
+    const listId = collection.uid
+    const { importTasks } = useTaskStore.getState()
+    await importTasks([{ title: 'Before', uid: 'original', listId }])
+    const [item] = await serverItems()
+    const match = new Map([[0, { id: item.uid, etag: item.etag }]])
+    await expect(importTasks([{ title: 'After', uid: 'original', listId }], undefined, match)).resolves.toBe(1)
+    await expect(importTasks([{ title: 'Stale', uid: 'original', listId }], undefined, match))
+      .rejects.toMatchObject({ saved: 0, unsaved: [0], uncertain: false })
+    expect(useTaskStore.getState().tasks).toMatchObject([{ id: item.uid, title: 'After' }])
+    const saved = await serverItems()
+    expect(saved).toHaveLength(1)
+    expect(deserializeTask(new TextDecoder().decode(await saved[0].getContent())).title).toBe('After')
+    expect(await getAll(queueGuard())).toEqual([])
+  })
+
+  it('leaves a queued deletion intact and never sends the replacement', async () => {
+    const { collection, serverItems, server } = await installReferenceAccount('etebase.vtodo')
+    const listId = collection.uid
+    const { importTasks } = useTaskStore.getState()
+    await importTasks([{ title: 'Before', uid: 'original', listId }])
+    const [item] = await serverItems()
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: listId, itemUid: item.uid }, queueGuard())
+    const match = new Map([[0, { id: item.uid, etag: item.etag }]])
+    await expect(importTasks([{ title: 'After', uid: 'original', listId }], undefined, match))
+      .rejects.toMatchObject({ saved: 0, unsaved: [0], uncertain: false })
+    expect(server.transactions).toHaveLength(0)
+    expect(await getAll(queueGuard())).toMatchObject([{ type: 'delete', itemUid: item.uid }])
+    expect(useTaskStore.getState().tasks).toMatchObject([{ id: item.uid, title: 'Before' }])
   })
 
   it.each(importContractCases)('$id tasks: $label reports only acknowledged tasks and keeps no unacknowledged temp', async (c) => {

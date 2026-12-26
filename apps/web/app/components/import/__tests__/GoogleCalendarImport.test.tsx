@@ -1,3 +1,5 @@
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { deserializeCalendarEvent } from '@silentsuite/core'
@@ -82,7 +84,7 @@ function installCalendarAccount(batches: ('ok' | 'offline-before-apply' | 'appli
       upload: async () => undefined,
       fetch: async (uid: string) => collection(uid, { name: uid }),
       getItemManager: (target: { uid: string }) => ({
-        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content }),
+        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content, etag: 'r1', encryptedItem: { lastEtag: 'r1' } }),
         batch: async (items: { uid: string; content: string }[]) => {
           const outcome = plan.shift() ?? 'ok'
           written.push({ collectionUid: target.uid, contents: items.map(({ content }) => content), outcome })
@@ -93,6 +95,7 @@ function installCalendarAccount(batches: ('ok' | 'offline-before-apply' | 'appli
         list: async () => ({
           data: (server.get(target.uid) ?? []).map(({ uid, content }) => ({
             uid,
+            etag: 'r1', encryptedItem: { lastEtag: 'r1' },
             isDeleted: false,
             getContent: async () => {
               if (contentUnreadable) throw new Error('Decryption failed')
@@ -131,6 +134,36 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     onlyPersonal = false
   })
 
+  it('keeps moved and cancelled dates on the original series when updating from Google', async () => {
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'google-import-fixture', activeIds: [], retiredIds: [] } })
+    const written = installCalendarAccount([])
+    useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
+    const complete = vi.fn()
+    renderWithIntl(<CalendarImport onImportComplete={complete} />)
+    const start = async () => {
+      fireEvent.click(screen.getByText('Import from Google'))
+      fireEvent.click(await screen.findByRole('button', { name: /Import all into one calendar/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Import 3 events' }))
+    }
+    await start()
+    await waitFor(() => expect(complete).toHaveBeenCalledWith(3))
+    const series = useCalendarStore.getState().events.find(event => event.title === 'Standup')!
+    const updateItem = vi.fn().mockResolvedValue('remote')
+    useEtebaseStore.setState({ updateItem })
+    await start()
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2))
+    expect(written).toHaveLength(1)
+    const content = updateItem.mock.calls.find(([, id]) => id === series.id)![2]
+    const saved = deserializeCalendarEvent(content)
+    expect(saved.uid).toBe(series.uid)
+    expect(saved.exceptions).toEqual(series.exceptions)
+    expect(saved.overrides?.[0]).toContain('SUMMARY:Standup (moved)')
+    expect(saved.overrides?.[0]).toContain('UID:' + series.uid)
+    expect(saved.overrides?.[0]).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20260608T090000')
+  })
+
   it('writes each series whole, retries only what failed, and a re-import adds nothing', async () => {
     const written = installCalendarAccount(['ok', 'offline-before-apply'])
     const onImportComplete = vi.fn()
@@ -166,7 +199,9 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
 
     // Re-import: nothing new, nothing written.
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(await screen.findByText(/Nothing new to import from Google\. 3 already imported entries were skipped\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /^Import (into|3)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('Everything listed was already imported.')
     expect(screen.queryByRole('button', { name: /^Import (into|\d)/ })).toBeNull()
     expect(written).toHaveLength(3)
     expect(useCalendarStore.getState().events).toHaveLength(3)
@@ -186,6 +221,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     expect(written.copiesOnServer()).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written).toHaveLength(1)
     expect(written.copiesOnServer()).toHaveLength(1)
@@ -194,6 +230,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     const retry = screen.queryByRole('button', { name: 'Import 1 events' })
     if (retry) fireEvent.click(retry)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written.copiesOnServer()).toHaveLength(1)
   })
@@ -241,6 +278,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     useCalendarStore.setState({ events: [{ ...deserializeCalendarEvent('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260603T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR'), unknownProperties: [`X-SILENTSUITE-IMPORT-SOURCE:${dentistKey}`] }] })
 
     fireEvent.click(screen.getByRole('button', { name: /^Import (into \d+ calendars|\d+ events)$/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(written.length).toBeGreaterThan(1))
     const resent = written.slice(1).flatMap((w) => w.contents.map((content) => deserializeCalendarEvent(content).title))
     expect(resent).not.toContain('Dentist')

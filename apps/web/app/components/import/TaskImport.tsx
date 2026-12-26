@@ -9,12 +9,14 @@ import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
-import { assignImportUids, withoutStored } from './import-identity'
+import { assignImportUids } from './import-identity'
+import { useImportChoice } from './use-import-choice'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
 import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import { isKnownTimeZone, parseTodoistDate, taskFromVTodo, tasksFromFile } from '@silentsuite/core'
 import type { Task } from '@silentsuite/core'
-import { useTaskStore } from '@/app/stores/use-task-store'
+import { useTaskStore, type TaskImportMatch } from '@/app/stores/use-task-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
@@ -189,7 +191,16 @@ function parseCSVLine(line: string): string[] {
   return fields
 }
 
+function copyTask(task: Task): Task {
+  const uid = crypto.randomUUID()
+  // The serializer retains changed dates only when they carry the series UID.
+  const overrides = task.overrides?.map(block => block.map(line =>
+    /^UID[:;]/i.test(line) ? `UID:${uid}` : line))
+  return { ...task, uid, overrides }
+}
+
 export default function TaskImport({ onImportComplete, heading }: TaskImportProps) {
+  const { ask, dialog } = useImportChoice('tasks')
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -264,21 +275,56 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     const report = startImportReport('tasks')
     let pending = tasks
     try {
-      const checked = await withoutStored('tasks', selectedListId, tasks, itemKey, report.facts)
-      if (!checked) {
+      const epoch = getAccountEpoch()
+      const etebase = useEtebaseStore.getState()
+      const listId = etebase.resolveCollectionUid('tasks', selectedListId)
+      const targets = new Map<string, TaskImportMatch | null>()
+      const stored = listId && await etebase.readCollectionUids('tasks', listId, report.facts, (key, id, etag) => {
+        // More than one server item with this key is ambiguous. Never pick one to overwrite.
+        targets.set(key, targets.has(key) || !id || !etag ? null : { id, etag })
+      })
+      const current = () => isCurrentAccountEpoch(epoch)
+        && useEtebaseStore.getState().account === etebase.account
+        && useEtebaseStore.getState().resolveCollectionUid('tasks', selectedListId) === listId
+      if (!listId || !stored || !current()) {
         report.finish('not_saved')
         failSave(RECONCILE_FAILED_MESSAGE)
         return
       }
-      const { fresh, skipped } = checked
+      const seen = new Set<string>()
+      const unique = tasks.filter(task => {
+        const key = itemKey(task)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      const matches = unique.filter(task => stored.has(itemKey(task)))
+      const choice = matches.length ? await ask(matches.length) : 'skip'
+      if (!choice) return
+      if (!current() || (choice === 'update' && matches.some(task => !targets.get(itemKey(task))))) {
+        report.finish('not_saved')
+        failSave(RECONCILE_FAILED_MESSAGE)
+        return
+      }
+      const updates = new Map<number, TaskImportMatch>()
+      pending = []
+      for (const task of unique) {
+        const key = itemKey(task)
+        if (!stored.has(key)) pending.push(task)
+        else if (choice === 'add') pending.push(copyTask(task))
+        else if (choice === 'update') {
+          updates.set(pending.length, targets.get(key)!)
+          pending.push(task)
+        }
+      }
+      const skipped = tasks.length - pending.length
       if (skipped > 0) setSkippedNotice(`${skipped} already imported ${skipped === 1 ? 'task was' : 'tasks were'} skipped.`)
-      if (fresh.length === 0) {
+      if (pending.length === 0) {
         report.finish('saved')
         setTasks([])
         return
       }
-      pending = fresh
-      const count = await importTasks(fresh.map((task) => taskToImportTask(task, selectedListId)), report.facts)
+      const count = await importTasks(pending.map(task => taskToImportTask(task, listId)), report.facts, updates)
       report.finish('saved')
       setImportedCount(count)
       onImportComplete(count)
@@ -295,7 +341,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     } finally {
       setIsImporting(false)
     }
-  }, [tasks, importTasks, onImportComplete, selectedListId, failSave])
+  }, [ask, tasks, importTasks, onImportComplete, selectedListId, failSave])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('tasks', name, color)
@@ -341,13 +387,16 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         ))}
       </div>
 
-      <ImportListSelector
-        lists={taskLists}
-        selectedId={selectedListId}
-        onSelect={setSelectedListId}
-        onCreateNew={handleCreateList}
-        label="task list"
-      />
+      {dialog}
+      <fieldset disabled={isImporting}>
+        <ImportListSelector
+          lists={taskLists}
+          selectedId={selectedListId}
+          onSelect={setSelectedListId}
+          onCreateNew={handleCreateList}
+          label="task list"
+        />
+      </fieldset>
 
       <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />
 
