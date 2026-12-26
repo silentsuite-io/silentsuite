@@ -6,7 +6,6 @@ import android.os.Looper
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.Observer
 import io.silentsuite.sync.R
 import io.silentsuite.sync.utils.ProgressDialogHelper
 
@@ -14,19 +13,26 @@ import io.silentsuite.sync.utils.ProgressDialogHelper
 internal class DeviceImportProgress(private val picker: Fragment) : DefaultLifecycleObserver {
     private val main = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
-    private val views = Observer<LifecycleOwner> { owner ->
-        if (owner != null) {
-            owner.lifecycle.addObserver(this)
-            dialog = ProgressDialogHelper.createHorizontal(
-                picker.requireContext(), R.string.import_dialog_title,
-                picker.getString(R.string.import_dialog_adding_entries),
-                iconRes = R.drawable.ic_import_export_black
-            ).apply { show() }
+    private val window = object : DefaultLifecycleObserver {
+        override fun onDestroy(owner: LifecycleOwner) {
+            dialog?.dismiss()
+            dialog = null
         }
     }
 
     init {
-        picker.viewLifecycleOwnerLiveData.observe(picker, views)
+        picker.lifecycle.addObserver(this)
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        // Returning from the background can leave a duplicate prompt above this window.
+        if (dialog != null) return
+        picker.viewLifecycleOwner.lifecycle.addObserver(window)
+        dialog = ProgressDialogHelper.createHorizontal(
+            picker.requireContext(), R.string.import_dialog_title,
+            picker.getString(R.string.import_dialog_adding_entries),
+            iconRes = R.drawable.ic_import_export_black
+        ).apply { show() }
     }
 
     fun update(done: Int, total: Int) {
@@ -39,14 +45,9 @@ internal class DeviceImportProgress(private val picker: Fragment) : DefaultLifec
         }
     }
 
-    override fun onDestroy(owner: LifecycleOwner) {
-        dialog?.dismiss()
-        dialog = null
-    }
-
     fun close() {
-        picker.viewLifecycleOwnerLiveData.removeObserver(views)
-        picker.viewLifecycleOwnerLiveData.value?.lifecycle?.removeObserver(this)
+        picker.lifecycle.removeObserver(this)
+        picker.viewLifecycleOwnerLiveData.value?.lifecycle?.removeObserver(window)
         dialog?.dismiss()
         dialog = null
     }
