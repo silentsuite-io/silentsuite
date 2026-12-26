@@ -59,10 +59,12 @@ function makeReminder(itemId: string, alarmIndex: number, timing: NonNullable<Re
 }
 
 /** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
-export function checkOverdue(previous: ReminderOccurrence, event: CalendarEvent): ReminderOccurrence | null {
-  if (event.status?.toUpperCase() === 'CANCELLED') return null
-  const timing = alarmTiming(event.alarms[previous.alarmIndex], event.timezone)
-  if (!timing) return null
+export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent | Task): ReminderOccurrence | null {
+  const task = 'completed' in item ? item : undefined
+  const event = 'completed' in item ? taskEvent(item) : item
+  if (!event || event.status?.toUpperCase() === 'CANCELLED') return null
+  const timing = alarmTiming(event.alarms[previous.alarmIndex], event.timezone, task)
+  if (!timing || (task && !taskAnchored(task, event, timing))) return null
   let occurrence = singleOccurrence(event)
   if (timing.absoluteAt === undefined && event.recurrenceRule) {
     const { start, end, instance } = previous.occurrence
@@ -79,6 +81,14 @@ export function checkOverdue(previous: ReminderOccurrence, event: CalendarEvent)
   return current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
 }
 
+/** A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION. */
+function taskAnchored(task: Task, event: CalendarEvent, timing: NonNullable<ReturnType<typeof alarmTiming>>): boolean {
+  if (timing.absoluteAt !== undefined) return true
+  if (timing.relatedEnd ? !task.due_date && !event.duration : !task.start_date) return false
+  const zone = timing.relatedEnd && task.due_ical?.tzid
+  return !zone || !!resolveTimeZone(zone)
+}
+
 /** The window is open at both ends. Only a previously pending timer may fire overdue. */
 export function reminderOccurrences(item: CalendarEvent | Task, now: number, until: number): ReminderOccurrence[] {
   const task = 'completed' in item ? item : undefined
@@ -88,12 +98,7 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
   for (let index = 0; index < (event.alarms?.length ?? 0); index++) {
     const timing = alarmTiming(event.alarms[index], event.timezone, task)
     if (!timing) continue
-    if (task && timing.absoluteAt === undefined) {
-      // A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION.
-      if (timing.relatedEnd ? !task.due_date && !event.duration : !task.start_date) continue
-      const zone = timing.relatedEnd && task.due_ical?.tzid
-      if (zone && !resolveTimeZone(zone)) continue
-    }
+    if (task && !taskAnchored(task, event, timing)) continue
     let occurrences = [singleOccurrence(event)]
     if (timing.absoluteAt === undefined && event.recurrenceRule) {
       // End anchors can belong to starts before the window. The margin covers nominal

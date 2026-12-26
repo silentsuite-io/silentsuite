@@ -27,13 +27,14 @@ SCRIPTS = ("build-etebase-client-16kb.sh", "reproducible-build-contract.sh")
 AAR = "client-2.3.2-16kb.aar"
 PROVENANCE = "etebase-16kb-provenance.json"
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-FIXED_ENTRIES = [f"jni/{abi}/libetebase_android.so" for abi in ABIS]
+LIBRARIES = ("libetebase_android.so", "libsilentsuite_sync_jni.so")
+FIXED_ENTRIES = [f"jni/{abi}/{library}" for abi in ABIS for library in LIBRARIES]
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 RUN_ID = "4242"
 NDK_REVISION = "28.2.13676358"
 
 
-def write_aar(path: Path, *, abis=ABIS, empty=(), extra=(), duplicate=()) -> None:
+def write_aar(path: Path, *, abis=ABIS, libraries=LIBRARIES, empty=(), extra=(), duplicate=()) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # zipfile warns when a duplicate name is written on purpose
@@ -42,7 +43,8 @@ def write_aar(path: Path, *, abis=ABIS, empty=(), extra=(), duplicate=()) -> Non
             archive.writestr("classes.jar", b"jar bytes")
             for abi in abis:
                 payload = b"" if abi in empty else f"ELF payload for {abi}".encode()
-                archive.writestr(f"jni/{abi}/libetebase_android.so", payload)
+                for library in libraries:
+                    archive.writestr(f"jni/{abi}/{library}", payload)
             for name in extra:
                 archive.writestr(name, b"extra payload")
             for name in duplicate:
@@ -151,11 +153,12 @@ def test_valid_same_run_artifact_installs_exactly_the_admitted_bytes(tmp_path: P
     "aar_kwargs",
     [
         *({"abis": tuple(a for a in ABIS if a != missing)} for missing in ABIS),
+        *({"libraries": (library,)} for library in LIBRARIES),
         {"empty": ("x86",)},
         {"extra": ("jni/mips/libetebase_android.so",)},
         {"duplicate": ("jni/x86_64/libetebase_android.so",)},
     ],
-    ids=[*(f"missing-{abi}" for abi in ABIS), "empty-x86", "extra-abi", "duplicate-entry"],
+    ids=[*(f"missing-{abi}" for abi in ABIS), "only-etebase", "only-sync", "empty-x86", "extra-abi", "duplicate-entry"],
 )
 def test_record_refuses_an_incomplete_or_unexpected_inventory(tmp_path: Path, aar_kwargs):
     producer = android_root(tmp_path / "producer")
@@ -266,7 +269,7 @@ def test_rejected_admission_leaves_the_destination_absent(tmp_path: Path, mutate
 @pytest.mark.parametrize("manifest", ["fixed", "honest"])
 def test_removing_any_abi_library_is_rejected_even_with_an_honest_manifest(tmp_path: Path, missing, manifest):
     remaining = tuple(abi for abi in ABIS if abi != missing)
-    entries = None if manifest == "fixed" else [f"jni/{abi}/libetebase_android.so" for abi in remaining]
+    entries = None if manifest == "fixed" else [f"jni/{abi}/{library}" for abi in remaining for library in LIBRARIES]
     result, _, destination = admit(
         tmp_path, lambda s, c, env: honest_aar(s, abis=remaining, abi_entries=entries)
     )

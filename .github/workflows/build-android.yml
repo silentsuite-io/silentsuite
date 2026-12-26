@@ -327,17 +327,8 @@ jobs:
       - name: Test the etebase-rs patch
         run: scripts/test-etebase-rs-patch.sh
 
-      - name: Check sync policy through JNI and cross-build Android libraries
+      - name: Check sync policy through JNI and package its phone test
         run: scripts/test-sync-core-jni.sh
-
-      - name: Upload test-only sync core libraries
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: sync-core-test-only-${{ github.sha }}
-          path: ${{ runner.temp }}/sync-core-test-only
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
 
       # A phone test, not a build output: see android/sync-core/jni/policytest/README.md.
       - name: Upload test-only sync policy APK
@@ -354,7 +345,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Record same-run Etebase artifact
@@ -764,13 +757,6 @@ jobs:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
 
-      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
-      - name: Download test-only sync core libraries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
-        with:
-          name: sync-core-test-only-${{ github.sha }}
-          path: android/app/src/androidTest/jniLibs
-
       - name: Download same-run Etebase 16 KB AAR
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
         with:
@@ -784,7 +770,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Set up JDK 17
@@ -980,6 +968,7 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             app/build/outputs/apk/debug/*.apk
 
@@ -987,8 +976,10 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             --require-android-ndk-major libconscrypt_jni.so=28 \
             app/build/outputs/apk/release/*.apk \
             app/build/outputs/bundle/release/*.aab
@@ -1008,6 +999,7 @@ jobs:
         run: |
           python3 scripts/verify-native-debug-symbols.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-lib libconscrypt_jni.so \
             --require-symbol arm64-v8a/libetebase_android.so \
             --require-symbol x86_64/libetebase_android.so \
@@ -1141,13 +1133,6 @@ jobs:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
 
-      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
-      - name: Download test-only sync core libraries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
-        with:
-          name: sync-core-test-only-${{ github.sha }}
-          path: android/app/src/androidTest/jniLibs
-
       - name: Download same-run Etebase 16 KB AAR
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
         with:
@@ -1161,7 +1146,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Enable KVM for the emulator
@@ -1423,7 +1410,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Enable KVM for the emulator
@@ -1562,13 +1551,6 @@ jobs:
           name: conscrypt-r28-${{ github.sha }}
           path: android/build/conscrypt-m2
 
-      # The Rust sync core for the instrumentation tests. This folder is packaged into the test APK only.
-      - name: Download test-only sync core libraries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
-        with:
-          name: sync-core-test-only-${{ github.sha }}
-          path: android/app/src/androidTest/jniLibs
-
       - name: Download same-run Etebase 16 KB AAR
         if: steps.image.outputs.available == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
@@ -1585,7 +1567,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Check out the prior Android release source for the in-place upgrade
@@ -1757,7 +1741,9 @@ jobs:
         run: |
           python3 scripts/verify-native-16kb.py \
             --require-lib libetebase_android.so \
+            --require-lib libsilentsuite_sync_jni.so \
             --require-android-ndk-major libetebase_android.so=28 \
+            --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
 
       - name: Self-host server and client-certificate proxy

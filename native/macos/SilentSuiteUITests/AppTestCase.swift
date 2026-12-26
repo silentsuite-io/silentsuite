@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+@MainActor
+class AppTestCase: XCTestCase {
+    override func tearDown() async throws {
+        if let testRun, testRun.totalFailureCount > 0 {
+            screenshot(XCUIApplication(), "failed-" + name.filter(\.isLetter))
+        }
+    }
+
+    func launch(zone: String = "Etc/UTC", arguments: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["TZ"] = zone
+        app.launchArguments = arguments
+        app.launch()
+        return app
+    }
+
+    func launchDemo(zone: String = "Etc/UTC") -> XCUIApplication {
+        let app = launch(zone: zone, arguments: ["--demo"])
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    func event(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+    }
+
+    /// Every day of the month grid that shows the event.
+    func buttons(_ title: String, in app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
+    }
+
+    func titleField(_ app: XCUIApplication) -> XCUIElement { app.textFields["title"] }
+
+    func problem(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["problem"] }
+
+    func waitForProblem(containing text: String, in app: XCUIApplication) {
+        let shown = app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'problem' AND (value CONTAINS %@ OR label CONTAINS %@)", text, text))
+        XCTAssertTrue(shown.firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+    }
+
+    func create(_ title: String, in app: XCUIApplication) {
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle(title, in: app)
+    }
+
+    func replaceTitle(_ title: String, in app: XCUIApplication) {
+        type(title, into: titleField(app))
+    }
+
+    func type(_ text: String, into field: XCUIElement) {
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(text)
+    }
+
+    func choose(_ button: String, in app: XCUIApplication) {
+        // Dialog buttons are in the Touch Bar as well, so a click needs one of them.
+        let shown = app.windows.buttons[button].firstMatch
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
+        shown.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
+    }
+
+    func signOut(_ app: XCUIApplication) {
+        app.menuBars.menuBarItems["Account"].click()
+        app.menuBars.menuItems["Sign Out"].click()
+    }
+
+    func screenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

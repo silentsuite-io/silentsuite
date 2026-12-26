@@ -540,6 +540,54 @@ describe('EventDialog edit calendar selection', () => {
     })
   })
 
+  describe('reminders of an all-day event', () => {
+    const allDayEvent = (...triggers: string[]) => {
+      const { alarms, startDate, endDate } = deserializeCalendarEvent(['BEGIN:VEVENT', 'UID:day', 'DTSTART;VALUE=DATE:20260601', 'DTEND;VALUE=DATE:20260602',
+        ...triggers.flatMap((trigger) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:${trigger}`, 'END:VALARM']), 'END:VEVENT'].join('\r\n'))
+      return makeEvent({ alarms, startDate, endDate, allDay: true, timezone: undefined })
+    }
+    const trigger = () => mocks.updateEvent.mock.calls[0]![1].alarms?.map((alarm: { trigger: string }) => alarm.trigger)
+    const done = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      await waitFor(() => expect(mocks.updateEvent).toHaveBeenCalled())
+    }
+
+    it('shows the day and time and keeps unchanged reminders as they are', async () => {
+      renderWithIntl(<EventDialog mode="edit" event={allDayEvent('-P1D', '-PT6H', 'PT9H', '-P3D')} onClose={mocks.onClose} />)
+      const shown = [1, 2, 3, 4].map((n) => [
+        (screen.getByLabelText(`Reminder ${n}`) as HTMLSelectElement).selectedOptions[0]!.textContent,
+        (screen.getByLabelText(`Reminder ${n} time`) as HTMLInputElement).value,
+      ])
+      expect(shown).toEqual([['1 day before', '00:00'], ['1 day before', '18:00'], ['On the day', '09:00'], ['3 days before', '00:00']])
+      fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Changed' } })
+      await done()
+      expect(mocks.updateEvent.mock.calls[0]![1]).not.toHaveProperty('alarms')
+    })
+
+    it('saves the chosen day and time', async () => {
+      renderWithIntl(<EventDialog mode="edit" event={allDayEvent('-P1D', 'PT9H')} onClose={mocks.onClose} />)
+      fireEvent.change(screen.getByLabelText('Reminder 1 time'), { target: { value: '18:00' } })
+      fireEvent.change(screen.getByLabelText('Reminder 2'), { target: { value: '7' } })
+      await done()
+      expect(trigger()).toEqual(['-PT6H', '-PT159H'])
+    })
+
+    it('turns minutes before into 09:00 on the day when All day is switched on, and back', async () => {
+      renderWithIntl(<EventDialog mode="edit" event={makeEvent({ alarms: [{ action: 'DISPLAY', trigger: '-PT15M', description: '' }] })} onClose={mocks.onClose} />)
+      const allDay = screen.getByRole('checkbox', { name: 'All day' })
+      fireEvent.click(allDay)
+      expect(screen.getByLabelText('Reminder 1 time')).toHaveValue('09:00')
+      fireEvent.click(allDay)
+      expect(screen.getByLabelText('Reminder 1')).toHaveValue('15')
+      // A reminder chosen after switching back counts, not the one shown before.
+      fireEvent.change(screen.getByLabelText('Reminder 1'), { target: { value: '1440' } })
+      fireEvent.click(allDay)
+      expect(screen.getByLabelText('Reminder 1')).toHaveValue('1')
+      await done()
+      expect(trigger()).toEqual(['-PT15H'])
+    })
+  })
+
   it('lets the user cancel a single event deletion without closing the editor', () => {
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))

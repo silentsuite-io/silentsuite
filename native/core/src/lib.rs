@@ -245,11 +245,12 @@ impl CoreClient {
     /// opened one. A series on one weekday then takes place on the new one. If the series is on several
     /// weekdays, or repeats in a way the editor cannot show, a move to another day is refused with
     /// `RepeatDaysFixed`, unless the user has changed the weekdays as well. A new time of day is
-    /// always possible.
+    /// possible for editable series.
     ///
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
     /// its own. `Unsupported` for one occurrence of an event with guests, and for moving an event to
-    /// another calendar.
+    /// another calendar. Events with RDATE but no RRULE return `Unsupported` in both scopes
+    /// because only their first date is shown.
     pub async fn update_event(
         &self,
         occurrence_id: String,
@@ -261,6 +262,7 @@ impl CoreClient {
             .await
     }
 
+    /// Events with RDATE but no RRULE return `Unsupported` in both scopes.
     pub async fn delete_event(
         &self,
         occurrence_id: String,

@@ -26,7 +26,6 @@ import io.silentsuite.sync.ui.account.AccountDashboardState
 import io.silentsuite.sync.ui.account.aggregateAccountDashboard
 import io.silentsuite.sync.ui.account.presentAccountDashboard
 import io.silentsuite.sync.ui.account.reduceAccountDashboardState
-import io.silentsuite.sync.ui.settings.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -103,11 +102,8 @@ internal class WebHomeStatus(
             SystemSyncPolicy.Type.CONTACTS to info.carddav,
             SystemSyncPolicy.Type.TASKS to info.taskdav,
         ).mapNotNull { (type, service) ->
-            val mode = policy.types.getValue(type)
-            if (!mode.mode.allowsAndroid ||
-                (type == SystemSyncPolicy.Type.TASKS && !mode.providerAvailable && AppPreferences(activity).hideTaskAppReminder))
-                return@mapNotNull null
-            systemDashboardState(service, mode, master, info.loadFailed)
+            if (policy.onlyInApp(type)) return@mapNotNull null
+            systemDashboardState(service, policy.types.getValue(type), master, info.loadFailed)
         }.toMutableList()
         info.notes?.let {
             services.add(reduceWebHomeState(AccountDashboardInput(

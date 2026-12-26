@@ -1,5 +1,7 @@
 import { decodeTimeZone, gapWallClock, isFloatingICalDateTime, parseICalDateValue } from '@silentsuite/core'
-import type { VEvent, VTodo } from '@silentsuite/core/utils/ical-parser'
+import type { Task } from '@silentsuite/core'
+import type { VEvent } from '@silentsuite/core/utils/ical-parser'
+import type { ImportedTask } from '@/app/stores/use-task-store'
 import { normalizeLabels } from '@/app/components/LabelEditor'
 
 export interface ImportEventPayload {
@@ -118,9 +120,25 @@ export function vEventToImportEvent(
   }
 }
 
-export function isCompletedVTodo(task: Pick<VTodo, 'status' | 'completed' | 'percentComplete'>): boolean {
-  const status = task.status?.toUpperCase()
-  return status === 'COMPLETED'
-    || task.percentComplete === 100
-    || (status === undefined && task.completed !== undefined)
+/**
+ * A task read from a file, for the chosen list. Everything the file says about it stays,
+ * including its repeat rule, reminders, relations, unknown fields and dates.
+ */
+export function taskToImportTask(task: Task, listId: string): ImportedTask {
+  const { id: _id, start_ical, due_ical, ...kept } = task
+  const valid = (date: Date | null | undefined) => (date && !isNaN(date.getTime()) ? date : null)
+  const start = valid(task.start_date)
+  const due = valid(task.due_date)
+  return {
+    ...kept,
+    title: task.title || 'Untitled Task',
+    start_date: start,
+    ...(start && start_ical ? { start_ical } : {}),
+    due_date: due,
+    ...(due && due_ical ? { due_ical } : {}),
+    created_at: valid(task.created_at) ?? undefined,
+    updated_at: valid(task.updated_at) ?? undefined,
+    categories: normalizeLabels(task.categories ?? []),
+    listId,
+  }
 }

@@ -331,8 +331,12 @@ class LocalCalendar private constructor(
     override fun findAll(): List<LocalEvent>
             = queryEvents(null, null)
 
+    /**
+     * The event or series with this UID, never one of its exception rows. Those carry the same UID, and a
+     * calendar app can move one here without its series: a series written over it would never be uploaded.
+     */
     override fun findByUid(uid: String): LocalEvent?
-        = queryEvents(COLUMN_UID + " =? ", arrayOf(uid)).firstOrNull()
+        = queryEvents("$COLUMN_UID=? AND ${Events.ORIGINAL_ID} IS NULL", arrayOf(uid)).firstOrNull()
 
     override fun findByFilename(filename: String): LocalEvent? {
         val own = if (linked) "($nativeOrigin OR ${LocalEvent.COLUMN_LINKED_ORIGIN}=?)" else nativeOrigin

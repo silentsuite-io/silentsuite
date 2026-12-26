@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { vEventToImportEvent, isCompletedVTodo } from '../import-mappers'
+import { vEventToImportEvent } from '../import-mappers'
 import { parseVEvent } from '@silentsuite/core/utils/ical-parser'
-import type { VEvent, VTodo } from '@silentsuite/core/utils/ical-parser'
+import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 
 // #886 / plan-v2 T1: the import payload carries floating identity so the store, serializer and
 // recurrence expansion keep the same meaning the parser gives these bytes.
@@ -272,26 +272,3 @@ describe('vEventToImportEvent', () => {
 
 // Task DTSTART/DUE import dates now use the core classifier shared with sync;
 // date-only coverage lives in task.test.ts and TaskImport.test.tsx (#66).
-
-describe('isCompletedVTodo', () => {
-  it('treats completed status as completed', () => {
-    expect(isCompletedVTodo({ status: 'COMPLETED' })).toBe(true)
-  })
-
-  it('treats percent-complete 100 as completed for tasks.org compatibility', () => {
-    const task: Pick<VTodo, 'status' | 'percentComplete'> = {
-      status: 'NEEDS-ACTION',
-      percentComplete: 100,
-    }
-
-    expect(isCompletedVTodo(task)).toBe(true)
-  })
-
-  it('does not let completed timestamp override explicit incomplete status', () => {
-    expect(isCompletedVTodo({ status: 'NEEDS-ACTION', completed: '20260601T100000Z' })).toBe(false)
-  })
-
-  it('treats completed timestamp as completed when status is absent', () => {
-    expect(isCompletedVTodo({ completed: '20260601T100000Z' })).toBe(true)
-  })
-})

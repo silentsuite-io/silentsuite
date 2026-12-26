@@ -394,6 +394,30 @@ describe('useTaskStore', () => {
     }
   })
 
+  it('dates a completion when the task is finished, keeps it through edits and renews it when finished again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { savedContent } = hydrateZonedTask()
+      const store = useTaskStore.getState()
+      const at = (time: string) => vi.setSystemTime(new Date(time))
+      at('2026-12-01T08:00:00Z')
+      await store.toggleComplete('synced-item')
+      at('2026-12-02T08:00:00Z')
+      await store.updateTask('synced-item', { title: 'Renamed' })
+      expect(savedContent(1)).toContain('\r\nCOMPLETED:20261201T080000Z\r\n')
+
+      await store.toggleComplete('synced-item')
+      expect(savedContent(2)).not.toContain('\r\nCOMPLETED:')
+      at('2026-12-03T08:00:00Z')
+      await store.updateTask('synced-item', { completed: true, status: 'completed', percent_complete: 100 })
+      at('2026-12-04T08:00:00Z')
+      await store.updateTask('synced-item', { title: 'Again' })
+      expect(savedContent(4)).toContain('\r\nCOMPLETED:20261203T080000Z\r\n')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('stops importing tasks when the session ends between lists', async () => {
     const createItemsBatch = vi.fn(async () => {
       bumpAccountEpoch()

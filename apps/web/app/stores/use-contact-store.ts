@@ -404,7 +404,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
           if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
           for (const target of targets) {
             if (!target.collectionUid) continue
-            const onServer = await useEtebaseStore.getState().readCollectionVCardUids('contacts', target.collectionUid, facts)
+            const onServer = await useEtebaseStore.getState().readCollectionUids('contacts', target.collectionUid, facts)
             if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
             if (!onServer) throw new ImportReconcileFailedError()
             target.onServer = onServer

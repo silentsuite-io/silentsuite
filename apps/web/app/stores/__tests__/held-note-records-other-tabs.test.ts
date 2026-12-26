@@ -718,6 +718,22 @@ describe('held note text in two tabs of one browser (#1113 D1)', () => {
       expect(harness.leaveAsks()).toBe(true)
     })
 
+    it('a Discard whose message never came, of text a reload reopened: Log out pressed right on return counts it', async () => {
+      const { account, collection, peerItem, id, A } = await tabAHoldsText()
+      await A.close()
+      const B = await openTab(account, collection, peerItem)
+      await B.notes.reopenHeldNoteText()
+      expect(await beliefOf(B)).toEqual({ pageOnlyNoteIds: [], logOutCount: 1 })
+      const [record] = await records()
+      expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+
+      // The press comes with the focus, before the check it starts has ended.
+      harness.comeBack('focus')
+      expect((await beliefOf(B)).logOutCount).toBe(1)
+      // The check ends before the tab closes.
+      await comeBack()
+    })
+
     it('without BroadcastChannel, another tab\'s text stored over this tab\'s is found on return', async () => {
       channels.restore()
       const original = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel')

@@ -390,9 +390,9 @@ describe('file contact import: preflight and UIDs', () => {
 
   it('reports not sent, not already imported, when the list is deleted after the read', async () => {
     server.seed('col-1', 'BEGIN:VCARD\r\nUID:a\r\nFN:A\r\nEND:VCARD')
-    const read = useEtebaseStore.getState().readCollectionVCardUids
+    const read = useEtebaseStore.getState().readCollectionUids
     useEtebaseStore.setState({
-      readCollectionVCardUids: async (...args: Parameters<typeof read>) => {
+      readCollectionUids: async (...args: Parameters<typeof read>) => {
         const result = await read(...args)
         useEtebaseStore.setState((state) => ({ collections: { ...state.collections, contacts: [] } }))
         return result
@@ -405,18 +405,18 @@ describe('file contact import: preflight and UIDs', () => {
       expect(skipped).not.toHaveBeenCalled()
       expect(server.attempts).toHaveLength(0)
     } finally {
-      useEtebaseStore.setState({ readCollectionVCardUids: read } as any)
+      useEtebaseStore.setState({ readCollectionUids: read } as any)
     }
   })
 
   it('stops when the account changes between the read and the write', async () => {
-    const read = useEtebaseStore.getState().readCollectionVCardUids
-    useEtebaseStore.setState({ readCollectionVCardUids: async (...args: Parameters<typeof read>) => { const result = await read(...args); bumpAccountEpoch(); return result } } as any)
+    const read = useEtebaseStore.getState().readCollectionUids
+    useEtebaseStore.setState({ readCollectionUids: async (...args: Parameters<typeof read>) => { const result = await read(...args); bumpAccountEpoch(); return result } } as any)
     try {
       await expect(importFile([card('A', 'a')])).rejects.toBeInstanceOf(AccountBoundaryChangedError)
       expect(server.attempts).toHaveLength(0)
     } finally {
-      useEtebaseStore.setState({ readCollectionVCardUids: read } as any)
+      useEtebaseStore.setState({ readCollectionUids: read } as any)
     }
   })
 })
