@@ -166,6 +166,9 @@ foreach ($theme in 'light', 'dark') {
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'
         Take 'settings-account'
+        Invoke-Element (Wait-Id 'SettingsExport')
+        Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+        Take 'settings-export'
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
         Wait-Id 'ListName' | Out-Null

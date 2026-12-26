@@ -68,6 +68,17 @@
             <TextBlock Text="Preferences" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
             <Button x:Name="RemindersButton" Content="Reminders" Click="OnReminders" Style="{StaticResource OutlineButton}" />
           </StackPanel>
+          <StackPanel x:Name="ExportArea" Spacing="20" Visibility="Collapsed">
+            <TextBlock Text="Export Data" FontSize="18" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+            <TextBlock Text="Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours."
+                TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
+            <TextBlock x:Name="ExportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="ExportRows" Spacing="20" />
+            <Border BorderBrush="{ThemeResource border}" BorderThickness="0,1,0,0" Padding="0,20,0,0">
+              <Button x:Name="ExportAll" Content="Export All Data (.zip)" Click="OnExportAll" IsEnabled="False"
+                  Style="{StaticResource OutlineButton}" HorizontalAlignment="Stretch" />
+            </Border>
+          </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
             <TextBlock x:Name="SectionTitle" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
             <StackPanel x:Name="AccountDetails" Spacing="8" />

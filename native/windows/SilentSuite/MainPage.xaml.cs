@@ -131,7 +131,8 @@ public sealed partial class MainPage : UserControl
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
-    internal bool IsSaving => savingSettings || Editor?.IsSaving == true;
+    internal bool WritingExport { get; set; }
+    internal bool IsSaving => WritingExport || savingSettings || Editor?.IsSaving == true;
     internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
 
     internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
@@ -280,6 +281,7 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
         if (savingSettings) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!await LeaveNote()) return;
         var warning = Dates.Settings switch

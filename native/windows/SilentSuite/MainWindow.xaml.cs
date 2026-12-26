@@ -241,6 +241,9 @@ public sealed partial class MainWindow : Window
     private async void Quit()
     {
         if (isClosed) return;
+        // Let the writer finish or remove its temporary file before disposing the core.
+        while (main?.WritingExport == true) await Task.Delay(100);
+        if (isClosed) return;
         if (main is { } page && !await page.FlushNote())
         {
             BringForward();

@@ -1234,6 +1234,20 @@ Check 'changing language updates navigation and keeps a local choice' {
     Wait-Name 'Calendar' $types::RadioButton | Out-Null
 }
 
+Check 'export from Settings shows counts and cancelling the save picker writes nothing' {
+    Choose-Page 'Settings'
+    Invoke-Element (Wait-Id 'SettingsExport')
+    Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+    foreach ($kind in 'Event', 'Task', 'Contact', 'Note') {
+        Assert ((Wait-Id "Export$kind").Current.Name -match '\([1-9][0-9]* ') "count for $kind"
+    }
+    Select-Item 'ExportEventList' 'Personal'
+    Invoke-Element (Wait-Id 'ExportEvent')
+    Wait-For 'native save dialog' { -not $script:window.Current.IsEnabled } | Out-Null
+    Send '{ESC}'
+    Wait-Name 'Export cancelled.' | Out-Null
+}
+
 Check 'keyboard navigation in Settings' {
     Choose-Page 'Settings'
     if (Find-Name 'Profile') {

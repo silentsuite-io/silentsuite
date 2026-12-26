@@ -361,6 +361,71 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("export includes every demo list and uses flat Markdown names", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    foreach (var kind in Enum.GetValues<ListKind>())
+    {
+        var result = await core.ExportData(kind, null);
+        True(result.Count > 0, "included items");
+        string[] ids = kind switch
+        {
+            ListKind.Event => [.. (await core.Calendars()).Select(c => c.Id)],
+            ListKind.Task => [.. (await core.TaskLists()).Select(c => c.Id)],
+            ListKind.Contact => [.. (await core.AddressBooks()).Select(c => c.Id)],
+            _ => [.. (await core.Notebooks()).Select(c => c.Id)],
+        };
+        uint count = 0;
+        foreach (var id in ids) count += (await core.ListControls(id)).Count;
+        Equal(count, result.Count + result.Skipped);
+        if (kind == ListKind.Note)
+        {
+            Equal((int)result.Count, result.Files.Length);
+            True(result.Files.All(f => f.Name == Path.GetFileName(f.Name) && f.Name.EndsWith(".md")), "flat note names");
+        }
+        else Equal(1, result.Files.Length);
+    }
+    foreach (var book in await core.Notebooks())
+    {
+        var listed = await core.ListControls(book.Id);
+        var notes = await core.ExportData(ListKind.Note, book.Id);
+        Equal(listed.Count, notes.Count);
+    }
+});
+
+await Check("export preserves earlier files and removes incomplete archives", async () =>
+{
+    var folder = Directory.CreateTempSubdirectory("exports-").FullName;
+    try
+    {
+        var path = Path.Combine(folder, "notes.zip");
+        File.WriteAllText(path, "previous");
+        (string Name, byte[] Bytes)[] files = [("Grüße.md", "Hello"u8.ToArray()), ("Other.md", [65])];
+        Task<bool> Current() => Task.FromResult(true);
+        Equal(false, await SilentSuite.ExportWriter.Write(path, true, true, files, () => Task.FromResult(false)));
+        try
+        {
+            await SilentSuite.ExportWriter.Write(path, false, true, files, Current);
+            throw new Exception("replaced without confirmation");
+        }
+        catch (IOException) { }
+        try
+        {
+            await SilentSuite.ExportWriter.Write(path, true, true, [("../outside.md", [1])], Current);
+            throw new Exception("accepted a path");
+        }
+        catch (InvalidDataException) { }
+        Equal("previous", File.ReadAllText(path));
+        Equal(true, await SilentSuite.ExportWriter.Write(path, true, true, files, Current));
+        Equal(1, Directory.GetFiles(folder).Length);
+        using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+        Equal(2, archive.Entries.Count);
+        using var reader = new StreamReader(archive.GetEntry("Grüße.md")!.Open());
+        Equal("Hello", reader.ReadToEnd());
+    }
+    finally { Directory.Delete(folder, recursive: true); }
+});
+
 return failed == 0 ? 0 : 1;
 
 async Task Check(string name, Func<Task> test)

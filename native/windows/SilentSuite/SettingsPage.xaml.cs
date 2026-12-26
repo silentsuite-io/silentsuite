@@ -212,12 +212,26 @@ public sealed partial class SettingsPage : UserControl
     {
         detailRequest++;
         AccountDetails.Children.Clear();
+        ExportRows.Children.Clear();
+        ExportAll.IsEnabled = false;
+        ExportStatus.Text = "";
     }
 
     internal void ShowDetails()
     {
         ClearDetails();
-        if (!IsLoaded || overview || !signedIn || page.IsLocked || selected is not ("Security" or "Subscription")) return;
+        if (!IsLoaded || overview) return;
+        if (selected == "Export")
+        {
+            ExportStatus.Text = "Connect and sync before exporting.";
+            if (signedIn && !page.IsLocked)
+            {
+                ExportStatus.Text = "Loading lists…";
+                page.Try(() => ShowExport(detailRequest));
+            }
+            return;
+        }
+        if (!signedIn || page.IsLocked || selected is not ("Security" or "Subscription")) return;
         var request = detailRequest;
         page.Try(async () =>
         {
@@ -312,6 +326,8 @@ public sealed partial class SettingsPage : UserControl
         links[selected].Focus(FocusState.Keyboard);
     }
 
+    private void OnExportAll(object sender, RoutedEventArgs e) => Export(null, null);
+
     private void OnReminders(object sender, RoutedEventArgs e) => reminders();
 
     private void Show()
@@ -342,7 +358,8 @@ public sealed partial class SettingsPage : UserControl
             }
         }
         Profile.Visibility = Preferences.Visibility = selected == "Account" ? Visibility.Visible : Visibility.Collapsed;
-        Other.Visibility = selected == "Account" ? Visibility.Collapsed : Visibility.Visible;
+        ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
+        Other.Visibility = selected is "Account" or "Export" ? Visibility.Collapsed : Visibility.Visible;
         SectionTitle.Text = page.Translate(selected);
         Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         Scroll.ChangeView(null, 0, null, true);
