@@ -260,7 +260,15 @@ function ScheduleFields({ schedule: { intervalDays, keep }, disabled, canDelete 
 }
 
 /** A Nextcloud folder link, which has a password but no user name. The server tells them apart the same way. */
-const isFolderLink = (address: string) => /\/s\/[A-Za-z0-9-]+\/*$/.test(address.trim())
+function isFolderLink(address: string) {
+  try {
+    const parts = new URL(address).pathname.split('/').filter(Boolean).map(decodeURIComponent)
+    return !parts.includes('remote.php') && !parts.includes('public.php') &&
+      parts.at(-2) === 's' && /^[A-Za-z0-9-]+$/.test(parts.at(-1) ?? '')
+  } catch {
+    return false // The address may still be incomplete.
+  }
+}
 
 function ConnectForm({ account, schedule: initial, onConnected, onCancel }: {
   account: Account
