@@ -1427,26 +1427,26 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onEdit(task) }}
-              className="flex rounded max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-[rgb(var(--primary-text))] transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="flex rounded-xl max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-[rgb(var(--background))]/50 hover:text-[rgb(var(--primary-text))] transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('editTask')}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setExpanded(!expanded) }}
-              className="hidden md:flex rounded p-1 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-[rgb(var(--primary-text))] transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="hidden md:flex rounded-xl p-1 max-md:min-h-[44px] max-md:min-w-[44px] md:min-h-0 md:min-w-0 items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-[rgb(var(--background))]/50 hover:text-[rgb(var(--primary-text))] transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('editTask')}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </button>
           )}
           {canWrite && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setConfirmDelete(true) }}
-              className="rounded p-1 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-red-400 transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="ml-1 rounded-xl p-1 max-md:min-h-[44px] max-md:min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400 transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('deleteTask')}
             >
               <X className="h-4 w-4" />

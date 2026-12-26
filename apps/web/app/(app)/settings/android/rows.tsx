@@ -14,7 +14,7 @@ export function Group({ label, id, children }: { label?: string; id?: string; ch
   return (
     <section id={id} aria-labelledby={label ? labelId : undefined} className="space-y-2">
       {label && <h3 id={labelId} className={`px-4 text-xs font-medium ${muted}`}>{label}</h3>}
-      <div className="divide-y divide-[rgb(var(--border))] overflow-hidden rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] empty:hidden">
+      <div className="divide-y divide-[rgb(var(--border))] overflow-hidden rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] empty:hidden">
         {children}
       </div>
     </section>
@@ -69,7 +69,7 @@ export function ChoiceRow<T extends string | number>({ label, value, options, la
       <select disabled={disabled} value={value ?? ''} onChange={event => {
         const selected = options.find(option => String(option) === event.target.value)
         if (selected !== undefined) onChange(selected)
-      }} className={`-my-2 min-h-12 min-w-0 max-w-[60%] appearance-none truncate rounded-md bg-transparent pl-2 pr-6 text-right [text-align-last:right] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${muted}`}>
+      }} className={`-my-2 min-h-12 min-w-[8.75rem] max-w-[60%] appearance-none truncate rounded-xl bg-transparent pl-3 pr-7 text-right [text-align-last:right] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${muted}`}>
         {value === undefined && <option value="" disabled>{placeholder}</option>}
         {options.map(option => (
           <option key={option} value={option} className="bg-[rgb(var(--background))] text-[rgb(var(--foreground))]">{labels[option]}</option>

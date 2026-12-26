@@ -98,24 +98,24 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
   }, [])
   return createPortal(
     <dialog ref={dialog} onCancel={dismiss} aria-label={t('searchItems')}
-      className="mx-auto mt-3 max-h-[85dvh] w-[95%] max-w-lg rounded-2xl bg-[rgb(var(--background))] p-3 text-[rgb(var(--foreground))] backdrop:bg-black/50">
-      <div className="flex items-center gap-1">
+      className="mx-auto mt-3 max-h-[85dvh] w-[95%] max-w-lg rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-black/60">
+      <div className="flex items-center gap-2">
         <input type="text" role="searchbox" inputMode="search" autoFocus autoComplete="off" value={query} aria-label={t('searchItems')} placeholder={t('searchItems')}
           onChange={event => { setQuery(event.target.value); setLimit(30) }}
-          className="min-h-11 min-w-0 flex-1 rounded-lg bg-[rgb(var(--surface))] px-3 text-base placeholder:text-[rgb(var(--muted))]" />
-        <button type="button" aria-label={t('closeSearch')} className="grid h-11 w-11 place-items-center" onClick={dismiss}><X size={20} /></button>
+          className="min-h-12 min-w-0 flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-base placeholder:text-[rgb(var(--muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" />
+        <button type="button" aria-label={t('closeSearch')} className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" onClick={dismiss}><X size={20} /></button>
       </div>
       {allowAll && <>
         {current && <div className="mt-2 flex gap-2">
           {([current, 'all'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value}
-            className="min-h-11 rounded-lg px-3 text-sm aria-pressed:bg-[rgb(var(--surface))] aria-pressed:text-[rgb(var(--primary-text))]"
+            className="min-h-12 rounded-xl px-3 text-sm font-medium transition-colors motion-reduce:transition-none aria-pressed:bg-[rgb(var(--surface))] aria-pressed:text-[rgb(var(--primary-text))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
             onClick={() => { setAll(value === 'all'); setLimit(30) }}>{t(value === 'all' ? 'searchAll' : value)}</button>)}
         </div>}
         {scope === 'all' && <p className="p-2 text-sm text-[rgb(var(--muted))]">{t('searchScope')}</p>}
       </>}
-      {query.trim() && !rows.length && <p role="status" className="p-3 text-sm">{t('searchEmpty')}</p>}
+      {query.trim() && !rows.length && <p role="status" className="p-3 text-sm text-[rgb(var(--muted))]">{t('searchEmpty')}</p>}
       {rows.slice(0, limit).map(row => <button type="button" key={row.page + row.id}
-        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-sm hover:bg-[rgb(var(--surface))]"
+        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-sm transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
         onClick={() => {
           if (selected.current) return
           selected.current = row
@@ -124,6 +124,6 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
         <bdi className="truncate">{row.title || t('searchUntitled')}</bdi>
         {scope === 'all' && <span className="text-xs text-[rgb(var(--muted))]">{t(row.page)}</span>}
       </button>)}
-      {rows.length > limit && <button className="min-h-11 w-full text-sm" onClick={() => setLimit(limit + 30)}>{more('more')}</button>}
+      {rows.length > limit && <button className="min-h-12 w-full rounded-xl text-sm font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" onClick={() => setLimit(limit + 30)}>{more('more')}</button>}
     </dialog>, document.body)
 }

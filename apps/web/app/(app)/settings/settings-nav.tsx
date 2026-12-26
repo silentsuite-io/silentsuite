@@ -119,7 +119,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
             <ul
               className={
                 isOverview
-                  ? 'divide-y divide-[rgb(var(--border))] overflow-hidden rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))]'
+                  ? 'divide-y divide-[rgb(var(--border))] overflow-hidden rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]'
                   : 'space-y-1'
               }
             >

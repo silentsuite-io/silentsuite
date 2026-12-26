@@ -99,8 +99,8 @@ export function AndroidSettingsList({ rail = false }: { rail?: boolean }) {
         <div key={index}>
           {links.map(({ label, href, icon: Icon }) => (
             <Link key={href} href={href} aria-current={href === current ? 'page' : undefined}
-              className={`flex min-h-11 items-center gap-3 rounded-md px-3 text-sm ${focusRing} ${href === current
-                ? 'bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--foreground))]' : 'text-[rgb(var(--muted))]'}`}>
+              className={`flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm transition-colors motion-reduce:transition-none ${focusRing} ${href === current
+                ? 'bg-[rgb(var(--primary))]/15 font-medium text-[rgb(var(--foreground))]' : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))]'}`}>
               <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />{label}
             </Link>
           ))}
