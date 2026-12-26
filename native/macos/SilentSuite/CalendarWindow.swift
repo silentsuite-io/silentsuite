@@ -144,8 +144,9 @@ private struct PageTools: View {
                     }
                     Spacer(minLength: 0)
                     if state.area == .calendar {
-                        Segments(choices: CalendarMode.allCases.map { Choice(value: $0, title: $0.title) },
-                                 selection: $state.mode)
+                        // View > Agenda and Command-3 stay available from both grid modes.
+                        let modes = state.mode == .agenda ? CalendarMode.allCases : [.week, .month]
+                        Segments(choices: modes.map { Choice(value: $0, title: $0.title) }, selection: $state.mode)
                             .fixedSize()
                     }
                     if state.area != .calendar || model.canCreate {

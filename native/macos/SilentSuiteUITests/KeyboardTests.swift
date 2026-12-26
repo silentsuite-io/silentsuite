@@ -5,6 +5,18 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
+    func testCalendarModes() {
+        let app = launchDemo()
+        XCTAssertFalse(app.buttons["Agenda"].exists)
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["week-number"].waitForExistence(timeout: 5))
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Agenda"].waitForExistence(timeout: 5))
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Agenda"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testMainWindow() throws {
         let app = launchDemo()
         var problems: [String] = []

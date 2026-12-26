@@ -154,7 +154,7 @@ struct EventBars: View {
                 let long = bar.first != bar.last
                 let left = !month && bar.continuesLeft
                 let right = !month && bar.continuesRight(in: days)
-                let inset: CGFloat = month ? 19 : 2
+                let inset: CGFloat = month ? 10 + 9 * CGFloat(bar.last - bar.first + 1) : 2
                 let tips: CGFloat = (left ? 10 : 0) + (right ? 10 : 0)
                 let length = width * CGFloat(bar.last - bar.first + 1) - inset - tips
                 Button { state.editor = .existing(occurrenceID: event.id) } label: {
@@ -182,9 +182,22 @@ struct EventBars: View {
                 .accessibilityLabel(event.spokenText + ", " + days[bar.first].formatted(date: .complete, time: .omitted))
                 .help(event.spokenText)
                 .offset(x: CGFloat(bar.first) * width + (month ? 5 : left ? 10 : 0),
-                        y: CGFloat(bar.row) * (month ? 28 : 22))
+                        y: top(of: bar))
             }
         }
+    }
+
+    private func top(of bar: EventBar) -> CGFloat {
+        guard month else { return CGFloat(bar.row * 22) }
+        var top: CGFloat = 0
+        for row in 0..<bar.row {
+            if let above = bars.first(where: { $0.first == bar.first && $0.row == row }) {
+                top += above.first == above.last ? 28 : 29
+            } else {
+                top += 24
+            }
+        }
+        return top
     }
 
     private var tip: some View {

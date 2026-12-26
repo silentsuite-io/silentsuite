@@ -48,7 +48,7 @@ final class PictureTests: AppTestCase {
         app.buttons["Month"].click()
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         take("calendar-month")
-        app.buttons["Agenda"].click()
+        app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")
         app.buttons["Week"].click()
         let search = app.textFields["search"]

@@ -13,8 +13,7 @@ struct MonthView: View {
             return MonthWeek(days: dates, events: events, first: offset == 0)
         }
         GeometryReader { proxy in
-            let minimum = weeks.reduce(CGFloat.zero) { $0 + $1.height }
-            let extra = max(0, proxy.size.height - minimum) / CGFloat(weeks.count)
+            let share = MonthWeek.share(weeks, height: proxy.size.height)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(weeks) { week in
@@ -22,10 +21,10 @@ struct MonthView: View {
                             ForEach(week.days.indices, id: \.self) { index in
                                 MonthCell(state: state, day: week.days[index], first: week.first,
                                           hidden: week.hidden[index])
-                                    .frame(width: max(0, proxy.size.width / 7))
+                                    .containerRelativeFrame(.horizontal, count: 7, spacing: 0)
                             }
                         }
-                        .frame(height: week.height + extra)
+                        .frame(height: max(week.height, share))
                         .overlay(alignment: .top) { GridLook.frame.frame(height: 1) }
                         .overlay {
                             EventBars(bars: week.bars, state: state, days: week.days, month: true)
@@ -47,6 +46,17 @@ private struct MonthWeek: Identifiable {
     let height: CGFloat
     var id: Date { days[0] }
 
+    /// Only a week that needs more than an equal share gets extra space.
+    static func share(_ weeks: [MonthWeek], height: CGFloat) -> CGFloat {
+        var remaining = height
+        for (index, minimum) in weeks.map(\.height).sorted(by: >).enumerated() {
+            let share = remaining / CGFloat(weeks.count - index)
+            if minimum <= share { return share }
+            remaining -= minimum
+        }
+        return 0
+    }
+
     init(days: [Date], events: [[DayEvent]], first: Bool) {
         self.days = days
         self.first = first
@@ -57,8 +67,9 @@ private struct MonthWeek: Identifiable {
         }
         let rows = (shown.map(\.row).max() ?? -1) + 1
         let header: CGFloat = first ? 56.5 : 40
-        let footer: CGFloat = hidden.contains(where: { $0 > 0 }) ? 30 : 4
-        height = max(91, header + CGFloat(rows) * 28 + footer)
+        let footer: CGFloat = hidden.contains(where: { $0 > 0 }) ? 31 : 1
+        let longRows = Set(shown.filter { $0.first != $0.last }.map(\.row))
+        height = max(91, header + CGFloat(rows * 28 + longRows.count) + footer)
     }
 }
 
@@ -98,10 +109,10 @@ private struct MonthCell: View {
                 .buttonStyle(.plain)
                 .focusMark()
                 .accessibilityLabel("Show week, \(hidden) more events")
-                .padding(.top, 122)
+                .padding(.top, 119)
             }
         }
-        .padding(.top, 6)
+        .padding(.top, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
         .overlay { Rectangle().strokeBorder(Look.border.opacity(scheme == .dark ? 0.25 : 0.4)) }

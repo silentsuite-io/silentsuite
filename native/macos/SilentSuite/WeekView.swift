@@ -19,7 +19,7 @@ struct WeekView: View {
                     headings(days)
                         .padding(.leading, gutter)
                     EventBars(bars: bars, state: state, days: days, month: false)
-                        .frame(height: CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22)
+                        .frame(height: max(0, CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22 - 2))
                         .padding(.leading, gutter)
                     GridLook.frame.frame(height: 1)
                     ZStack(alignment: .topLeading) {
@@ -57,7 +57,7 @@ struct WeekView: View {
                         .background(today ? GridLook.today : .clear, in: .circle)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 20)
+                .padding(.top, 21)
                 .padding(.bottom, 12)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
@@ -274,7 +274,7 @@ private struct WeekColumn: View {
             let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
             if minute >= hours.first * 60 && minute < (hours.first + hours.count) * 60 {
                 Look.primaryText.frame(height: 2)
-                    .overlay(alignment: .leading) { Circle().fill(Look.primaryText).frame(width: 8).offset(x: -4) }
+                    .overlay(alignment: .leading) { Circle().fill(Look.primaryText).frame(width: 8, height: 8).offset(x: -4) }
                     .offset(y: hours.y(minute))
             }
         }
