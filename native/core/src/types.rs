@@ -808,3 +808,12 @@ pub struct DesktopSettings {
     /// Whether this read reached the server. Offline values remain usable.
     pub loaded: bool,
 }
+
+/// Informational only. The session remains authoritative for access.
+#[derive(Clone, uniffi::Record)]
+pub struct DesktopAccount {
+    pub fingerprint: Option<String>,
+    pub plan: Option<String>,
+    pub storage_percent: Option<u32>,
+    pub trial_days_left: Option<u32>,
+}
