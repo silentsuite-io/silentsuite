@@ -15,6 +15,7 @@
     </Grid.RowDefinitions>
     <Button
         x:Name="Skip"
+        Grid.RowSpan="2"
         Grid.ColumnSpan="2"
         HorizontalAlignment="Left"
         Margin="8"
