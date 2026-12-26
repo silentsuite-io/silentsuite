@@ -310,7 +310,8 @@ class LocalCalendar private constructor(
     // A changed recurrence exception can be the only pending row in the calendar.
     internal fun hasUnsentRows(): Boolean =
         requireNotNull(provider.query(eventsSyncURI(), arrayOf(Events._ID),
-            "${Events.CALENDAR_ID}=? AND (${Events.DELETED}!=0 OR ${Events._SYNC_ID} IS NULL OR " +
+            "${Events.CALENDAR_ID}=? AND (${Events.DELETED}!=0 OR " +
+                "(${Events._SYNC_ID} IS NULL AND ${Events.ORIGINAL_ID} IS NULL) OR " +
                 "${pendingUpload(Events.DIRTY, LocalEvent.COLUMN_UPLOAD)})",
             arrayOf(id.toString(), UPLOAD_MARKER_PATTERN), null)).use { it.moveToFirst() }
 
