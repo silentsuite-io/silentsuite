@@ -79,9 +79,11 @@ enum EditorTarget: Hashable, Identifiable {
 /// What the window shows. The toolbar, the menu bar and the views share it.
 @MainActor @Observable
 final class WindowState {
+    var settingsTopic: SettingsTopic?
     var area = WindowArea.calendar {
         didSet {
             if area != oldValue {
+                settingsTopic = nil
                 search = ""
                 notebook = nil
                 preferences?.set(area == .admin ? WindowArea.calendar.rawValue : area.rawValue, forKey: Self.areaKey)

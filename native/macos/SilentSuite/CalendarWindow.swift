@@ -97,9 +97,7 @@ struct CalendarWindow: View {
                 .focused($contentFocused)
                 .focusMark(focused: contentFocused, gap: -4)
         case .settings:
-            EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.") {
-                SettingsLink { Text("Reminders") }.focused($contentFocused)
-            }
+            SettingsPage(model: model, state: state, contentFocused: $contentFocused)
         }
     }
 

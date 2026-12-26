@@ -134,7 +134,15 @@ final class PictureTests: AppTestCase {
             }
         }
         app.buttons["Settings"].firstMatch.click()
+        XCTAssertTrue(text("Profile", in: app).waitForExistence(timeout: 5))
         take("app-settings")
+        take("settings-account")
+        for (page, name) in [("Security", "security"), ("Sharing", "sharing"), ("Import", "import"),
+                             ("Export", "export"), ("Mobile app", "mobile"), ("Desktop bridge", "desktop"),
+                             ("Experimental", "experimental"), ("Report a problem", "report")] {
+            app.buttons[page].firstMatch.click()
+            take("settings-" + name)
+        }
         app.buttons["Calendar"].click()
         app.buttons["Add calendar"].click()
         let listName = app.textFields["list-name"]

@@ -15,7 +15,7 @@ final class ReminderTests: AppTestCase {
     }
 
     private func openSettings(_ app: XCUIApplication) {
-        app.typeKey(",", modifierFlags: .command)
+        app.typeKey(",", modifierFlags: [.command, .option])
         XCTAssertTrue(control("reminders", in: app).waitForExistence(timeout: 5), app.debugDescription)
     }
 

@@ -72,6 +72,7 @@ private struct RootView: View {
         }
         .onChange(of: model.account) { previous, _ in
             guard previous != nil else { return }
+            state.settingsTopic = nil
             state.listEditing = ListEditing()
             state.activeNote?.invalidate()
             state.activeNote = nil
@@ -138,6 +139,17 @@ private struct MenuCommands: Commands {
 
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppInfo.name)") { AppInfo.showAbout() }
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                delegate.showWindow()
+                state.area = .settings
+                state.settingsTopic = .account
+            }
+            .keyboardShortcut(",")
+            .disabled(isOff)
+            SettingsLink { Text("Reminders…") }
+                .keyboardShortcut(",", modifiers: [.command, .option])
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }

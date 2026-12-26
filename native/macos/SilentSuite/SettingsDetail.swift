@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+struct SettingsDetail: View {
+    let model: AppModel
+    let state: WindowState
+    let topic: SettingsTopic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            switch topic {
+            case .account:
+                card("Profile") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        value("Email address", model.username)
+                        value("Member since", nil)
+                        value("Status", model.isHosted ? nil : String(localized: "Self-Hosted"))
+                        value("Connected server", model.isHosted ? "silentsuite.io" : model.account?.server)
+                    }
+                }
+                card("Preferences") {
+                    value("Language", Bundle.main.preferredLocalizations.first.flatMap { Locale.current.localizedString(forIdentifier: $0) })
+                    value("First day of week", SystemCalendar.current.weekdaySymbols[SystemCalendar.current.firstWeekday - 1])
+                    value("Default timezone", deviceZone())
+                    value("Appearance", String(localized: state.theme.title))
+                    SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
+                }
+            case .security:
+                card("Account fingerprint") {
+                    help("Compare your account fingerprint in the web app with the one on your other device to verify that both use the same encrypted account.")
+                }
+                card("Two-factor authentication") {
+                    help("Manage authenticator codes and recovery codes in the web app.")
+                }
+                card("Change Password") {
+                    help("Use the web app to change your password.")
+                    webLink()
+                }
+                card("This Mac") {
+                    value("Connected server", model.account?.server)
+                    if case .signedIn(_, _, _, _, let remembered) = model.session {
+                        value("Keep me signed in", remembered ? String(localized: "On") : String(localized: "Off"))
+                    }
+                }
+            case .subscription:
+                card("Subscription") {
+                    value("Account access", access)
+                    help("Check your current plan and manage billing in the web app.")
+                    webLink()
+                }
+            case .sharing:
+                heading("Sharing", "Manage invitations and members in the web app.")
+                webLink()
+            case .import:
+                heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                formats(exporting: false)
+                webLink()
+            case .export:
+                heading("Export Data", "Download your data in standard formats (ICS, VCF, Markdown) from the web app.")
+                formats(exporting: true)
+                webLink()
+            case .mobile:
+                mobile
+            case .desktop:
+                desktop
+            case .experimental:
+                heading("Experimental", "Try optional features that are still being developed.")
+                card("Appearance", surface: true) {
+                    value("Theme on this Mac", String(localized: state.theme.title))
+                    help("Use Theme options in the toolbar to change the theme on this Mac.")
+                }
+                card("Calendar views", surface: true) {
+                    help("In Calendar, open the View menu to choose Week, Month or Agenda.")
+                }
+                webLink()
+            case .report:
+                card("Report a problem") {
+                    help("Use the web app to report a problem or request a feature. Include the steps to reproduce it. Keep passwords, recovery codes and private entries out of the report.")
+                    value("App version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+                    value("Operating system", ProcessInfo.processInfo.operatingSystemVersionString)
+                    webLink()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var access: String? {
+        guard case .signedIn(_, _, _, let access, _) = model.session else { return nil }
+        switch access {
+        case .readWrite: return String(localized: "Read and write")
+        case .readOnly: return String(localized: "Read-only")
+        case .unconfirmed: return String(localized: "Unconfirmed")
+        }
+    }
+
+    private func heading(_ title: LocalizedStringResource, _ description: LocalizedStringResource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).line(.base, .semibold).accessibilityAddTraits(.isHeader)
+            Text(description).paragraph(.sm).foregroundStyle(Look.muted)
+        }
+    }
+
+    private func card(_ title: LocalizedStringResource, surface: Bool = false,
+                      @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(17)
+        .panel(surface ? Look.surface : .clear, radius: 8)
+    }
+
+    private func value(_ label: LocalizedStringResource, _ text: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).line(.xs).foregroundStyle(Look.muted)
+            Text(verbatim: text ?? "—").paragraph(.sm).textSelection(.enabled)
+        }
+    }
+
+    private func help(_ text: LocalizedStringResource) -> some View {
+        Text(text).paragraph(.xs).foregroundStyle(Look.muted)
+    }
+
+    private func formats(exporting: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            format(.calendar, "Calendar Events", "ICS")
+            format(.squareCheckBig, "Tasks", "ICS")
+            format(.users, "Contacts", "VCF")
+            if exporting { format(.stickyNote, "Notes", "Markdown") }
+        }
+    }
+
+    private func format(_ icon: Lucide, _ title: LocalizedStringResource, _ type: String) -> some View {
+        HStack(spacing: 8) {
+            Icon(icon, 20).foregroundStyle(Look.primaryText)
+            Text(title).line(.sm, .semibold)
+            Spacer()
+            Text(type).line(.xs).foregroundStyle(Look.muted)
+        }
+    }
+
+    @ViewBuilder private func webLink() -> some View {
+        // The sync endpoint for a self-hosted account need not serve a web app.
+        if model.isHosted, let url = URL(string: "https://app.silentsuite.io/settings/\(topic.rawValue)/") {
+            Link(destination: url) {
+                HStack { Text("Open in the web app"); Icon(.externalLink, 16) }
+            }
+            .buttonStyle(WebButton())
+        }
+    }
+
+    private static let releases = URL(string: "https://github.com/silentsuite-io/silentsuite/releases/latest")!
+    private static let install = URL(string: "https://docs.silentsuite.io/user-guide/apps/android")!
+
+    private var desktop: some View {
+        Group {
+            heading("Desktop bridge", "Install the SilentSuite bridge to use SilentSuite from supported desktop clients such as Thunderbird, Calendar on macOS, GNOME Calendar, Evolution, KDE Kontact, or Outlook on Windows.")
+            card("Download the bridge", surface: true) {
+                VStack(spacing: 8) {
+                    Link(destination: Self.releases) {
+                        HStack(spacing: 8) {
+                            Icon(.externalLink, 16)
+                            Text("View latest release on GitHub")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(WebButton(kind: .main))
+                    Link(destination: URL(string: "https://docs.silentsuite.io/user-guide/apps/dav-bridge")!) {
+                        Text("Read the bridge documentation").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(WebButton())
+                }
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Icon(.shieldCheck, 20).foregroundStyle(Look.primaryText)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Stays end-to-end encrypted").line(.sm, .medium)
+                    help("The bridge runs locally on localhost:37358. Plain DAV stays on this device. The bridge encrypts data before sending it to the server.")
+                }
+            }
+            .padding(17)
+            .panel(Look.surface, radius: 8)
+        }
+    }
+
+    private var mobile: some View {
+        Group {
+            heading("Get SilentSuite for Android", "Choose how to install and update the app.")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                channel("Google Play", "Install and update through Google Play",
+                        URL(string: "https://play.google.com/store/apps/details?id=io.silentsuite.android")!)
+                channel("Zapstore", "Open app store. Releases may arrive later.",
+                        URL(string: "https://zapstore.dev/apps/io.silentsuite.android")!)
+                channel("Obtainium", "Receive updates from GitHub Releases", Self.install)
+                channel("F-Droid", "Official F-Droid repository",
+                        URL(string: "https://f-droid.org/packages/io.silentsuite.android")!)
+            }
+            card("Prefer a signed APK?", surface: true) {
+                HStack {
+                    Link("Direct APK", destination: Self.releases)
+                    Link("Installation help", destination: Self.install)
+                }
+                .buttonStyle(WebButton())
+            }
+            Button("Desktop bridge") { state.settingsTopic = .desktop }
+                .buttonStyle(WebButton(kind: .quiet))
+        }
+    }
+
+    private func channel(_ title: String, _ detail: LocalizedStringResource, _ url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).line(.sm, .semibold)
+                    help(detail)
+                }
+                Spacer(minLength: 0)
+                Icon(.externalLink, 16).foregroundStyle(Look.muted)
+            }
+            .padding(16)
+            .frame(minHeight: 112)
+            .panel(Look.surface, radius: 8)
+            .focusMark()
+        }
+        .buttonStyle(Bare())
+    }
+}

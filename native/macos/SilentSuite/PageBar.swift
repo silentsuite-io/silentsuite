@@ -37,7 +37,10 @@ struct PageBar: View {
     private var account: some View {
         MenuButton(name: "User menu", width: 192, head: model.username) {
             [
-                .init(icon: .settings, title: "Account settings") { state.area = .settings },
+                .init(icon: .settings, title: "Account settings") {
+                    state.area = .settings
+                    state.settingsTopic = .account
+                },
                 .init(icon: .logOut, title: "Log out") { Task { await state.signOut(model.client) } },
             ]
         } label: {
