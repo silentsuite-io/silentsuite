@@ -51,10 +51,20 @@ struct Opened {
 }
 
 impl RealAccount {
+    #[cfg(test)]
     pub(crate) fn create_event(
         &mut self,
         draft: &EventDraft,
         change_id: Option<&str>,
+    ) -> Result<SaveResult> {
+        self.create_event_with_reminder(draft, change_id, None)
+    }
+
+    pub(crate) fn create_event_with_reminder(
+        &mut self,
+        draft: &EventDraft,
+        change_id: Option<&str>,
+        minutes: Option<i32>,
     ) -> Result<SaveResult> {
         check(draft)?;
         lock(&self.view).require_writable(Kind::Event, &draft.calendar_id)?;
@@ -62,8 +72,15 @@ impl RealAccount {
         if !self.may_create(replaces)? {
             return Ok(self.conflict());
         }
-        let content = with_stamp(|stamp| edit::create(draft, stamp))?;
-        let item = self.opened()?.new_item(&draft.calendar_id, content)?;
+        let open = self.opened()?;
+        // A detached occurrence is the second item. The first is its former series.
+        let kept = replaces
+            .and_then(|id| open.queue.get(id))
+            .filter(|change| change.kind == Kind::Event)
+            .and_then(|change| change.items.last())
+            .and_then(|item| item.text.as_deref());
+        let content = with_stamp(|stamp| edit::create_with_reminder(draft, stamp, minutes, kept))?;
+        let item = open.new_item(&draft.calendar_id, content)?;
         self.save(Change {
             calendar: draft.calendar_id.clone(),
             title: draft.title.clone(),

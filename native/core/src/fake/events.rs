@@ -22,6 +22,7 @@ const LAST_DAY: Date = Date::constant(9000, 1, 1);
 pub(super) struct FakeEvent {
     /// The first occurrence.
     pub(super) draft: EventDraft,
+    pub(super) reminder: Option<i32>,
     /// Occurrences changed on their own, by the day the rule puts them on; `None` was deleted.
     pub(super) changed: BTreeMap<Date, Option<EventDraft>>,
 }
@@ -160,22 +161,34 @@ impl FakeAccount {
         }
     }
 
-    pub(crate) fn create_event(
+    pub(crate) fn create_event_with_reminder(
         &mut self,
         draft: EventDraft,
         replaces: Option<&str>,
+        minutes: Option<i32>,
     ) -> Result<SaveResult> {
         self.require_writable(&draft.calendar_id)?;
         let replaces = self.replaced(replaces)?;
         check(&draft)?;
+        if let Some(minutes) = minutes {
+            crate::event::edit::check_reminder(&draft.span, minutes)?;
+        }
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
         if self.is_still_there(replaces.as_deref())? {
             return Ok(SaveResult::Conflict);
         }
+        let kept = replaces.as_deref().and_then(|id| {
+            let change = self.changes.iter().find(|c| c.shown.change_id == id)?;
+            event_in(&change.after.as_ref()?.content)?.reminder
+        });
+        if minutes.is_some() && kept.is_some() {
+            return Err(invalid("the kept event already has reminders"));
+        }
         let event = FakeEvent {
             draft: draft.clone(),
+            reminder: minutes.or(kept),
             changed: BTreeMap::new(),
         };
         event.check_takes_place()?;
@@ -433,6 +446,7 @@ impl FakeEvent {
         let offset = days_between(start_day(&draft.span)?, first);
         let changed = self.changed.iter();
         let event = Self {
+            reminder: self.reminder,
             draft: EventDraft {
                 span: move_span(&draft.span, offset)?,
                 repeat,

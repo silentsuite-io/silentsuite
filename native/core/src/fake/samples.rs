@@ -51,6 +51,7 @@ impl FakeAccount {
         for draft in events(self.monday()?)? {
             self.add(Content::Event(FakeEvent {
                 draft,
+                reminder: None,
                 changed: BTreeMap::new(),
             }));
         }
@@ -237,7 +238,7 @@ impl FakeAccount {
             RepeatRule::Never,
         );
         let was_online = std::mem::replace(&mut self.is_online, false);
-        let kept = self.create_event(draft, None);
+        let kept = self.create_event_with_reminder(draft, None, None);
         self.is_online = was_online;
         kept
     }
