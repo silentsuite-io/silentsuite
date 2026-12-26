@@ -109,7 +109,13 @@ impl RealAccount {
         let remote = match open.read_preferences() {
             Ok(remote) => remote,
             Err(Failure::SessionEnded) => return Err(self.report(&Failure::SessionEnded)),
-            Err(_) => return Ok(local.show(false)),
+            Err(Failure::Offline) => {
+                if let Some(open) = &mut self.open {
+                    open.is_connected = false;
+                }
+                return Ok(local.show(false));
+            }
+            Err(Failure::Other) => return Err(internal("could not verify remote preferences")),
         };
         let merged = remote.merge(&local);
         if merged != local.record {
@@ -135,8 +141,17 @@ impl RealAccount {
         if self.opened()?.next_check.is_some() {
             return Ok(ListStatus::Refused);
         }
-        for _ in 0..2 {
+        let open = self.opened()?;
+        if !open.is_connected || !open.is_listed {
+            return Err(self.report(&Failure::Offline));
+        }
+        for _ in 0..3 {
             let result = self.opened()?.write_preferences(&mut local);
+            if matches!(result, Err(Failure::Offline)) {
+                if let Some(open) = &mut self.open {
+                    open.is_connected = false;
+                }
+            }
             let status = result.map_err(|failure| self.report(&failure))?;
             if status == ListStatus::Conflict {
                 continue;
@@ -167,7 +182,9 @@ impl Remote {
         }
         let remote = preferences::merge(&self.records);
         if local.unsent {
-            preferences::merge(&[remote, local.record.clone()])
+            // Older web clients stored real choices with timestamp zero. On the
+            // first read those must beat untouched defaults with the same stamp.
+            preferences::merge(&[local.record.clone(), remote])
         } else {
             remote
         }
@@ -207,10 +224,14 @@ impl Open {
         let mut token: Option<String> = None;
         for _ in 0..MOST_COLLECTION_PAGES {
             let options = FetchOptions::new().stoken(token.as_deref());
-            let page = manager.list(KIND, Some(&options)).map_err(|e| self.failure(&e))?;
+            let page = manager
+                .list(KIND, Some(&options))
+                .map_err(|e| self.failure(&e))?;
             self.admit(page.data())?;
             for root in page.data().iter().filter(|root| !root.is_deleted()) {
-                if !matches!(root.verify(), Ok(true)) || root.collection_type().ok().as_deref() != Some(KIND) {
+                if !matches!(root.verify(), Ok(true))
+                    || root.collection_type().ok().as_deref() != Some(KIND)
+                {
                     return Err(Failure::Other);
                 }
                 remote.has_collection = true;
@@ -273,7 +294,9 @@ impl Open {
                     let mut meta = ItemMetadata::new();
                     meta.set_name(Some("Preferences"));
                     meta.set_mtime(Some(now()));
-                    let root = manager.create(KIND, &meta, b"").map_err(|e| self.failure(&e))?;
+                    let root = manager
+                        .create(KIND, &meta, b"")
+                        .map_err(|e| self.failure(&e))?;
                     self.admit(std::slice::from_ref(&root))?;
                     let result = self.outcome(&root, manager.transaction(&root, None))?;
                     if result.status != ListStatus::Done {
@@ -305,4 +328,21 @@ impl Open {
         }
         Ok(status)
     }
+}
+
+#[test]
+fn the_first_sync_keeps_an_undated_web_choice_and_an_unrelated_local_edit() {
+    let mut local = Local::read(None).unwrap();
+    local.change("firstDayOfWeek", "sunday".into()).unwrap();
+    let mut record = preferences::merge(&[]);
+    record["fields"]["timeFormat"]["value"] = Value::from("24h");
+    let remote = Remote {
+        has_collection: true,
+        has_items: true,
+        records: vec![record],
+        ..Remote::default()
+    };
+    let merged = remote.merge(&local);
+    assert_eq!(merged["fields"]["timeFormat"]["value"], "24h");
+    assert_eq!(merged["fields"]["firstDayOfWeek"]["value"], "sunday");
 }
