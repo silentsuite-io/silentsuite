@@ -309,7 +309,7 @@ async function syncEventToEtebase(
       if (itemInCache) {
         const currentCollectionUid = etebase.itemCollectionMap.get(event.id) ?? sourceCalendarId
         if (event.calendarId && currentCollectionUid && event.calendarId !== currentCollectionUid) {
-          // Offline a plain move is queued below, which holds no revision.
+          // An offline move can try the queue below, which holds no revision.
           const atRevision = quiet || navigator.onLine
           const held = atRevision ? savedRevisionOf(etebase.itemCache.get(event.id)) : null
           if ((quiet && !held) || (held && (expectedRevision ?? held) !== held)) {
@@ -349,7 +349,7 @@ async function syncEventToEtebase(
     }
   } catch (err) {
     try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
-    const { enqueue, isOfflineError, isQueueStorageFailure } = await import('@/app/lib/offline-queue')
+    const { enqueue, isOfflineError, isQueueStorageFailure, OfflineQueueRefusedError } = await import('@/app/lib/offline-queue')
     if (!isOfflineError(err)) {
       if (!quiet) showErrorToast('Failed to save event. Please try again.')
     } else if (mode === 'update' && content) {
@@ -375,8 +375,8 @@ async function syncEventToEtebase(
           report.outcome = 'queued'
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return null
-          if (!isQueueStorageFailure(queueError)) throw queueError
-          // The queue did not take the move (a full disk): said, as for a send that failed.
+          if (!isQueueStorageFailure(queueError) && !(queueError instanceof OfflineQueueRefusedError)) throw queueError
+          // A refused move must reach the same rollback as a storage failure.
           try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
           console.error('[calendar-store] Failed to queue event move', getSafeErrorDetails(queueError))
           showErrorToast('Failed to save event. Please try again.')
@@ -1002,7 +1002,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return
-        return persistEventUpdate(updated, targetId, master.calendarId, openedMaster && { opened: openedMaster, before: events[masterIndex]! })
+        const write = openedMaster || updated.calendarId !== master.calendarId
+          ? { opened: openedMaster, before: master } : undefined
+        return persistEventUpdate(updated, targetId, master.calendarId, write)
       }
     }
   },
