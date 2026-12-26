@@ -16,6 +16,7 @@ mod kind;
 mod lists;
 mod note;
 mod pins;
+mod preferences;
 mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
@@ -361,6 +362,39 @@ impl CoreClient {
         .await
     }
 
+    pub async fn time_zones(&self) -> Result<Vec<String>> {
+        let mut names: Vec<_> = jiff::tz::db()
+            .available()
+            .map(|name| name.to_string())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    pub async fn settings(&self) -> Result<DesktopSettings> {
+        self.save(|account| match account {
+            Account::Fake(account) => account.settings(),
+            Account::Real(account) => account.settings(),
+        })
+        .await
+    }
+
+    pub async fn change_setting(&self, key: String, value: String) -> Result<DesktopSettings> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.change_setting(&key, value),
+            Account::Real(account) => account.change_setting(&key, value),
+        })
+        .await
+    }
+
+    pub async fn send_settings(&self) -> Result<ListStatus> {
+        self.save(|account| match account {
+            Account::Fake(account) => account.send_settings(),
+            Account::Real(account) => account.send_settings(),
+        })
+        .await
+    }
+
     /// Local to this account and device. An unremembered session keeps choices in memory.
     pub async fn device_value(&self, name: String) -> Result<Option<String>> {
         self.save(move |account| match account {
@@ -371,7 +405,11 @@ impl CoreClient {
     }
 
     pub async fn set_device_value(&self, name: String, value: Option<String>) -> Result<()> {
-        if name.is_empty() || name.len() > 128 || value.as_ref().is_some_and(|v| v.len() > 65536) {
+        if name.is_empty()
+            || name.starts_with("core.")
+            || name.len() > 128
+            || value.as_ref().is_some_and(|v| v.len() > 65536)
+        {
             return Err(days::invalid("invalid device preference"));
         }
         self.save(move |account| match account {

@@ -280,7 +280,7 @@ impl FakeAccount {
         }
     }
 
-    fn require_access(&self) -> Result<()> {
+    pub(crate) fn require_access(&self) -> Result<()> {
         self.require_session()?;
         if self.has_access(AccountAccess::Unconfirmed) {
             return Err(CoreError::AccessUnconfirmed);

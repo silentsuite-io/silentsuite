@@ -792,3 +792,19 @@ pub struct ListOutcome {
     pub id: String,
     pub status: ListStatus,
 }
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DesktopSettings {
+    pub time_format: String,
+    pub first_day_of_week: String,
+    pub default_reminder: String,
+    pub default_timezone: String,
+    pub date_format: String,
+    pub day_start_hour: u32,
+    pub day_end_hour: u32,
+    pub tasks_completed_expanded: bool,
+    pub tasks_cancelled_expanded: bool,
+    pub unsent: bool,
+    /// Whether this read reached the server. Offline values remain usable.
+    pub loaded: bool,
+}
