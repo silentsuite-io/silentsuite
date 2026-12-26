@@ -7,6 +7,34 @@ const cancelled = ['BEGIN:VEVENT', 'UID:series', 'RECURRENCE-ID:20261119T100000Z
 const calendar = (...blocks: string[][]) => ['BEGIN:VCALENDAR', ...blocks.flat(), 'END:VCALENDAR'].join('\r\n');
 
 describe('file recurrence units', () => {
+  it.each([
+    ['RECURRENCE-ID;TZID=Europe/Berlin:garbage', 'FREQ=DAILY'],
+    ['RECURRENCE-ID:', 'FREQ=DAILY'],
+    ['RECURRENCE-ID:20261118T100000Z', 'FREQ=DAILY;UNTIL=forever'],
+  ])('isolates malformed repeated copies (%s, %s) from other events', (id, rule) => {
+    const zoned = master.map(line => line.startsWith('DTSTART') ? 'DTSTART;TZID=Europe/Berlin:20261117T110000'
+      : line.startsWith('RRULE') ? 'RRULE:' + rule : line);
+    const change = moved.map(line => line.startsWith('RECURRENCE-ID') ? id : line);
+    const other = master.map(line => line.replace('UID:series', 'UID:other'));
+    const events = parseVCalendar(calendar(zoned, change, zoned, other));
+    expect(events.map(event => [event.uid, !!event.importError])).toEqual([['series', true], ['series', true], ['other', false]]);
+  });
+  it('does not let an invalid UTC slot mask a misplaced edit', () => {
+    const second = master.map(line => line.replace('T100000Z', 'T140000Z'));
+    const bad = cancelled.map(line => line.replace('20261119T100000Z', 'garbage'));
+    expect(parseVCalendar(calendar(master, second, moved, bad)).every(event => event.importError)).toBe(true);
+  });
+  it('checks both generated and explicitly added dates even when the adjacent copy has RDATE', () => {
+    const first = [...master.slice(0, -1), 'RDATE:20261129T100000Z', 'RDATE:20261130T100000Z,20261201T100000Z', 'END:VEVENT'];
+    const second = [...master.slice(0, -1).map(line => line.replace('T100000Z', 'T140000Z')),
+      'RDATE:20261130T140000Z', 'END:VEVENT'];
+    const extra = moved.map(line => line.replace('20261118T100000Z', '20261201T100000Z'));
+    const later = cancelled.map(line => line.replace('T100000Z', 'T140000Z'));
+    for (const edit of [moved, extra]) {
+      expect(parseVCalendar(calendar(first, edit, second, later)).map(event => event.overrides)).toEqual([[edit], [later]]);
+      expect(parseVCalendar(calendar(first, second, edit, later)).every(event => event.importError)).toBe(true);
+    }
+  });
   it('groups overrides before or after their master and keeps raw override data', () => {
     const events = parseVCalendar(calendar(moved, master, cancelled));
     expect(events).toHaveLength(1);
@@ -73,8 +101,41 @@ describe('file recurrence units', () => {
       expect(event?.importError).toBeTruthy();
     }
   });
-  it('reports each ambiguous duplicate master as a failed unit', () => {
-    const events = parseVCalendar(calendar(master, master, moved));
+  it.each([
+    'RECURRENCE-ID;TZID=W. Europe Standard Time:20261118T110000',
+    'RECURRENCE-ID;TZID="Europe/Berlin":20261118T110000',
+    'RECURRENCE-ID;VALUE=DATE-TIME;TZID=Europe/Berlin:20261118T110000',
+    'RECURRENCE-ID:20261118T100000Z',
+    'RECURRENCE-ID;TZID=Europe/Berlin:20261118T110000 ',
+    'RECURRENCE-ID:20261118T110000',
+  ])('refuses two changes for one slot even when written as %s', id => {
+    const zoned = master.map(line => line.replace('DTSTART:20261117T100000Z', 'DTSTART;TZID=Europe/Berlin:20261117T110000'));
+    const change = (slot: string) => moved.map(line => line.startsWith('RECURRENCE-ID') ? slot : line);
+    const events = parseVCalendar(calendar(zoned, zoned, change('RECURRENCE-ID;TZID=Europe/Berlin:20261118T110000'), change(id)));
+    expect(events).toHaveLength(2);
+    expect(events.every(event => event.importError)).toBe(true);
+  });
+  it('rejects reordered changes matching another copy but keeps grouped and off-rule changes', () => {
+    const later = (block: string[]) => block.map(line => line.replace('T100000Z', 'T140000Z').replace('T110000Z', 'T150000Z'));
+    const old = moved.map(line => line.replace('T100000Z', 'T080000Z'));
+    const grouped = parseVCalendar(calendar(master, moved, later(master), later(cancelled), old));
+    expect(grouped.map(event => event.overrides)).toEqual([[moved], [later(cancelled), old]]);
+    const reordered = parseVCalendar(calendar(master, later(master), moved, later(cancelled)));
+    expect(reordered).toHaveLength(2);
+    expect(reordered.every(event => event.importError)).toBe(true);
+  });
+  it('keeps every copy of a series the file holds more than once, each with the overrides after it', () => {
+    const events = parseVCalendar(calendar(master, moved, master, master, moved, cancelled));
+    expect(events.map(event => [event.importError, event.overrides])).toEqual([
+      [undefined, [moved]], [undefined, undefined], [undefined, [moved, cancelled]],
+    ]);
+  });
+  it.each([
+    ['an override comes before them', [moved, master, master]],
+    ['the overrides of all copies follow the last one', [master, master, moved, moved]],
+    ['the overrides of all copies follow the first one', [master, moved, moved, master]],
+  ])('reports duplicate masters as failed units when %s', (_, blocks) => {
+    const events = parseVCalendar(calendar(...blocks));
     expect(events).toHaveLength(2);
     expect(events.every(event => event.importError)).toBe(true);
   });

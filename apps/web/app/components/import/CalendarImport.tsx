@@ -16,7 +16,7 @@ import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
-import { assignImportUids } from './import-identity'
+import { assignImportUids, calendarImportIdentity } from './import-identity'
 import { vEventToImportEvent } from './import-mappers'
 import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
@@ -293,8 +293,7 @@ function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destina
         const text = await readImportText(file)
         const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({
           item: event,
-          // A fresh export can change DTSTAMP without changing the original series and slot.
-          text: event.detachedSource ?? JSON.stringify(event),
+          text: calendarImportIdentity(event),
         })))
         const todoMatches = text.match(/BEGIN:VTODO/gi)
         if (todoMatches) todoCount += todoMatches.length

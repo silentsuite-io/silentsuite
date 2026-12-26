@@ -1,4 +1,5 @@
-import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone } from './zoned-time.js';
+import { recurrenceSlots } from './recurrence.js';
+import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone, wallTimeToInstant } from './zoned-time.js';
 import { utf8Size } from './utf8.js';
 /**
  * Lightweight iCalendar (RFC 5545) parser/generator.
@@ -958,6 +959,47 @@ export function generateVTodo(todo: VTodo): string {
   return lines.join('\r\n');
 }
 
+export function parseICalDateValue(value: string, tzid?: string): { date: Date; allDay: boolean } {
+  const clean = value.replace(/[^0-9TZ]/g, '');
+  const year = parseInt(clean.slice(0, 4), 10);
+  const month = parseInt(clean.slice(4, 6), 10) - 1;
+  const day = parseInt(clean.slice(6, 8), 10);
+
+  if (clean.length <= 8) {
+    return { date: new Date(year, month, day), allDay: true };
+  }
+
+  const hour = parseInt(clean.slice(9, 11), 10);
+  const minute = parseInt(clean.slice(11, 13), 10);
+  const second = parseInt(clean.slice(13, 15), 10);
+
+  if (clean.endsWith('Z')) {
+    return { date: new Date(Date.UTC(year, month, day, hour, minute, second)), allDay: false };
+  }
+
+  // If a TZID is specified, resolve the wall clock in that zone (host-independent).
+  // DST gaps use the pre-gap offset and overlaps the first occurrence (RFC 5545 §3.3.5),
+  // the same conversion recurrence expansion uses, so parsed EXDATEs match expanded
+  // occurrences.
+  if (tzid) {
+    const instant = wallTimeToInstant(resolveTimeZone(tzid) ?? 'UTC', Date.UTC(year, month, day, hour, minute, second));
+    if (instant !== null) return { date: new Date(instant), allDay: false };
+    // Unknown labels use an explicit UTC approximation, never the host zone.
+  }
+
+  return { date: new Date(year, month, day, hour, minute, second), allDay: false };
+}
+
+// Match the occurrence the event reader will display, even if the file mixes zone labels.
+function recurrenceSlot(block: string[], masterZone?: string): string | number {
+  const { value, params } = topLevelProperty(block, 'RECURRENCE-ID')!;
+  const slot = value.trim();
+  if (/^\d{8}$/.test(slot)) return slot;
+  const zone = slot.endsWith('Z') ? undefined : params['TZID'] ?? masterZone;
+  if (zone && !resolveTimeZone(zone)) return JSON.stringify([decodeTimeZone(zone), slot]);
+  return parseICalDateValue(slot, zone).date.getTime();
+}
+
 /**
  * What tells the events or tasks of one collection apart: the UID, and for a changed date stored
  * without its series also the date it replaces, because several of those share one UID.
@@ -1027,23 +1069,82 @@ export function splitTaskFile(ical: string): { uid: string; content: string; cha
   });
 }
 
+// Exports keep each master with its changes. A retained edit can outlive a rule
+// change, so an off-rule date alone is not evidence that the file was reordered.
+// Refuse it only if another copy actually generates that slot.
+function ambiguousCopies(units: string[][][]): boolean {
+  const unmatched = { day: new Set<number>(), timed: new Set<number>() };
+  const copies = [];
+  for (const [main, ...changes] of units) {
+    const start = topLevelProperty(main!, 'DTSTART');
+    const zone = start?.params['TZID'];
+    const dates = changes.map(block => recurrenceSlot(block, zone));
+    if (new Set(dates).size !== dates.length || dates.some(at => typeof at === 'number' && !Number.isFinite(at))) return true;
+    if (!start || (zone && !resolveTimeZone(zone))) continue;
+    const rule = topLevelProperty(main!, 'RRULE')?.value;
+    const timeZone = start.value.endsWith('Z') ? 'UTC' : zone;
+    const { date, allDay } = parseICalDateValue(start.value, zone);
+    const until = rule?.split(';').find(part => /^UNTIL=/i.test(part))?.slice(6);
+    if (!Number.isFinite(+date) || (until !== undefined && !Number.isFinite(+parseICalDateValue(until, timeZone).date))) return true;
+    const added = new Set<number>([+date]);
+    if (topLevelProperty(main!, 'RDATE')) {
+      const properties = parseVEvent(main!.join('\r\n')).unknownProperties ?? [];
+      partitionRetainedRDates(properties, (value, params) => {
+        added.add(+parseICalDateValue(value, params['TZID'] ?? timeZone).date);
+        return false;
+      });
+      if (added.has(NaN)) return true;
+    }
+    const slots = new Set<number>();
+    for (const at of dates) {
+      if (typeof at === 'number' && !allDay) slots.add(at);
+      else if (typeof at === 'string' && allDay && /^\d{8}$/.test(at)) slots.add(+parseICalDateValue(at).date);
+    }
+    for (const at of added) slots.delete(at);
+    const options = { timeZone, startWallClock: start.value };
+    copies.push({ rule, date, options, added, slots, missing: allDay ? unmatched.day : unmatched.timed });
+  }
+  // Identical schedules can't distinguish copies. Avoid expanding the same long rule for each.
+  const schedules = new Set(copies.map(({ rule, options, added }) => JSON.stringify([rule, options, [...added]])));
+  if (schedules.size <= 1) return false;
+  for (const { rule, date, options, slots, missing } of copies) {
+    const possible = rule ? recurrenceSlots(rule, date, slots, options, 'possible') : new Set<number>();
+    for (const at of slots) if (!possible.has(at)) missing.add(at);
+  }
+  return copies.some(({ rule, date, options, added, missing }) =>
+    [...added].some(at => missing.has(at)) || (rule && recurrenceSlots(rule, date, missing, options, 'confirmed').size > 0));
+}
+
 /**
  * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
+ * Keep each repeated master with its own following overrides, as written by export.
  * `keepMissingUid` leaves the UID of an event without one empty instead of making one up.
  */
 export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolean }): VEvent[] {
   const events: VEvent[] = [];
   const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
   for (const blocks of componentsByUid(ical, 'VEVENT')) {
-    const masters = blocks.filter(block => !topLevelProperty(block, 'RECURRENCE-ID'));
+    const starts = blocks.flatMap((block, index) => topLevelProperty(block, 'RECURRENCE-ID') ? [] : [index]);
+    const only = blocks[starts[0]!];
     // Without a master each detached occurrence is an independent import unit.
-    const units = masters.length ? masters : blocks;
-    for (const main of units) {
+    const units = starts.length === 0 ? blocks.map(block => [block])
+      : starts.length === 1 ? [[only!, ...blocks.filter(block => block !== only)]]
+        : starts.map((start, index) => blocks.slice(start, starts[index + 1]));
+    let misordered = false;
+    if (starts.length > 1 && starts.length < blocks.length) {
       try {
-        if (masters.length > 1) throw new Error('Multiple masters share a UID');
-        const overrides = masters.length ? blocks.filter(block => block !== main).map(block => block
+        misordered = starts[0]! > 0 || ambiguousCopies(units);
+      } catch {
+        // A malformed recurrence must not prevent unrelated UIDs from importing.
+        misordered = true;
+      }
+    }
+    for (const [main, ...rest] of units as [string[], ...string[][]][]) {
+      try {
+        if (misordered) throw new Error('Unclear which of several masters an override belongs to');
+        const overrides = rest.map(block => block
           .filter(line => line.trim().length > 0)
-          .map(line => /^(BEGIN|END):/i.test(line) ? line.trim() : line)) : [];
+          .map(line => /^(BEGIN|END):/i.test(line) ? line.trim() : line));
         for (const block of [main, ...overrides]) {
           // Masters are regenerated by the parser; only verbatim overrides need raw validation.
           if (block !== main && generateRetainedComponent(block, 'VEVENT') === null) throw new Error('Invalid event component');
@@ -1056,7 +1157,7 @@ export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolea
         const normalized = normalizeImportTimeZones(event);
         // Normalization drops a RECURRENCE-ID incompatible with DTSTART. Such a
         // standalone date must never claim the master UID, even on repeat import.
-        if (!masters.length && itemKey(normalized) === normalized.uid) {
+        if (starts.length === 0 && itemKey(normalized) === normalized.uid) {
           if (sourceUid) normalized.detachedSource = itemKey(event);
           normalized.uid = options?.keepMissingUid ? '' : crypto.randomUUID();
         }

@@ -5,7 +5,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
 import { importSourceKeys, importSourceKeyOf, importSourceLine } from '@/app/lib/google-import/source-key'
 import type { ImportFacts } from '@/app/lib/import-report'
-import { sha256Hex } from './import-identity'
+import { sha256Hex, withSeriesUid } from './import-identity'
 import { isProviderImportVEvent, vEventToImportEvent } from './import-mappers'
 
 type Group = { events: VEvent[]; calendarId?: string }
@@ -113,14 +113,6 @@ export async function calendarMatches(groups: Group[], single: string | undefine
 
 export function copyEvent(event: VEvent): VEvent {
   return withSeriesUid(event, crypto.randomUUID())
-}
-
-// Provider reads assign fresh UIDs. The serializer drops changed dates whose
-// UID no longer matches the master, so always change them together.
-function withSeriesUid(event: VEvent, uid: string): VEvent {
-  if (event.uid === uid) return event
-  return { ...event, uid, overrides: event.overrides?.map(block =>
-    block.map(line => /^UID[;:]/i.test(line) ? 'UID:' + uid : line)) }
 }
 
 export async function replaceEvent(event: VEvent, original: StoredCalendarEvent) {
