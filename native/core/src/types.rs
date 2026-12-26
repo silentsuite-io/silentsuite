@@ -71,9 +71,9 @@ pub struct Occurrence {
     /// The start of the description for the agenda, up to 200 characters.
     pub notes_start: String,
     pub labels: Vec<String>,
-    /// None for floating times and dates.
+    /// Only an explicitly chosen zone. A plain UTC instant has none.
     pub own_zone: Option<String>,
-    /// Whether a timed block can be dragged or resized in the week grid.
+    /// Only positive-length blocks within one day, with no pending edit or guests.
     pub can_move: bool,
     /// Timed spans are in the zone the caller asked for.
     pub span: EventSpan,

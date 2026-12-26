@@ -42,7 +42,7 @@ pub(crate) fn arrange(
         .collect()
 }
 
-fn covers(span: &EventSpan, day: CivilDate) -> bool {
+pub(crate) fn covers(span: &EventSpan, day: CivilDate) -> bool {
     match span {
         EventSpan::AllDay {
             first_day,
