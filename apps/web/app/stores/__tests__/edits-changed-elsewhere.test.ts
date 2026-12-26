@@ -174,6 +174,15 @@ it.each(['single', 'series'])('stops a pending %s delete when the edit ahead of 
   expect(item.shown()).toEqual([await item.read()])
 })
 
+it('keeps the series intact when deleting this and future occurrences fails', async () => {
+  const item = await bothDevicesShow('event', daily)
+  server.writeDenied.add(useEtebaseStore.getState().itemCollectionMap.get(item.id)!)
+  const before = useCalendarStore.getState().events[0]
+
+  expect(await useCalendarStore.getState().deleteRecurringEvent(item.id, 'this_and_future', occurrence)).toBe('failed')
+  expect(useCalendarStore.getState().events).toEqual([before])
+})
+
 describe.each(['event', 'task'] as const)('an %s another device changed', (kind) => {
   it('is not overwritten by a save made on the older version, and the next save keeps both', async () => {
     const item = await bothDevicesShow(kind)

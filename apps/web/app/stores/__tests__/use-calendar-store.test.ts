@@ -191,6 +191,7 @@ describe('useCalendarStore anchor preservation (#886)', () => {
       timezone: 'Asia/Tokyo',
     })
     useCalendarStore.setState({ events: [master] })
+    savingAccount()
 
     await useCalendarStore.getState().deleteRecurringEvent(
       master.id,
@@ -766,6 +767,7 @@ describe('useCalendarStore "this and future" keeps the previous occurrence', () 
     if (action === 'edit') {
       await useCalendarStore.getState().updateRecurringEvent(master.id, { title: 'Changed' }, 'this_and_future', instance)
     } else {
+      savingAccount()
       await useCalendarStore.getState().deleteRecurringEvent(master.id, 'this_and_future', instance)
     }
     const events = useCalendarStore.getState().events

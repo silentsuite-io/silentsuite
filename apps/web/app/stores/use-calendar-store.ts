@@ -1077,7 +1077,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
         // Sync to Etebase
-        return persistEventUpdate(updatedMaster, targetId)
+        return persistEventUpdate(updatedMaster, targetId, master.calendarId, { opened: openedMaster, before: master })
       }
       case 'all':
         return get().deleteEvent(id, openedMaster)
