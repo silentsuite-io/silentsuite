@@ -163,6 +163,7 @@ def full_snapshot(grant):
         "fresh": is_fresh,
         "zone": grant.zone,
         "kinds": [kind for _, kind in source_specs(grant)],
+        "calendarNames": grant.calendar_names,
         "accessLevel": grant.access_level,
         "resourcesBySource": groups,
         "resources": groups.get(0, []),

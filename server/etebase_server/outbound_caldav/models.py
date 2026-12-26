@@ -37,6 +37,8 @@ class Grant(models.Model):
     # Full detail only. Keep the chosen order and retain missing source UIDs so
     # a deleted collection invalidates the publication instead of shrinking it.
     extra_sources = models.JSONField(default=list)
+    # Owner-approved display names in source order, never refreshed from live metadata.
+    calendar_names = models.JSONField(default=list, db_default=[])
     access_level = models.CharField(max_length=10, default="read_write")
     publish_failure = models.CharField(max_length=20, blank=True)
     # {calendar uid: stoken uid} at the last publication, busy-add or copy.

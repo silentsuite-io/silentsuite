@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import timedelta
 from uuid import uuid4
@@ -167,7 +168,9 @@ def test_only_pickup_releases_a_grant(client, owner, monkeypatch):
     _, source, headers = owner
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    data, grant, finish = prepare(client, owner)
+    name = "Synthetic paired 961"
+    data, grant, finish = prepare(client, owner, calendarNames=[name])
+    assert name not in str(grant) and "calendarNames" not in grant
     url = f"{BASE}/grants/{grant['id']}"
     row = Grant.objects.get()
     # Even knowledge of a matching verifier must not permit early DAV access.
@@ -210,13 +213,15 @@ def test_only_pickup_releases_a_grant(client, owner, monkeypatch):
         return client.request(
             "PROPFIND", login["collections"][0]["davPath"], headers={"Depth": "0"},
             auth=(login["username"], login["password"]),
-        ).status_code
+        )
 
-    assert discover() == 503
-    check(client.post(url + "/publish", headers=headers, json=guard(grant) | {"full": []}), 200)
-    assert discover() == 207
+    assert discover().status_code == 503
+    published = check(client.post(url + "/publish", headers=headers, json=guard(grant) | {"full": []}), 200)
+    assert name not in str(published)
+    result = discover()
+    assert result.status_code == 207 and name in result.text
     check(client.delete(url + "?kinds=1", headers=headers), 204)
-    assert discover() == 401
+    assert discover().status_code == 401
     assert dav_store.authenticate(login["username"], login["password"]) is None
 
 
@@ -421,7 +426,7 @@ def test_pairing_migration_preserves_existing_grants(client, owner, _backend):
             owner_id=owner[0].pk, source_id=owner[1].pk, mode="full", label="Existing", zone="UTC",
             username=_uid("grant"), salt=bytes(32), verifier=bytes(32),
         )
-        MigrationExecutor(connection).migrate([LATEST])
+        MigrationExecutor(connection).migrate(LATEST)
         assert not Pairing.objects.exists()
         _, _, finish = prepare(client, owner)
         with pytest.raises(RuntimeError, match="Drain outstanding"):
@@ -430,4 +435,34 @@ def test_pairing_migration_preserves_existing_grants(client, owner, _backend):
         MigrationExecutor(connection).migrate([previous])
         assert old.get_model("outbound_caldav", "Grant").objects.get().pk == grant.pk
     finally:
-        MigrationExecutor(connection).migrate([LATEST])
+        MigrationExecutor(connection).migrate(LATEST)
+
+
+def test_calendar_name_body_limits(client, owner, settings, monkeypatch):
+    user, source, headers = owner
+    monkeypatch.setattr(settings, "ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED", True, raising=False)
+    decision = review(client, headers, start(client))
+    sources = [source] + [_add_collection(user) for _ in range(7)]
+    for row in sources:
+        row.uid = row.main_item.uid = row.uid.ljust(43, "x")
+        row.main_item.save(update_fields=["uid"])
+        row.save(update_fields=["uid"])
+    names = [str(i) + '"\\' + "📅" * 125 for i in range(8)]
+    share = selection(source, label="📅" * 100, zone="America/Argentina/Buenos_Aires", calendarNames=names,
+                      sources=[dict(uid=row.uid, kind="events") for row in sources])
+    v2 = dict(share, sources=[dict(uid=row.uid, origin="native", epoch=None) for row in sources],
+              durable=True, destination=None)
+    headers = headers | {"Content-Type": "application/json"}
+    for path, body in (
+        (BASE + "/grants?kinds=1", share),
+        (BASE + "/grants-v2", v2),
+        (ROOT + "/prepare?kinds=1", decision | {"share": share}),
+    ):
+        raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        assert 4096 < len(raw) <= 8192
+        check(client.post(path, headers=headers, content=raw.ljust(8193)), 413, "capacity")
+        issued = check(client.post(path, headers=headers, content=raw.ljust(8192)), 201)
+        assert Grant.objects.get(pk=issued["grant"]["id"]).calendar_names == names
+        assert "calendarNames" not in str(issued)
+    for verb in ("lookup", "deny", "finish"):
+        check(client.post(f"{ROOT}/{verb}?kinds=1", headers=headers, content=b"x" * 4097), 413, "capacity")
