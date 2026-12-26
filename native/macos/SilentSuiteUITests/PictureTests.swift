@@ -45,25 +45,10 @@ final class PictureTests: AppTestCase {
         take("calendar-hidden")
         app.checkBoxes["Work"].click()
         menu("shell-theme-menu", "Toggle theme", "System")
-        menu("shell-account-menu", "User menu", "Log out")
-        app.buttons["Sync now"].hover()
-        take("shell-sync", keepsPointer: true)
-        app.buttons["Contacts"].hover()
-        take("shell-hover-navigation", keepsPointer: true)
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
         func focused(_ label: String) -> Bool {
             XCUIApplication().debugDescription.split(separator: "\n").contains {
                 $0.contains("label: '\(label)'") && $0.contains("Keyboard Focused")
             }
-        }
-        for _ in 0..<40 where !focused("Contacts") {
-            app.typeKey(.tab, modifierFlags: [])
-        }
-        XCTAssertTrue(focused("Contacts"), app.debugDescription)
-        take("shell-focus-navigation")
-
-        for _ in 0..<12 where !focused("Toggle theme") {
-            app.typeKey(.tab, modifierFlags: [])
         }
         XCTAssertTrue(focused("Toggle theme"), app.debugDescription)
         app.typeKey(.return, modifierFlags: [])
@@ -75,6 +60,18 @@ final class PictureTests: AppTestCase {
         app.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(app.buttons["System"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(focused("User menu"), app.debugDescription)
+
+        menu("shell-account-menu", "User menu", "Log out")
+        app.buttons["Sync now"].hover()
+        take("shell-sync", keepsPointer: true)
+        app.buttons["Contacts"].hover()
+        take("shell-hover-navigation", keepsPointer: true)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
+        for _ in 0..<40 where !focused("Contacts") {
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        XCTAssertTrue(focused("Contacts"), app.debugDescription)
+        take("shell-focus-navigation")
 
         let pages = [("tasks", "Tasks"), ("notes", "Notes"), ("contacts", "Contacts"), ("calendar", "Calendar")]
         for (name, page) in pages.dropLast() {
