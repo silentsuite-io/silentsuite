@@ -541,6 +541,75 @@ def test_switch_off_interrupted_after_save_leaves_only_a_harmless_key(data_dir, 
     assert restore_session(stored(creds_path)) == SESSION
 
 
+def switch_off_without_folder_sync(data_dir, creds_path, monkeypatch):
+    """Turn the switch off while the folder sync fails; returns the sealed file from before."""
+    enable(data_dir)
+    write_legacy(creds_path, {ALICE: SESSION})
+    sealed_file = creds_path.read_bytes()
+    enable(data_dir, False)
+    session_key.reset_cache()
+
+    def refuse(_directory):
+        raise OSError("synthetic sync failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config, "_fsync_directory", refuse)
+        session_key.migrate(Credentials(str(creds_path)))
+    session_key.reset_cache()
+    return sealed_file
+
+
+def test_switch_off_keeps_the_key_when_the_folder_sync_fails(data_dir, creds_path, keyring, monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING):
+        sealed_file = switch_off_without_folder_sync(data_dir, creds_path, monkeypatch)
+
+    assert stored(creds_path) == SESSION
+    (key,) = session_keys(keyring).values()
+    assert "The session key is kept" in caplog.text
+    for private in (key, SESSION, ALICE, str(data_dir), session_key.key_id(str(creds_path), ALICE)):
+        assert private not in caplog.text
+
+    # A power loss brings back the sealed file: it still opens, and the next start finishes the change.
+    creds_path.write_bytes(sealed_file)
+    assert restore_session(stored(creds_path)) == SESSION
+    session_key.migrate(Credentials(str(creds_path)))
+
+    assert stored(creds_path) == SESSION
+    assert session_keys(keyring) == {}
+
+
+def test_key_kept_after_a_failed_sync_is_reused_and_then_deleted(data_dir, creds_path, keyring, monkeypatch):
+    switch_off_without_folder_sync(data_dir, creds_path, monkeypatch)
+    kept = session_keys(keyring)
+    assert len(kept) == 1
+    keyring.calls.clear()
+    session_key.migrate(Credentials(str(creds_path)))  # The next start, still off.
+    assert keyring.calls == []
+
+    enable(data_dir)
+    session_key.migrate(Credentials(str(creds_path)))
+    assert session_key.is_sealed(stored(creds_path))
+    assert session_keys(keyring) == kept
+
+    enable(data_dir, False)
+    session_key.migrate(Credentials(str(creds_path)))
+    assert stored(creds_path) == SESSION
+    assert session_keys(keyring) == {}
+
+
+def test_switch_off_deletes_the_key_where_folders_cannot_be_synced(data_dir, creds_path, keyring, monkeypatch):
+    """Windows has no folder sync; that is not a failed one."""
+    enable(data_dir)
+    write_legacy(creds_path, {ALICE: SESSION})
+    enable(data_dir, False)
+    monkeypatch.setattr(config, "_fsync_directory", lambda _directory: False)
+
+    session_key.migrate(Credentials(str(creds_path)))
+
+    assert stored(creds_path) == SESSION
+    assert session_keys(keyring) == {}
+
+
 def test_switch_off_with_locked_store_keeps_sealed_session(data_dir, creds_path, keyring):
     enable(data_dir)
     write_legacy(creds_path, {ALICE: SESSION})
@@ -754,7 +823,8 @@ def test_sign_out_succeeds_when_the_key_cannot_be_deleted(data_dir, creds_path, 
 
     assert result.existed is True
     assert ALICE not in json.loads(creds_path.read_text())["users"]
-    assert "session key" in caplog.text
+    assert "Could not delete the session key" in caplog.text
+    assert "while session key protection is on" in caplog.text
 
 
 def test_sign_out_ends_the_sealed_session_on_the_server(
@@ -778,6 +848,29 @@ def test_sign_out_of_old_format_session_with_switch_off_never_touches_the_store(
     accounts.logout_account(ALICE)
 
     assert keyring.calls == []
+
+
+@pytest.mark.parametrize("protection_on", [False, True])
+def test_sign_out_with_a_key_kept_after_a_failed_sync(
+    data_dir, creds_path, keyring, isolated_accounts, monkeypatch, protection_on,
+):
+    switch_off_without_folder_sync(data_dir, creds_path, monkeypatch)
+    kept = session_keys(keyring)
+    assert len(kept) == 1
+    enable(data_dir, protection_on)
+
+    assert accounts.logout_account(ALICE).existed is True
+
+    assert ALICE not in json.loads(creds_path.read_text())["users"]
+    assert session_keys(keyring) == ({} if protection_on else kept)
+
+    # Signing in again works either way, and a sign-out with the setting on leaves no key.
+    enable(data_dir)
+    write_legacy(creds_path, {ALICE: SESSION})
+    session_key.reset_cache()
+    assert restore_session(stored(creds_path)) == SESSION
+    accounts.logout_account(ALICE)
+    assert session_keys(keyring) == {}
 
 
 def test_sign_in_again_after_sign_out_works(data_dir, creds_path, keyring, isolated_accounts):

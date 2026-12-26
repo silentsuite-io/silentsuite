@@ -6,6 +6,7 @@ import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays
 import { useLocale, useTranslations } from 'next-intl'
 import { LabelEditor } from '@/app/components/LabelEditor'
 import { useCalendarStore, type CalendarSaveError, type CalendarSaveOutcome, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
+import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -19,10 +20,11 @@ import { BirthdayContactLink } from './BirthdayContactLink'
 import { RecurrencePicker } from './RecurrencePicker'
 import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDialog'
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
-import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, validStartWallClock } from '@silentsuite/core'
-import { useNotifications } from '@/app/providers/notification-provider'
+import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { dateFormatExample, formatDate, formatEventDateInput, formatLocale, parseEventDateInput } from '@/app/lib/date'
+import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
+import { TimeInput } from '@/app/components/time-input'
+import { NotificationPrompt } from '@/app/components/notification-prompt'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
 import { Globe } from 'lucide-react'
 import {
@@ -93,7 +95,6 @@ import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 
-type EventTimeFormat = '12h' | '24h'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -134,58 +135,7 @@ function formatTimeForInput(date: Date, tz: string | undefined): string {
   return formatTimeForInputInZone(date, resolveTimeZone(tz) ?? 'UTC')
 }
 
-function normalizeTimeFormat(timeFormat: string): EventTimeFormat {
-  return timeFormat === '24h' ? '24h' : '12h'
-}
-
-export function formatEventTimeInput(value: string, timeFormat: string): string {
-  const match = /^(\d{2}):(\d{2})$/.exec(value)
-  if (!match) return value
-
-  const hour = Number(match[1])
-  const minute = Number(match[2])
-  if (hour > 23 || minute > 59) return value
-
-  if (normalizeTimeFormat(timeFormat) === '24h') {
-    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-  }
-
-  const meridiem = hour >= 12 ? 'PM' : 'AM'
-  const displayHour = hour % 12 === 0 ? 12 : hour % 12
-  return `${displayHour}:${String(minute).padStart(2, '0')} ${meridiem}`
-}
-
-export function parseEventTimeInput(input: string, timeFormat: string): string | null {
-  const value = input.trim().replace(/\s+/g, ' ')
-  if (!value) return null
-
-  const meridiemMatch = /^(\d{1,2})(?::([0-5]\d))?\s*([ap])\.?m\.?$/i.exec(value)
-  if (meridiemMatch) {
-    const rawHour = Number(meridiemMatch[1])
-    const minute = Number(meridiemMatch[2] ?? '00')
-    if (rawHour < 1 || rawHour > 12) return null
-    const meridiem = meridiemMatch[3]!.toLowerCase()
-    const hour = meridiem === 'p' ? (rawHour % 12) + 12 : rawHour % 12
-    return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-  }
-
-  const twentyFourHourMatch = /^(\d{1,2}):([0-5]\d)$/.exec(value)
-  if (!twentyFourHourMatch) return null
-
-  const hour = Number(twentyFourHourMatch[1])
-  const minute = Number(twentyFourHourMatch[2])
-  if (hour > 23) return null
-
-  if (normalizeTimeFormat(timeFormat) === '12h' && hour >= 1 && hour <= 12) {
-    return null
-  }
-
-  // 12-hour users may still paste or type a stored 24-hour HH:mm value;
-  // normalize it back to storage format and let the display formatter add AM/PM.
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-}
-
-export { dateFormatExample, formatEventDateInput, parseEventDateInput }
+export { dateFormatExample, formatEventDateInput, formatEventTimeInput, parseEventDateInput, parseEventTimeInput }
 
 const PRESET_ALARM_MINUTES = ['0', '5', '15', '30', '60', '1440'] as const
 
@@ -193,18 +143,44 @@ function isPresetAlarm(value: string): boolean {
   return PRESET_ALARM_MINUTES.includes(value as typeof PRESET_ALARM_MINUTES[number])
 }
 
-function normalizeAlarmMinutes(value: string): string | null {
+const DAY_MINUTES = 1440
+const ALL_DAY_REMINDER_DAYS = [0, 1, 2, 7]
+const ALL_DAY_REMINDER_TIME = 9 * 60
+
+/** An all-day event starts at midnight, so a reminder during the day itself has negative minutes. */
+function normalizeAlarmMinutes(value: string, allDay: boolean): string | null {
   const minutes = Number(value)
-  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 525600) return null
+  if (!Number.isInteger(minutes) || minutes <= (allDay ? -DAY_MINUTES : -1) || minutes > 525600) return null
   return String(minutes)
 }
 
-function alarmToVAlarm(minutes: string, title: string): VAlarm | null {
-  const normalized = normalizeAlarmMinutes(minutes)
+/** Minutes before midnight as the day and time of an all-day reminder: 360 is the day before at 18:00. */
+function allDayReminder(value: string): { days: number; time: string } {
+  const minutes = Number(value)
+  const days = Math.max(0, Math.ceil(minutes / DAY_MINUTES))
+  const time = days * DAY_MINUTES - minutes
+  return { days, time: `${String(Math.floor(time / 60)).padStart(2, '0')}:${String(time % 60).padStart(2, '0')}` }
+}
+
+function allDayMinutes(days: number, time: string): string {
+  const [hour, minute] = time.split(':').map(Number)
+  return String(days * DAY_MINUTES - hour! * 60 - minute!)
+}
+
+/** The same reminder after All day is switched. Minutes before a time mean nothing at midnight, so they become 09:00. */
+function switchAllDay(value: string, allDay: boolean): string {
+  if (!allDay) return String(allDayReminder(value).days * DAY_MINUTES)
+  return String(Math.floor(Number(value) / DAY_MINUTES) * DAY_MINUTES - ALL_DAY_REMINDER_TIME)
+}
+
+function alarmToVAlarm(minutes: string, title: string, allDay: boolean): VAlarm | null {
+  const normalized = normalizeAlarmMinutes(minutes, allDay)
   if (!normalized) return null
   return {
     action: 'DISPLAY' as const,
     trigger: buildAlarmTrigger(Number(normalized)),
+    // Other clients still get a standard duration. Distinguish a chosen clock time from an imported interval.
+    ...(allDay ? { triggerParams: { 'X-SILENTSUITE-LOCAL': 'TRUE' } } : {}),
     description: title.trim(),
   }
 }
@@ -213,22 +189,24 @@ interface AlarmRow {
   value: string | null
   initial: string | null
   source?: VAlarm
+  /** The value to return to when All day is switched back. */
+  switched?: string
 }
 
 const NO_ALARMS: VAlarm[] = []
 
-function alarmRow(alarm: VAlarm): AlarmRow {
+function alarmRow(alarm: VAlarm, allDay: boolean): AlarmRow {
   const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
   const minutes = parseAlarmTriggerMinutes(alarm.trigger)
   const value = alarm.action.toUpperCase() === 'DISPLAY' && (!param('RELATED') || param('RELATED') === 'START')
-    && (!param('VALUE') || param('VALUE') === 'DURATION') && minutes !== null && Number.isInteger(minutes)
-    && minutes >= 0 && minutes <= 525600 ? String(minutes) : null
+    && (!param('VALUE') || param('VALUE') === 'DURATION') && minutes !== null
+    ? normalizeAlarmMinutes(String(minutes), allDay) : null
   return { value, initial: value, source: alarm }
 }
 
-function rowAlarm(row: AlarmRow, title: string): VAlarm | null {
+function rowAlarm(row: AlarmRow, title: string, allDay: boolean): VAlarm | null {
   if (row.source && row.value === row.initial) return row.source
-  return row.value === null ? null : alarmToVAlarm(row.value, title)
+  return row.value === null ? null : alarmToVAlarm(row.value, title, allDay)
 }
 
 function formatDateForInput(date: Date, tz: string | undefined): string {
@@ -359,7 +337,6 @@ export function EventDialog({
   const managedCalendarIds = useManagedBirthdayCalendarIds()
   // A generated birthday changes only through its contact, so its dialog is read-only.
   const isManagedEvent = mode === 'edit' && Boolean(event?.calendarId && managedCalendarIds.includes(event.calendarId))
-  const notifications = useNotifications()
   const t = useTranslations('Labels')
   const te = useTranslations('CalendarEditor')
   const tr = useTranslations('CalendarEditorReminders')
@@ -368,7 +345,8 @@ export function EventDialog({
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
-  const userTz = resolveUserTimezone(defaultTimezonePref)
+  // Kept while the dialog is open: a device zone change must not reinterpret the times typed so far.
+  const userTz = useMemo(() => resolveUserTimezone(defaultTimezonePref), [defaultTimezonePref])
   const defaultTimezone = userTz
 
   // ---------------------------------------------------------------------------
@@ -483,8 +461,10 @@ export function EventDialog({
     formEvent ? (formEvent.categories ?? []) : [],
   )
   const [alarms, setAlarms] = useState<AlarmRow[]>(() => {
-    if (isEdit) return openedAlarms.map(alarmRow)
-    return defaultReminder !== 'none' ? [{ value: defaultReminder, initial: defaultReminder }] : []
+    if (isEdit) return openedAlarms.map((alarm) => alarmRow(alarm, initialIsAllDay))
+    if (defaultReminder === 'none') return []
+    const value = initialIsAllDay ? switchAllDay(defaultReminder, true) : defaultReminder
+    return [{ value, initial: value }]
   })
 
   // Timezone state — per-event override, defaults to user preference
@@ -645,6 +625,12 @@ export function EventDialog({
   const savingScope = useRef(false)
   // Keep the dialog and its input when a save needs the user to retry.
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Escape closes the dialog during a save; a failure is then said in a toast.
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => { closed.current = true }
+  }, [])
 
   // Scope dialog state (recurring edit/delete)
   const [scopeDialog, setScopeDialog] = useState<{
@@ -749,6 +735,26 @@ export function EventDialog({
    * (offline) save says so; the event is opened again to send once it has synced. A write that did
    * not happen is said, and the editor stays open with what was typed.
    */
+  /** The version of the event the person has seen: as opened, or as a message here pointed out. */
+  const seen = useRef(event)
+  const sayNotSaved = useCallback((outcome: CalendarSaveOutcome) => {
+    const { events, openEventDeleted } = useCalendarStore.getState()
+    const live = events.find((e) => e.id === event?.id)
+    if (live && outcome === 'conflict') seen.current = live
+    const message = te(!live && openEventDeleted?.id === event?.id ? 'deletedElsewhere'
+      : outcome === 'conflict' ? 'changedElsewhere' : 'notSaved')
+    setSaveError(message)
+    return message
+  }, [event, te])
+  /** Whether a sync changed what `patch` would replace, or deleted the event; it is then said. */
+  const overtaken = useCallback((patch: Partial<CalendarEvent>): boolean => {
+    const { events, openEventDeleted } = useCalendarStore.getState()
+    const live = events.find((e) => e.id === event?.id)
+    if (live ? !changedSinceOpened<CalendarEvent>(seen.current!, live, patch) : openEventDeleted?.id !== event?.id) return false
+    sayNotSaved('conflict')
+    return true
+  }, [event, sayNotSaved])
+
   const finishInvitation = useCallback((outcome: CalendarSaveOutcome, spec: DeliverySpec, detached = false) => {
     if (!isCurrentAccountEpoch(openedEpoch)) return
     if (outcome === 'conflict' || outcome === 'failed') {
@@ -865,7 +871,7 @@ export function EventDialog({
 
         // Compare alarms
         const eventAlarms: VAlarm[] = alarms
-          .map((row) => rowAlarm(row, title))
+          .map((row) => rowAlarm(row, title, allDay))
           .filter((a): a is VAlarm => a !== null)
         if (!hostedLink && (eventAlarms.length !== openedAlarms.length || eventAlarms.some((alarm, i) => alarm !== openedAlarms[i]))) {
           patch.alarms = eventAlarms
@@ -940,7 +946,15 @@ export function EventDialog({
         }
 
         if (isConnected) await updateEvent(event.id, formPatch, event)
-        else await updateEvent(event.id, formPatch)
+        else {
+          if (overtaken(formPatch)) return
+          const outcome = await updateEvent(event.id, formPatch)
+          if (!isCurrentAccountEpoch(openedEpoch)) return
+          if (outcome === 'conflict' || outcome === 'failed') {
+            sayNotSaved(outcome)
+            return
+          }
+        }
       } else {
         const { start, effectiveEnd } = resolveTimes(undefined, initialInputs, typed)
         const invitingNew = inviting && guests.length > 0
@@ -963,7 +977,7 @@ export function EventDialog({
             timezone,
             calendarId: selectedCalendarId,
             alarms: hostedCreate ? [] : alarms
-              .map((row) => rowAlarm(row, title))
+              .map((row) => rowAlarm(row, title, allDay))
               .filter((a): a is VAlarm => a !== null),
             ...(revision ? { unknownProperties: withInvitation(undefined, revision) } : {}),
           })
@@ -1039,6 +1053,8 @@ export function EventDialog({
     organizer,
     openedInvitation,
     finishInvitation,
+    overtaken,
+    sayNotSaved,
     target,
   ])
 
@@ -1048,6 +1064,10 @@ export function EventDialog({
 
   const handleDelete = useCallback(async () => {
     if (!isEdit || !canDelete || !isCurrentAccountEpoch(openedEpoch)) return
+    if (useCalendarStore.getState().openEventDeleted?.id === event.id) {
+      onClose()
+      return
+    }
 
     const cancelling = inviteEligible && inviteAccess.kind === 'on' && isInvitedEvent(event)
     if (isRecurringNow) {
@@ -1212,8 +1232,27 @@ export function EventDialog({
         const chosenScope = seriesUntouched ? 'this' : scope
         setScopeDialog(null)
         if (chosenScope === 'all' && !isConnected) {
-          void updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate)
-          onClose()
+          if (overtaken(patch)) return
+          savingScope.current = true
+          setSaving(true)
+          setSaveError(null)
+          try {
+            // Offline moves can try the queue only without an opened revision. The store still
+            // keeps the listed series for rollback if the queue refuses the move.
+            const listed = patch.calendarId !== undefined && !navigator.onLine
+              ? undefined : useCalendarStore.getState().events.find((e) => e.id === event.id)
+            const outcome = await updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate, listed)
+            if (!isCurrentAccountEpoch(openedEpoch)) return
+            if (outcome === 'conflict' || outcome === 'failed') {
+              const message = sayNotSaved(outcome)
+              if (closed.current) showErrorToast(message)
+            } else onClose()
+          } catch {
+            if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
+          } finally {
+            savingScope.current = false
+            setSaving(false)
+          }
           return
         }
 
@@ -1264,6 +1303,8 @@ export function EventDialog({
       ownOverride,
       inviteAccess.kind,
       finishInvitation,
+      overtaken,
+      sayNotSaved,
     ],
   )
 
@@ -1358,7 +1399,10 @@ export function EventDialog({
   }, [dateFormat, endDate, endDateError])
 
   const handleAllDayToggle = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setAllDay(e.target.checked)
+    const next = e.target.checked
+    setAllDay(next)
+    setAlarms((prev) => prev.map((row) => row.value === null ? row
+      : { ...row, value: row.switched ?? switchAllDay(row.value, next), switched: row.value }))
   }, [])
 
   // ---------------------------------------------------------------------------
@@ -1484,8 +1528,8 @@ export function EventDialog({
                 <p className="mt-2 text-center text-xs text-red-500" role="alert">
                   {saveError}
                 </p>
-                {/* Being offline is not a failure to report. */}
-                {saveError !== te('connectBeforeSaving') && (
+                {/* Being offline, or another device's change, is not a failure to report. */}
+                {!(['connectBeforeSaving', 'changedElsewhere', 'deletedElsewhere'] as const).some((key) => saveError === te(key)) && (
                   <div className="text-center"><ReportFailureLink code="event_save_failed" newTab /></div>
                 )}
               </>
@@ -1745,12 +1789,14 @@ export function EventDialog({
                       value={recurrenceRule}
                       onChange={setRecurrenceRule}
                       disabled={!canWrite || isConnected || hostedCreate}
-                      allDay={allDay}
+                      // A date in another time form than its series leaves the series in its own form.
+                      allDay={ownForm ? event.allDay : allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
-                      timeZone={isEdit && !zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)
+                      timeZone={isEdit && (ownForm || (!zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)))
                         ? (event.timezone ?? (event.floating ? undefined : 'UTC'))
                         : timezone}
+                      lastDay={isEdit ? recurrenceLastDay(event) : undefined}
                     />
                   </div>
                 </div>
@@ -1799,7 +1845,10 @@ export function EventDialog({
                   {canWrite && !isConnected && (
                     <button
                       type="button"
-                      onClick={() => setAlarms((prev) => [...prev, { value: '15', initial: '15' }])}
+                      onClick={() => {
+                        const value = allDay ? switchAllDay('15', true) : '15'
+                        setAlarms((prev) => [...prev, { value, initial: value }])
+                      }}
                       className={`rounded-full border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 ${buttonFocusRing}`}
                     >
                       {tr('add')}
@@ -1816,6 +1865,51 @@ export function EventDialog({
                 {alarms.map((row, i) => {
                   const alarm = row.value
                   if (alarm === null) return <p key={i} className="text-sm text-[rgb(var(--muted))]">{tr('importedKept')}</p>
+                  const removeButton = (
+                  <button
+                    type="button"
+                    onClick={() => setAlarms((prev) => prev.filter((_, j) => j !== i))}
+                    disabled={!canWrite || isConnected}
+                    className={`self-start rounded-full p-2 text-[rgb(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
+                    aria-label={tr('remove')}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                  )
+                  if (allDay) {
+                    const { days, time } = allDayReminder(alarm)
+                    const change = (nextDays: number, nextTime: string) => {
+                      const value = allDayMinutes(nextDays, nextTime)
+                      setAlarms((prev) => prev.map((current, j) => (j === i ? { ...current, value, switched: undefined } : current)))
+                    }
+                    const dayOptions = ALL_DAY_REMINDER_DAYS.includes(days) ? ALL_DAY_REMINDER_DAYS : [...ALL_DAY_REMINDER_DAYS, days]
+                    return (
+                      <div key={i} className="flex items-start gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2">
+                        <select
+                          value={days}
+                          onChange={(e) => change(Number(e.target.value), time)}
+                          disabled={!canWrite || isConnected}
+                          aria-label={tr('reminderNumber', { number: i + 1 })}
+                          className={`min-w-0 flex-1 ${compactFieldClass} ${disabledClass}`}
+                        >
+                          {dayOptions.map((option) => (
+                            <option key={option} value={option}>
+                              {option === 0 ? tr('onTheDay') : option === 1 ? tr('dayBefore') : option === 7 ? tr('weekBefore') : tr('daysBefore', { count: option })}
+                            </option>
+                          ))}
+                        </select>
+                        <TimeInput
+                          value={time}
+                          onChange={(next) => { if (next) change(days, next) }}
+                          required
+                          readOnly={!canWrite || isConnected}
+                          aria-label={tr('reminderTime', { number: i + 1 })}
+                          className={`${timeFormat === '24h' ? 'w-20' : 'w-28'} ${compactFieldClass} ${disabledClass}`}
+                        />
+                        {removeButton}
+                      </div>
+                    )
+                  }
                   const isCustomAlarm = !isPresetAlarm(alarm)
                   return (
                   <div key={i} className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2 sm:flex-row sm:items-start">
@@ -1823,7 +1917,7 @@ export function EventDialog({
                       value={isCustomAlarm ? 'custom' : alarm}
                       onChange={(e) => {
                         const next = [...alarms]
-                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value }
+                        next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value, switched: undefined }
                         setAlarms(next)
                       }}
                       disabled={!canWrite || isConnected}
@@ -1848,12 +1942,12 @@ export function EventDialog({
                           value={alarm}
                           onChange={(e) => {
                             const next = [...alarms]
-                            next[i] = { ...next[i]!, value: e.target.value }
+                            next[i] = { ...next[i]!, value: e.target.value, switched: undefined }
                             setAlarms(next)
                           }}
                           onBlur={(e) => {
                             const next = [...alarms]
-                            next[i] = { ...next[i]!, value: normalizeAlarmMinutes(e.target.value) ?? '15' }
+                            next[i] = { ...next[i]!, value: normalizeAlarmMinutes(e.target.value, false) ?? '15' }
                             setAlarms(next)
                           }}
                           aria-label={tr('customMinutesLabel', { number: i + 1 })}
@@ -1866,33 +1960,12 @@ export function EventDialog({
                     {!isCustomAlarm && (
                       <span className="sr-only">{alarmLabel(alarm)}</span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setAlarms((prev) => prev.filter((_, j) => j !== i))}
-                      disabled={!canWrite || isConnected}
-                      className={`self-start rounded-full p-2 text-[rgb(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
-                      aria-label={tr('remove')}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+                    {removeButton}
                   </div>
                   )
                 })}
 
-                {alarms.length > 0 && notifications.permission === 'default' && (
-                  <div className="flex flex-col gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="text-sm text-amber-700 dark:text-amber-300">
-                      {tr('allowPrompt')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void notifications.requestPermission()}
-                      className={`rounded-full bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-600 ${buttonFocusRing}`}
-                    >
-                      {tr('allow')}
-                    </button>
-                  </div>
-                )}
+                {alarms.length > 0 && <NotificationPrompt />}
               </section>}
 
               {/* Description */}

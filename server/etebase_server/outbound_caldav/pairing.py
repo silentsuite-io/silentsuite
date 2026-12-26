@@ -4,7 +4,6 @@ import hmac
 import math
 import secrets
 from datetime import timedelta
-from ipaddress import ip_address
 
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Q, Subquery
@@ -44,12 +43,10 @@ def digest(purpose, value):
 
 def source_digest(address):
     try:
-        ip = ip_address(address)
+        _, ip = mfa_service.rate_limit_address(address)
     except ValueError:
         raise ShareError(503, "unavailable", retry=1) from None
-    if ip.version == 6:
-        ip = ip.ipv4_mapped or ip
-    return digest("ip", ip.packed[:8] if ip.version == 6 else ip.packed).hex()
+    return digest("ip", ip.packed[:8]).hex()
 
 
 def prune_events(now):

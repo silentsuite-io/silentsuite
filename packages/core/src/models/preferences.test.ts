@@ -96,7 +96,7 @@ describe('synced preferences', () => {
       timeFormat: '12h',
       firstDayOfWeek: 'monday',
       defaultReminder: '15',
-      defaultTimezone: 'UTC',
+      defaultTimezone: 'system',
       dateFormat: 'system',
       feedbackPromptFirstSeenAt: 0,
       feedbackPromptLastShownAt: 0,
@@ -125,6 +125,18 @@ describe('synced preferences', () => {
 
     const invalid = createSyncedPreferences({ dayStartHour: 22, dayEndHour: 6 }, {}, 42);
     expect(getSyncedPreferenceValues(invalid)).toMatchObject({ dayStartHour: 7, dayEndHour: 23 });
+  });
+
+  it('treats a time zone nobody chose as the device zone', () => {
+    const saved = (updatedAt: number) => deserializePreferences(JSON.stringify({
+      schemaVersion: 1,
+      updatedAt: 20,
+      fields: { defaultTimezone: { value: 'UTC', updatedAt } },
+    }));
+
+    expect(getSyncedPreferenceValues(saved(0)).defaultTimezone).toBe('system');
+    expect(getSyncedPreferenceValues(saved(5)).defaultTimezone).toBe('UTC');
+    expect(getSyncedPreferenceValues(mergeSyncedPreferences([saved(5), saved(0)])).defaultTimezone).toBe('UTC');
   });
 
   it('merges by newest timestamp per field', () => {

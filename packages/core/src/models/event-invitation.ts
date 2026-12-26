@@ -11,7 +11,7 @@
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
 import { isUtcTimeZone, resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, inUtcForm, movedOccurrence, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
+import { fromVEvent, inUtcForm, movedOccurrence, overrideAt, parseICalDateValue, shiftRecurrenceExclusions, startForm, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 
@@ -318,6 +318,7 @@ function ruleUntil(rule: string): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
 const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -330,27 +331,15 @@ function offsetValue(ms: number): string {
   return `${sign}${pad(h)}${pad(m)}${s ? pad(s) : ''}`;
 }
 
-/**
- * A VTIMEZONE for `zone` from the platform's zone data, valid from `fromMs` to `toMs`: one
- * observance at the start and one per offset change, each with an explicit start (no rule), so it
- * holds for past and announced future changes alike.
- */
-export function generateVTimezone(zone: string, fromMs: number, toMs: number): string[] {
-  const from = Math.floor(fromMs / 1000) * 1000;
-  const observance = (at: number, before: number, after: number, daylight: boolean): string[] => [
-    daylight ? 'BEGIN:DAYLIGHT' : 'BEGIN:STANDARD',
-    `DTSTART:${civilValue(at + before, true)}`,
-    `TZOFFSETFROM:${offsetValue(before)}`,
-    `TZOFFSETTO:${offsetValue(after)}`,
-    daylight ? 'END:DAYLIGHT' : 'END:STANDARD',
-  ];
-  const lines = ['BEGIN:VTIMEZONE', `TZID:${zone}`];
-  const startOffset = zoneOffsetMs(zone, from);
-  lines.push(...observance(from, startOffset, startOffset, false));
+interface OffsetChange { at: number; before: number; after: number }
+
+/** Every offset change of `zone` after `from` up to `to` (whole seconds, ms), from the platform's zone data. */
+function offsetChanges(zone: string, from: number, to: number): OffsetChange[] {
+  const changes: OffsetChange[] = [];
   let at = from;
-  let offset = startOffset;
-  while (at < toMs) {
-    const next = Math.min(at + WEEK_MS, toMs);
+  let offset = zoneOffsetMs(zone, from);
+  while (at < to) {
+    const next = Math.min(at + WEEK_MS, to);
     const nextOffset = zoneOffsetMs(zone, next);
     if (nextOffset !== offset) {
       // Narrow the change to the second.
@@ -361,10 +350,101 @@ export function generateVTimezone(zone: string, fromMs: number, toMs: number): s
         if (zoneOffsetMs(zone, mid) === offset) lo = mid;
         else hi = mid;
       }
-      lines.push(...observance(hi, offset, nextOffset, nextOffset > offset));
+      changes.push({ at: hi, before: offset, after: nextOffset });
       offset = nextOffset;
     }
     at = next;
+  }
+  return changes;
+}
+
+function observance({ at, before, after }: OffsetChange, recurrence: string[] = []): string[] {
+  const kind = after > before ? 'DAYLIGHT' : 'STANDARD';
+  return [
+    `BEGIN:${kind}`,
+    `DTSTART:${civilValue(at + before, true)}`,
+    `TZOFFSETFROM:${offsetValue(before)}`,
+    `TZOFFSETTO:${offsetValue(after)}`,
+    ...recurrence,
+    `END:${kind}`,
+  ];
+}
+
+/**
+ * A VTIMEZONE for `zone` from the platform's zone data, valid from `fromMs` to `toMs`: one
+ * observance at the start and one per offset change, each with an explicit start (no rule), so it
+ * holds for past and announced future changes alike.
+ */
+export function generateVTimezone(zone: string, fromMs: number, toMs: number): string[] {
+  const from = Math.floor(fromMs / 1000) * 1000;
+  const offset = zoneOffsetMs(zone, from);
+  return [
+    'BEGIN:VTIMEZONE',
+    `TZID:${zone}`,
+    ...observance({ at: from, before: offset, after: offset }),
+    ...offsetChanges(zone, from, toMs).flatMap((change) => observance(change)),
+    'END:VTIMEZONE',
+  ];
+}
+
+const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const ZONE_YEARS_AHEAD = 20;
+/** Any date falls on a given weekday again within 12 years, so a rule that is only nearly right fails by then. */
+const MIN_RULE_YEARS = 12;
+
+/** The yearly rule the last of `changes` follow through `lastYear`, and the index it starts at; null without one. */
+function yearlyTail(changes: OffsetChange[], lastYear: number): { start: number; rule: string } | null {
+  const local = changes.map(({ at, before }) => new Date(at + before));
+  const last = local.at(-1)!;
+  let ordinals: number[] | undefined;
+  let start = changes.length;
+  while (start > 0) {
+    const date = local[start - 1]!;
+    if (date.getUTCFullYear() !== lastYear - (changes.length - start)
+      || date.getUTCMonth() !== last.getUTCMonth()
+      || date.getUTCDay() !== last.getUTCDay()
+      || date.getTime() % DAY_MS !== last.getTime() % DAY_MS) break;
+    const day = date.getUTCDate();
+    const days = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    const possible = [Math.ceil(day / 7), ...(day + 7 > days ? [-1] : [])];
+    const common: number[] = ordinals ? ordinals.filter((n) => possible.includes(n)) : possible;
+    if (common.length === 0) break;
+    ordinals = common;
+    start--;
+  }
+  if (!ordinals || changes.length - start < MIN_RULE_YEARS) return null;
+  return { start, rule: `RRULE:FREQ=YEARLY;BYMONTH=${last.getUTCMonth() + 1};BYDAY=${ordinals[0]}${WEEKDAYS[last.getUTCDay()]}` };
+}
+
+/**
+ * A VTIMEZONE named `tzid` with the rules of `zone`, for a calendar file that is kept: from the
+ * year before `firstYear` (2000 at the latest) with no end where the zone has a yearly rule, else
+ * for the next 20 years. An imported event keeps this definition, also when it is moved later, so
+ * it must not end with the exported dates as {@link generateVTimezone} does. It is kept once per
+ * event, hence yearly rules and date lists instead of one observance per change.
+ */
+export function generateLastingVTimezone(tzid: string, zone: string, firstYear: number): string[] {
+  const from = Date.UTC(Math.max(1900, Math.min(2000, firstYear - 1)), 0, 1);
+  const endYear = new Date().getUTCFullYear() + ZONE_YEARS_AHEAD;
+  const offset = zoneOffsetMs(zone, from);
+  const lines = ['BEGIN:VTIMEZONE', `TZID:${tzid}`, ...observance({ at: from, before: offset, after: offset })];
+  const groups = new Map<string, OffsetChange[]>();
+  for (const change of offsetChanges(zone, from, Date.UTC(endYear, 0, 1))) {
+    const key = `${change.before}|${change.after}`;
+    groups.set(key, [...(groups.get(key) ?? []), change]);
+  }
+  for (const changes of groups.values()) {
+    const tail = yearlyTail(changes, endYear - 1);
+    const listed = tail ? changes.slice(0, tail.start) : changes;
+    const first = listed[0];
+    if (first) {
+      // ical.js 2.2.1 reads only the first value per RDATE and skips DTSTART when RDATE is present.
+      const dates = listed.length > 1
+        ? listed.map(({ at, before }) => `RDATE:${civilValue(at + before, true)}`)
+        : [];
+      lines.push(...observance(first, dates));
+    }
+    if (tail) lines.push(...observance(changes[tail.start]!, [tail.rule]));
   }
   lines.push('END:VTIMEZONE');
   return lines;
@@ -564,7 +644,7 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
 }
 
 /**
- * The changed dates of an invited series whose start moved from `before` to `after`: each
+ * The changed dates of a series whose start moved from `before` to `after`: each
  * override's RECURRENCE-ID moves with its slot, by the same steps as the series' EXDATEs, so a date
  * keeps its own guests (or its emptied list) instead of naming a slot the series no longer has.
  * Only that line is rewritten; the date's own DTSTART and fields stay. Undefined when nothing
@@ -575,27 +655,14 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
  */
 export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, move?: RecurrenceMove): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
   if (!before.overrides?.length) return undefined;
-  let form: TimeForm;
-  try {
-    form = invitationTimeForm(after);
-    if (invitationTimeForm(before).kind === 'date' ? form.kind !== 'date' : form.kind === 'date') return undefined;
-  } catch {
-    return undefined;
-  }
+  if (before.allDay !== after.allDay) return undefined;
   let moved = false;
   /** With `move`: the override kept for each slot, by its instant. */
   const kept = new Map<number, number>();
   const dropped = new Set<number>();
   const overrides = before.overrides.map((block, blockIndex) => {
     const at = overrideRecurrenceId(before, block);
-    let depth = 0;
-    const index = block.findIndex((line) => {
-      if (/^BEGIN:/i.test(line)) depth++;
-      else if (/^END:/i.test(line)) depth--;
-      else return depth === 1 && /^RECURRENCE-ID[;:]/i.test(line);
-      return false;
-    });
-    if (!at || index === -1) return block;
+    if (!at) return block;
     let shifted: Date;
     if (move) {
       const slot = movedOccurrence(before, after, at, move);
@@ -611,15 +678,9 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, 
       shifted = shiftRecurrenceExclusions(before, before, after, [at])[0]!;
     }
     if (shifted.getTime() !== at.getTime()) moved = true;
-    // Other parameters (RANGE=THISANDFUTURE) say which dates the override is for: they stay.
-    const params = Object.entries(topLevelProperty(block, 'RECURRENCE-ID')!.params)
-      .filter(([name]) => name !== 'TZID' && name !== 'VALUE')
-      .map(([name, value]) => `;${name}=${value}`);
-    const next = [...block];
-    next[index] = timeProperty(`RECURRENCE-ID${params.join('')}`, shifted, form);
-    return next;
+    return overrideAt(block, shifted, after);
   });
-  return moved || dropped.size > 0 ? { overrides: overrides.filter((_, index) => !dropped.has(index)), overridesForm: storedForm(form) } : undefined;
+  return moved || dropped.size > 0 ? { overrides: overrides.filter((_, index) => !dropped.has(index)), overridesForm: startForm(after) } : undefined;
 }
 
 /** Every guest of a series: its own, and those invited to one of its dates only. */

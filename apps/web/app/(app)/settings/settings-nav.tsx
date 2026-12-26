@@ -3,15 +3,13 @@
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronRight } from 'lucide-react'
-import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/client'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { formatDaysLeft, useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
-import { appPageHref, isAndroidAppPage, isAndroidBundle } from '@/app/lib/android-bundle'
 import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
-type SettingsLink = { anchor?: string; label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
+type SettingsLink = { label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
 type SettingsGroup = { id: string; label: string; links: SettingsLink[] }
 
 // The desktop sidebar links Admin; the sidebar is hidden on phones, so the overview
@@ -24,19 +22,30 @@ const adminGroup: SettingsGroup = {
 
 function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const t = useTranslations('SettingsNavigation')
+  const navigation = useTranslations('Navigation')
+  const appearance = useTranslations('SettingsExperimental.Appearance')
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
-  const connected = useHostedEnabled(useHostedSession())
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   const settingsGroups: SettingsGroup[] = [
     {
       id: 'account',
       label: android('account'),
       links: [
-        { label: android('account'), href: '/settings/account', hint: isAndroidBundle || isDesktopBundle ? t('accountHint') : t('accountHintWithLanguage') },
+        { label: android('account'), href: '/settings/account', hint: t('accountHint') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
         { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
         { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
+      ],
+    },
+    {
+      id: 'preferences',
+      label: t('preferences'),
+      links: [
+        { label: t('region'), href: '/settings/region', hint: t('regionHint') },
+        { label: navigation('calendar'), href: '/settings/calendar', hint: t('calendarHint') },
+        { label: appearance('title'), href: '/settings/appearance', hint: isDesktopBundle ? t('desktopAppearanceHint') : t('appearanceHint') },
+        { label: t('extras'), href: '/settings/extras', hint: isDesktopBundle ? t('desktopExtrasHint') : t('extrasHint') },
       ],
     },
     {
@@ -44,7 +53,6 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       label: t('data'),
       links: [
         { label: t('sharing'), href: '/settings/sharing', hint: t('sharingHint') },
-        ...(connected ? [{ label: 'Connected calendars', href: '/settings/experimental', anchor: '#caldav-connections', hint: 'Manage CalDAV connections' }] : []),
         { label: 'Import', href: '/settings/import', hint: 'Calendars, tasks & contacts' },
         { label: 'Export', href: '/settings/export', hint: 'Download your data' },
       ],
@@ -77,14 +85,6 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   if (isIOSStore) {
     return settingsGroups.map(group => ({
       ...group, links: group.links.filter(link => isIOSPage(link.href)),
-    })).filter(group => group.links.length > 0)
-  }
-  if (isAndroidBundle) {
-    return [{ id: 'android', label: android('thisDevice'), links: [
-      { label: android('title'), href: '/settings/android', hint: android('description') },
-    ] }, ...settingsGroups].map(group => ({
-      ...group,
-      links: group.links.filter(link => isAndroidAppPage(link.href)),
     })).filter(group => group.links.length > 0)
   }
   const groups = withAdmin ? [...settingsGroups, adminGroup] : settingsGroups
@@ -133,13 +133,13 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
               }
             >
               {group.links.map((link) => {
-                const isActive = !isOverview && !link.anchor && isSettingsLinkActive(pathname, link.href)
+                const isActive = !isOverview && isSettingsLinkActive(pathname, link.href)
                 const linkTrialDays = link.href === '/settings/subscription' ? trialDays : null
                 return (
                   <li key={link.href}>
                     {isOverview ? (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href) + (link.anchor ?? '')}
+                        href={link.href}
                         className={`flex min-h-11 items-center gap-3 px-4 py-3 transition-colors hover:bg-[rgb(var(--primary))]/5 ${focusRing} focus-visible:ring-inset`}
                       >
                         <span className="min-w-0 flex-1">
@@ -152,7 +152,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                       </DesktopBrowserLink>
                     ) : (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href) + (link.anchor ?? '')}
+                        href={link.href}
                         aria-current={isActive ? 'page' : undefined}
                         className={`flex min-h-11 items-center rounded-md border-l-2 px-3 text-sm transition-colors ${focusRing} ${
                           isActive

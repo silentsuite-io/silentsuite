@@ -2,7 +2,6 @@ import { screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AndroidDrawer } from '../android-drawer'
 import { systemTone, worseTone } from '../android-sync-status'
-import { AndroidShortcuts } from '../android-tabs'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
@@ -123,7 +122,7 @@ describe('BottomNav', () => {
     onTestFinished(() => { vi.unstubAllEnvs() })
     const mobileNav = renderNav('/contacts/')
     expect(within(mobileNav).getAllByRole('link').map((link) => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
     expect(within(mobileNav).getByRole('link', { name: 'Contacts' })).toHaveAttribute('aria-current', 'page')
     expect(mobileNav.closest('dialog')).toBeVisible()
   })
@@ -137,18 +136,15 @@ describe('BottomNav', () => {
     renderWithIntl(<>{drawer}<AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
     expect(nav.replace).not.toHaveBeenCalled()
   })
 })
 
-it('shows every page, also one hidden with the former menu editor, and no navigation in Settings', () => {
+it('shows every page, also one hidden with the former menu editor', () => {
   nav.android = true
   localStorage.setItem('silentsuite-hidden-tabs', 'tasks')
-  const view = renderWithIntl(<AndroidShortcuts />)
-  expect(screen.queryByText('Mobile navigation')).toBeNull()
-  view.unmount()
   renderWithIntl(<AndroidDrawer email="person@example.test" close={vi.fn()} signOut={vi.fn()} />)
   expect(screen.getByText('SilentSuite.io')).toBeVisible()
   expect(screen.getByText('person@example.test')).toBeVisible()

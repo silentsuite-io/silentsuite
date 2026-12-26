@@ -131,6 +131,7 @@ export {
   assertInvitationSendable,
   buildInvitationIcs,
   generateVTimezone,
+  generateLastingVTimezone,
   overrideRecurrenceId,
   overrideBlockAt,
   occurrenceInvitation,
@@ -160,6 +161,8 @@ export {
   serializeTask,
   deserializeTask,
   taskICalDateFromProperty,
+  taskFromVTodo,
+  tasksFromFile,
 } from './models/task.js';
 export type { Task, TaskStatus, TaskICalDate, TaskICalDateKind } from './models/task.js';
 
@@ -191,6 +194,7 @@ export type { DateRange, Priority, SortOrder } from './models/types.js';
 // Synced preferences model
 export {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceValues,
   getSyncedPreferenceTimestamps,
@@ -257,9 +261,12 @@ export {
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
   movedSeriesTimes,
+  recurrenceLastDay,
   recurrenceMovedWith,
+  retimedRecurrenceRule,
   shiftRecurrenceExclusions,
   overridesWithout,
+  overridesAfter,
   overridesBefore,
   overridesInForm,
 } from './models/calendar-event.js';

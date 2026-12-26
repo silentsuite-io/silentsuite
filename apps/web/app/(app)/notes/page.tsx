@@ -609,6 +609,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // A hide, a close, a note switch or the debounce timer sends no text that waits for an edit
   // (refusedRef, copyLandedRef); `resend` is the read-only retry's, for refused text alone.
   const flush = useCallback((options?: { resend?: boolean }) => {
+    // A visibility flush skips refused text. Keep its scheduled discard check alive.
+    if (!unmountedRef.current && refusedRef.current && !options?.resend) return
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
@@ -633,6 +635,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     let notSent = false
     // And it read the server, which does not hold that text; false when nothing could be read.
     let notSentChecked = false
+    let retryDiscardCheck = false
     queuedRef.current = draft
     inFlightRef.current += 1
     setSaveState('saving')
@@ -693,6 +696,9 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
         // The text's own reason replaces any refusal: the notebook takes writes again. Unchecked (the
         // notebook took no writes, or the read failed), or with newer typing on screen, the editor
         // stays as it was, and the next save checks again.
+        if (retryDiscardCheck && draftRef.current === draft && !timerRef.current) {
+          timerRef.current = setTimeout(() => flush({ resend: true }), 5000)
+        }
         if (notSentChecked && draftRef.current === draft) {
           setRefusal(null)
           setLetGo(true)
@@ -726,7 +732,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
           onQueued: () => { queued = true },
-          onNotSent: (checked) => {
+          onNotSent: (checked, retry) => {
+            retryDiscardCheck = retry === 'retry'
             notSent = true
             notSentChecked = checked
           },
@@ -1552,7 +1559,7 @@ export default function NotesPage() {
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">{androidNotes('nativeOwns')}</p>
-        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openExperimentalSettings')}</Link>
+        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openNotesSettings')}</Link>
       </section>
     )
   }

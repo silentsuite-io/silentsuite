@@ -402,6 +402,7 @@ def test_web_app_override_adds_only_the_web_app_and_the_installation_password(pr
     override = parse(generated_override(proxy, "yes"))
     assert set(override["services"]) == {"server", "web"}
     server, web = override["services"]["server"], override["services"]["web"]
+    assert server["environment"].pop("ETEBASE_BOOTSTRAP_ADMIN_TOKEN") == ""
     assert set(server["environment"]) == {"ETEBASE_OWNER_PASSWORD", "ETEBASE_REGISTRATION_TOKEN"}
     assert all(value.startswith("${" + name + ":?") for name, value in server["environment"].items())
     assert set(server) == {"environment"} | ({"networks"} if proxy else set())
@@ -480,6 +481,6 @@ def test_the_web_app_override_text_is_frozen():
         proxy: hashlib.sha256(generated_override(proxy, "yes").encode()).hexdigest() for proxy in ("", "npm_proxy")
     }
     assert digests == {
-        "": "9e66fe17e044b3b7968daaf6988ad9d19c13f0c8fe9974bf2d83c1d903993899",
-        "npm_proxy": "2578b9e93f741f1c3150ae0e2f2aad926d592f4894f0073919761eba27415626",
+        "": "29e3da2c36f2ff9a2315afbe37ff20e5259ec9e72ddbec42c1c7586e81428d69",
+        "npm_proxy": "605074a92bbcc89f2fe42a79b929cc36a5406d4f58d5d59664a2b1230789eed0",
     }

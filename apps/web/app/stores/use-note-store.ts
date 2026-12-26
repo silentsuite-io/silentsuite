@@ -80,9 +80,10 @@ export interface NoteSaveCapture {
    * Called when the save sent nothing because this page let go of exactly this text (letGoHeldTexts)
    * and the server does not hold it: the text waits for an edit or a copy, and is not held again.
    * `checked` is false when the note's notebook took no writes from this account then, so the server
-   * was not read: the text is checked once a save of it runs again.
+   * was not read: the text is checked once a save of it runs again. A failed local discard check
+   * also leaves the text untouched and asks the editor to retry it.
    */
-  onNotSent?: (checked: boolean) => void
+  onNotSent?: (checked: boolean, retry?: 'retry') => void
   /**
    * Whether the text was the note's held text when the editor captured this save, which may then wait behind
    * another save: once the page lets go of that text or releases it before this save runs, it sends nothing.
@@ -1419,20 +1420,20 @@ function heldInRecord(id: string, text: NoteText): boolean {
  * A save of exactly the note's held text that its record holds or may hold, as this page counts it, reads that
  * record again first: a Discard or a write in another tab that this page was never told of (no
  * BroadcastChannel, the back/forward cache, a tab closed before it told) lets go of the text here
- * as being told would. A read that fails or cannot open the record proves nothing: the save goes on.
+ * as being told would. If even a second read fails, pause this save until the editor retries.
  * So does a Discard or a write this page is told of while that read runs, whatever the read found.
  */
-async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean> {
+async function recordNoLongerHolds(id: string, text: NoteText): Promise<boolean | 'unknown'> {
   const known = getHeldNoteRecord(id)
   if (!known || !heldInRecord(id, text)) return false
   const accountEpoch = getAccountEpoch()
-  let kept: 'kept' | 'gone' | 'unknown'
-  try {
-    kept = await heldNoteTextKeptState(id, known.ref)
-  } catch {
-    kept = 'unknown'
+  const read = () => heldNoteTextKeptState(id, known.ref).catch(() => 'unknown' as const)
+  let kept = await read()
+  if (kept === 'unknown' && isCurrentAccountEpoch(accountEpoch) && heldNoteRecords.get(id)?.ref === known.ref) {
+    kept = await read()
   }
   if (!isCurrentAccountEpoch(accountEpoch)) return false
+  if (kept === 'unknown' && !letGoText(id, text) && heldInRecord(id, text)) return 'unknown'
   if (kept !== 'gone' || heldNoteRecords.get(id)?.ref !== known.ref) return letGoText(id, text) !== undefined
   letGoOfHeldText(id, text, known.ref.id)
   heldNoteRecords.set(id, { ...known, stored: null, mayHold: undefined, accountEpoch })
@@ -2651,7 +2652,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const heldAtStart = text !== undefined && (capture?.heldWhenCaptured === true || heldDraftIs(id, text))
       if (capture && text && mayHaveLetGo(id, text)) {
         const accountEpoch = getAccountEpoch()
-        if ((letGoText(id, text) || await recordNoLongerHolds(id, text)) && !await stillHeldInRecord(id, text) && !await heldAfterDiscard(id, text)) {
+        const dropped = letGoText(id, text) || await recordNoLongerHolds(id, text)
+        if (dropped === 'unknown') {
+          capture.onNotSent?.(false, 'retry')
+          return false
+        }
+        if (dropped && !await stillHeldInRecord(id, text) && !await heldAfterDiscard(id, text)) {
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           return savedElsewhereOnly(id, text, capture, accountEpoch)
         }
@@ -2712,11 +2718,14 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           const obligated = Boolean(capture.obligation || getNoteObligation(id))
           // Its held text was discarded, or another tab's took its place, while the save ran: nothing was sent.
           let stopped = false
+          let paused = false
           const heldText = run && {
-            readAgain: () => recordNoLongerHolds(id, run.text),
+            readAgain: async () => {
+              paused = await recordNoLongerHolds(id, run.text) === 'unknown'
+            },
             wanted: () => {
               stopped = run.dropped || letGoText(id, run.text) !== undefined || heldTextDiscardRunning(id, run.text) !== undefined
-              return !stopped
+              return !stopped && !paused
             },
             countedInRecord: () => heldInRecord(id, run.text),
           }
@@ -2773,6 +2782,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           if (outcome === false) {
             rollback()
+            if (paused) capture.onNotSent?.(false, 'retry')
             return false
           }
           if (outcome === 'queued') {

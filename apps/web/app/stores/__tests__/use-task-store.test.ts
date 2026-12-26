@@ -7,7 +7,7 @@ import { useTaskStore } from '../use-task-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useAuthStore } from '../use-auth-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { _setEncryptedQueuePersistenceAvailableForTests, getAll, replay } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll, replay } from '@/app/lib/offline-queue'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, enqueueCreateFromStore, expectOwnedQueueEntry, expectQuietQueueCommitCancellation, queueGuard, replayOwnedEntry, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { EtebaseRequest, ReferenceServer, makeSavedNote } from './web744-sdk-fixture'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
@@ -212,7 +212,7 @@ describe('useTaskStore', () => {
       await deleting
 
       expect(useTaskStore.getState().tasks).toHaveLength(0)
-      expect(deleteItem).toHaveBeenCalledWith('tasks', 'remote-task')
+      expect(deleteItem).toHaveBeenCalledWith('tasks', 'remote-task', expect.anything())
     })
 
     /** Another account takes over this browser, as a sign-in reset does. */
@@ -328,7 +328,7 @@ describe('useTaskStore', () => {
       'END:VTODO',
       'END:VCALENDAR',
     ].join('\r\n'))
-    const updateItem = vi.fn(async (_type: string, _id: string, _content: string) => {})
+    const updateItem = vi.fn(async (_type: string, _id: string, _content: string) => 'remote' as const)
     useEtebaseStore.setState({
       account: {},
       itemCache: new Map([['synced-item', {}]]),
@@ -391,6 +391,30 @@ describe('useTaskStore', () => {
     expect(savedLines[1]).toContain('STATUS:COMPLETED')
     for (const lines of savedLines) {
       expect(lines.filter((line) => line.startsWith('DTSTART') || line.startsWith('DUE'))).toEqual([startLine, dueLine])
+    }
+  })
+
+  it('dates a completion when the task is finished, keeps it through edits and renews it when finished again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { savedContent } = hydrateZonedTask()
+      const store = useTaskStore.getState()
+      const at = (time: string) => vi.setSystemTime(new Date(time))
+      at('2026-12-01T08:00:00Z')
+      await store.toggleComplete('synced-item')
+      at('2026-12-02T08:00:00Z')
+      await store.updateTask('synced-item', { title: 'Renamed' })
+      expect(savedContent(1)).toContain('\r\nCOMPLETED:20261201T080000Z\r\n')
+
+      await store.toggleComplete('synced-item')
+      expect(savedContent(2)).not.toContain('\r\nCOMPLETED:')
+      at('2026-12-03T08:00:00Z')
+      await store.updateTask('synced-item', { completed: true, status: 'completed', percent_complete: 100 })
+      at('2026-12-04T08:00:00Z')
+      await store.updateTask('synced-item', { title: 'Again' })
+      expect(savedContent(4)).toContain('\r\nCOMPLETED:20261203T080000Z\r\n')
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -517,7 +541,7 @@ describe('useTaskStore', () => {
 
       await expect(useTaskStore.getState().deleteTask('remote-task')).resolves.toBe(false)
 
-      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task')
+      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task', expect.anything())
       expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['remote-task'])
     })
 
@@ -541,6 +565,7 @@ describe('useTaskStore', () => {
 type ChunkFault = { chunk: number; kind: 'offline-before-apply' | 'refused' | 'response-lost' }
 
 const isItemBatch = (method: string, path: string) => method === 'post' && /(^|\/)item\/batch$/.test(path)
+const isItemWrite = (method: string, path: string) => method === 'post' && /(^|\/)item\/transaction$/.test(path)
 const originalRequest = EtebaseRequest.default
 
 async function installReferenceAccount(collectionType: string, fault?: ChunkFault) {
@@ -623,15 +648,17 @@ describe('Android task saves with the real queue and SDK', () => {
   it.each(races)('does not undo a newer $newer when $action is refused late', async ({ action, newer }) => {
     const { server } = await installReferenceAccount('etebase.vtodo')
     const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
-    const first = server.holdNext(isItemBatch)
+    const first = server.holdNext(isItemWrite)
     const pending = action === 'edit'
       ? useTaskStore.getState().updateTask(task.id, { title: 'Refused' })
       : useTaskStore.getState().toggleComplete(task.id)
     let updated
+    let newerEdit
     try {
       await first.arrived
       if (newer === 'edit') {
-        await expect(useTaskStore.getState().updateTask(task.id, { title: 'Newer edit', completed: false })).resolves.toBe('remote')
+        // Sent once the first is settled: two writes at one revision would refuse each other.
+        newerEdit = useTaskStore.getState().updateTask(task.id, { title: 'Newer edit', completed: false })
       } else {
         useTaskStore.getState().syncFromRemote([{ ...task, title: 'Newer refresh' }])
       }
@@ -640,6 +667,7 @@ describe('Android task saves with the real queue and SDK', () => {
       first.release(true)
       await pending
     }
+    if (newerEdit) await expect(newerEdit).resolves.toBe('remote')
     expect(useTaskStore.getState().tasks[0]).toBe(updated)
     expect(updated).toMatchObject({ title: newer === 'edit' ? 'Newer edit' : 'Newer refresh', completed: false })
     expect(await getAll(queueGuard())).toEqual([])
@@ -648,14 +676,14 @@ describe('Android task saves with the real queue and SDK', () => {
   it('skips an earlier refused version when the edit based on it is also refused', async () => {
     const { server } = await installReferenceAccount('etebase.vtodo')
     const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
-    const first = server.holdNext(isItemBatch)
+    const first = server.holdNext(isItemWrite)
     const firstUpdate = useTaskStore.getState().updateTask(task.id, { title: 'First edit' })
     await first.arrived
-    const second = server.holdNext(isItemBatch)
     const secondUpdate = useTaskStore.getState().toggleComplete(task.id)
+    const second = server.holdNext(isItemWrite)
     try {
-      await second.arrived
       first.release(true)
+      await second.arrived
       await expect(firstUpdate).resolves.toBe(false)
       expect(useTaskStore.getState().tasks[0]?.completed).toBe(true)
     } finally {
@@ -745,6 +773,38 @@ describe('C3a import-store contract: importTasks', () => {
 
   afterEach(() => {
     EtebaseRequest.default = originalRequest
+  })
+
+  it('updates the matched revision in place and refuses a stale retry without queueing it', async () => {
+    const { collection, serverItems } = await installReferenceAccount('etebase.vtodo')
+    const listId = collection.uid
+    const { importTasks } = useTaskStore.getState()
+    await importTasks([{ title: 'Before', uid: 'original', listId }])
+    const [item] = await serverItems()
+    const match = new Map([[0, { id: item.uid, etag: item.etag }]])
+    await expect(importTasks([{ title: 'After', uid: 'original', listId }], undefined, match)).resolves.toBe(1)
+    await expect(importTasks([{ title: 'Stale', uid: 'original', listId }], undefined, match))
+      .rejects.toMatchObject({ saved: 0, unsaved: [0], uncertain: false })
+    expect(useTaskStore.getState().tasks).toMatchObject([{ id: item.uid, title: 'After' }])
+    const saved = await serverItems()
+    expect(saved).toHaveLength(1)
+    expect(deserializeTask(new TextDecoder().decode(await saved[0].getContent())).title).toBe('After')
+    expect(await getAll(queueGuard())).toEqual([])
+  })
+
+  it('leaves a queued deletion intact and never sends the replacement', async () => {
+    const { collection, serverItems, server } = await installReferenceAccount('etebase.vtodo')
+    const listId = collection.uid
+    const { importTasks } = useTaskStore.getState()
+    await importTasks([{ title: 'Before', uid: 'original', listId }])
+    const [item] = await serverItems()
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: listId, itemUid: item.uid }, queueGuard())
+    const match = new Map([[0, { id: item.uid, etag: item.etag }]])
+    await expect(importTasks([{ title: 'After', uid: 'original', listId }], undefined, match))
+      .rejects.toMatchObject({ saved: 0, unsaved: [0], uncertain: false })
+    expect(server.transactions).toHaveLength(0)
+    expect(await getAll(queueGuard())).toMatchObject([{ type: 'delete', itemUid: item.uid }])
+    expect(useTaskStore.getState().tasks).toMatchObject([{ id: item.uid, title: 'Before' }])
   })
 
   it.each(importContractCases)('$id tasks: $label reports only acknowledged tasks and keeps no unacknowledged temp', async (c) => {

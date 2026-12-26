@@ -94,7 +94,7 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     # after it, the permissions granted again, then a fresh process.
     seed = script.index("run_upgrade_step seed ")
     revoke = script.index("set_upgrade_permissions grant && set_upgrade_permissions revoke")
-    install = script.rindex('adb install -r "${apk}"')
+    install = script.rindex('adb install -r "${refresh_apk}"')
     revoked = script.index("run_upgrade_step revoked ")
     grant = script.index('set_upgrade_permissions grant > "${upgrade_output}/grant.txt"')
     check = script.index("run_upgrade_step check ")
@@ -103,21 +103,15 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     assert script.index("run_step reinstall-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
     assert tester_check < script.index("run_step malformed-write") < script.index("run_step malformed-read")
     assert script.index("run_step malformed-read") < script.index('if [[ "${api_level}" == 35 &&')
-    # Background refresh (G1): its seed and check, and every app process between them, start with the fixture
-    # bundle (this APK has none); the tester steps, which cover a reinstall without the bundle, never do. Its seed
-    # comes before the old-version seed: a start after that one with the permissions granted ends the migration.
+    # The target must have the fixture even on a system start outside instrumentation.
     refresh_seed = script.index("run_upgrade_step refresh-seed ")
     refresh_check = script.index("run_upgrade_step refresh-check ")
-    assert tester_seed < refresh_seed < seed and check < refresh_check < tester_check
-    bundle = '"${bundle_at_start[@]}"'
-    assert "bundle_at_start=(-e webFixtureBundleAtStart true)" in script[:refresh_seed]
-    for step, _ in checker.EXPECTED_STEPS:
-        line = re.search(rf"^run_upgrade_step {step} .*$", script, flags=re.MULTILINE).group(0)
-        assert line.endswith(bundle) == (step in ("refresh-seed", "seed", "revoked", "check", "refresh-check")), line
-    runner = (ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/SilentSuiteTestRunner.kt").read_text(encoding="utf-8")
-    assert 'WEB_FIXTURE_AT_START = "webFixtureBundleAtStart"' in runner
-    on_create = runner.split("override fun callApplicationOnCreate(app: Application) {", 1)[1]
-    assert on_create.index("WebAppActivity.assetsOverride = context.assets") < on_create.index("super.callApplicationOnCreate(app)")
+    package_fixture = script.index("cp -R app/src/androidTest/assets/webapp/.")
+    save_fixture = script.index('cp app/build/outputs/apk/debug/app-debug.apk "${refresh_apk}"')
+    assert package_fixture < script.index("app:assembleDebug") < save_fixture < script.index("app:installDebug")
+    assert tester_seed < script.index('adb install -r "${refresh_apk}"') < refresh_seed < seed
+    assert check < refresh_check < script.rindex('adb install -r "${apk}"') < tester_check
+    assert "webFixtureBundleAtStart" not in script
     for permission in ("READ_CALENDAR", "WRITE_CALENDAR", "READ_CONTACTS", "WRITE_CONTACTS"):
         assert f"android.permission.{permission}" in script[seed:revoke]
     assert script.index('adb install -r "${apk}"') < script.index("run_step reinstall-read") < seed

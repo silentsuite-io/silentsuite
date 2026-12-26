@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { CalendarEvent, ReplicaEvent } from '@silentsuite/core'
 import { projectReplicaEvent, replicaPatch } from '../../../../../packages/core/src/etebase/external-caldav-client'
-import { HostedError, identifier, rights, type HostedScope, type HostedSource } from '../hosted-caldav/client'
+import { HostedError, type HostedScope, type HostedSource } from '../hosted-caldav/client'
+import { identifier, rights } from '../hosted-caldav/fields'
 
 const maxBytes = 1024 * 1024
 const upsert = z.object({

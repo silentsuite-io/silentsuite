@@ -5,7 +5,7 @@ import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { act, screen, fireEvent } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
-import { serializeCalendarEvent, deserializeCalendarEvent, parseVCalendar, toVTodo, toVCard, type CalendarEvent } from '@silentsuite/core'
+import { serializeCalendarEvent, deserializeCalendarEvent, deserializeTask, parseVCalendar, serializeTask, toVCard, type CalendarEvent } from '@silentsuite/core'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import JSZip from 'jszip'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -14,6 +14,7 @@ import resolveConfig from 'tailwindcss/resolveConfig'
 import tailwindConfig from '@/tailwind.config'
 import { ORIGINAL_STATES, contrast, hexRgb, resolveTokens, tokenRgb } from '@/app/__tests__/theme-tokens'
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
+import { parseBookingInterval } from '@/app/lib/outbound-caldav/projection'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
 
 // Loaded here, before any test stubs URL.
@@ -136,7 +137,7 @@ vi.mock('@silentsuite/core', async (importOriginal) => {
   return {
     ...actual,
     serializeCalendarEvent: vi.fn(actual.serializeCalendarEvent),
-    toVTodo: vi.fn(() => 'BEGIN:VTODO\r\nSUMMARY:Test task\r\nEND:VTODO'),
+    serializeTask: vi.fn(actual.serializeTask),
     toVCard: vi.fn(actual.toVCard),
     listCollections: vi.fn(async (_account: unknown, collectionType: string) => {
       if (collectionType !== actual.COLLECTION_TYPE_NOTES) throw new Error(`unexpected type ${collectionType}`)
@@ -459,6 +460,25 @@ describe('ExportPage', () => {
     expect(expandEventsForRange([restored], { start: new Date('2026-11-17Z'), end: new Date('2026-11-20Z') }).map(e => e.startDate.toISOString())).toEqual(['2026-11-17T09:00:00.000Z', '2026-11-18T11:00:00.000Z'])
   })
 
+  it('exports changed dates of repeating tasks and one definition per time zone', async () => {
+    const task = (uid: string) => deserializeTask(['BEGIN:VCALENDAR', 'BEGIN:VTIMEZONE', 'TZID:Europe/Berlin', 'END:VTIMEZONE',
+      'BEGIN:VTODO', `UID:${uid}`, 'SUMMARY:Series', 'DTSTART;TZID=Europe/Berlin:20261117T100000', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VTODO',
+      'BEGIN:VTODO', `UID:${uid}`, 'RECURRENCE-ID;TZID=Europe/Berlin:20261118T100000', 'DTSTART;TZID=Europe/Berlin:20261118T120000', 'SUMMARY:Moved', 'END:VTODO', 'END:VCALENDAR'].join('\r\n'))
+    mockData.tasks = [task('one'), task('two')] as unknown as typeof mockData.tasks
+    render(<ExportPage />)
+    fireEvent.click(screen.getByText(/Export Tasks/))
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.readAsText(blob)
+    })
+    expect(text.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
+    expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+    expect(text.indexOf('BEGIN:VTIMEZONE')).toBeLessThan(text.indexOf('BEGIN:VTODO'))
+    expect(text.match(/SUMMARY:Moved/g)).toHaveLength(2)
+  })
+
   it('folds the exported master without changing its logical property text', async () => {
     const description = 'é🙂'.repeat(40)
     const extra = `X-LONG:${'日本'.repeat(40)}`
@@ -580,6 +600,58 @@ describe('ExportPage', () => {
       expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
       expect(text).toContain(current.join('\r\n'))
       expect(text).not.toContain('BEGIN:DAYLIGHT')
+    })
+  })
+
+  describe('events that name a time zone without defining it', () => {
+    const make = (uid: string, zone: string, start: string, definition: string[] = []) => deserializeCalendarEvent(['BEGIN:VCALENDAR', ...definition,
+      'BEGIN:VEVENT', `UID:${uid}`, `DTSTART;TZID=${zone}:${start}`, 'DURATION:PT1H', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+    const exported = async (events: CalendarEvent[]) => {
+      mockData.events = events
+      render(<ExportPage />)
+      fireEvent.click(screen.getByText(/Export Calendar/))
+      return new Promise<string>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.readAsText(vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob)
+      })
+    }
+
+    it.each([
+      ['Europe/Berlin', { '19850701T120000': '10', '20260101T120000': '11', '20260328T120000': '11', '20260329T120000': '10', '20261024T120000': '10', '20261025T120000': '11', '20600701T120000': '10' }],
+      ['America/New_York', { '20060320T120000': '17', '20260307T120000': '17', '20260308T120000': '16', '20261031T120000': '16', '20261101T120000': '17', '20600701T120000': '16' }],
+      ['Asia/Tokyo', { '20260101T120000': '03', '20260701T120000': '03' }],
+      ['Australia/Sydney', { '20260101T120000': '01', '20260404T120000': '01', '20260405T120000': '02', '20261003T120000': '02', '20261004T120000': '01', '20600701T120000': '02' }],
+    ])('writes one definition of %s with the right offsets', async (zone, hours) => {
+      const starts = Object.keys(hours)
+      const text = await exported(starts.map((start, i) => make(`e${i}`, zone, start)))
+      expect(showWarningToast).not.toHaveBeenCalled()
+      expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+      expect(text).toContain(`TZID:${zone}\r\n`)
+      expect(text.indexOf('END:VTIMEZONE')).toBeLessThan(text.indexOf('BEGIN:VEVENT'))
+      // Read back under a made-up name, so only the written definition can supply the offset.
+      const definition = text.slice(text.indexOf('BEGIN:VTIMEZONE'), text.indexOf('BEGIN:VEVENT')).replace(`TZID:${zone}`, 'TZID:Made/Up')
+      const read = starts.map((start) => parseBookingInterval(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:test', definition.trimEnd(),
+        'BEGIN:VEVENT', 'UID:x', `DTSTART;TZID=Made/Up:${start}`, 'DURATION:PT1H', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'), 'UTC').start.slice(11, 13))
+      expect(read).toEqual(Object.values(hours))
+    })
+
+    it('keeps the definition another event brought and defines each remaining name once', async () => {
+      const brought = ['BEGIN:VTIMEZONE', 'TZID:Europe/Berlin', 'X-LIC-LOCATION:Europe/Berlin',
+        'BEGIN:STANDARD', 'DTSTART:19701025T030000', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'END:STANDARD', 'END:VTIMEZONE']
+      const text = await exported([
+        make('own', 'Europe/Berlin', '20260717T100000'),
+        make('imported', 'Europe/Berlin', '20261117T100000', brought),
+        make('other', 'Asia/Tokyo', '20261117T100000'),
+        make('custom', 'Custom/Zone', '20261117T100000'),
+      ])
+      expect(text).toContain(brought.join('\r\n'))
+      expect(text.match(/^TZID:.*$/gm)).toEqual(['TZID:Europe/Berlin', 'TZID:Asia/Tokyo'])
+      expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(4)
+      // The file reads back in with its definitions.
+      const own = parseVCalendar(text).find((event) => event.uid === 'own')!
+      expect(own.importError).toBeUndefined()
+      expect(own.vtimezones).toHaveLength(1)
     })
   })
 
@@ -791,8 +863,8 @@ describe('ExportPage', () => {
     })
     fireEvent.click(screen.getByText(/Export Tasks/))
 
-    expect(vi.mocked(toVTodo)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(toVTodo)).toHaveBeenCalledWith(expect.objectContaining({ id: '2' }))
+    expect(vi.mocked(serializeTask)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(serializeTask)).toHaveBeenCalledWith(expect.objectContaining({ id: '2' }))
     expect(clickedLink).not.toBeNull()
     expect(clickedLink!.download).toBe('silentsuite-tasks-groceries.ics')
   })

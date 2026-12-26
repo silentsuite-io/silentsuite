@@ -119,9 +119,15 @@ read back first.
 
 Turning the switch off reverses this at the next start: unseal, save the old format, then delete
 the key. With `SILENTSUITE_SESSION_KEY_FILE` there is no such step: after setting it while
-the credential store holds the key, or removing it, sign in again. An interruption after the save leaves an unused key, which protects nothing, is reused
-by the next sealed write for the same account and profile, and is removed at a sign-out with the
-switch on.
+the credential store holds the key, or removing it, sign in again.
+
+If the folder `fsync` fails, Bridge keeps the key and logs a warning, because a power loss could
+bring back the sealed file. The next start then opens that file and converts it again.
+
+A failed folder `fsync` or an interruption after the save therefore leaves a key. Once the old
+format is safely on disk that key protects nothing. The next sealed write for the same account and
+profile reuses it. It is removed at a sign-out with the switch on, or when the switch is turned on
+and off again with a start after each change.
 
 ### Credential store unavailable or locked when reading
 
@@ -140,7 +146,7 @@ entry first and deletes the key second, both under the renewal lock, so a sign-i
 process never picks up a key that is about to go. If the store is locked, Bridge cannot read the
 session, so it signs out on this computer only. A key whose entry is gone is harmless. If deleting the
 key fails, sign-out still succeeds and a warning is logged; the key is removed at the next
-sign-out of that account in that profile. Signing in again reuses the key id.
+sign-out of that account in that profile with the switch on. Signing in again reuses the key id.
 
 ### Backward compatibility
 

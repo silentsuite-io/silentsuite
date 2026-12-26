@@ -1,8 +1,8 @@
-import { ContactsMapSetting } from '../../account/contacts-map-setting'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as mfa from '@/app/lib/mfa'
+import ExtrasPage from '../../extras/page'
 import ExperimentalSettingsPage from '../page'
 import { BottomNav } from '@/app/components/bottom-nav'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -14,15 +14,25 @@ import type { AppLocale } from '@/i18n/locale'
 
 
 const calls = vi.hoisted(() => ({
-  ios: false,
+  ios: false, desktop: false, android: false,
+  router: { refresh: vi.fn(), replace: vi.fn() },
   create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn(), refreshNotebooks: vi.fn(),
+}))
+vi.mock('@/app/lib/android-bundle', async original => ({
+  ...await original<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return calls.android },
+}))
+vi.mock('@/app/lib/desktop-bundle', async original => ({
+  ...await original<typeof import('@/app/lib/desktop-bundle')>(),
+  get isDesktopBundle() { return calls.desktop },
 }))
 vi.mock('@/app/lib/ios-store', async (original) => ({
   ...await original<typeof import('@/app/lib/ios-store')>(),
   get isIOSStore() { return calls.ios },
 }))
+vi.mock('@/app/lib/hosted-caldav/settings', () => ({ ConnectedCalendarsSetting: () => <div>Connected calendars</div> }))
 vi.mock('@/app/lib/birthday-calendar/trigger', () => ({ requestBirthdayReconcile: calls.reconcile }))
-vi.mock('next/navigation', () => ({ usePathname: () => '/settings/experimental', useRouter: () => ({ refresh: vi.fn() }) }))
+vi.mock('next/navigation', () => ({ usePathname: () => '/settings/experimental', useRouter: () => calls.router }))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')
   return { useAuthStore: create(() => ({ canWrite: calls.canWrite })) }
@@ -41,7 +51,7 @@ function renderSettings(locale: AppLocale = 'en') {
 }
 
 beforeEach(() => {
-  calls.ios = false
+  calls.ios = calls.desktop = calls.android = false
   vi.restoreAllMocks()
   useEtebaseStore.setState({ account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
   localStorage.clear()
@@ -60,6 +70,38 @@ it('keeps the language preference off the Experimental page', () => {
   renderSettings()
   expect(screen.getByRole('heading', { name: 'Experimental' })).toBeVisible()
   expect(screen.queryByText('Language')).toBeNull()
+})
+
+it.each([
+  ['#caldav-connections', '/settings/extras#caldav-connections'],
+  ['#external-calendar-sharing', '/settings/external-sharing?mode=dav'],
+  ['#enable-planning', '/settings/extras#enable-planning'],
+  ['#appearance-title', '/settings/appearance#appearance-title'],
+  ['#offline-copy', null],
+])('forwards the older link %s to %s', (hash, target) => {
+  calls.router.replace.mockReset()
+  window.location.hash = hash
+  try {
+    renderSettings()
+    if (target) expect(calls.router.replace).toHaveBeenCalledExactlyOnceWith(target)
+    else expect(calls.router.replace).not.toHaveBeenCalled()
+    expect(screen.queryByText('Connected calendars')).toBeNull()
+    expect(screen.queryByText('External sharing')).toBeNull()
+  } finally {
+    window.location.hash = ''
+  }
+})
+
+it('forwards the old Android management bookmark to the packaged Extras topic', () => {
+  calls.android = true
+  calls.router.replace.mockReset()
+  window.history.replaceState(null, '', '/settings/experimental/#caldav-connections')
+  try {
+    renderWithIntl(<ExperimentalSettingsPage />)
+    expect(calls.router.replace).toHaveBeenCalledWith('/settings/android/#caldav-connections')
+  } finally {
+    window.history.replaceState(null, '', '/')
+  }
 })
 
 it.each([false, true])('offers native app lock only on iOS (iOS = %s)', (ios) => {
@@ -154,9 +196,26 @@ describe('Birthdays calendar is no longer experimental', () => {
   })
 })
 
-describe('Experimental planning view', () => {
+it.each([false, true])('puts calendar extras in one place (desktop = %s)', desktop => {
+  calls.desktop = desktop
+  renderWithIntl(<ExtrasPage />)
+  expect(screen.getByText('Connected calendars')).toBeVisible()
+  expect(screen.getByText('Planning view')).toBeVisible()
+  expect(screen.getByText('Custom calendar views')).toBeVisible()
+  expect(!!screen.queryByText('Contacts map')).toBe(!desktop)
+  expect(!!screen.queryByText('Birthdays calendar')).toBe(!desktop)
+})
+
+it('keeps appearance and custom views on iPhone', () => {
+  calls.ios = true
+  renderSettings()
+  expect(screen.getByText('Custom calendar views')).toBeVisible()
+  expect(screen.getByText('Increase contrast')).toBeVisible()
+})
+
+describe('Planning view in Extras', () => {
   it('is off by default; enabling offers the three task choices with label as default and warns before deleting', async () => {
-    renderSettings()
+    renderWithIntl(<ExtrasPage />)
     const toggle = screen.getByRole('switch', { name: 'Planning view' })
     await waitFor(() => expect(toggle).not.toBeDisabled())
     expect(toggle).not.toBeChecked()
@@ -174,7 +233,7 @@ describe('Experimental planning view', () => {
 
   it('offers 10, 30 and 60 minutes or a custom length, 30 by default', async () => {
     useExperimentalStore.setState({ hydrated: true, planningAccounts: ['account-a'] })
-    renderSettings()
+    renderWithIntl(<ExtrasPage />)
     const length = (name: string) => screen.getByRole('radio', { name })
     await waitFor(() => expect(length('30 minutes')).toBeChecked())
     fireEvent.click(length('60 minutes'))
@@ -196,7 +255,7 @@ describe('Experimental planning view', () => {
 
   it('shows a saved custom length as Custom', async () => {
     useExperimentalStore.setState({ hydrated: true, planningAccounts: ['account-a'], planningDurations: { 'account-a': 90 } })
-    renderSettings()
+    renderWithIntl(<ExtrasPage />)
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked())
     expect(screen.getByRole('spinbutton', { name: 'Custom event length in minutes' })).toHaveValue(90)
   })
@@ -207,48 +266,9 @@ it('leaves the contacts map out of Experimental', () => {
   expect(screen.queryByRole('switch', { name: 'Contacts map' })).not.toBeInTheDocument()
 })
 
-describe('Account contacts map', () => {
-  it('is off by default, shows Show cities only while on, and turning it off clears cities', async () => {
-    renderWithIntl(<ContactsMapSetting />)
-    const map = screen.getByRole('switch', { name: 'Contacts map' })
-    expect(map).not.toBeChecked()
-    expect(screen.queryByRole('switch', { name: 'Show cities' })).not.toBeInTheDocument()
-    await waitFor(() => expect(map).toBeEnabled())
-    fireEvent.click(map)
-    expect(useExperimentalStore.getState().contactsMapModes).toEqual({ 'account-a': 'countries' })
-    const cities = screen.getByRole('switch', { name: 'Show cities' })
-    expect(cities).not.toBeChecked()
-    fireEvent.click(cities)
-    expect(useExperimentalStore.getState().contactsMapModes).toEqual({ 'account-a': 'cities' })
-    fireEvent.click(map)
-    expect(useExperimentalStore.getState().contactsMapModes).toEqual({})
-    expect(screen.queryByRole('switch', { name: 'Show cities' })).not.toBeInTheDocument()
-    fireEvent.click(map)
-    expect(screen.getByRole('switch', { name: 'Show cities' })).not.toBeChecked()
-  })
-
-  it('reports a failed save and keeps the previous choice', async () => {
-    renderWithIntl(<ContactsMapSetting />)
-    const map = screen.getByRole('switch', { name: 'Contacts map' })
-    await waitFor(() => expect(map).toBeEnabled())
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
-    fireEvent.click(map)
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not save this setting')
-    expect(map).not.toBeChecked()
-  })
-
-  it('shows only the current account choice', async () => {
-    useExperimentalStore.setState({ hydrated: true, contactsMapModes: { 'account-b': 'cities' } })
-    renderWithIntl(<ContactsMapSetting />)
-    expect(screen.getByRole('switch', { name: 'Contacts map' })).not.toBeChecked()
-    act(() => { useEtebaseStore.setState({ accountFingerprint: 'account-b' }) })
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Show cities' })).toBeChecked())
-  })
-})
-
 it('keeps named views off by default, scoped to this account and removable', () => {
   sessionStorage.clear()
-  const page = renderSettings()
+  const page = renderWithIntl(<ExtrasPage />)
   const toggle = screen.getByRole('switch', { name: 'Custom calendar views' })
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
@@ -261,12 +281,14 @@ it('keeps named views off by default, scoped to this account and removable', () 
   expect(screen.getByText('Sprint')).toBeVisible()
   expect(JSON.stringify(localStorage)).not.toContain('Sprint')
   page.unmount()
-  renderSettings()
+  renderWithIntl(<ExtrasPage />)
   expect(screen.getByText('Sprint')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Draft' } })
   act(() => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
   expect(screen.queryByText('Sprint')).toBeNull()
   expect(screen.getByRole('switch', { name: 'Custom calendar views' })).not.toBeChecked()
   act(() => useEtebaseStore.setState({ accountFingerprint: 'account-a' }))
+  expect(screen.getByLabelText('View name')).toHaveValue('')
   fireEvent.click(screen.getByRole('button', { name: 'Remove Sprint' }))
   expect(screen.queryByText('Sprint')).toBeNull()
 })

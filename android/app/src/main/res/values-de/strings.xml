@@ -357,6 +357,10 @@
     <string name="change_encryption_password_success_title">Passwort geändert</string>
     <string name="change_encryption_password_success_body">Verwende dein neues Passwort, wenn du dich das nächste Mal auf einem Gerät anmeldest.</string>
     <string name="import_dialog_title">Importieren</string>
+    <string name="import_duplicates">Wie soll SilentSuite mit Duplikaten umgehen?</string>
+    <string name="import_skip">Überspringen</string>
+    <string name="import_copies">Kopien hinzufügen</string>
+    <string name="import_update">Nur eindeutige Treffer aktualisieren</string>
     <string name="import_dialog_failed_title">Import fehlgeschlagen</string>
     <string name="import_dialog_failed_body">Grund: %s\nAn die Entwickler melden?</string>
     <string name="import_dialog_failed_generic">Der Import konnte nicht abgeschlossen werden. Versuche es erneut oder melde das Problem.</string>
@@ -373,7 +377,7 @@
     <string name="import_device_permission_settings">Android fragt nicht noch einmal. Erlaube die Berechtigung in den App-Einstellungen von SilentSuite und kehre dann zurück.</string>
     <string name="import_device_permission_open_settings">Einstellungen öffnen</string>
     <string name="import_device_access_missing">SilentSuite hat keinen Zugriff mehr. Geh zurück und wähle diese Option erneut, um den Zugriff zu erlauben.</string>
-    <string name="import_device_access_removed">Der Zugriff wurde während des Imports entzogen. Bereits kopierte Einträge bleiben erhalten und werden synchronisiert. Importiere erneut, um den Rest zu kopieren; nichts wird doppelt kopiert.</string>
+    <string name="import_device_access_removed">Der Zugriff wurde während des Imports entzogen. Bereits kopierte Einträge bleiben erhalten und werden synchronisiert. Importiere erneut, um den Rest zu kopieren. Wähle „Überspringen“, um Duplikate zu vermeiden.</string>
     <string name="import_device_destination_missing">Diese Sammlung ist noch nicht auf diesem Smartphone. Warte, bis SilentSuite die Synchronisierung abgeschlossen hat, und versuche es dann erneut.</string>
     <plurals name="import_device_phone_only_contacts">
         <item quantity="one">%d Kontakt ist nur auf diesem Smartphone gespeichert, nicht in einem Konto, und kann daher nicht hierher kopiert werden. Exportiere ihn in deiner Kontakte-App als .vcf-Datei und nutze dann beim Import „Aus Datei“.</item>
@@ -639,7 +643,7 @@
     <string name="overview_upgrade_message">Tippe oben links auf das Menü, um die Seitenleiste zu öffnen und zwischen deinen Apps zu wechseln.</string>
     <string name="overview_upgrade_next">Weiter</string>
     <string name="overview_upgrade_sync_title">Deine Android-Synchronisierung bleibt unverändert</string>
-    <string name="overview_upgrade_sync">In der Seitenleiste siehst du die Synchronisierung. Für die klassische Übersicht deaktiviere unter Einstellungen › Experimentell die Option „Web-App als Android-Startansicht verwenden“.</string>
+    <string name="overview_upgrade_sync">In der Seitenleiste siehst du die Synchronisierung. Für die klassische Übersicht deaktiviere unter Einstellungen › Android-Startseite die Option „Web-App als Android-Startansicht verwenden“.</string>
     <string name="web_home_preference">Web-Startansicht verwenden (experimentell)</string>
     <string name="web_home_preference_summary">Beim Start von SilentSuite öffnet sich die Web-Startansicht dieses Kontos. Die Android-Synchronisierung und die Synchronisierungsübersicht bleiben verfügbar.</string>
     <string name="web_home_reset_sync_modes">Nicht lesbare Synchronisierungsauswahl zurücksetzen</string>
@@ -653,6 +657,8 @@
     <string name="settings_what_syncs_title">Synchronisierte Daten auswählen</string>
     <string name="settings_web_home">Web-Startseite</string>
     <string name="settings_home_widgets">Startbildschirm-Widgets</string>
+    <string name="settings_new_sync">Neue Kalendersynchronisierung</string>
+    <string name="settings_new_sync_paused">Nach einem Fehler pausiert. Die bisherige Synchronisierung wird verwendet.</string>
     <string name="settings_experimental_title">Experimentell</string>
     <string name="settings_notes_enabled_summary">Lies und bearbeite deine verschlüsselten Notizbücher hier. Sie werden synchronisiert, wenn du Notizen öffnest, eine Notiz speicherst oder auf „Jetzt synchronisieren“ tippst.</string>
     <string name="settings_notes_automatic_network">Automatische Synchronisierung von Notizen</string>
@@ -782,6 +788,7 @@
     <string name="notes_held_copied">Kopiert</string>
     <string name="notes_copy_note">Notiz kopieren</string>
     <string name="notes_copy_too_large">Dieser Text ist zum Kopieren zu groß.</string>
+    <string name="notes_copy_failed">Dieser Text konnte nicht kopiert werden.</string>
     <string name="notes_held_clip_label">Notiztext</string>
     <string name="notes_held_notebook">In %1$s.</string>
     <string name="notes_held_reason_read_only">Das zugehörige Notizbuch ist für dich schreibgeschützt.</string>

@@ -39,6 +39,10 @@ const STORE_MESSAGE_KEYS: Record<string, string> = {
   'Sync failed. Retrying...': 'syncFailedRetrying',
   'Failed to save event. Please try again.': 'eventSaveFailed',
   'Failed to delete event. Please try again.': 'eventDeleteFailed',
+  'Not saved: this event changed on another device.': 'eventSaveChanged',
+  'Not saved: this task changed on another device.': 'taskSaveChanged',
+  'Not deleted: this event changed on another device.': 'eventDeleteChanged',
+  'Not deleted: this task changed on another device.': 'taskDeleteChanged',
   "This data hasn't finished loading yet. Retry sync, then try again.": 'dataNotLoaded',
   'The Birthdays calendar is managed in Settings and can\u2019t be cleared or deleted here.': 'birthdaysCalendarManaged',
   // Notes. The first group is raised from the Notes stores with the catalog's own English. The

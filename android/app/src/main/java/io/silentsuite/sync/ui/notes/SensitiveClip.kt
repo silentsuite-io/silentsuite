@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
+import android.os.TransactionTooLargeException
 import android.widget.Toast
 import io.silentsuite.sync.R
 
@@ -28,8 +29,8 @@ internal object SensitiveClip {
     }
 
     /**
-     * Copies [text] and answers true, or says it is too large and answers false: the system refuses a clip of a few
-     * hundred thousand characters and more by throwing, which would end the app.
+     * Copies [text] and answers true, or says why not and answers false: the system refuses a clip of a few hundred
+     * thousand characters and more by throwing, which would end the app, and can refuse a short one for other reasons.
      */
     fun copy(context: Context, label: CharSequence, text: CharSequence): Boolean {
         if (text.length > MAX_CHARS) return tooLarge(context)
@@ -40,13 +41,22 @@ internal object SensitiveClip {
             else checkNotNull(context.getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
             true
         } catch (e: RuntimeException) {
-            tooLarge(context)
+            refused(context, refusalMessage(e))
         }
     }
 
+    /**
+     * What to say when the clipboard threw [e]. ClipboardManager wraps the Binder error in a RuntimeException, and
+     * Binder uses TransactionTooLargeException only for a failed transaction that really was large.
+     */
+    fun refusalMessage(e: RuntimeException): Int =
+        if (e.cause is TransactionTooLargeException) R.string.notes_copy_too_large else R.string.notes_copy_failed
+
     /** Says that a text was not copied because of its size, and answers false as [copy] then does. */
-    fun tooLarge(context: Context): Boolean {
-        Toast.makeText(context, R.string.notes_copy_too_large, Toast.LENGTH_LONG).show()
+    fun tooLarge(context: Context): Boolean = refused(context, R.string.notes_copy_too_large)
+
+    private fun refused(context: Context, message: Int): Boolean {
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         return false
     }
 }

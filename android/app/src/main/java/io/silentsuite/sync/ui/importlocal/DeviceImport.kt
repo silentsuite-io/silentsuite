@@ -68,7 +68,7 @@ object DeviceImport {
     /**
      * The UID of a copied event. It keeps its own iCalendar UID (CalendarContract's UID_2445). Otherwise
      * the UID is derived from where the row comes from, so importing the same source again finds and
-     * replaces the earlier copy instead of adding a second one. The container is the calendar's provider
+     * can offer to skip, copy or update the earlier import. The container is the calendar's provider
      * row ID within the account, not its NAME: several calendars of one account can share a NAME (and an
      * event _SYNC_ID), and a NAME can change.
      */
@@ -83,6 +83,13 @@ object DeviceImport {
      */
     fun contactImportUid(accountType: String, accountName: String, sourceId: String?, rowId: Long?): String =
         importUid(null, "contact", accountType, accountName, "contacts", sourceId, rowId)
+
+    /** Exact repeats only. Do not link the same UID-less file across accounts or collections. */
+    fun fileUid(creationId: String, destination: String, type: String, entry: String): String {
+        val key = listOf("silentsuite-file-import", creationId, destination, type, entry.replace("\r\n", "\n"))
+            .joinToString("\u0000")
+        return UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
+    }
 
     private fun importUid(
         ownUid: String?,

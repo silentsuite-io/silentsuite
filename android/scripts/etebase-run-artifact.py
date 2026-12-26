@@ -14,7 +14,8 @@ check has passed:
 * the build-script and reproducible-contract hashes, and the pins parsed from
   them, equal those of the consumer's own checkout;
 * the AAR's size and SHA-256 match, and it holds exactly one non-empty
-  libetebase_android.so for each of the four fixed ABIs and no other JNI ABI.
+  libetebase_android.so and libsilentsuite_sync_jni.so for each of the four
+  fixed ABIs and no other JNI ABI.
 
 Provenance values are only compared, never used as paths or command arguments.
 The artifact never leaves its run; this is not a cache. The release lane builds
@@ -37,10 +38,10 @@ from pathlib import Path
 
 AAR_NAME = "client-2.3.2-16kb.aar"
 PROVENANCE_NAME = "etebase-16kb-provenance.json"
-LIBRARY = "libetebase_android.so"
-# The script rebuilds the library for each of the four ABIs.
+LIBRARIES = ("libetebase_android.so", "libsilentsuite_sync_jni.so")
+# The script builds both libraries for each of the four ABIs.
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-ABI_ENTRIES = [f"jni/{abi}/{LIBRARY}" for abi in ABIS]
+ABI_ENTRIES = [f"jni/{abi}/{library}" for abi in ABIS for library in LIBRARIES]
 BUILD_SCRIPT = "scripts/build-etebase-client-16kb.sh"
 CONTRACT_SCRIPT = "scripts/reproducible-build-contract.sh"
 MAX_AAR_BYTES = 256 * 1024 * 1024
@@ -143,7 +144,7 @@ def script_pins(android_root: Path) -> dict:
 
 
 def check_inventory(data: bytes) -> None:
-    """Exactly one non-empty Etebase library per fixed ABI, and no other JNI ABI."""
+    """Exactly one non-empty copy of both libraries per fixed ABI, and no other JNI ABI."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -156,8 +157,8 @@ def check_inventory(data: bytes) -> None:
             parts = name.split("/")
             if parts[0] == "jni" and len(parts) > 2 and parts[1] not in ABIS:
                 raise Rejected(f"the AAR contains an unexpected JNI ABI entry: {name}")
-            if parts[-1] == LIBRARY and name not in ABI_ENTRIES:
-                raise Rejected(f"the AAR contains an unexpected Etebase library entry: {name}")
+            if parts[-1] in LIBRARIES and name not in ABI_ENTRIES:
+                raise Rejected(f"the AAR contains an unexpected library entry: {name}")
         for entry in ABI_ENTRIES:
             if entry not in names:
                 raise Rejected(f"the AAR is missing {entry}")

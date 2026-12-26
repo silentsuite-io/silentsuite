@@ -167,6 +167,15 @@ class SyncThread(threading.Thread):
                 return self._requested_generation
             return self._queue_generation(owner, deadline)
 
+    def sync_after_commit(self):
+        """Request a sync that starts after a change another session just committed.
+
+        A sync that is already running may have passed the changed collection.
+        """
+        with self._generation_condition:
+            running = self._active_generation
+        return self.force_sync(after_generation=running)
+
     def _queue_generation(self, owner, deadline):
         """Queue a new generation while holding the generation condition."""
         self._next_generation += 1
@@ -466,7 +475,7 @@ class SyncThread(threading.Thread):
 
         threading.Thread(
             target=run_publisher,
-            args=(self.user, self._stop_sync, self.force_sync),
+            args=(self.user, self._stop_sync, self.sync_after_commit),
             daemon=True,
         ).start()
         while not self._stop_sync.is_set():
@@ -734,10 +743,8 @@ _VCARD_ESCAPE_REGEX = re.compile(r'\\([;,nN"\\])')
 _URI_SCHEME_REGEX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 
 
-class _VCardRawBehavior(vobject.behavior.Behavior):
+class _RawBehavior(vobject.behavior.Behavior):
     """Pass a value through as written, for properties without rules of their own."""
-
-    allowGroup = True
 
     @classmethod
     def encode(cls, line):
@@ -746,6 +753,18 @@ class _VCardRawBehavior(vobject.behavior.Behavior):
             # never add a content line.
             line.value = _LINE_BREAK_REGEX.sub(r"\\n", line.value)
             line.encoded = True
+
+
+# Calendar lines have the same problem: X- fields, CONFERENCE, IMAGE and an alarm's
+# ATTACH were cut at a comma, or failed the response with ENCODING=BASE64.
+# Time zone definitions keep vobject's rule, because event times are read from them.
+vobject.icalendar.VCalendarComponentBehavior.defaultBehavior = _RawBehavior
+for _behavior in (vobject.icalendar.VTimezone, vobject.icalendar.DaylightOrStandard):
+    _behavior.defaultBehavior = vobject.icalendar.TextBehavior
+
+
+class _VCardRawBehavior(_RawBehavior):
+    allowGroup = True
 
 
 def _unescape_vcard_text(value):

@@ -1,10 +1,13 @@
 'use client'
 
+import { ShareNotice } from './share-focus'
+
 import { useEffect, useRef, useState } from 'react'
 import { listSources, openHostedScope, useHostedEnabled } from '../hosted-caldav/client'
 import { approvalV2, sameScope, sourceKey, type CalendarGrant, type CalendarSource, type CredentialsV2,
   type ListedGrant, type Selection } from './grants-v2'
 import { openOwnerScope, type useOutboundSession } from './session'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 type Session = NonNullable<ReturnType<typeof useOutboundSession>>
@@ -85,7 +88,7 @@ function Disclosure({ selection }: { selection: Selection }) {
   const hosted = sources.some((s) => s.origin === 'hosted')
   return <div role="note" className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
     <strong>{access(selection)} · Available after sign-out</strong>
-    <p>SilentSuite stores a readable copy until you revoke access. Recipients can keep copies.</p>
+    <p>This share is not end-to-end encrypted. SilentSuite stores a readable copy until you revoke access. Recipients can keep copies.</p>
     {mode === 'full' ? <>
       <p>Event details are visible. {hosted && 'Connected calendars hide participant fields, but free text can reveal names and addresses. '}
         {native && 'SilentSuite calendars may include participant addresses.'}</p>
@@ -98,7 +101,7 @@ function Disclosure({ selection }: { selection: Selection }) {
   </div>
 }
 
-export function CalendarShareForm({ session, onBusy }: { session: Session; onBusy: (busy: boolean) => void }) {
+export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean; session: Session; onBusy: (busy: boolean) => void }) {
   const hosted = useHostedEnabled(session)
   const [calendars, setCalendars] = useState<Calendar[]>()
   const [level, setLevel] = useState('availability')
@@ -112,7 +115,9 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
   const [credentials, setCredentials] = useState<CredentialsV2>()
   const pending = useRef<Scope | null>(null)
   useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
+  const waitingForConnection = paused && !calendars
   useEffect(() => {
+    if (waitingForConnection) return
     const scope = openOwnerScope(session, 'write')
     setCalendars(undefined)
     setBusy(false)
@@ -124,7 +129,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
       if (!scope.signal.aborted) setCalendars(list)
     }).catch(() => { if (!scope.signal.aborted) setError('Could not load calendars.') })
     return () => { scope.close(); pending.current?.close(); pending.current = null }
-  }, [session, hosted])
+  }, [session, hosted, waitingForConnection])
   const scheduler = level === 'scheduler'
   const chosen = (calendars ?? []).filter(({ source }) => picked.includes(sourceKey(source)))
   const target = scheduler ? chosen.find((c) => c.bookings && sourceKey(c.source) === destination) : undefined
@@ -134,7 +139,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
     accessLevel: scheduler || level === 'full' ? 'read_write' : 'read_only',
     sources: ordered.map((c) => c.source), destination: target ? { origin: target.source.origin, uid: target.source.uid } : null,
   }
-  const ready = selection.label && selection.zone && chosen.length && (!scheduler || target)
+  const ready = !paused && selection.label && selection.zone && chosen.length && (!scheduler || target)
   async function create() {
     if (!ready || !consent || pending.current || credentials) return
     const scope = openOwnerScope(session, 'write')
@@ -159,15 +164,15 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
     }
   }
 
-  if (credentials) return <div className={card}>
+  if (credentials) return <ShareNotice password className={card}>
     <strong>{access(credentials.grant)}</strong>
     <p>Copy these credentials now. The password appears only once.</p>
     {[['CalDAV address', credentials.url], ['Username', credentials.username], ['Password', credentials.password]].map(([name, value]) =>
       <label className="block" key={name}>{name}<input readOnly autoComplete="off" className={field} value={value} onFocus={(event) => event.target.select()} /></label>)}
     <button type="button" className={primary} onClick={() => setCredentials(undefined)}>Done</button>
-  </div>
+  </ShareNotice>
   return <div className={card}>
-    <fieldset disabled={busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
+    <fieldset disabled={paused || busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
       <label className="block">Access<select className={field} value={level}
         onChange={(e) => { setLevel(e.target.value); setPicked([]); setDestination('') }}>
         <option value="availability">Availability only</option><option value="scheduler">Availability + bookings</option>
@@ -206,6 +211,13 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
 
 export function CalendarShareList({ session, grants, canConfirm, revokeOnly = false }: { session: Session; grants: ListedGrant[]; canConfirm: boolean; revokeOnly?: boolean }) {
   const hosted = useHostedEnabled(session)
+  const nativeCalendars = useEtebaseStore((s) => s.collections.calendar)
+  const connected = useHostedEvents((s) => s.calendars)
+  const nameOf = (source: CalendarSource) => {
+    if (source.origin === 'hosted') return (hosted && connected.find((c) => c.source.sourceId === source.uid)?.name) || 'Connected calendar'
+    try { return nativeCalendars?.find((c) => c.uid === source.uid)?.getMeta()?.name || 'Calendar' }
+    catch { return 'Calendar' }
+  }
   const [revoke, setRevoke] = useState<ListedGrant>()
   const [review, setReview] = useState<{ grant: CalendarGrant; calendars: Calendar[] }>()
   const [removed, setRemoved] = useState<string[]>([])
@@ -235,6 +247,7 @@ export function CalendarShareList({ session, grants, canConfirm, revokeOnly = fa
       <p className="break-words">{'label' in g ? <><bdi>{g.label}</bdi> · {access(g)}</> : 'Unavailable share ' + g.id.slice(0, 8)}
         {' · '}{({ pending: 'Awaiting activation', fresh: 'Published', stale: 'Out of date', reconfirm: 'Needs review', blocked: 'Blocked' })[g.phase]}
         {g.pending > 0 && ' · ' + g.pending + ' unresolved changes'}</p>
+      {'sources' in g && <p className="break-words"><bdi>{g.sources.map(nameOf).join(', ')}</bdi></p>}
       <div className="flex flex-wrap gap-2">
         {canConfirm && g.phase === 'reconfirm' && g.proposedSources && <button type="button" className={button} disabled={working}
           onClick={() => void run(true, async (scope) => {
@@ -244,6 +257,22 @@ export function CalendarShareList({ session, grants, canConfirm, revokeOnly = fa
           })}>Review changes</button>}
         <button type="button" className={button} disabled={working} onClick={() => { setReview(undefined); setRevoke(g) }}>Revoke</button>
       </div>
+      {revoke?.id === g.id && <ShareNotice className={card}>
+        <p>Revoke access for <bdi>{'label' in revoke ? revoke.label : revoke.id.slice(0, 8)}</bdi>? Existing calendar events and recipient copies remain. Changes already sent may still go through.</p>
+        {revoke.pending > 0 && <p role="alert">This discards {revoke.pending} unresolved changes.</p>}
+        <div className="flex gap-2">
+          <button type="button" className={button} disabled={working} onClick={() => setRevoke(undefined)}>Cancel</button>
+          <button type="button" className={primary} disabled={working} onClick={() => void run(false, async (scope) => {
+            await scope.control.calendars.revoke(revoke.id, revoke.pending > 0)
+            scope.assertCurrent()
+            setRemoved((ids) => [...ids, revoke.id])
+            setRevoke(undefined)
+            const { deleteApprovalV2 } = await import('./approval')
+            scope.assertCurrent()
+            await deleteApprovalV2(revoke.id, scope)
+          })}>{revoke.pending ? 'Discard changes and revoke' : 'Revoke access'}</button>
+        </div>
+      </ShareNotice>}
     </div>)}
     {review && canConfirm && <div className={card}>
       <strong><bdi>{review.grant.label}</bdi> · {review.grant.zone}</strong>
@@ -261,22 +290,6 @@ export function CalendarShareList({ session, grants, canConfirm, revokeOnly = fa
           setReview(undefined)
           setMessage('Confirmed. Refresh the list to check publication.')
         })}>Confirm calendar access</button>
-      </div>
-    </div>}
-    {revoke && <div className={card}>
-      <p>Revoke access for <bdi>{'label' in revoke ? revoke.label : revoke.id.slice(0, 8)}</bdi>? Existing calendar events and recipient copies remain. Changes already sent may still go through.</p>
-      {revoke.pending > 0 && <p role="alert">This discards {revoke.pending} unresolved changes.</p>}
-      <div className="flex gap-2">
-        <button type="button" className={button} disabled={working} onClick={() => setRevoke(undefined)}>Cancel</button>
-        <button type="button" className={primary} disabled={working} onClick={() => void run(false, async (scope) => {
-          await scope.control.calendars.revoke(revoke.id, revoke.pending > 0)
-          scope.assertCurrent()
-          setRemoved((ids) => [...ids, revoke.id])
-          setRevoke(undefined)
-          const { deleteApprovalV2 } = await import('./approval')
-          scope.assertCurrent()
-          await deleteApprovalV2(revoke.id, scope)
-        })}>{revoke.pending ? 'Discard changes and revoke' : 'Revoke access'}</button>
       </div>
     </div>}
     {message && <p role="status">{message}</p>}

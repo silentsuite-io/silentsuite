@@ -88,6 +88,32 @@ def test_incomplete_listing_is_unavailable():
         sharing_approvals.load(account)
 
 
+@pytest.mark.parametrize("pages, available", [(32, True), (33, False)])
+def test_records_are_read_from_at_most_32_pages(pages, available):
+    owned = _collection("owned", [])
+    owned[1].list.side_effect = [
+        SimpleNamespace(data=[_item(_record())] if page == 1 else [], done=page == pages, stoken=f"cursor-{page}")
+        for page in range(1, pages + 1)
+    ]
+    account, _ = _account(owned)
+    if available:
+        assert set(sharing_approvals.load(account)) == {"grant-1"}
+    else:
+        with pytest.raises(sharing_approvals.ApprovalsUnavailableError):
+            sharing_approvals.load(account)
+    assert owned[1].list.call_count == 32
+
+
+@pytest.mark.parametrize("size, available", [(64, True), (65, False)])
+def test_a_page_with_more_records_than_requested_is_unavailable(size, available):
+    account, _ = _account(_collection("owned", [_item(_record())] * size))
+    if available:
+        assert len(sharing_approvals.load(account)["grant-1"]) == size
+    else:
+        with pytest.raises(sharing_approvals.ApprovalsUnavailableError):
+            sharing_approvals.load(account)
+
+
 @pytest.mark.parametrize("overrides", [
     {"v": True}, {"grantId": "bad id"}, {"mode": "busy"}, {"accessLevel": "admin"}, {"sources": []},
     {"sources": [{"uid": "calendar-1", "kind": "journal"}]}, {"sources": [{"uid": 3, "kind": "events"}]},
@@ -120,6 +146,21 @@ def test_listings_of_the_wrong_shape_are_refused_without_raising(overrides):
     approvals = {"grant-1": [Approval("full", "read_only", frozenset({("calendar-1", "events")}))]}
     assert sharing_approvals.allows(approvals, _grant())
     assert not sharing_approvals.allows(approvals, _grant(**overrides))
+
+
+def test_too_deeply_nested_record_is_ignored_without_hiding_valid_ones(monkeypatch):
+    nested = b"[" * 2000 + b"]" * 2000
+    assert len(nested) <= sharing_approvals.MAX_RECORD_BYTES
+
+    # The depth at which json gives up depends on the Python version, so raise it here.
+    def loads(text):
+        if text.startswith("[["):
+            raise RecursionError()
+        return json.loads(text)
+
+    monkeypatch.setattr(sharing_approvals, "json", SimpleNamespace(loads=loads))
+    account, _ = _account(_collection("owned", [_item(nested), _item(_record())]))
+    assert set(sharing_approvals.load(account)) == {"grant-1"}
 
 
 def test_oversized_records_are_ignored():

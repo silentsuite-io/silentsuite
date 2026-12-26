@@ -894,6 +894,21 @@ describe('a note whose notebook this account can no longer edit', () => {
     expect(storeMock.holdNoteDraft).toHaveBeenLastCalledWith('note-1', expect.objectContaining({ draft: { title: 'Original', content: 'typed before the reload, and more' } }))
   })
 
+  it('retries a paused discard check without another edit or access change', async () => {
+    loaded([SHARED, OWN])
+    holdText('read-only')
+    storeMock.noteState.updateNote.mockImplementationOnce(async (_id, _draft, capture) => {
+      capture.onNotSent(false, 'retry')
+      return false
+    }).mockResolvedValue(true)
+    await openNote()
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    expect(storeMock.holdNoteDraft).not.toHaveBeenCalled()
+  })
+
   it('U6: text the store could not check keeps its read-only reason, and is checked again once write access is back', async () => {
     loaded([SHARED, OWN])
     holdText('read-only')

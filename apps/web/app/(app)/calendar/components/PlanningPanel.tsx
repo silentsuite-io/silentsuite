@@ -11,7 +11,7 @@ import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { resolveUserTimezone } from '@/app/lib/tz'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { PlaceTaskForm, type ArmedPlaceOptions, type PlaceOptions } from './PlaceTaskForm'
 import { hasScheduledLabel, isOpenTask, isOverdue, planBlockReason, planDue, plannableCalendars, SCHEDULED_LABEL, TASK_DRAG_TYPE } from '../lib/plan-task'
 
@@ -78,7 +78,7 @@ export function PlanningPanel({ calendarId, onCalendarChange, armedTaskId, onArm
   const asideRef = useRef<HTMLElement>(null)
   const hideButtonRef = useRef<HTMLButtonElement>(null)
   const [focusAfterPlace, setFocusAfterPlace] = useState<FocusAfterPlace | null>(null)
-  const timeZone = resolveUserTimezone(usePreferencesStore((s) => s.defaultTimezone))
+  const timeZone = useUserTimezone()
   const placeButton = (taskId: string) => rows.current.get(taskId)?.querySelector<HTMLButtonElement>('button[data-place]:not(:disabled)')
   const listable = (task: Task) => isOpenTask(task) && (findItemCollection(taskLists, task.listId)?.visible ?? true)
   const dueLabel = (due: Date) => {

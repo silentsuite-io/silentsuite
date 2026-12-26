@@ -67,8 +67,8 @@ import * as offlineQueue from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { holdNoteDraft, resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '@/app/stores/use-note-store'
+import { openHeldNoteRecords, useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { getHeldNoteDraft, holdNoteDraft, resetNoteLifecycle, settleNoteTextForCount, useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -455,6 +455,78 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
       expect(await serverText(account, collection, item.uid)).toBe(newer.content)
     } finally {
       held.mockRestore()
+      resetNoteLifecycle()
+    }
+  })
+
+  /** A failed save held in its record, the note then deleted on another device, and the banner's row as read before a Retry found that. */
+  async function rowShownBeforeRetryFindsNoteGone() {
+    const { account, collection, item } = await savedNote()
+    const draft = { title: BASE_TITLE, content: HELD_BODY }
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag }
+    holdNoteDraft(item.uid, { draft, base, failed: 'error' })
+    await settleNoteTextForCount()
+    const [record] = await queueRecords()
+    expect(record?.held).toBe('retry-exhausted')
+    renderBanner()
+    await settle()
+    const tombstone = item._clone()
+    await tombstone.delete()
+    await account.getCollectionManager().getItemManager(collection).transaction([tombstone])
+    // A Retry in another tab, whose replay finds the note gone: this page is not told, and its row stays as it was.
+    const retryElsewhere = async () => {
+      expect(await casStub(record!.id, record!.rev, { held: undefined, retryCount: 0 }, queueGuard())).toBe(true)
+      expect(await casStub(record!.id, record!.rev + 1, { held: 'target-missing' }, queueGuard())).toBe(true)
+    }
+    return { item, draft, base, record: record!, retryElsewhere }
+  }
+
+  it('a Discard of a held note row shown before a Retry found the note gone deletes the record, which still holds exactly the text this page knows', async () => {
+    const { item, draft, base, retryElsewhere } = await rowShownBeforeRetryFindsNoteGone()
+    try {
+      await retryElsewhere()
+      const sent = server.transactions.length
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect((await queueRecords()).map((row) => row.held)).toEqual([])
+      expect(ui().queryByRole('button', { name: 'Discard' })).toBeNull()
+      // The editor keeps the text, and no save sends it.
+      expect(getHeldNoteDraft(item.uid)?.draft).toEqual(draft)
+      expect(await useNoteStore.getState().updateNote(item.uid, draft, { base })).toBe(false)
+      expect(server.transactions.length).toBe(sent)
+    } finally {
+      resetNoteLifecycle()
+    }
+  })
+
+  it('a Discard of a held note row shown before a Retry found the note gone leaves the record when it holds newer text by then', async () => {
+    const { item, draft, base, record, retryElsewhere } = await rowShownBeforeRetryFindsNoteGone()
+    const newer = { ...draft, content: `${HELD_BODY} NEWER` }
+    const cas = offlineQueue.casStub
+    let stored = false
+    const spy = vi.spyOn(offlineQueue, 'casStub').mockImplementation(async (...args) => {
+      if (args[2] === 'delete' && !stored) {
+        stored = true
+        // After the press: newer text typed here goes into the record, which keeps its mark.
+        holdNoteDraft(item.uid, { draft: newer, base, failed: 'error' })
+        await settleNoteTextForCount()
+      }
+      return cas(...args)
+    })
+    try {
+      await retryElsewhere()
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(stored).toBe(true)
+      expect((await queueRecords()).map((row) => [row.id, row.rev, row.held])).toEqual([[record.id, record.rev + 3, 'target-missing']])
+      expect((await openHeldNoteRecords() as { draft: unknown }[]).map((held) => held.draft)).toEqual([newer])
+      expect(getHeldNoteDraft(item.uid)?.draft).toEqual(newer)
+    } finally {
+      spy.mockRestore()
       resetNoteLifecycle()
     }
   })

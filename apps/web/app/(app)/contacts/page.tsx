@@ -62,6 +62,13 @@ function personalDisplayName(given: string, family: string): string {
   return [given.trim(), family.trim()].filter(Boolean).join(' ')
 }
 
+// The saved display name has no prefix when it was composed here. A name from another app may
+// already contain it ("Dr. Ada Lovelace"), so only the plain given and family name gets one.
+function nameWithPrefix({ displayName, name }: Contact): string {
+  const prefix = name.prefix.trim()
+  return prefix && displayName.trim() === personalDisplayName(name.given, name.family) ? `${prefix} ${displayName}` : displayName
+}
+
 // Family name, then given name, then display name, so "Dr. Ada Lovelace" files under L.
 // A contact without a family name files under its given name, or else its display name.
 function sortContacts(contacts: Contact[]): Contact[] {
@@ -247,6 +254,9 @@ function ContactListItem({
   const primaryEmail = contact.emails[0]?.value ?? ''
   const primaryPhone = contact.phones[0]?.value ?? ''
   const favoriteLabel = useFavoriteLabel()
+  const ct = useTranslations('ContactsPage')
+  // A refused edit is still shown here, so it is marked as in the open contact.
+  const notSaved = useContactStore((s) => s.contactSaveStates[contact.id] === 'refused')
 
   return (
     <div
@@ -262,9 +272,13 @@ function ContactListItem({
         <div className="line-clamp-2 break-words text-sm font-medium text-[rgb(var(--foreground))]">
           {contact.displayName}
         </div>
-        <div className="truncate text-xs text-[rgb(var(--muted))]">
-          {primaryEmail || primaryPhone || ''}
-        </div>
+        {notSaved ? (
+          <div className="text-xs text-red-700 dark:text-red-400">{ct('notSaved')}</div>
+        ) : (
+          <div className="truncate text-xs text-[rgb(var(--muted))]">
+            {primaryEmail || primaryPhone || ''}
+          </div>
+        )}
         </div>
       </button>
       <button
@@ -335,8 +349,11 @@ function ContactForm({
   const ct = useTranslations('ContactsPage')
   const workspace = useTranslations('ContactsWorkspace')
 
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const typed = useRef(false)
+
   // Focus trap: keep Tab cycling within the modal
-  useFocusTrap(modalRef)
+  useFocusTrap(modalRef, !confirmDiscard)
 
   useEffect(() => {
     mounted.current = true
@@ -346,15 +363,23 @@ function ContactForm({
   const close = useCallback(() => {
     if (!submitting.current) onClose()
   }, [onClose])
-  useAndroidOverlayBack(true, close, !saving)
+  // Escape, a click beside the form and Android Back are easily meant for something else.
+  const leave = useCallback(() => {
+    if (typed.current && !submitting.current) setConfirmDiscard(true)
+    else close()
+  }, [close])
+  useAndroidOverlayBack(true, leave, !saving)
+  useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
 
   useEffect(() => {
+    // The question handles its own Escape.
+    if (confirmDiscard) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') leave()
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [close])
+  }, [leave, confirmDiscard])
 
   // Only address books the account may write to are offered, and the default is one of them.
   const writableLists = useMemo(() => contactLists.filter(canWriteCollection), [contactLists])
@@ -390,6 +415,9 @@ function ContactForm({
   const [categories, setCategories] = useState<string[]>([])
   const displayName = personalDisplayName(given, family) || organization.trim()
   const hasDisplayName = Boolean(displayName)
+  typed.current = [given, additional, family, prefix, suffix, photoUrl, organization, title, birthday, notes].some(Boolean)
+    || [departments, categories, withoutEmptyProperties(unknownProperties)].some((list) => list.some(Boolean))
+    || phones.some(hasContactValue) || emails.some(hasContactValue) || addresses.some(hasContactValue)
 
   const handlePhotoChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -464,9 +492,10 @@ function ContactForm({
   // Rendered into the body: the page's `main` is its own stacking context, so
   // inside it the form painted under the bottom nav and the nav stayed tappable.
   return createPortal(
+    <>
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 md:items-start md:p-4 md:pt-16">
       {/* Backdrop */}
-      <div className="fixed inset-0" aria-hidden="true" onClick={close} />
+      <div className="fixed inset-0" aria-hidden="true" onClick={leave} />
       <div ref={modalRef} role="dialog" aria-modal="true" aria-label={workspace('newContact')} className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-8 pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
         {/* Drag indicator (mobile) */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[rgb(var(--border))] md:hidden" />
@@ -543,8 +572,8 @@ function ContactForm({
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder={ct('prefix')} className={INPUT_CLASS} />
-              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder={ct('suffix')} className={INPUT_CLASS} />
+              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder={ct('prefix')} aria-label={ct('prefix')} className={INPUT_CLASS} />
+              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder={ct('suffix')} aria-label={ct('suffix')} className={INPUT_CLASS} />
             </div>
           </fieldset>
 
@@ -554,7 +583,7 @@ function ContactForm({
             {phones.map((p, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => { const next = [...phones]; next[i] = { ...p, type: t }; setPhones(next) }} />
-                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder={ct('phoneNumber')} className={INPUT_CLASS} />
+                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder={ct('phoneNumber')} aria-label={ct('phoneNumber')} className={INPUT_CLASS} />
                 {phones.length > 1 && (
                   <button type="button" onClick={() => setPhones(phones.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
                     <X className="h-4 w-4" />
@@ -573,7 +602,7 @@ function ContactForm({
             {emails.map((em, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => { const next = [...emails]; next[i] = { ...em, type: t }; setEmails(next) }} />
-                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder={ct('emailAddress')} className={INPUT_CLASS} />
+                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder={ct('emailAddress')} aria-label={ct('emailAddress')} className={INPUT_CLASS} />
                 {emails.length > 1 && (
                   <button type="button" onClick={() => setEmails(emails.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
                     <X className="h-4 w-4" />
@@ -597,21 +626,21 @@ function ContactForm({
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} className={INPUT_CLASS} />
+                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} aria-label={ct('street')} className={INPUT_CLASS} />
                 <div className="grid grid-cols-2 items-start gap-1.5">
                   <div>
-                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} className={INPUT_CLASS} />
+                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} aria-label={ct('city')} className={INPUT_CLASS} />
                     {!a.country?.trim() && <CountrySuggestion city={a.city} onSelect={(country) => {
                       const next = [...addresses]
                       next[i] = { ...a, country }
                       setAddresses(next)
                     }} />}
                   </div>
-                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} className={INPUT_CLASS} />
+                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} aria-label={ct('state')} className={INPUT_CLASS} />
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder={ct('postalCode')} className={INPUT_CLASS} />
-                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder={ct('country')} className={INPUT_CLASS} />
+                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder={ct('postalCode')} aria-label={ct('postalCode')} className={INPUT_CLASS} />
+                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder={ct('country')} aria-label={ct('country')} className={INPUT_CLASS} />
                 </div>
               </div>
             ))}
@@ -623,8 +652,8 @@ function ContactForm({
           {/* Organization & Title */}
           <fieldset disabled={fieldsLocked} className="space-y-2">
             <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('work')}</legend>
-            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder={ct('organization')} className={INPUT_CLASS} />
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ct('jobTitle')} className={INPUT_CLASS} />
+            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder={ct('organization')} aria-label={ct('organization')} className={INPUT_CLASS} />
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ct('jobTitle')} aria-label={ct('jobTitle')} className={INPUT_CLASS} />
           </fieldset>
 
           {/* Address Book selector — colored pill buttons */}
@@ -707,7 +736,17 @@ function ContactForm({
           </div>
         </form>
       </div>
-    </div>,
+    </div>
+    {confirmDiscard && (
+      <ConfirmDialog
+        title={ct('discardTitle')}
+        message={ct('discardMessage')}
+        confirmLabel={ct('discard')}
+        onConfirm={close}
+        onCancel={() => setConfirmDiscard(false)}
+      />
+    )}
+    </>,
     document.body,
   )
 }
@@ -853,6 +892,7 @@ function EditableField({
         onChange={(e) => setLocalValue(e.target.value)}
         onBlur={handleBlur}
         placeholder={placeholder}
+        aria-label={placeholder}
         rows={3}
         className={`${INPUT_CLASS} resize-none`}
       />
@@ -866,6 +906,7 @@ function EditableField({
       onChange={(e) => setLocalValue(e.target.value)}
       onBlur={handleBlur}
       placeholder={placeholder}
+      aria-label={placeholder}
       className={INPUT_CLASS}
     />
   )
@@ -1216,7 +1257,7 @@ function ContactDetail({
             </button>
           )}
           <div className="text-center">
-            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
+            <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{nameWithPrefix(contact)}</h3>
             {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
                 {contact.title && subtitleOrg

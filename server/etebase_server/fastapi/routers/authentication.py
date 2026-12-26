@@ -388,6 +388,7 @@ def login(data: Login, request: Request, refreshable: bool = False):
             mfa_token, _ = mfa_service.create_pending_login(user, refreshable=refreshable)
         else:
             ret = LoginOut.from_orm(user, refreshable=refreshable)
+            mfa_service.remember_login(request, user)
     if mfa_token is not None:
         # The transaction above committed the short-lived challenge; raising
         # here must not roll it back.
@@ -436,6 +437,7 @@ def mfa_verify(data: MfaVerifyIn, request: Request):
         if mfa_service.record_factor_result(state, valid, scope="mfa_verify", ip_hash=ip_hash):
             mfa_service.consume_pending_login(locked)
             ret = LoginOut.from_orm(user, refreshable=locked.refreshable)
+            mfa_service.remember_login(request, user)
         else:
             mfa_service.record_pending_failure(locked)
     if ret is None:

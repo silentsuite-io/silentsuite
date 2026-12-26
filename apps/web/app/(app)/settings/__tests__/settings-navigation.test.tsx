@@ -1,5 +1,5 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { act, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import SettingsLayout, { metadata } from '../layout'
 import SettingsPage from '../page'
@@ -59,9 +59,13 @@ vi.mock('@/app/components/OnboardingChecklist', () => ({
 }))
 
 const hostedLinks = [
-  ['Account', '/settings/account', 'Profile, language, date & time, reminders'],
+  ['Account', '/settings/account', 'Profile'],
   ['Security', '/settings/security', 'Password & account fingerprint'],
   ['Subscription', '/settings/subscription', 'Plan & billing'],
+  ['Language and time', '/settings/region', 'Date, time zone and formats'],
+  ['Calendar', '/settings/calendar', 'Day hours and reminders'],
+  ['Appearance', '/settings/appearance', 'Contrast, colour and sound'],
+  ['Extras', '/settings/extras', 'Map, birthdays and planning'],
   ['Sharing', '/settings/sharing', 'Invitations & members'],
   ['Import', '/settings/import', 'Calendars, tasks & contacts'],
   ['Export', '/settings/export', 'Download your data'],
@@ -131,20 +135,59 @@ describe('settings navigation', () => {
     state.pathname = '/settings/'
     renderWithIntl(<SettingsLayout><SettingsPage /></SettingsLayout>)
     expect(navLinks().map(link => link.getAttribute('href'))).toEqual([
-      '/settings/android/', '/settings/account/', '/settings/security/', '/settings/sharing/', '/settings/experimental/',
+      '/settings/account/', '/settings/security/', '/settings/sharing/',
+      '/settings/android/#system-sync', '/settings/android/#date-time', '/settings/android/#calendar',
+      '/settings/android/#appearance', '/settings/android/#extras', '/settings/android/#notes', '/settings/android/#transfers',
+      '/settings/android/#help', '/settings/android/#network', '/settings/android/#diagnostics', '/settings/android/#android-home', '/settings/experimental/',
     ])
-    expect(navLinks()[1]).toHaveTextContent('Profile, date & time, reminders')
     expect(state.replace).not.toHaveBeenCalled()
     expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')
-    expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeVisible()
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
+  })
+
+  it('names the open Android topic and leads back to the list', () => {
+    state.android = true
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+    const navigation = new EventTarget()
+    vi.stubGlobal('navigation', navigation)
+    window.history.replaceState(null, '', '/settings/android/#contacts-sync')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
+    })
+    const view = renderDetail('/settings/android/')
+    expect(screen.getByRole('heading', { level: 2, name: 'Sync' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
+    // The router changes the address without hashchange or popstate; the browser's own event reports it.
+    expect(within(settingsNav()).getByRole('link', { name: 'Help' })).toHaveAttribute('href', '/settings/android/#help')
+    act(() => {
+      window.history.pushState(null, '', '/settings/android/#help')
+      navigation.dispatchEvent(new Event('currententrychange'))
+    })
+    expect(screen.getByRole('heading', { level: 2, name: 'Help' })).toBeVisible()
+    view.unmount()
+
+    renderDetail('/settings/security/')
+    expect(screen.getByRole('heading', { level: 2, name: 'Security' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
+  })
+
+  it.each(['#birthdays-calendar', '#enable-contacts-map'])('keeps Account bookmarks for %s', (hash) => {
+    window.history.replaceState(null, '', '/settings/account' + hash)
+    onTestFinished(() => { window.history.replaceState(null, '', '/') })
+    renderDetail('/settings/account')
+    expect(state.replace).toHaveBeenCalledWith('/settings/extras' + hash)
   })
 
   it('opens Language inside the desktop app directly after the browser Account link', () => {
     state.desktop = true
     renderWithIntl(<SettingsPage />)
     const [account, language] = navLinks()
-    expect(account).toHaveTextContent('Profile, date & time, reminders')
+    const links = within(settingsNav())
+    for (const name of [/^Language and time/, /^Calendar/]) expect(links.getByRole('link', { name })).toHaveAttribute('target', '_blank')
+    for (const name of [/^Extras/, /^Appearance/]) expect(links.getByRole('link', { name })).not.toHaveAttribute('target')
+    expect(account).toHaveTextContent('Profile')
     expect(account).toHaveAttribute('target', '_blank')
     expect(language).toHaveAccessibleName(/^Language/)
     expect(language).toHaveTextContent('Language of this app')
@@ -189,6 +232,7 @@ describe('settings navigation', () => {
     expect(state.redirect).not.toHaveBeenCalled()
     expect(within(settingsNav()).getAllByRole('heading').map((h) => h.textContent)).toEqual([
       'Account',
+      'Preferences',
       'Data',
       'Get the apps',
       'Advanced',

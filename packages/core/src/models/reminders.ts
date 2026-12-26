@@ -5,7 +5,7 @@ import { parseProperty, parseVAlarmBlock, type VAlarm } from '../utils/ical-pars
 import { parseICalDurationSeconds } from '../utils/ical-duration.js'
 import { resolveTimeZone } from '../utils/zoned-time.js'
 
-const END_ANCHOR_MARGIN_MS = 2 * 86_400_000
+const CLOCK_CHANGE_MARGIN_MS = 2 * 86_400_000
 
 type AlarmOccurrence = { start: Date; end: Date; instance: Date; title: string }
 
@@ -17,9 +17,10 @@ export interface ReminderOccurrence {
   offset: number
   relatedEnd: boolean
   absoluteAt?: number
+  localClock?: boolean
 }
 
-function alarmTiming(alarm: VAlarm | undefined, timezone?: string, task?: Task) {
+function alarmTiming(alarm: VAlarm | undefined, event: CalendarEvent, task?: Task) {
   if (!alarm || alarm.action.toUpperCase() !== 'DISPLAY') return null
   const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
   if (task && (!['DATE-TIME', 'DURATION'].includes(param('VALUE') ?? 'DURATION')
@@ -31,10 +32,12 @@ function alarmTiming(alarm: VAlarm | undefined, timezone?: string, task?: Task) 
     if (new Date(absoluteAt).toISOString().replace(/[-:]/g, '').replace('.000', '') !== alarm.trigger) return null
     return { trigger: alarm.trigger, absoluteAt, relatedEnd: false, offset: 0 }
   }
-  if (timezone && !resolveTimeZone(timezone)) return null
+  if (event.timezone && !resolveTimeZone(event.timezone)) return null
   const seconds = parseICalDurationSeconds(alarm.trigger)
   if (seconds === null) return null
-  return { trigger: alarm.trigger, absoluteAt: undefined, relatedEnd: param('RELATED') === 'END', offset: seconds * 1000 }
+  const relatedEnd = param('RELATED') === 'END'
+  const local = !task && event.allDay && !relatedEnd && param('X-SILENTSUITE-LOCAL') === 'TRUE'
+  return { trigger: alarm.trigger, absoluteAt: undefined, relatedEnd, offset: seconds * 1000, local }
 }
 
 function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
@@ -50,19 +53,24 @@ function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end:
 function makeReminder(itemId: string, alarmIndex: number, timing: NonNullable<ReturnType<typeof alarmTiming>>, occurrence: AlarmOccurrence): ReminderOccurrence {
   const { absoluteAt, offset, relatedEnd, trigger } = timing
   const { start, end, instance } = occurrence
-  const triggerAt = absoluteAt ?? (relatedEnd ? end : start).getTime() + offset
+  // A chosen hour belongs to the occurrence's local calendar day, even across a clock change.
+  const triggerAt = timing.local
+    ? new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, 0, offset / 1000).getTime()
+    : absoluteAt ?? (relatedEnd ? end : start).getTime() + offset
   // A moved occurrence keeps its recurrence identity, even if it lands on another slot.
   const id = absoluteAt !== undefined
     ? `${itemId}_absolute_${alarmIndex}_${trigger}`
     : `${itemId}_${instance.getTime()}_${trigger}${relatedEnd ? `_end_${alarmIndex}` : alarmIndex ? `_${alarmIndex}` : ''}`
-  return { id, alarmIndex, occurrence, triggerAt, offset, relatedEnd, absoluteAt }
+  return { id, alarmIndex, occurrence, triggerAt, offset, relatedEnd, absoluteAt, localClock: timing.local }
 }
 
 /** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
-export function checkOverdue(previous: ReminderOccurrence, event: CalendarEvent): ReminderOccurrence | null {
-  if (event.status?.toUpperCase() === 'CANCELLED') return null
-  const timing = alarmTiming(event.alarms[previous.alarmIndex], event.timezone)
-  if (!timing) return null
+export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent | Task): ReminderOccurrence | null {
+  const task = 'completed' in item ? item : undefined
+  const event = 'completed' in item ? taskEvent(item) : item
+  if (!event || event.status?.toUpperCase() === 'CANCELLED') return null
+  const timing = alarmTiming(event.alarms[previous.alarmIndex], event, task)
+  if (!timing || (task && !taskAnchored(task, event, timing))) return null
   let occurrence = singleOccurrence(event)
   if (timing.absoluteAt === undefined && event.recurrenceRule) {
     const { start, end, instance } = previous.occurrence
@@ -79,6 +87,14 @@ export function checkOverdue(previous: ReminderOccurrence, event: CalendarEvent)
   return current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
 }
 
+/** A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION. */
+function taskAnchored(task: Task, event: CalendarEvent, timing: NonNullable<ReturnType<typeof alarmTiming>>): boolean {
+  if (timing.absoluteAt !== undefined) return true
+  if (timing.relatedEnd ? !task.due_date && !event.duration : !task.start_date) return false
+  const zone = timing.relatedEnd && task.due_ical?.tzid
+  return !zone || !!resolveTimeZone(zone)
+}
+
 /** The window is open at both ends. Only a previously pending timer may fire overdue. */
 export function reminderOccurrences(item: CalendarEvent | Task, now: number, until: number): ReminderOccurrence[] {
   const task = 'completed' in item ? item : undefined
@@ -86,20 +102,15 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
   if (!event || event.status?.toUpperCase() === 'CANCELLED') return []
   const result: ReminderOccurrence[] = []
   for (let index = 0; index < (event.alarms?.length ?? 0); index++) {
-    const timing = alarmTiming(event.alarms[index], event.timezone, task)
+    const timing = alarmTiming(event.alarms[index], event, task)
     if (!timing) continue
-    if (task && timing.absoluteAt === undefined) {
-      // A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION.
-      if (timing.relatedEnd ? !task.due_date && !event.duration : !task.start_date) continue
-      const zone = timing.relatedEnd && task.due_ical?.tzid
-      if (zone && !resolveTimeZone(zone)) continue
-    }
+    if (task && !taskAnchored(task, event, timing)) continue
     let occurrences = [singleOccurrence(event)]
     if (timing.absoluteAt === undefined && event.recurrenceRule) {
       // End anchors can belong to starts before the window. The margin covers nominal
       // durations that change across an offset transition.
       const length = timing.relatedEnd ? event.endDate.getTime() - event.startDate.getTime() : 0
-      const margin = timing.relatedEnd ? END_ANCHOR_MARGIN_MS : 0
+      const margin = timing.relatedEnd || timing.local ? CLOCK_CHANGE_MARGIN_MS : 0
       const start = new Date(now - timing.offset - length - margin)
       const end = new Date(until - timing.offset - length + margin)
       if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) continue

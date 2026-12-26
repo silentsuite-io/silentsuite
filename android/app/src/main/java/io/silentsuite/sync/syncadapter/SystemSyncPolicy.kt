@@ -64,6 +64,11 @@ internal class SystemSyncPolicy(
         fun visible(type: Type): Boolean = types.getValue(type).let {
             it.mode.visible || (type == Type.TASKS && !it.permissionGranted)
         }
+
+        /** Without any task app, Tasks work in SilentSuite alone, so Android's missing copy is not a problem. */
+        fun onlyInApp(type: Type): Boolean = types.getValue(type).let {
+            !it.mode.allowsAndroid || (type == Type.TASKS && !it.providerAvailable)
+        }
     }
 
     private enum class Change { PAUSE, ENABLE, SCHEDULE }
@@ -307,6 +312,14 @@ internal class SystemSyncPolicy(
         // Tasks waits for work of the other Tasks providers before its own switch is set.
         else -> type == Type.TASKS && (active[RunKey(row, type)]?.isNotEmpty() == true ||
             targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
+    }
+
+    internal fun resumeCalendarActivation(account: Account, creationId: String) {
+        mutate(account, creationId) { row ->
+            val record = load(row) ?: return@mutate Result.APPLIED
+            if (record.settings.getValue(Type.CALENDAR).change != Change.ENABLE) return@mutate Result.APPLIED
+            apply(row, record, setOf(Type.CALENDAR))
+        }
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */
