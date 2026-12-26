@@ -193,6 +193,18 @@ public static class Native
         return DisplayConfigSetDeviceInfo(set);
     }
 
+    public static void Drag(int x, int y, int deltaY)
+    {
+        Point(x, y);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        try
+        {
+            for (var i = 1; i <= 6; i++) Point(x, y + deltaY * i / 6);
+            System.Threading.Thread.Sleep(100);
+        }
+        finally { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+    }
+
     public static void Click(int x, int y)
     {
         SetCursorPos(x, y);

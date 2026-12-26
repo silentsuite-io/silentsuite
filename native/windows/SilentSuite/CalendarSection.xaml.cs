@@ -13,7 +13,8 @@ public sealed partial class CalendarSection : Section
     // All of the month and of the weeks at its ends, as the sidebar shows it.
     private DayEvents[] days = [];
     private DateOnly shownDay; // The one that `days` were read for.
-    private SelectorBarItem shownView;
+    private RadioButton shownView;
+    private RadioButton view;
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
@@ -21,10 +22,25 @@ public sealed partial class CalendarSection : Section
     internal CalendarSection(CoreClient core, MainPage page) : base(core, page)
     {
         InitializeComponent();
-        Month.NewRequested += date => NewEvent(date.ToDateTime(new TimeOnly(9, 0)));
+        Month.DayPicked += date =>
+        {
+            if (Page.IsEditing) return;
+            day = date;
+            WeekItem.IsChecked = true;
+            WeekItem.Focus(FocusState.Programmatic);
+        };
         Week.NewRequested += NewEvent;
-        Views.SelectedItem = shownView = MonthItem;
-        Views.SelectionChanged += (_, _) => GoTo(day);
+        Week.MoveRequested += OnMove;
+        view = shownView = WeekItem;
+        WeekItem.IsChecked = true;
+        foreach (var choice in new[] { WeekItem, MonthItem, AgendaItem })
+        {
+            choice.Checked += (_, _) =>
+            {
+                view = choice;
+                GoTo(day);
+            };
+        }
         ShowTitle();
     }
 
@@ -65,11 +81,11 @@ public sealed partial class CalendarSection : Section
 
     private protected override async Task LoadItems()
     {
-        var (request, wanted, view) = (++latestRequest, day, Views.SelectedItem);
+        var (request, wanted, requestedView) = (++latestRequest, day, view);
         var answer = await Core.Days(FirstDay.ToCivil(), MonthView.DayCount, Dates.Zone);
         // The user may have gone on meanwhile.
         if (request != latestRequest) return;
-        (days, shownDay, shownView) = (answer, wanted, view);
+        (days, shownDay, shownView) = (answer, wanted, requestedView);
         ShowItems();
     }
 
@@ -98,20 +114,39 @@ public sealed partial class CalendarSection : Section
     {
         var culture = CultureInfo.CurrentCulture;
         var (start, end) = (Dates.StartOfWeek(day), Dates.StartOfWeek(day).AddDays(6));
-        PeriodTitle.Text = Views.SelectedItem != WeekItem || start.Month == end.Month
-            ? day.ToString("Y", culture)
-            : $"{start.ToString("MMM yyyy", culture)} – {end.ToString("MMM yyyy", culture)}";
+        PeriodTitle.Text = view != WeekItem ? day.ToString("Y", culture)
+            : start.Year != end.Year ? $"{start:MMMM d, yyyy} – {end:MMMM d, yyyy}"
+            : start.Month != end.Month ? $"{start:MMMM d} – {end:MMMM d, yyyy}"
+            : $"{start:MMMM d}–{end:d, yyyy}";
+        Badge.Visibility = VisibleIf(view == WeekItem);
+        WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
+        var zone = Dates.Zone;
+        var local = TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? found : TimeZoneInfo.Local;
+        var offset = local.GetUtcOffset(day.ToDateTime(new TimeOnly(12, 0)));
+        var minutes = offset.Minutes == 0 ? "" : $":{Math.Abs(offset.Minutes):00}";
+        Zone.Text = $"Times in {zone} (GMT{(offset < TimeSpan.Zero ? "−" : "+")}{Math.Abs(offset.Hours)}{minutes})";
+        ToolTipService.SetToolTip(Zone, Zone.Text);
+    }
+
+    private void OnLayoutChanged(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width < 790;
+        NewLabel.Visibility = VisibleIf(!narrow);
+        Grid.SetRow(Caption, narrow ? 1 : 0);
+        Grid.SetColumn(Caption, narrow ? 0 : 3);
+        Grid.SetColumnSpan(Caption, narrow ? 6 : 1);
     }
 
     private void Step(int direction) => GoTo(
-        Views.SelectedItem == WeekItem ? day.AddDays(7 * direction) : day.AddMonths(direction));
+        view == WeekItem ? day.AddDays(7 * direction) : day.AddMonths(direction));
 
     internal override void ShowItems()
     {
         if (days.Length == 0) return;
         var focused = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
         var buttons = new EventButtons(
-            Collections.Where(c => c.IsShown).ToDictionary(c => c.Id), OpenEvent, focused ?? lastOpened);
+            Collections.Where(c => c.IsShown).ToDictionary(c => c.Id), OpenEvent, focused ?? lastOpened,
+            (Style)Resources["EventButton"]);
         if (!Page.IsEditing) lastOpened = null;
 
         var first = FirstOfMonth(shownDay);
@@ -121,7 +156,7 @@ public sealed partial class CalendarSection : Section
         Agenda.Visibility = VisibleIf(shownView == AgendaItem);
         if (shownView == MonthItem)
         {
-            Month.Show(first, days, buttons);
+            Month.Show(shownDay, days, buttons);
         }
         else if (shownView == WeekItem)
         {
@@ -152,7 +187,34 @@ public sealed partial class CalendarSection : Section
         Page.Edit(new EventForm(Core, Collections, details, details.Draft));
     }
 
-    private void NewEvent(DateTime start)
+    private void OnMove(Occurrence item, DateTime start, DateTime end) => Page.Try(async () =>
+    {
+        var details = await Core.EventDetails(item.Id);
+        if (Page.IsEditing || view != WeekItem) return;
+        if (details.Revision != item.Revision || !details.CanWrite || details.Draft.Span is not EventSpan.Timed original)
+        {
+            Page.Tell("This event has changed. Open it again.");
+            return;
+        }
+        // The grid uses display time. Never reinterpret it in an imported event's original zone.
+        if (original.Zone is { } zone && zone != Dates.Zone)
+        {
+            if (!TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var target)
+                || !TimeZoneInfo.TryFindSystemTimeZoneById(Dates.Zone, out var local)
+                || local.IsInvalidTime(start) || local.IsInvalidTime(end))
+            {
+                Page.Tell("Open this event to change its time.");
+                return;
+            }
+            start = TimeZoneInfo.ConvertTime(start, local, target);
+            end = TimeZoneInfo.ConvertTime(end, local, target);
+        }
+        var span = new EventSpan.Timed(start.ToCivilTime(), end.ToCivilTime(), original.Zone);
+        lastOpened = (item.Id, ((EventSpan.Timed)item.Span).Start.Date);
+        Page.Edit(new EventForm(Core, Collections, details, details.Draft with { Span = span }));
+    });
+
+    private void NewEvent(DateTime start, DateTime end)
     {
         var calendar = Collections.FirstOrDefault(c => c.CanWrite && c.IsShown)
             ?? Collections.FirstOrDefault(c => c.CanWrite);
@@ -160,7 +222,7 @@ public sealed partial class CalendarSection : Section
         Page.Edit(new EventForm(Core, Collections, null, new EventDraft(
             CalendarId: calendar.Id, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
-                start.ToCivilTime(), start.AddHours(1).ToCivilTime(), Dates.Zone),
+                start.ToCivilTime(), end.ToCivilTime(), Dates.Zone),
             Repeat: new RepeatRule.Never())));
     }
 
@@ -171,14 +233,11 @@ public sealed partial class CalendarSection : Section
 
     private void OnToday(object sender, RoutedEventArgs e) => MainPage.Unless(Page.IsEditing, () => GoTo(Dates.Today));
 
-    private void OnNew(object sender, RoutedEventArgs e) => NewEvent(
-        day == Dates.Today ? Dates.Now.Date.AddHours(Dates.Now.Hour + 1) : day.ToDateTime(new TimeOnly(9, 0)));
-
-    // Tab goes to the view that is shown, not to the one that had the focus last.
-    private void OnViewsFocus(UIElement sender, GettingFocusEventArgs e)
+    private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (e.FocusState != FocusState.Keyboard || e.OldFocusedElement is SelectorBarItem) return;
-        e.TrySetNewFocusedElement(Views.SelectedItem);
+        var now = Dates.Now;
+        var start = now.Date.AddMinutes(DayLayout.Snap(now.Hour * 60 + now.Minute));
+        NewEvent(start, start.AddHours(1));
     }
 
     private void OnMonthKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) => Select(MonthItem, e);
@@ -188,9 +247,9 @@ public sealed partial class CalendarSection : Section
     private void OnAgendaKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e) =>
         Select(AgendaItem, e);
 
-    private void Select(SelectorBarItem view, KeyboardAcceleratorInvokedEventArgs e)
+    private void Select(RadioButton choice, KeyboardAcceleratorInvokedEventArgs e)
     {
         e.Handled = true;
-        MainPage.Unless(Page.IsEditing, () => Views.SelectedItem = view);
+        MainPage.Unless(Page.IsEditing, () => choice.IsChecked = true);
     }
 }

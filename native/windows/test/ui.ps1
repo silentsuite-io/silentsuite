@@ -11,6 +11,13 @@ param(
 $arguments = '--demo'
 $ready = { Wait-Event 'Stand-up' | Out-Null }
 
+function Open-Month {
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^1'
+    Wait-Name "Show week of $([DateTime]::Today.ToString('D'))" $types::Button | Out-Null
+    Wait-Event 'Lisbon' | Out-Null
+}
+
 function Open-Agenda {
     (Wait-Id 'NewButton').SetFocus()
     Send '^3'
@@ -53,6 +60,7 @@ function Set-Theme([bool] $Light) {
 
 Set-Theme $true
 Check 'the month shows the core''s events' {
+    Open-Month
     foreach ($name in 'Personal', 'Work', 'Familie', 'Team holidays') { Wait-Name $name | Out-Null }
     Wait-Event 'Lisbon' | Out-Null
     Assert ((Wait-Name 'Hide Team holidays' $types::Button).Current.HelpText -eq 'Read-only') 'the sign for a read-only calendar'
@@ -61,6 +69,7 @@ Check 'the month shows the core''s events' {
 }
 
 Check 'going to other months and back' {
+    Open-Month
     $title = (Wait-Id 'PeriodTitle').Current.Name
     Invoke-Element (Wait-Id 'NextButton')
     Wait-For 'the next month' { (Find-Id 'PeriodTitle').Current.Name -ne $title } | Out-Null
@@ -69,9 +78,26 @@ Check 'going to other months and back' {
 }
 
 Check 'hiding a calendar' {
+    Open-Month
     Wait-Event 'Lisbon' | Out-Null
     Hide-List 'Familie'
     Wait-For 'its events to go' { -not (Get-Events 'Lisbon') } | Out-Null
+}
+
+Check 'week navigation and opening a week from the month' {
+    $period = (Wait-Id 'PeriodTitle').Current.Name
+    Assert ($period.Contains([char]0x2013)) 'week range at startup'
+    Wait-Id 'WeekNumber' | Out-Null
+    Invoke-Element (Wait-Id 'NextButton')
+    Wait-For 'next week' { (Find-Id 'PeriodTitle').Current.Name -ne $period } | Out-Null
+    Invoke-Element (Wait-Id 'PreviousButton')
+    Wait-For 'previous week' { (Find-Id 'PeriodTitle').Current.Name -eq $period } | Out-Null
+    Open-Month
+    $today = [DateTime]::Today.ToString('D')
+    Invoke-Element (Wait-Name "Show week of $today" $types::Button)
+    Wait-For 'the selected week' { (Find-Id 'PeriodTitle').Current.Name -eq $period } | Out-Null
+    Wait-Id 'WeekNumber' | Out-Null
+    Wait-Event 'Stand-up' | Out-Null
 }
 
 Check 'the week and the agenda' {
@@ -965,7 +991,7 @@ Check 'keyboard navigation in the header and sidebar' {
     Send '+{TAB}'
     Assert ($auto::FocusedElement.Current.Name -eq 'Skip to content') 'skip link before the sidebar'
     Send '{ENTER}'
-    Wait-For 'focus on the calendar toolbar' { $auto::FocusedElement.Current.AutomationId -eq 'PreviousButton' } | Out-Null
+    Wait-For 'focus on the calendar toolbar' { $auto::FocusedElement.Current.AutomationId -eq 'TodayButton' } | Out-Null
     (Wait-Id 'ThemeButton').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Light' $types::MenuItem | Out-Null
@@ -989,10 +1015,11 @@ Check 'keyboard navigation in the header and sidebar' {
 }
 
 Check 'the keyboard reaches everything, and everything has a name' {
+    Open-Month
     $script:gaps = @()
     (Wait-Id 'NewButton').SetFocus()
     Test-View 'Month' 'Skip to content', 'CalendarItem', 'TasksItem', 'NotesItem', 'ContactsItem', 'SettingsItem', 'CollapseButton', 'ThemeButton',
-        'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
+        'PreviousButton', 'NextButton', 'TodayButton', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
@@ -1053,6 +1080,7 @@ Check 'the same for notes, questions and signing in' {
 
 Set-Theme $false
 Check 'dark mode' {
+    Open-Month
     Save-Screenshot 'month-dark'
     Open-Event 'Lisbon'
     Save-Screenshot 'editor-dark'

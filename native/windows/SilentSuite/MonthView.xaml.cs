@@ -3,154 +3,163 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
+using Windows.System;
 
 namespace SilentSuite;
 
 public sealed partial class MonthView : UserControl
 {
-    public const int DayCount = Weeks * 7;
-
-    private const int Weeks = 6;
-    private const double WeekdayHeight = 24;
-    private const double DayHeaderHeight = 34; // Padding, top line and day number.
-    private const double EventHeight = 22; // Event height and spacing.
-
+    public const int DayCount = 42; // The sidebar always needs six weeks.
+    private const int MaxRows = 4;
     private DateOnly month;
-    private DayEvents[] days = [];
-    private EventButtons? buttons;
-    private int linesPerDay;
+    private readonly Dictionary<DateOnly, Button> cells = [];
+    private Button? stop;
 
-    // Asks for a new event on this day.
-    internal event Action<DateOnly>? NewRequested;
+    internal event Action<DateOnly>? DayPicked;
 
-    public MonthView()
+    public MonthView() => InitializeComponent();
+
+    internal void Show(DateOnly selected, DayEvents[] days, EventButtons buttons)
     {
-        InitializeComponent();
-        for (var i = 0; i < 7; i++)
+        var first = new DateOnly(selected.Year, selected.Month, 1);
+        var focused = cells.FirstOrDefault(pair => pair.Value.FocusState != FocusState.Unfocused).Key;
+        cells.Clear();
+        if (month != first) Scroller.ChangeView(null, 0, null, true);
+        month = first;
+        Weeks.Children.Clear();
+        for (var i = 0; i < days.Length && days[i].Date.ToDate() < first.AddMonths(1); i += 7)
         {
-            Days.ColumnDefinitions.Add(new ColumnDefinition());
+            Weeks.Children.Add(Week(days[i..(i + 7)], i == 0, buttons));
         }
-        Days.RowDefinitions.Add(new RowDefinition { Height = new GridLength(WeekdayHeight) });
-        for (var i = 0; i < Weeks; i++)
-        {
-            Days.RowDefinitions.Add(new RowDefinition());
-        }
+        stop = cells.GetValueOrDefault(focused) ?? cells[selected];
+        stop.IsTabStop = true;
+        if (focused != default) stop.Loaded += RestoreFocus;
+        FitWeeks();
     }
 
-    // `newDays` starts with the week that holds the first of `newMonth`.
-    internal void Show(DateOnly newMonth, DayEvents[] newDays, EventButtons newButtons)
+    private void RestoreFocus(object sender, RoutedEventArgs e)
     {
-        month = newMonth;
-        days = newDays;
-        buttons = newButtons;
-        Render();
+        var cell = (Button)sender;
+        cell.Loaded -= RestoreFocus;
+        cell.Focus(FocusState.Keyboard);
     }
 
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    // One Tab stop for the dates, like the smaller calendar in the sidebar.
+    private void OnDateKey(object sender, KeyRoutedEventArgs e)
     {
-        var dayHeight = (e.NewSize.Height - WeekdayHeight) / Weeks;
-        var lines = Math.Max(0, (int)((dayHeight - DayHeaderHeight) / EventHeight));
-        if (lines == linesPerDay) return;
-        linesPerDay = lines;
-        Render();
-    }
-
-    private void Render()
-    {
-        Days.Children.Clear();
-        if (buttons is null) return;
-        var format = CultureInfo.CurrentCulture.DateTimeFormat;
-
-        for (var i = 0; i < 7; i++)
+        var step = e.Key switch
         {
-            var weekday = days[i].Date.ToDate().DayOfWeek;
-            Place(Text(format.GetAbbreviatedDayName(weekday), "WeekdayStyle"), 0, i);
-        }
-        for (var i = 0; i < days.Length; i++)
-        {
-            Place(Day(days[i], buttons), 1 + i / 7, i % 7);
-        }
-    }
-
-    private Border Day(DayEvents events, EventButtons buttons)
-    {
-        var day = events.Date.ToDate();
-        var numberStyle = day == Dates.Today ? "TodayNumberStyle"
-            : day.Month == month.Month ? "DayNumberStyle" : "OtherMonthStyle";
-        var number = Text(day.Day.ToString(CultureInfo.CurrentCulture), numberStyle);
-        AutomationProperties.SetName(number, day.ToString("D", CultureInfo.CurrentCulture));
-
-        var lines = new StackPanel { Spacing = 2 };
-        lines.Children.Add(new Border
-        {
-            Style = StyleFor(day == Dates.Today ? "TodayStyle" : "NumberStyle"),
-            Child = number,
-        });
-
-        var onDay = buttons.On(events);
-        // Keep the last line for the count when they do not all fit.
-        var visible = onDay.Length <= linesPerDay ? onDay.Length : Math.Max(0, linesPerDay - 1);
-        foreach (var item in onDay.Take(visible)) lines.Children.Add(Line(item, events.Date, buttons));
-        if (visible < onDay.Length && linesPerDay > 0)
-        {
-            lines.Children.Add(More([.. onDay.Skip(visible)], events.Date, buttons));
-        }
-
-        var cell = new Border { Style = StyleFor("DayStyle"), Child = lines };
-        cell.DoubleTapped += (_, e) =>
-        {
-            if (e.OriginalSource is Border source && source == cell) NewRequested?.Invoke(day);
+            VirtualKey.Left => -1,
+            VirtualKey.Right => 1,
+            VirtualKey.Up => -7,
+            VirtualKey.Down => 7,
+            _ => 0,
         };
+        if (step == 0 || sender is not Button { Tag: DateOnly date }) return;
+        e.Handled = true;
+        if (!cells.TryGetValue(date.AddDays(step), out var next)) return;
+        next.IsTabStop = true;
+        next.Focus(FocusState.Keyboard);
+        if (stop is not null && stop != next) stop.IsTabStop = false;
+        stop = next;
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => FitWeeks();
+
+    private void FitWeeks()
+    {
+        var rows = Weeks.Children.Cast<Grid>().ToArray();
+        if (rows.Length == 0) return;
+        var extra = Math.Max(0, Scroller.ActualHeight - rows.Sum(row => row.MinHeight)) / rows.Length;
+        foreach (var row in rows) row.Height = row.MinHeight + extra;
+    }
+
+    private Grid Week(DayEvents[] days, bool first, EventButtons buttons)
+    {
+        var grid = new Grid { Style = (Style)Resources["WeekLine"], MinHeight = 90 };
+        var top = first ? 58 : 41;
+        var hidden = new int[7];
+        for (var column = 0; column < 7; column++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            Place(Cell(days[column].Date.ToDate(), first), column);
+        }
+        foreach (var (item, column, width, row) in DayLayout.Bars(days.Select(buttons.On).ToArray()))
+        {
+            if (row >= MaxRows)
+            {
+                for (var i = column; i < column + width; i++) hidden[i]++;
+                continue;
+            }
+            var date = days[column].Date;
+            var caption = EventButtons.Caption(item);
+            if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
+            var button = buttons.Block(item, date, EventButtons.Text(caption), 20, width > 1);
+            button.Padding = new Thickness(6, 0, 6, 0);
+            button.Margin = new Thickness(5, top + row * 28, 14, 0);
+            Grid.SetColumnSpan(button, width);
+            Place(button, column);
+            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * 28);
+        }
+
+        for (var i = 0; i < hidden.Length; i++)
+        {
+            if (hidden[i] == 0) continue;
+            var date = days[i].Date.ToDate();
+            var text = hidden[i] == 1 ? "+ 1 event" : $"+ {hidden[i]} events";
+            var more = new Button
+            {
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                Content = EventButtons.Text(text, 12),
+                MinHeight = 26,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(4, top + MaxRows * 28, 4, 0),
+            };
+            AutomationProperties.SetName(more, $"{text}, {date:D}");
+            more.Click += (_, _) => DayPicked?.Invoke(date);
+            Place(more, i);
+            grid.MinHeight = top + MaxRows * 28 + 30;
+        }
+        return grid;
+
+        void Place(Button button, int column)
+        {
+            Grid.SetColumn(button, column);
+            grid.Children.Add(button);
+        }
+    }
+
+    private Button Cell(DateOnly date, bool first)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var today = date == Dates.Today;
+        var header = new StackPanel();
+        if (first)
+        {
+            header.Children.Add(new TextBlock
+            {
+                Text = date.ToString("ddd", culture).ToUpper(culture),
+                Style = (Style)Resources["Weekday"],
+            });
+        }
+        header.Children.Add(new Border
+        {
+            Style = (Style)Resources[today ? "Today" : "Number"],
+            Child = new TextBlock
+            {
+                Text = date.Day.ToString(culture),
+                Style = (Style)Resources[today ? "TodayDate" : "Date"],
+            },
+        });
+        var cell = new Button { Style = (Style)Resources["Cell"], Content = header, Tag = date, IsTabStop = false };
+        cells.Add(date, cell);
+        cell.KeyDown += OnDateKey;
+        AutomationProperties.SetName(cell, $"Show week of {date:D}");
+        cell.Click += (_, _) => DayPicked?.Invoke(date);
         return cell;
     }
-
-    private Button Line(Occurrence item, CivilDate day, EventButtons buttons)
-    {
-        var start = EventButtons.StartOn(item, day);
-        var title = EventButtons.TitleOf(item);
-        var button = buttons.Create(
-            item, day, Text(start is null ? title : $"{start} {title}", "EventTextStyle"));
-        button.Height = EventHeight - 2;
-        return button;
-    }
-
-    private Button More(Occurrence[] hidden, CivilDate day, EventButtons buttons)
-    {
-        var list = new StackPanel { Spacing = 2, Width = 240 };
-        var flyout = new Flyout { Content = list };
-        // Filled when it opens: most days are never opened.
-        flyout.Opening += (_, _) =>
-        {
-            list.Children.Clear();
-            foreach (var item in hidden)
-            {
-                var line = Line(item, day, buttons);
-                line.Height = 32;
-                line.Click += (_, _) => flyout.Hide();
-                list.Children.Add(line);
-            }
-        };
-        var more = new Button
-        {
-            Content = Text($"+{hidden.Length}", "EventTextStyle"),
-            Flyout = flyout,
-            Height = EventHeight - 2,
-            Padding = new Thickness(6, 0, 6, 0),
-            Style = (Style)Application.Current.Resources["QuietButton"],
-        };
-        AutomationProperties.SetName(more, $"{hidden.Length} more");
-        return more;
-    }
-
-    private void Place(FrameworkElement element, int row, int column)
-    {
-        Grid.SetRow(element, row);
-        Grid.SetColumn(element, column);
-        Days.Children.Add(element);
-    }
-
-    private TextBlock Text(string text, string style) => new() { Text = text, Style = StyleFor(style) };
-
-    private Style StyleFor(string key) => (Style)Resources[key];
 }

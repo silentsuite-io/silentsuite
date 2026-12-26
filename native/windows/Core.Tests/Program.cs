@@ -202,6 +202,25 @@ await Check("a timed event ending at midnight stays on its last occupied day", (
     return Task.CompletedTask;
 });
 
+await Check("calendar rows, midnight boundaries and half-hour selections", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var days = await core.Days(new CivilDate(2026, 12, 14), 14, "Europe/Berlin");
+    var bars = SilentSuite.DayLayout.Bars(days[..7].Select(day => day.Occurrences).ToArray()).ToArray();
+    var trip = bars.Single(bar => bar.Item.Title == "Lisbon");
+    Equal((4, 3, 0), (trip.Column, trip.Width, trip.Row));
+    var rest = SilentSuite.DayLayout.Bars(days[7..].Select(day => day.Occurrences).ToArray());
+    Equal(2, rest.Single(bar => bar.Item.Title == "Lisbon").Width);
+    var train = bars.Single(bar => bar.Item.Title == "Late train");
+    Equal((4, 2, 1), (train.Column, train.Width, train.Row));
+    var span = (EventSpan.Timed)train.Item.Span;
+    Equal((1360, 1440), SilentSuite.DayLayout.MinutesOn(span, days[4].Date));
+    Equal((0, 70), SilentSuite.DayLayout.MinutesOn(span, days[5].Date));
+    Equal(540, SilentSuite.DayLayout.Snap(554));
+    Equal(570, SilentSuite.DayLayout.Snap(555));
+    Equal(600, SilentSuite.DayLayout.Snap(585));
+});
+
 await Check("overlapping events share the width of the day", () =>
 {
     // Two that overlap, a third that fits below the first, one alone, then two that only touch.

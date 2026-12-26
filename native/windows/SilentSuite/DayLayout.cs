@@ -32,4 +32,38 @@ internal static class DayLayout
         }
         return result;
     }
+
+    // Each day contains a copy of every event crossing it. Reserve a single row
+    // across the whole visible stretch before placing shorter events below it.
+    internal static IEnumerable<(Core.Occurrence Item, int Column, int Width, int Row)> Bars(
+        Core.Occurrence[][] week)
+    {
+        var occupied = new List<int>();
+        var spans = week.SelectMany((events, column) => events.Select(item => (item, column)))
+            .GroupBy(entry => entry.item.Id)
+            .Select(group => (Item: group.First().item, Column: group.First().column,
+                Width: group.Last().column - group.First().column + 1))
+            .OrderByDescending(span => span.Width > 1 || span.Item.Span is Core.EventSpan.AllDay);
+        foreach (var span in spans)
+        {
+            var mask = ((1 << span.Width) - 1) << span.Column;
+            var row = occupied.FindIndex(used => (used & mask) == 0);
+            if (row < 0)
+            {
+                row = occupied.Count;
+                occupied.Add(0);
+            }
+            occupied[row] |= mask;
+            yield return (span.Item, span.Column, span.Width, row);
+        }
+    }
+
+    internal static (int Start, int End) MinutesOn(Core.EventSpan.Timed span, Core.CivilDate day)
+    {
+        var start = span.Start.Date == day ? span.Start.Hour * 60 + span.Start.Minute : 0;
+        var end = span.End.Date == day ? span.End.Hour * 60 + span.End.Minute : 1440;
+        return (start, end > start ? end : Math.Min(start + 30, 1440));
+    }
+
+    internal static int Snap(double minutes) => 30 * (int)Math.Floor((minutes + 15) / 30);
 }

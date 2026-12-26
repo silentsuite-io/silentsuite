@@ -82,10 +82,26 @@ function Close-Menu([string] $Item) {
 foreach ($theme in 'light', 'dark') {
     Set-Theme $theme
     Check "pictures, $theme" {
+        Wait-Name 'Week 52' | Out-Null
+        Wait-Name 'December 21–27, 2026' | Out-Null
+        Take 'calendar-week'
+        $stand = (Wait-Event 'Stand-up').Current.BoundingRectangle
+        Assert ($stand.Height -ge 11 -and $stand.Height -le 14) 'fifteen minutes at 48 pixels per hour'
+        $trip = (Wait-Event 'Lisbon').Current.BoundingRectangle
+        Assert ($trip.Width -gt 1.9 * $stand.Width) 'one bar for both visible days'
+        Invoke-Element (Wait-Id 'PreviousButton')
+        Wait-Name 'December 14–20, 2026' | Out-Null
+        Wait-Event 'Late train' | Out-Null
+        Take 'calendar-week-previous'
+        Invoke-Element (Wait-Id 'TodayButton')
+        Wait-Name 'Week 52' | Out-Null
         Send '^1'
+        Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
+        Assert (@(Get-Events 'Lisbon').Count -eq 2) 'one bar per week of a long event'
         Take 'calendar-month'
         Send '^2'
-        Take 'calendar-week'
+        Wait-Name 'Week 52' | Out-Null
+        Wait-Event 'Planning' | Out-Null
         Point-At 'Sync now' -Hover
         Take 'shell-sync' -KeepsPointer
         Point-At 'Contacts' $types::RadioButton -Hover
@@ -140,6 +156,37 @@ foreach ($theme in 'light', 'dark') {
         }
         Click-On 'Expand sidebar'
     }
+
+    Check "calendar pointer interaction, $theme" {
+        Wait-Name 'Week 52' | Out-Null
+        Start-Sleep -Milliseconds 500
+        $eventBox = (Wait-Event 'Stand-up').Current.BoundingRectangle
+        $x = $eventBox.X + $eventBox.Width / 2
+        $y = $eventBox.Y + 3
+        [Native]::Point($x, $y)
+        Take 'calendar-hover-event' -KeepsPointer
+        [Native]::Drag($x, $y, 48)
+        Assert ((Get-Text 'TitleBox') -eq 'Stand-up') 'the dragged recurring event in the editor'
+        Send '{ESC}'
+        Invoke-Element (Wait-Name 'Discard' $types::Button)
+        Wait-Closed
+        [Native]::Click($x, $y + 96)
+        Assert ((Get-Text 'TitleBox') -eq '') 'a new event on free space'
+        Send '{ESC}'
+        Wait-Closed
+    }
+
+    $width = 768
+    Check "narrow calendar, $theme" {
+        Wait-Name 'Week 52' | Out-Null
+        Take 'calendar-week'
+        $button = (Wait-Id 'NewButton').Current.BoundingRectangle
+        Assert ($button.Right -le $corner.Left + $width -and $button.Width -gt 0) 'new event fits'
+        Send '^1'
+        Wait-Event 'Zahnarzt Müller' | Out-Null
+        Take 'calendar-month'
+    }
+    $width = 1280
 }
 
 $answer = [Native]::Scale(150)

@@ -134,7 +134,7 @@ Check 'a real account from sign-in to sign-out' {
     Send-Password $env:SS_FIXTURE_PASSWORD
     Wait-Event 'Müller 日本' | Out-Null
     Wait-Name 'Fixture calendar' | Out-Null
-    Save-Screenshot 'real-month'
+    Save-Screenshot 'real-week'
     (Wait-Id 'NewButton').SetFocus()
     Send '^3' # The agenda has room for all events of a day.
 
@@ -594,6 +594,8 @@ Check 'closing the window while a change is being saved' {
 $other = "friend-$env:SS_FIXTURE_USER"
 Check 'a change that was not saved survives signing in again and makes no second event' {
     node $otherClient share
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^1'
     # A day without other events, because the month shows only a few of each. The 10th or the 11th.
     $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 11 - [DateTime]::Today.Day % 2)
     $uid = New-Text 'Overtaken' $day | node $otherClient add
@@ -750,6 +752,9 @@ Check 'a reminder of a real event, and the window comes back when the session en
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode $script:codes[7]
     Wait-Event 'Kept' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^1' # The moved event was saved on the 10th or 11th of the month.
+    Wait-Event 'Typed' | Out-Null
     Open-Settings
     Switch-To 'RemindersSwitch' $true
     Close-Settings
