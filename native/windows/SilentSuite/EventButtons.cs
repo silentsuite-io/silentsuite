@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Text;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -15,9 +14,7 @@ internal sealed class EventButtons(
 {
     public bool CanCreate => shown.Values.Any(calendar => calendar.CanWrite);
 
-    public bool CanMove(Occurrence item) => shown[item.CalendarId].CanWrite && !item.Waiting
-        && item.Span is EventSpan.Timed span && span.Start.Date == span.End.Date
-        && span.End.ToDateTime() > span.Start.ToDateTime();
+    public Collection CalendarOf(Occurrence item) => shown[item.CalendarId];
 
     public void Open(Occurrence item) => open(item);
 
@@ -39,37 +36,10 @@ internal sealed class EventButtons(
         return $"{start} – {end}";
     }
 
-    public Button Create(Occurrence item, CivilDate day, FrameworkElement content)
-    {
-        var calendar = shown[item.CalendarId];
-        var grid = new Grid();
-        grid.Children.Add(new Rectangle { Fill = calendar.Brush, Opacity = 0.18 });
-        grid.Children.Add(new Rectangle
-        {
-            Width = 3,
-            Fill = calendar.Brush,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        });
-        content.Margin = new Thickness(8, 0, item.Waiting ? 18 : 4, 0);
-        grid.Children.Add(content);
-        if (item.Waiting)
-        {
-            grid.Children.Add(new FontIcon
-            {
-                FontSize = 10,
-                Glyph = "\uE823",
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 0, 4, 0),
-            });
-        }
-
-        return Make(item, day, grid, calendar);
-    }
-
     public Button Block(Occurrence item, CivilDate day, FrameworkElement content, double height, bool rounded)
     {
         var calendar = shown[item.CalendarId];
-        var button = Make(item, day, content, calendar);
+        var button = Create(item, day, content);
         button.Style = eventStyle;
         button.Height = height;
         button.CornerRadius = new CornerRadius(rounded ? 6 : 4);
@@ -93,14 +63,15 @@ internal sealed class EventButtons(
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private Button Make(Occurrence item, CivilDate day, FrameworkElement grid, Collection calendar)
+    public Button Create(Occurrence item, CivilDate day, FrameworkElement content)
     {
+        var calendar = CalendarOf(item);
         // The same event can be on several days, so the day is part of what identifies a button.
         var key = (item.Id, day);
         var button = new Button
         {
             Tag = key,
-            Content = grid,
+            Content = content,
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(3),

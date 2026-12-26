@@ -137,6 +137,19 @@ Check 'the week and the agenda' {
     Save-Screenshot 'week'
     Open-Agenda
     Save-Screenshot 'agenda'
+    Assert (@(Get-Events 'Lisbon').Count -eq 1) 'one card for a multi-day event'
+    Wait-Name 'Lisbon, All day, Familie' $types::Button | Out-Null
+    $meeting = Wait-Event 'Planning'
+    Assert ($meeting.Current.HelpText -match 'Repeats.*Room 2') 'repeat and location on the agenda card'
+    $meeting.SetFocus()
+    Send '{ENTER}'
+    Assert ((Get-Text 'TitleBox') -eq 'Planning') 'the focused card opens with Enter'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-For 'focus on the card after closing' { $auto::FocusedElement.Current.Name.StartsWith('Planning, ') } | Out-Null
+    foreach ($calendar in 'Work', 'Familie', 'Team holidays', 'Personal') { Hide-List $calendar }
+    Wait-Name 'No events in this view' | Out-Null
+    Assert (-not (Get-Events 'Stand-up')) 'no cards from hidden calendars'
 }
 
 # Nothing in the app reads again after a save except the core's change listener.

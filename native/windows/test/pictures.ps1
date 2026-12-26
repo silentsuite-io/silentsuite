@@ -107,6 +107,12 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
         Assert (@(Get-Events 'Lisbon').Count -eq 2) 'one bar per week of a long event'
         Take 'calendar-month'
+        Send '^3'
+        Wait-For 'one card for Lisbon' {
+            $cards = @(Get-Events 'Lisbon')
+            $cards.Count -eq 1 -and $cards[0].Current.HelpText.Contains('Dec 18')
+        } | Out-Null
+        Take 'experimental-agenda'
         Send '^2'
         Wait-Name 'Week 52' | Out-Null
         Wait-Event 'Planning' | Out-Null

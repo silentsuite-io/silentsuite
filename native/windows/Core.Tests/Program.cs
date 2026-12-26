@@ -221,13 +221,22 @@ await Check("calendar rows, midnight boundaries and half-hour selections", async
     var bars = SilentSuite.DayLayout.Bars(days[..7].Select(day => day.Occurrences).ToArray()).ToArray();
     var trip = bars.Single(bar => bar.Item.Title == "Lisbon");
     Equal((4, 3, 0), (trip.Column, trip.Width, trip.Row));
+    Equal(false, trip.Item.CanMove);
+    True(trip.Item.OwnZone is null, "all-day dates have no time zone");
+    var stand = bars.First(bar => bar.Item.Title == "Stand-up");
+    Equal(true, stand.Item.CanMove);
+    Equal("Europe/Berlin", stand.Item.OwnZone);
     var rest = SilentSuite.DayLayout.Bars(days[7..].Select(day => day.Occurrences).ToArray());
     Equal(2, rest.Single(bar => bar.Item.Title == "Lisbon").Width);
     var train = bars.Single(bar => bar.Item.Title == "Late train");
     Equal((4, 2, 1), (train.Column, train.Width, train.Row));
+    Equal(false, train.Item.CanMove);
     var span = (EventSpan.Timed)train.Item.Span;
     Equal((1360, 1440), SilentSuite.DayLayout.MinutesOn(span, days[4].Date));
     Equal((0, 70), SilentSuite.DayLayout.MinutesOn(span, days[5].Date));
+    var longBlock = new EventSpan.Timed(new CivilDateTime(today, 7, 0, 0),
+        new CivilDateTime(today, 23, 0, 1), "Europe/Berlin");
+    Equal((420, 1381), SilentSuite.DayLayout.MinutesOn(longBlock, today));
     Equal(540, SilentSuite.DayLayout.Snap(554));
     Equal(570, SilentSuite.DayLayout.Snap(555));
     Equal(600, SilentSuite.DayLayout.Snap(585));

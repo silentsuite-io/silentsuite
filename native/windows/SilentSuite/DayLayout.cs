@@ -61,7 +61,8 @@ internal static class DayLayout
     internal static (int Start, int End) MinutesOn(Core.EventSpan.Timed span, Core.CivilDate day)
     {
         var start = span.Start.Date == day ? span.Start.Hour * 60 + span.Start.Minute : 0;
-        var end = span.End.Date == day ? span.End.Hour * 60 + span.End.Minute : 1440;
+        // A drag preserves seconds, so the grid must contain the entire duration.
+        var end = span.End.Date == day ? span.End.Hour * 60 + span.End.Minute + (span.End.Second > 0 ? 1 : 0) : 1440;
         return (start, end > start ? end : Math.Min(start + 30, 1440));
     }
 

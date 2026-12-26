@@ -124,7 +124,8 @@ function Assert-Disk([string[]] $More) {
 }
 
 node $otherClient signup
-$uid = New-Text 'Müller 日本' | node $otherClient add
+$uid = New-Text 'Müller 日本' ([DateTime]::Today) 'DESCRIPTION:Bring drawings', 'CATEGORIES:Work,Trip' |
+    node $otherClient add
 
 Check 'a real account from sign-in to sign-out' {
     Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
@@ -137,6 +138,11 @@ Check 'a real account from sign-in to sign-out' {
     Save-Screenshot 'real-week'
     (Wait-Id 'NewButton').SetFocus()
     Send '^3' # The agenda has room for all events of a day.
+
+    Wait-For 'agenda notes and both labels' {
+        Get-Events 'Müller 日本' | Where-Object { $_.Current.HelpText -match 'Bring drawings.*Work, Trip' }
+    } | Out-Null
+    Save-Screenshot 'real-agenda-labels'
 
     # Without a word from the user: the core looks every 30 seconds.
     New-Text 'Renamed' | node $otherClient edit $uid | Out-Null

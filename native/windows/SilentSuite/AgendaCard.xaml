@@ -1,0 +1,74 @@
+<UserControl
+    x:Class="SilentSuite.AgendaCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite"
+    IsTabStop="False"
+    IsHitTestVisible="False"
+    AutomationProperties.AccessibilityView="Raw">
+  <Grid ColumnSpacing="12">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="10" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Ellipse x:Name="Dot" Width="10" Height="10" Margin="0,2,0,0" VerticalAlignment="Top" />
+    <StackPanel Grid.Column="1" Spacing="4">
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="Heading" FontWeight="Medium" Foreground="{ThemeResource foreground}"
+            Style="{StaticResource text-sm}" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="DateText" Grid.Column="1" Foreground="{ThemeResource muted}" Style="{StaticResource text-xs}" />
+      </Grid>
+      <Grid ColumnSpacing="8" HorizontalAlignment="Left">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Border Background="{ThemeResource background}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left">
+          <Grid ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="6" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Ellipse x:Name="SmallDot" Width="6" Height="6" />
+            <TextBlock x:Name="CalendarText" Grid.Column="1" FontWeight="Medium" Style="{StaticResource text-xs}"
+                Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Border>
+        <StackPanel x:Name="Repeat" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <local:Icon Symbol="repeat-2" FontSize="12" Foreground="{ThemeResource muted}" />
+          <TextBlock Text="Repeats" Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
+        </StackPanel>
+        <TextBlock x:Name="Waiting" Grid.Column="2" Text="Not confirmed" Style="{StaticResource text-xs}"
+            Foreground="{ThemeResource muted}" VerticalAlignment="Center" />
+      </Grid>
+      <Grid ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <local:Icon x:Name="Clock" Symbol="clock" FontSize="12" Foreground="{ThemeResource muted}" />
+        <TextBlock x:Name="TimeText" Grid.Column="1" Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
+        <TextBlock x:Name="ZoneText" Grid.Column="2" Margin="4,0,0,0" VerticalAlignment="Center"
+            FontSize="10" FontWeight="Medium" Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
+      </Grid>
+      <Grid x:Name="PlaceRow" ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="12" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <local:Icon Symbol="map-pin" FontSize="12" Foreground="{ThemeResource muted}" />
+        <TextBlock x:Name="LocationText" Grid.Column="1" Style="{StaticResource text-xs}"
+            Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
+      </Grid>
+      <TextBlock x:Name="Notes" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+          Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
+      <RichTextBlock x:Name="Chips" IsTextSelectionEnabled="False" IsTabStop="False" Margin="0,2,0,0" />
+    </StackPanel>
+  </Grid>
+</UserControl>
