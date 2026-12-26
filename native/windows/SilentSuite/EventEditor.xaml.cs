@@ -352,8 +352,26 @@ public sealed partial class EventEditor : UserControl
             Update(EditScope.AllOccurrences);
         }
 
-        void Update(EditScope scope) =>
-            Submit(() => core.UpdateEvent(opened!.OccurrenceId, opened.Revision, Read(scope), scope));
+        async void Update(EditScope scope)
+        {
+            var current = opened!;
+            var draft = Read(scope);
+            if (current.Repeats && scope == EditScope.AllOccurrences)
+            {
+                if (draft.Repeat is RepeatRule.Never)
+                {
+                    if (!await Messages.Confirm(XamlRoot, "Stop repeating?",
+                        "Only the first event in the series remains. All later dates and all individual edits are deleted.",
+                        "Stop repeating")) return;
+                }
+                else if ((draft.Span is EventSpan.AllDay) != (original.Span is EventSpan.AllDay))
+                {
+                    if (!await Messages.Confirm(XamlRoot, "Change all events?",
+                        "Saving all events removes changes you made to individual dates.", "Save all events")) return;
+                }
+            }
+            Submit(() => core.UpdateEvent(current.OccurrenceId, current.Revision, draft, scope));
+        }
     }
 
     private void OnDelete(object sender, RoutedEventArgs e)

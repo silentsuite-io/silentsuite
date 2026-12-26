@@ -89,6 +89,44 @@ Check 'changing one and all of a repeating event' {
     Assert (-not (Get-Events 'Stand-up')) 'no event with the old title'
 }
 
+Check 'changing the series warns before losing individual edits' {
+    Open-Agenda
+    Open-Event 'Planning'
+    Set-Text 'TitleBox' 'Team planning'
+    (Get-Pattern (Wait-Id 'AllDayBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Invoke-Element (Wait-Id 'SaveButton')
+    Assert (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled 'one date can still change'
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    $warning = 'Saving all events removes changes you made to individual dates.'
+    Wait-Name $warning | Out-Null
+    Save-Screenshot 'editor-change-all-day'
+    Invoke-Element (Wait-Name 'Save all events' $types::Button)
+    Wait-Closed
+
+    Wait-Name 'Team planning, All day, Work' $types::Button | Out-Null
+    Open-Event 'Team planning'
+    Set-Text 'TitleBox' 'Final planning'
+    (Get-Pattern (Wait-Id 'AllDayBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Name $warning | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the warning to close' { -not (Find-Name $warning) } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Final planning') 'cancel keeps the draft'
+
+    # Stopping the repeat takes precedence even when the all-day setting also changed.
+    Select-Item 'RepeatBox' 'Never'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) 'only the series can stop'
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Name 'Only the first event in the series remains. All later dates and all individual edits are deleted.' | Out-Null
+    Save-Screenshot 'editor-stop-repeating'
+    Invoke-Element (Wait-Name 'Stop repeating' $types::Button)
+    Wait-Closed
+    Wait-For 'only the first event' { @(Get-Events 'Final planning').Count -eq 1 } | Out-Null
+    Assert (-not (Get-Events 'Team planning')) 'no later dates'
+}
+
 Check 'a new repeat rule is for all events only' {
     Open-Agenda
     Open-Event 'Stand-up'
