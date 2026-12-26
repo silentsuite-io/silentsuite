@@ -73,6 +73,22 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5))
     }
 
+    func testLanguageSwitchAndEnglishFallback() {
+        let app = launchDemo()
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Deutsch"].waitForExistence(timeout: 5))
+        app.buttons["Deutsch"].click()
+        XCTAssertTrue(app.buttons["Kalender"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sicherheit"].exists)
+        XCTAssertTrue(text("Profile", in: app).exists)
+        app.buttons["Italiano"].click()
+        XCTAssertTrue(app.buttons["Calendario"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sicurezza"].exists)
+        app.buttons["English"].click()
+        XCTAssertTrue(app.buttons["Calendar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Security"].exists)
+    }
+
     func testSubscriptionOnlyForHostedAccount() {
         let app = launchDemo()
         changeAccount(to: "hosted", in: app)

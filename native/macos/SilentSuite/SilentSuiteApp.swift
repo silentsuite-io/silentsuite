@@ -28,6 +28,7 @@ struct SilentSuiteApp: App {
                     EmptyPage(.triangleAlert, "\(AppInfo.name) Could Not Start")
                 }
             }
+            .environment(\.locale, state.language.locale)
             .looksLikeTheWeb()
             .frame(minWidth: 768, minHeight: 480)
         }
@@ -40,7 +41,7 @@ struct SilentSuiteApp: App {
             }
         }
         Settings {
-            if let model { SettingsView(reminders: model.reminders).looksLikeTheWeb() }
+            if let model { SettingsView(reminders: model.reminders).environment(\.locale, state.language.locale).looksLikeTheWeb() }
         }
     }
 }

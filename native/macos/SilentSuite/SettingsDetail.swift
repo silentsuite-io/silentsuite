@@ -21,7 +21,7 @@ struct SettingsDetail: View {
                     }
                 }
                 card("Preferences") {
-                    value("Language", Bundle.main.preferredLocalizations.first.flatMap { Locale.current.localizedString(forIdentifier: $0) })
+                    LanguagePicker(state: state)
                     PreferencesForm(model: model)
                     SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
                 }
@@ -126,7 +126,7 @@ struct SettingsDetail: View {
     private func card(_ title: LocalizedStringResource, surface: Bool = false,
                       @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+            Text(state.language.text(title)).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,7 +136,7 @@ struct SettingsDetail: View {
 
     private func value(_ label: LocalizedStringResource, _ text: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).line(.xs).foregroundStyle(Look.muted)
+            Text(state.language.text(label)).line(.xs).foregroundStyle(Look.muted)
             Text(verbatim: text ?? "—").paragraph(.sm).textSelection(.enabled)
         }
     }

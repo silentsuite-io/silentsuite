@@ -47,7 +47,7 @@ struct CalendarWindow: View {
         }
         .background(ScrollBars(page: state.area))
         .layered(layers)
-        .navigationTitle("\(String(localized: state.area.title)) | \(AppInfo.name)")
+        .navigationTitle("\(String(localized: state.language.text(state.area.title))) | \(AppInfo.name)")
         .task(id: GridRequest(days: state.sixWeeks, zone: state.display.zone)) { await model.show(state.sixWeeks) }
         .task(id: state.display.zone) {
             // Midnight in the selected zone can differ from midnight on this Mac.
@@ -159,7 +159,7 @@ private struct PageTools: View {
                         steps
                         if width >= 720 { dateLabel }
                     } else {
-                        Text(state.area.title)
+                        Text(state.language.text(state.area.title))
                             .line(.lg, .semibold)
                             .foregroundStyle(Look.foreground)
                             .accessibilityAddTraits(.isHeader)

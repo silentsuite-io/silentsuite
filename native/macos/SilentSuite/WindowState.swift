@@ -79,6 +79,9 @@ enum EditorTarget: Hashable, Identifiable {
 /// What the window shows. The toolbar, the menu bar and the views share it.
 @MainActor @Observable
 final class WindowState {
+    var language = AppLanguage.en {
+        didSet { preferences?.set(language.rawValue, forKey: "appLanguage") }
+    }
     var settingsTopic: SettingsTopic?
     var area = WindowArea.calendar {
         didSet {
@@ -132,6 +135,7 @@ final class WindowState {
     /// What the user chose before. Without a choice the sidebar is open where there is room for it.
     func readChoices(_ settings: UserDefaults, width: CGFloat) {
         area = settings.string(forKey: Self.areaKey).flatMap(WindowArea.init(rawValue:)) ?? .calendar
+        language = settings.string(forKey: "appLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .en
         preferences = settings
         theme = settings.string(forKey: Self.themeKey).flatMap(Theme.init(rawValue:)) ?? .system
         theme.apply()

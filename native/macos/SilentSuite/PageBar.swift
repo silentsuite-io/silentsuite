@@ -9,7 +9,7 @@ struct PageBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(state.area.title)
+            Text(state.language.text(state.area.title))
                 .line(.sm, .semibold)
                 .foregroundStyle(Look.foreground)
                 .accessibilityAddTraits(.isHeader)

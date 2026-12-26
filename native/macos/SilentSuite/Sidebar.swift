@@ -54,7 +54,7 @@ struct Sidebar: View {
     }
 
     private func link(_ area: WindowArea) -> some View {
-        SidebarRow(icon: area.icon, title: area.title, isActive: state.area == area, isCollapsed: state.isCollapsed) {
+        SidebarRow(icon: area.icon, title: state.language.text(area.title), isActive: state.area == area, isCollapsed: state.isCollapsed) {
             state.area = area
         }
         .accessibilityAddTraits(state.area == area ? .isSelected : [])
@@ -183,7 +183,7 @@ private struct ListPanel: View {
             ?? (state.area == .calendar ? lists.first(where: \.canWrite)?.id : nil)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(words.title)
+                Text(state.language.text(words.title))
                     .textCase(.uppercase)
                     .tracking(0.05 * TextSize.px10.points)
                     .line(.px10, .semibold)

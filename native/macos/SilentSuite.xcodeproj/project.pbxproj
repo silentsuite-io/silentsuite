@@ -8,7 +8,7 @@
 			isa = PBXProject;
 			buildConfigurationList = D00000000000000000000001;
 			developmentRegion = en;
-			knownRegions = (en, Base);
+			knownRegions = (en, de, it, Base);
 			mainGroup = A00000000000000000000004;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A00000000000000000000005;

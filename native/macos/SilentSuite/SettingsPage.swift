@@ -115,7 +115,7 @@ struct SettingsPage: View {
     private func group(_ title: LocalizedStringResource, _ topics: [SettingsTopic], _ wide: Bool,
                        _ current: SettingsTopic) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).textCase(.uppercase).tracking(0.3)
+            Text(state.language.text(title)).textCase(.uppercase).tracking(0.3)
                 .line(.xs, .semibold).foregroundStyle(Look.muted)
                 .padding(.horizontal, wide ? 12 : 0)
                 .accessibilityAddTraits(.isHeader)
@@ -128,14 +128,14 @@ struct SettingsPage: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 4) {
-                                    Text(topic.title).line(.sm, selected || !wide ? .medium : .normal)
+                                    Text(state.language.text(topic.title)).line(.sm, selected || !wide ? .medium : .normal)
                                         .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
                                     if topic == .subscription, let days = details?.trialDaysLeft {
                                         Text(days == 1 ? "· 1 day left" : "· \(days) days left")
                                             .line(.xs).foregroundStyle(Look.Shade.amber500)
                                     }
                                 }
-                                if !wide { Text(topic.hint).paragraph(.xs).foregroundStyle(Look.muted) }
+                                if !wide { Text(state.language.text(topic.hint)).paragraph(.xs).foregroundStyle(Look.muted) }
                             }
                             Spacer(minLength: 0)
                             if !wide { Icon(.chevronRight, 16).foregroundStyle(Look.muted) }
@@ -151,8 +151,8 @@ struct SettingsPage: View {
                     }
                     .buttonStyle(Bare())
                     .modifier(SettingsFocus(first: topic == .account, focused: contentFocused))
-                    .accessibilityLabel(Text(topic.title))
-                    .accessibilityHint(Text(topic.hint))
+                    .accessibilityLabel(Text(state.language.text(topic.title)))
+                    .accessibilityHint(Text(state.language.text(topic.hint)))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .onHover { hovered = $0 ? topic : nil }
                 }
