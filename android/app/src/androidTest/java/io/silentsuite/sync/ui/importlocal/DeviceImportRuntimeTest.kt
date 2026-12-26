@@ -54,6 +54,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -374,11 +375,21 @@ class DeviceImportRuntimeTest {
     /** The copies are written past the sync framework, so without a request they wait for the periodic sync. */
     @Test
     fun copyingFromAnotherAccountRequestsASyncAndTheResultSaysWhenTheEntriesAppear() {
+        checkCalendarCopy(recreate = false)
+    }
+
+    @Test
+    fun recreatingDuringACopyFinishesTheBatchAndRequestsSync() {
+        checkCalendarCopy(recreate = true)
+    }
+
+    private fun checkCalendarCopy(recreate: Boolean) {
         val source = sourceCalendar("Personal")
         seedSeries(source, seriesUid, "series-sync")
         val creationId = "device-import-${System.nanoTime()}"
         val main = mainAccount(creationId)
-        calendar(main, "own-calendar")
+        val destination = calendar(main, "own-calendar")
+        if (recreate) seedSeries(source, "second-series", "second-sync")
         val info = CollectionInfo().apply {
             uid = "own-calendar"
             enumType = CollectionInfo.Type.CALENDAR
@@ -388,7 +399,26 @@ class DeviceImportRuntimeTest {
         requestSyncDispatchOverride = { account, authority, _ -> requests += account to authority }
         try {
             ActivityScenario.launch<ImportActivity>(ImportActivity.newIntent(context, main, creationId, info)).use { scenario ->
-                selectCalendar(scenario, source)
+                val first = CountDownLatch(1)
+                val resume = CountDownLatch(1)
+                try {
+                    selectCalendar(scenario, source, beforePick = { picker ->
+                        assertTrue("nothing is requested before the copy: $requests", requests.isEmpty())
+                        if (recreate) picker.afterRowForTest = { done ->
+                            if (done == 1) {
+                                first.countDown()
+                                check(resume.await(20, TimeUnit.SECONDS))
+                            }
+                        }
+                    })
+                    if (recreate) {
+                        assertTrue(first.await(10, TimeUnit.SECONDS))
+                        assertEquals(1, rows(destination).count { it.originalId == null })
+                        scenario.recreate()
+                    }
+                } finally {
+                    resume.countDown()
+                }
                 waitUntil("import result") {
                     var shown = false
                     scenario.onActivity { activity ->
@@ -399,6 +429,8 @@ class DeviceImportRuntimeTest {
                     shown
                 }
             }
+            if (recreate) assertEquals(setOf(seriesUid, "second-series"),
+                rows(destination).filter { it.originalId == null }.map { it.uid }.toSet())
             assertTrue("the copies are uploaded right away: $requests", (main to CalendarContract.AUTHORITY) in requests)
         } finally {
             requestSyncDispatchOverride = previousDispatch
@@ -434,7 +466,10 @@ class DeviceImportRuntimeTest {
         }
     }
 
-    private fun selectCalendar(scenario: ActivityScenario<ImportActivity>, source: LocalCalendar, openPicker: Boolean = true) {
+    private fun selectCalendar(
+        scenario: ActivityScenario<ImportActivity>, source: LocalCalendar, openPicker: Boolean = true,
+        beforePick: (LocalCalendarImportFragment) -> Unit = {},
+    ) {
         if (openPicker) waitUntil("import chooser") {
             var shown = false
             scenario.onActivity { shown = it.findViewById<View>(R.id.import_account)?.isShown == true }
@@ -449,6 +484,7 @@ class DeviceImportRuntimeTest {
                 val group = (0 until adapter.groupCount).firstOrNull {
                     (adapter.getGroup(it) as CalendarAccount).account == source.account
                 } ?: return@onActivity
+                beforePick(activity.supportFragmentManager.fragments.filterIsInstance<LocalCalendarImportFragment>().single())
                 list.expandGroup(group)
                 val position = list.getFlatListPosition(ExpandableListView.getPackedPositionForChild(group, 0))
                 list.performItemClick(list, position, adapter.getChildId(group, 0))

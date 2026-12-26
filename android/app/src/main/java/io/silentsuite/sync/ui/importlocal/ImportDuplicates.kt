@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.importlocal
 
+import at.bitfire.ical4android.Task
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -68,6 +69,18 @@ internal class ImportDuplicates private constructor(
         }
     }
 
+    // A child can precede its parent in the file. Only a unique source has a unique copy.
+    private val copies = if (choice == DuplicateChoice.COPY)
+        matches.filter { (uid, rows) -> uid !in repeated && rows.isNotEmpty() }
+            .mapValues { UUID.randomUUID().toString() }
+    else emptyMap()
+
+    fun remapTaskLinks(tasks: List<Task>) {
+        if (copies.isEmpty()) return
+        for (task in tasks) for (link in task.relatedTo)
+            copies[link.value]?.let { link.value = it }
+    }
+
     private val seen = mutableSetOf<String>()
 
     /** Null skips the row. Never overwrite an ambiguous match or a row that arrived during the prompt. */
@@ -79,7 +92,7 @@ internal class ImportDuplicates private constructor(
         if (before.isEmpty() && first) return null
         return when (choice) {
             DuplicateChoice.SKIP -> null
-            DuplicateChoice.COPY -> UUID.randomUUID().toString()
+            DuplicateChoice.COPY -> copies[uid] ?: UUID.randomUUID().toString()
             DuplicateChoice.UPDATE -> uid.takeIf {
                 uid !in repeated && before.size == 1 && current == before
             }

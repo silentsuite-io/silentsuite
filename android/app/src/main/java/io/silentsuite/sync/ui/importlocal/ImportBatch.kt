@@ -47,6 +47,7 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
     choose: suspend () -> DuplicateChoice,
     stillCurrent: () -> Boolean,
     progress: (Int, Int) -> Unit,
+    prepare: (ImportDuplicates) -> Unit = {},
     skipped: (S, D) -> Unit = { _, _ -> },
     write: (S, String, D?) -> Unit,
 ) {
@@ -56,6 +57,7 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
         context.ensureActive()
         lookup(uid).map { it.target() }
     }, choose)
+    prepare(plan)
     rows.forEachIndexed { index, row ->
         coroutineContext.ensureActive()
         if (!stillCurrent()) throw DeviceImporter.StaleRoute()

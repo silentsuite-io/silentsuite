@@ -1,7 +1,6 @@
 package io.silentsuite.sync.ui.importlocal
 
 import android.accounts.Account
-import android.app.Dialog
 import android.content.Context
 import android.os.Bundle
 import android.provider.CalendarContract
@@ -15,6 +14,7 @@ import android.widget.TextView
 import androidx.fragment.app.ListFragment
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import io.silentsuite.sync.R
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
@@ -22,7 +22,6 @@ import io.silentsuite.sync.model.CollectionInfo
 import at.bitfire.ical4android.AndroidCalendar
 import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalCalendar
-import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.webapp.WebTransfers
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +33,8 @@ class LocalCalendarImportFragment : ListFragment() {
     private lateinit var account: Account
     private lateinit var uid: String
     private var importInProgress = false
+    // Instrumentation can hold the worker between writes while recreating the activity.
+    internal var afterRowForTest: ((Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -218,37 +219,38 @@ class LocalCalendarImportFragment : ListFragment() {
         }
         if (importInProgress) return
         importInProgress = true
-        val progressDialog = ProgressDialogHelper.createHorizontal(
-            requireContext(),
-            R.string.import_dialog_title,
-            getString(R.string.import_dialog_adding_entries),
-            iconRes = R.drawable.ic_import_export_black
-        )
-        progressDialog.show()
+        val progress = DeviceImportProgress(this)
         val applicationContext = requireContext().applicationContext
         val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
-        viewLifecycleOwner.lifecycleScope.launch {
+        lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    doImportEvents(fromCalendar, progressDialog, identity, applicationContext, profile)
-                        .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
+                    val written = ResultFragment.ImportResult()
+                    try {
+                        doImportEvents(fromCalendar, progress, written, identity, applicationContext, profile)
+                    } finally {
+                        // Closing the activity can cancel the next row after earlier rows were saved.
+                        if (written.changed && identity.validate(applicationContext))
+                            ResultFragment.syncAfterImport(applicationContext, identity.account, written)
+                    }
                 }
             } catch (_: ImportCancelled) {
                 return@launch
             } finally {
-                progressDialog.dismiss()
+                progress.close()
                 importInProgress = false
             }
-
-            if (!isAdded || activity?.isFinishing != false) return@launch
-            onImportResult(result)
+            lifecycle.withResumed {
+                if (activity?.isFinishing == false) onImportResult(result)
+            }
         }
     }
 
     private suspend fun doImportEvents(
         fromCalendar: LocalCalendar,
-        progressDialog: Dialog,
+        progress: DeviceImportProgress,
+        written: ResultFragment.ImportResult,
         identity: CollectionLifecycleIdentity,
         applicationContext: Context,
         profile: String?,
@@ -269,7 +271,6 @@ class LocalCalendarImportFragment : ListFragment() {
                 }
                 // Read the source again through this client; the picker's client is already released.
                 val source = AndroidCalendar.findByID(fromCalendar.account, provider, LocalCalendar.Factory, fromCalendar.id)
-                val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 return DeviceImporter.copyCalendar(source, localCalendar,
                     stillCurrent = current,
                     choose = {
@@ -279,11 +280,10 @@ class LocalCalendarImportFragment : ListFragment() {
                             throw DeviceImporter.StaleRoute()
                         choice
                     },
+                    result = written,
                     progress = { done, total ->
-                        activity?.runOnUiThread {
-                            progressBar.max = total
-                            progressBar.progress = done
-                        }
+                        progress.update(done, total)
+                        afterRowForTest?.invoke(done)
                     })
             } finally {
                 provider.release()

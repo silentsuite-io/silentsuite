@@ -48,10 +48,11 @@ internal object DeviceImporter {
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
+        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ResultFragment.ImportResult {
         val series = source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null)
-        val result = ResultFragment.ImportResult().apply { total = series.size.toLong() }
+        result.total = series.size.toLong()
         fun importUid(sourceRow: LocalEvent, ownUid: String?) =
             DeviceImport.eventImportUid(ownUid, source.account.type, source.account.name,
                 source.id, sourceRow.fileName, sourceRow.id)
@@ -72,11 +73,12 @@ internal object DeviceImporter {
         destination: LocalAddressBook,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
+        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ResultFragment.ImportResult {
         val groupTitles = importableGroupTitles(source)
         val contacts = source.findAllContacts()
-        val result = ResultFragment.ImportResult().apply { total = contacts.size.toLong() }
+        result.total = contacts.size.toLong()
         importBatch(contacts, result, {
             // SYNC1 belongs to the source sync adapter.
             DeviceImport.contactImportUid(source.account.type, source.account.name, it.fileName, it.id)

@@ -50,6 +50,24 @@ class ImportDuplicatesTest {
         repeat(2) { assertNull(ambiguous.writeUid("one", listOf(row))) }
     }
 
+    @Test fun taskCopiesKeepTheirOwnParentInEitherOrder() = runBlocking {
+        val parent = "BEGIN:VTODO\r\nUID:p\r\nDTSTAMP:20300101T000000Z\r\nEND:VTODO\r\n"
+        val child = "BEGIN:VTODO\r\nUID:c\r\nDTSTAMP:20300101T000000Z\r\n" +
+            "RELATED-TO;RELTYPE=PARENT:p\r\nRELATED-TO:external\r\nEND:VTODO\r\n"
+        for (body in listOf(child + parent, parent + child, parent + parent + child)) {
+            val tasks = Task.tasksFromReader(("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+                body + "END:VCALENDAR\r\n").reader())
+            val plan = ImportDuplicates.inspect(tasks.map { requireNotNull(it.uid) }, { listOf(row) }, { DuplicateChoice.COPY })
+            plan.remapTaskLinks(tasks)
+            val copied = tasks.map { plan.writeUid(requireNotNull(it.uid), listOf(row)) }
+            val links = tasks.single { it.uid == "c" }.relatedTo.map { it.value }
+            val parentUid = copied[tasks.indexOfFirst { it.uid == "p" }]
+            assertNotEquals("p", parentUid)
+            // Multiple source parents have no single copy to point to.
+            assertEquals(listOf(if (tasks.size == 2) parentUid else "p", "external"), links)
+        }
+    }
+
     @Test fun repeatedFilesWithoutUidsMatchOnlyWithinTheirDestination() {
         val entry = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Sam\r\nEND:VCARD\r\n"
         val event = "BEGIN:VEVENT\r\nDTSTAMP:20300101T000000Z\r\nDTSTART:20300101T100000Z\r\nSUMMARY:Sam\r\nEND:VEVENT\r\n"

@@ -355,7 +355,8 @@ class ImportFragment : DialogFragment() {
                                     if (TaskProviderHandling.getWantedTaskSyncProvider(context) != providerName ||
                                         destination()?.id != list.id) throw DeviceImporter.StaleRoute()
                                     choice
-                                }, stillCurrent = current, progress = progress) { task, target, existing ->
+                                }, stillCurrent = current, progress = progress,
+                                prepare = { it.remapTaskLinks(tasks) }) { task, target, existing ->
                                 task.uid = target
                                 if (existing != null) existing.updateAsDirty(task)
                                 else LocalTask(list, task, target, null).addAsDirty()
