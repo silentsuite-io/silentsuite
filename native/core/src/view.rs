@@ -96,17 +96,27 @@ struct Shown<'a> {
 impl Shown<'_> {
     fn occurrence(
         &self,
+        view: &View,
         occurrence: &crate::event::Shown<'_>,
         zone: &TimeZone,
         display_zone: &str,
     ) -> Occurrence {
+        let span = occurrence.span(zone, display_zone);
+        let can_move = !self.is_waiting
+            && crate::days::single_day_block(&span)
+            && occurrence.can_move()
+            && view.can_change(self.collection, self.item);
         Occurrence {
             id: occurrence_id(self.collection_id, self.uid, occurrence.key),
             revision: self.item.revision.clone(),
             calendar_id: self.collection_id.to_owned(),
             title: occurrence.title().to_owned(),
             location: occurrence.location().to_owned(),
-            span: occurrence.span(zone, display_zone),
+            notes_start: occurrence.notes_start(),
+            labels: occurrence.labels(),
+            own_zone: occurrence.own_zone(),
+            can_move,
+            span,
             repeats: occurrence.key.is_some(),
             waiting: self.is_waiting,
         }
@@ -285,7 +295,7 @@ impl View {
                 continue;
             };
             if let Some(occurrence) = event.search_result(&query, midnight, &zone) {
-                found.push(one.occurrence(&occurrence, &zone, display_zone));
+                found.push(one.occurrence(self, &occurrence, &zone, display_zone));
             }
         }
         found.sort_by_key(|one| crate::days::sort_key(&one.span).1);
@@ -311,7 +321,7 @@ impl View {
                 continue;
             };
             for occurrence in event.shown_in(&range, &zone) {
-                shown.push(one.occurrence(&occurrence, &zone, display_zone));
+                shown.push(one.occurrence(self, &occurrence, &zone, display_zone));
             }
         }
         arrange(first, day_count, shown)
@@ -735,6 +745,32 @@ mod tests {
             ("Work", "#10B981"),
         ];
         assert_eq!(shown, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+
+    #[test]
+    fn only_writable_single_day_blocks_without_guests_can_move() {
+        let block = "DTSTART:20260601T090000Z\nDTEND:20260601T100000Z";
+        let events = [
+            format!("SUMMARY:Free\n{block}\nCATEGORIES:Work,Trip\nDESCRIPTION:New"),
+            format!("SUMMARY:Guests\n{block}\nATTENDEE:mailto:guest@example.test"),
+            format!("SUMMARY:Extra\n{block}\nRDATE:20260602T090000Z"),
+        ];
+        let lines: Vec<_> = events.iter().map(String::as_str).collect();
+        let mut shared = calendar("Shared", "", &[block]);
+        shared.can_write = false;
+        let view = view(
+            AccountAccess::ReadWrite,
+            vec![calendar("Home", "", &lines), shared],
+        );
+        let days = view.days(june(1), 1, BERLIN).unwrap();
+        let shown = &days[0].occurrences;
+        assert_eq!(shown.len(), 4);
+        let movable: Vec<_> = shown.iter().filter(|one| one.can_move).collect();
+        assert_eq!(movable.len(), 1);
+        assert_eq!(movable[0].title, "Free");
+        assert_eq!(movable[0].notes_start, "New");
+        assert_eq!(movable[0].labels, ["Work", "Trip"]);
+        assert_eq!(movable[0].own_zone.as_deref(), Some("UTC"));
     }
 
     #[test]

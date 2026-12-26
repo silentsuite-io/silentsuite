@@ -60,6 +60,10 @@ fn covers(span: &EventSpan, day: CivilDate) -> bool {
     }
 }
 
+pub(crate) fn single_day_block(span: &EventSpan) -> bool {
+    matches!(span, EventSpan::Timed { start, end, .. } if start.date == end.date && end > start)
+}
+
 pub(crate) fn sort_key(span: &EventSpan) -> (bool, CivilDateTime) {
     match span {
         EventSpan::AllDay { first_day, .. } => (

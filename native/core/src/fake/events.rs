@@ -27,6 +27,34 @@ pub(super) struct FakeEvent {
 }
 
 impl FakeAccount {
+    fn shown_event(
+        &self,
+        id: u32,
+        revision: u32,
+        waiting: bool,
+        day: Date,
+        draft: EventDraft,
+        span: EventSpan,
+    ) -> Occurrence {
+        Occurrence {
+            id: occurrence_id(id, day),
+            revision: revision.to_string(),
+            can_move: !waiting && single_day_block(&span) && self.can_write(&draft.calendar_id),
+            own_zone: match draft.span {
+                EventSpan::Timed { zone, .. } => zone,
+                EventSpan::AllDay { .. } => None,
+            },
+            notes_start: draft.description.chars().take(200).collect(),
+            labels: Vec::new(),
+            calendar_id: draft.calendar_id,
+            title: draft.title,
+            location: draft.location,
+            span,
+            repeats: draft.repeat != RepeatRule::Never,
+            waiting,
+        }
+    }
+
     pub(crate) fn search_events(
         &self,
         search: &str,
@@ -64,16 +92,7 @@ impl FakeAccount {
                 for (day, draft) in event.occurrences(event.first_day()?, last)? {
                     let span = in_zone(&draft.span, display_zone, &zone)?;
                     let at = sort_key(&span).1;
-                    let result = Occurrence {
-                        id: occurrence_id(id, day),
-                        revision: item.revision.to_string(),
-                        calendar_id: draft.calendar_id,
-                        title: draft.title,
-                        location: draft.location,
-                        span,
-                        repeats: event.repeats(),
-                        waiting,
-                    };
+                    let result = self.shown_event(id, item.revision, waiting, day, draft, span);
                     if at.date >= today {
                         if next.as_ref().is_none_or(|(time, _)| at < *time) {
                             next = Some((at, result));
@@ -112,16 +131,7 @@ impl FakeAccount {
             // A day of margin on both sides, because the event's zone can be a day off.
             for (day, draft) in event.occurrences(add_days(first, -1)?, add_days(last, 1)?)? {
                 let span = in_zone(&draft.span, display_zone, &zone)?;
-                shown.push(Occurrence {
-                    id: occurrence_id(id, day),
-                    revision: item.revision.to_string(),
-                    calendar_id: draft.calendar_id,
-                    title: draft.title,
-                    location: draft.location,
-                    span,
-                    repeats: event.repeats(),
-                    waiting,
-                });
+                shown.push(self.shown_event(id, item.revision, waiting, day, draft, span));
             }
         }
         arrange(first, day_count, shown)

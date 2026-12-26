@@ -68,6 +68,13 @@ pub struct Occurrence {
     pub calendar_id: String,
     pub title: String,
     pub location: String,
+    /// The start of the description for the agenda, up to 200 characters.
+    pub notes_start: String,
+    pub labels: Vec<String>,
+    /// None for floating times and dates.
+    pub own_zone: Option<String>,
+    /// Whether a timed block can be dragged or resized in the week grid.
+    pub can_move: bool,
     /// Timed spans are in the zone the caller asked for.
     pub span: EventSpan,
     pub repeats: bool,
