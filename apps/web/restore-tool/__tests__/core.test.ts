@@ -148,7 +148,7 @@ describe('restoreFiles', () => {
     await expect(openBackup(backupFile([...records, oversized], { items: 10 }), PASSWORD)).rejects.toMatchObject(problem('damaged'))
   })
 
-  it('passes on how much was already missing when the server made the file', async () => {
+  it('passes on how much data the backup omitted', async () => {
     await expect(openBackup(backupFile(records), PASSWORD)).resolves.toMatchObject({ damaged: 0 })
     await expect(openBackup(backupFile(records, { damaged: 2 }), PASSWORD)).resolves.toMatchObject({ damaged: 2 })
   })
@@ -177,6 +177,7 @@ describe('restoreFiles', () => {
     const changed = await backupRecords(owner, [
       ...COLLECTIONS,
       { type: 'etebase.vevent', items: [{ content: 'not a calendar item' }] },
+      { type: 'etebase.vcard', items: [{ content: '' }, { content: 'not a contact' }] },
       { type: 'etebase.vtodo', items: [{ content: TASK }] },
     ])
     const items = changed.filter((record) => record.t === 'item')
@@ -186,7 +187,8 @@ describe('restoreFiles', () => {
     // A collection whose key does not open takes its items with it.
     changed.filter((record) => record.t === 'col').at(-1)!.collectionKey[30] ^= 1
     const { zip, counts } = await restoreFiles(await openBackup(backupFile(changed), PASSWORD))
-    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 1, notes: 2, other: 1, unreadable: 5 })
+    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 1, notes: 2, other: 1, unreadable: 7 })
+    expect((await zip.file('silentsuite-contacts.vcf')!.async('string')).match(/BEGIN:VCARD/g)).toHaveLength(1)
     expect(await zip.file('silentsuite-calendar.ics')!.async('string')).toContain('SUMMARY:Lunch')
   })
 
