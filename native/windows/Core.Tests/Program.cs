@@ -168,6 +168,15 @@ await Check("a timed event ending at midnight stays on its last occupied day", (
     Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), true));
     Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), false));
 
+    // Moving the start date drops imported seconds from the picker.
+    var imported = start.AddSeconds(30);
+    var moved = start.AddDays(1);
+    var inclusive = Toggle(imported, midnight, true);
+    var movedEnd = inclusive + SilentSuite.Dates.StartDelta(imported, moved, true);
+    Equal(moved.Date, movedEnd);
+    Equal(midnight.AddDays(1), Toggle(moved, movedEnd, false));
+    Equal(TimeSpan.FromDays(1) - TimeSpan.FromSeconds(30), SilentSuite.Dates.StartDelta(imported, moved, false));
+
     // The user can change the inclusive end date while All day is checked.
     Equal(lastDay, Toggle(start, midnight, true));
     Equal(DateTime.MaxValue.Date, Toggle(start, DateTime.MaxValue.Date, false));

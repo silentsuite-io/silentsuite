@@ -18,6 +18,10 @@ internal static class Dates
     public static DateTime ToDateTime(this CivilDateTime time) =>
         time.Date.ToDate().ToDateTime(new TimeOnly(time.Hour, time.Minute, time.Second));
 
+    // Changing the date drops imported seconds. They must not shift an all-day end across midnight.
+    public static TimeSpan StartDelta(DateTime previous, DateTime current, bool allDay) =>
+        allDay ? current.Date - previous.Date : current - previous;
+
     // The all-day end is inclusive. The picker has no seconds, so remember a midnight
     // adjustment separately and give the day back when the event gets its times again.
     public static DateTime ToggleAllDayEnd(DateTime start, DateTime end, bool allDay, ref bool restoreMidnight)

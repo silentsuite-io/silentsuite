@@ -207,7 +207,7 @@ public sealed partial class EventEditor : UserControl
         var now = start.Value.ToDateTime();
         if (now == lastStart) return;
         var before = lastStart.DayOfWeek.ToWeekday();
-        end.Move(now - lastStart);
+        end.Move(Dates.StartDelta(lastStart, now, IsAllDay));
         lastStart = now;
         if (CheckedWeekdays() is [var only] && only == before)
         {
