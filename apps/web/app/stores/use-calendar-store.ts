@@ -713,7 +713,10 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       if (itemInCache) {
         try {
           let changed = false
-          const deleted = await etebase.deleteItem('calendar', targetId, expected ?? { onRefused: (reason) => { changed = reason === 'changed' } })
+          const deleted = await etebase.deleteItem('calendar', targetId, expected ?? {
+            expectedRevision: eventToDelete?.revision,
+            onRefused: (reason) => { changed = reason === 'changed' },
+          })
           // Neither sent nor queued; deleteItem, or the caller of a conditional delete, says why.
           if (deleted === false) {
             try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return 'failed' }

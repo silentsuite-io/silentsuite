@@ -7521,6 +7521,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       const revision = writesAtRevision(type) ? core.savedRevisionOf(item) : null
+      const refuseChanged = () => {
+        options?.onRefused?.('changed')
+        showErrorToast(`Not deleted: this ${itemSaveNoun(type)} changed on another device.`)
+        return false as const
+      }
+      // A conflict can refresh the cache before the list, or the list refresh can fail.
+      if (options?.expectedRevision && options.expectedRevision !== revision) return refuseChanged()
       if (revision) {
         const result = await core.deleteItemIfUnchanged(account, collection, item, {
           etagOverride: revision,
@@ -7532,11 +7539,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const fresh = await core.fetchItemFresh(account, collection, itemUid)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           if (!fresh?.isDeleted) {
-            // The next delete is asked at the version the refresh shows.
             if (fresh) set({ itemCache: new Map(get().itemCache).set(itemUid, fresh) })
-            options?.onRefused?.('changed')
-            showErrorToast(`Not deleted: this ${itemSaveNoun(type)} changed on another device.`)
-            return false
+            return refuseChanged()
           }
         }
       } else {

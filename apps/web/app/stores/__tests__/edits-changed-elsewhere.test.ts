@@ -144,6 +144,19 @@ it('shows the changed series before another attempt to delete all occurrences', 
   expect(await item.read()).toBeNull()
 })
 
+it('refuses a second series delete if the changed version could not be displayed', async () => {
+  const item = await bothDevicesShow('event', daily)
+  await item.other.save('Changed on A')
+  const remove = () => useCalendarStore.getState().deleteRecurringEvent(item.id, 'all', occurrence)
+  vi.spyOn(useEtebaseStore.getState(), 'refreshCollection').mockRejectedValueOnce(new Error('Unavailable'))
+
+  expect(await remove()).toBe('failed')
+  expect(item.shown()[0]?.title).toBe('Base')
+  expect(await remove()).toBe('failed')
+  expect(await item.read()).toEqual({ title: 'Changed on A', description: 'Base text' })
+  expect(item.shown()[0]?.title).toBe('Changed on A')
+})
+
 it('waits for a local series edit before deleting all occurrences', async () => {
   const item = await bothDevicesShow('event', daily)
   const write = server.holdNextWrite()
