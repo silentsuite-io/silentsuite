@@ -14,6 +14,10 @@ from etebase_server.myauth.models import UserType, get_typed_user_model
 
 User = get_typed_user_model()
 
+# Seconds to wait for the directory to accept a connection, and again for each of its answers.
+# python-ldap waits forever by default, which would hold a request thread per lookup.
+LDAP_TIMEOUT = 10
+
 
 def ldap_setting(name, default):
     """Wrapper around django.conf.settings"""
@@ -28,18 +32,18 @@ class LDAPConnection:
     def get_instance():
         """To get a Singleton"""
         if not LDAPConnection.__instance__:
-            return LDAPConnection()
-        else:
-            return LDAPConnection.__instance__
+            LDAPConnection.__instance__ = LDAPConnection()
+        return LDAPConnection.__instance__
 
     def __init__(self):
         # Cache some settings
         self.__LDAP_FILTER = ldap_setting("FILTER", "")
         self.__LDAP_SEARCH_BASE = ldap_setting("SEARCH_BASE", "")
 
-        # The time a cache entry is valid (in hours)
+        # The time a cache entry is valid (in hours). Empty when it is not configured.
+        cache_ttl = ldap_setting("CACHE_TTL", "")
         try:
-            self.__LDAP_CACHE_TTL = int(ldap_setting("CACHE_TTL", ""))
+            self.__LDAP_CACHE_TTL = 1 if cache_ttl == "" else int(cache_ttl)
         except ValueError:
             logging.error("Invalid value for cache_ttl. Defaulting to 1 hour")
             self.__LDAP_CACHE_TTL = 1
@@ -55,6 +59,9 @@ class LDAPConnection:
                     password = f.read().replace("\n", "")
 
         connection = ldap.initialize(ldap_setting("SERVER", ""))
+        # libldap applies the first to connecting, python-ldap the second to waiting for a result.
+        connection.network_timeout = LDAP_TIMEOUT
+        connection.timeout = LDAP_TIMEOUT
         try:
             connection.simple_bind_s(ldap_setting("BIND_DN", ""), password)
         except ldap.LDAPError as err:

@@ -120,6 +120,21 @@ def test_first_start_generates_private_distinct_files_and_later_starts_keep_them
     assert {name: path.read_text().rstrip("\n") for name, path in files.items()} == values
 
 
+@pytest.mark.parametrize("initialised", [False, True])
+@pytest.mark.parametrize("length", [31, 32, 50, 64])
+def test_short_server_key_warns_without_disclosing_or_replacing_it(data, initialised, length):
+    _run(data)
+    path = _files(data)["secret"]
+    value = "a" * length
+    path.write_text(value + "\n")
+
+    lines = _run(data, initialised=initialised)
+
+    assert any("warning: The server key is shorter than 32 characters" in line for line in lines) == (length < 32)
+    assert value not in "\n".join(lines)
+    assert path.read_text() == value + "\n"
+
+
 def test_kept_files_are_made_private(data):
     _run(data)
     owner = _files(data)["owner"]
