@@ -751,8 +751,8 @@ mod tests {
     fn only_writable_single_day_blocks_without_guests_can_move() {
         let block = "DTSTART:20260601T090000Z\nDTEND:20260601T100000Z";
         let events = [
-            format!("SUMMARY:Free\n{block}\nCATEGORIES:Work,Trip\nDESCRIPTION:New"),
-            format!("SUMMARY:Guests\n{block}\nATTENDEE:mailto:guest@example.test"),
+            format!("SUMMARY:Free\n{block}\nCATEGORIES:Work, , Trip,\nDESCRIPTION:New"),
+            format!("SUMMARY:Guests\n{block}\nX-SILENTSUITE-TZID:UTC\nATTENDEE:mailto:a@b.test"),
             format!("SUMMARY:Extra\n{block}\nRDATE:20260602T090000Z"),
         ];
         let lines: Vec<_> = events.iter().map(String::as_str).collect();
@@ -770,7 +770,9 @@ mod tests {
         assert_eq!(movable[0].title, "Free");
         assert_eq!(movable[0].notes_start, "New");
         assert_eq!(movable[0].labels, ["Work", "Trip"]);
-        assert_eq!(movable[0].own_zone.as_deref(), Some("UTC"));
+        assert_eq!(movable[0].own_zone, None);
+        let guests = shown.iter().find(|one| one.title == "Guests").unwrap();
+        assert_eq!(guests.own_zone.as_deref(), Some("UTC"));
     }
 
     #[test]
