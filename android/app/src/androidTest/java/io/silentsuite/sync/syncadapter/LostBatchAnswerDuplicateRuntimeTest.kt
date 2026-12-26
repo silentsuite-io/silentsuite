@@ -644,6 +644,19 @@ class LostBatchAnswerDuplicateRuntimeTest {
     }
 
     /** CONTROL: a creation whose answer arrives makes one server item and one local event, stable on resync. */
+    @Test fun anOfflineEventSurvivesRemovalAndIsExcludedFromSync() {
+        val (account, remote, local) = syncedEmptyCalendar("offline-calendar")
+        val id = insertAsCalendarApp(local, "Offline event")
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        synchronized(cache) { cache.collectionUnset(server.collectionManager, remote.uid) }
+        val client = checkNotNull(provider)
+        repeat(2) {
+            val inventory = updateLocalCalendars(context, client, account, AccountSettings(context, account))
+            assertEquals(id, localRows(local).single().id)
+            assertFalse(calendarsToSync(account, client, inventory).any { it.id == local.id })
+        }
+    }
+
     @Test fun controlACreationWithItsAnswerMakesOneItemAndOneEvent() {
         val (account, remote, local) = syncedEmptyCalendar("lost-batch-control")
         insertAsCalendarApp(local, "Dentist")

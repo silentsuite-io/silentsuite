@@ -42,7 +42,10 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     assertFalse(HostedCalendarSync.setEnabled(manager, account, "other-generation", true))
     assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, true))
     assertFalse(HostedCalendarSync.enabled(manager, account, "other-generation"))
-    val binding = UUID.randomUUID()
+    val origin = "https://example.invalid/"
+    val binding = HostedCalendarSync.binding(manager, account, generation, origin, "before")
+    assertEquals(UUID.nameUUIDFromBytes("$generation\u0000${origin}\u0000before".toByteArray()), binding)
+    assertEquals(binding, HostedCalendarSync.binding(manager, account, generation, origin, "after"))
     val first = UUID.randomUUID().toString()
     val second = UUID.randomUUID().toString()
     val expiring = UUID.randomUUID().toString()
@@ -71,7 +74,9 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     var updated = UUID.randomUUID().toString()
     var providerSummary = "Rescheduled"
     var recurringOrigin = false
+    var deniedListing: Int? = null
     val api = HostedDavApi { path, body ->
+        if (path == "sources") deniedListing?.let { throw HostedDavFailure(it) }
         if (path.endsWith("/operations")) submissions++
         if (!enabled) {
             assertEquals("sources", path)
@@ -522,6 +527,12 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 epoch++
                 revision++
             }
+            for (code in listOf(401, 403)) {
+                deniedListing = code
+                assertTrue(runCatching { projection.run() }.exceptionOrNull() is HostedDavFailure)
+                assertWithdrawn()
+            }
+            deniedListing = null
             transition("paused")
             repeat(2) {
                 assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
@@ -532,13 +543,17 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertWithdrawn()
             lifecycle = "active"
             revision++
+            onPage = { throw HostedDavFailure(403) }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
+            assertWithdrawn()
+            onPage = null
             failNextPage = true
             assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
             assertWithdrawn()
-            assertEquals(checksBeforePause + 1, statusChecks)
+            assertEquals(checksBeforePause + 2, statusChecks)
             failNextPage = false
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
-            assertEquals(checksBeforePause + 2, statusChecks)
+            assertEquals(checksBeforePause + 3, statusChecks)
             assertEquals(JSONObject(oldIntent).getString("opId"), requireNotNull(submitted).getString("opId"))
             fun assertRecovered() {
                 val rows = calendar(first).linkedMasters()

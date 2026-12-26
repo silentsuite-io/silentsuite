@@ -307,6 +307,13 @@ class LocalCalendar private constructor(
         "${LocalEvent.COLUMN_LINKED_ORIGIN}=? AND ${Events.CALENDAR_ID}!=? AND ${Events.DELETED}=0 AND ${Events.ORIGINAL_ID} IS NULL",
         arrayOf("linked-v1:$name", id.toString()), null)?.use { it.moveToFirst() } == true
 
+    // A changed recurrence exception can be the only pending row in the calendar.
+    internal fun hasUnsentRows(): Boolean =
+        requireNotNull(provider.query(eventsSyncURI(), arrayOf(Events._ID),
+            "${Events.CALENDAR_ID}=? AND (${Events.DELETED}!=0 OR ${Events._SYNC_ID} IS NULL OR " +
+                "${pendingUpload(Events.DIRTY, LocalEvent.COLUMN_UPLOAD)})",
+            arrayOf(id.toString(), UPLOAD_MARKER_PATTERN), null)).use { it.moveToFirst() }
+
     override fun findDeleted() =
             queryEvents("$nativeOrigin AND ${Events.DELETED}!=0 AND ${Events.ORIGINAL_ID} IS NULL", null)
 
