@@ -757,3 +757,28 @@ fn the_app_starts_fast_with_many_events() {
     println!("a look for reminders after a minute {minute:?}, after six weeks {weeks:?}");
     assert!(minute < Duration::from_millis(100));
 }
+
+#[test]
+fn device_choices_are_sealed_survive_restart_and_go_at_sign_out() {
+    let device = Device::new(false);
+    let mut account = device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let key = "default.event";
+    let value = "a-private-calendar-id";
+    let file = account.opened().unwrap().copy.file().with_extension("device");
+    account
+        .set_device_value(key.into(), Some(value.into()))
+        .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains(key) && !text.contains(value));
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(account.device_value(key).unwrap().as_deref(), Some(value));
+    account.set_device_value(key.into(), None).unwrap();
+    assert_eq!(account.device_value(key).unwrap(), None);
+    std::fs::write(&file, "broken").unwrap();
+    assert!(account.set_device_value(key.into(), None).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "broken");
+    account.sign_out(false).unwrap();
+    assert!(!file.exists());
+}

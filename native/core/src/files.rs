@@ -32,7 +32,12 @@ pub(crate) fn account_file(folder: &Path, server: &Url, account_key: &[u8]) -> P
 pub(crate) fn replace(file: &Path, text: &str) -> io::Result<()> {
     let folder = file.parent().expect("a file in a folder");
     fs::create_dir_all(folder)?;
-    let new = file.with_extension("new");
+    let new = if file.extension().is_some_and(|ext| ext == "device") {
+        // The account database uses .new during recovery.
+        file.with_extension("device.new")
+    } else {
+        file.with_extension("new")
+    };
     let mut written = File::create(&new)?;
     written.write_all(text.as_bytes())?;
     written.sync_all()?;
