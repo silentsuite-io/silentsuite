@@ -140,7 +140,7 @@ describe('Sidebar preference readiness', () => {
     render(<Sidebar />)
     expect(screen.getByRole('navigation')).toHaveClass('hidden', 'md:flex')
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
     expect(screen.getByText('calendar lists')).toBeInTheDocument()
   })
 

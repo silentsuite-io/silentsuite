@@ -134,7 +134,7 @@ describe('Account language preference', () => {
   it('leaves language selection to Android in the bundled Account page', () => {
     build.android = true
     renderAccount()
-    expect(screen.getByText('Time format')).toBeVisible()
+    expect(screen.getByText('Member since')).toBeVisible()
     expect(screen.queryByText('Language')).toBeNull()
   })
 })

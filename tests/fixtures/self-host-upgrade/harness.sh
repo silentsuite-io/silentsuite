@@ -363,9 +363,22 @@ ADDED_KEY="$("$FIXTURE_REAL_DOCKER" exec silentsuite-server sha256sum /data/secr
   rejected_with "Set COMPOSE_PROJECT_NAME=$ADDED_PROJECT in .env first." ./update.sh enable-web-app
 )
 [ ! -e docker-compose.override.yml ]
+# Block the second write, then recreate the server from the saved settings.
+bootstrap="$(sed -n 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=//p' .env)"
+[ -n "$bootstrap" ]
+mkdir docker-compose.override.yml.new
+rejected_with 'docker-compose.override.yml.new' ./update.sh enable-web-app
+rmdir docker-compose.override.yml.new
+[ ! -e docker-compose.override.yml ]
+password="$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)"
+[ -n "$password" ]
+"$FIXTURE_REAL_DOCKER" rm -f silentsuite-server >/dev/null
+./update.sh >/dev/null
+probe require-bootstrap
 ./update.sh enable-web-app > "$FIXTURE_WORK/added-log"
-grep -qF "$(sed -n 's/^ETEBASE_OWNER_PASSWORD=//p' .env)" "$FIXTURE_WORK/added-log"
-grep -qx 'ETEBASE_BOOTSTRAP_ADMIN_TOKEN=' .env
+grep -qF "$password" "$FIXTURE_WORK/added-log"
+[ "$(sed -n 's/^ETEBASE_BOOTSTRAP_ADMIN_TOKEN=//p' .env)" = "$bootstrap" ]
+"$FIXTURE_REAL_DOCKER" exec silentsuite-server sh -ec 'test -z "$ETEBASE_BOOTSTRAP_ADMIN_TOKEN"'
 [ "$(grep -c 'bootstrap_token=' .env)" = 0 ]
 [ "$(stat -c %a .env)" = 600 ]
 [ "$(web_release)" = "$FIXTURE_TRANSFERRED" ]

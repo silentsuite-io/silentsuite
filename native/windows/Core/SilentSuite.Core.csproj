@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The shared Rust core and its generated C# bindings. Run ../make-core.ps1 first. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\core\target\release\silentsuite_core.dll" Link="silentsuite_core.dll" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="SilentSuite" />
+    <InternalsVisibleTo Include="SilentSuite.Core.Tests" />
+  </ItemGroup>
+
+</Project>

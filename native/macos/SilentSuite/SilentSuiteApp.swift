@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+@main
+struct SilentSuiteApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @State private var model = try? AppModel()
+    @State private var state = WindowState()
+
+    var body: some Scene {
+        Window("SilentSuite", id: "main") {
+            Group {
+                if let model {
+                    RootView(model: model, state: state)
+                        .background(WindowReader { window in
+                            delegate.model = model
+                            delegate.state = state
+                            delegate.watch(window)
+                        })
+                } else {
+                    ContentUnavailableView("SilentSuite Could Not Start", systemImage: "exclamationmark.triangle")
+                }
+            }
+            .frame(minWidth: 720, minHeight: 480)
+        }
+        .defaultSize(width: 1100, height: 720)
+        .commands {
+            if let model {
+                MenuCommands(model: model, state: state, delegate: delegate)
+            }
+        }
+    }
+}
+
+private struct RootView: View {
+    let model: AppModel
+    @Bindable var state: WindowState
+
+    var body: some View {
+        Group {
+            switch model.session {
+            case nil:
+                if model.failed {
+                    ContentUnavailableView("SilentSuite Could Not Start", systemImage: "exclamationmark.triangle")
+                } else {
+                    ProgressView()
+                }
+            case .opening:
+                ProgressView()
+            case .signedOut:
+                SignInView(client: model.client)
+            case .signedIn, .ended:
+                CalendarWindow(model: model, state: state)
+            }
+        }
+        .task { await model.listen() }
+    }
+}
+
+private struct MenuCommands: Commands {
+    let model: AppModel
+    @Bindable var state: WindowState
+    let delegate: AppDelegate
+
+    var body: some Commands {
+        // While the editor is open these stay off: Command-Left moves the cursor in its fields.
+        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain
+
+        CommandGroup(replacing: .appTermination) {
+            Button("Quit SilentSuite") { delegate.quit() }
+                .keyboardShortcut("q")
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("New Event") { state.editor = .new(state.dayForNewEvent) }
+                .keyboardShortcut("n")
+                .disabled(isOff || !model.canCreate)
+        }
+        CommandGroup(after: .toolbar) {
+            Group {
+                modeItem(.month, "1")
+                modeItem(.week, "2")
+                modeItem(.agenda, "3")
+                Divider()
+                Button("Today") { state.date = .now }
+                    .keyboardShortcut("t")
+                Button("Previous") { state.move(by: -1) }
+                    .keyboardShortcut(.leftArrow)
+                Button("Next") { state.move(by: 1) }
+                    .keyboardShortcut(.rightArrow)
+                Divider()
+            }
+            .disabled(isOff)
+        }
+        CommandMenu("Account") {
+            if let username = model.username {
+                Text(username)
+            }
+            Button("Sync Now") { Task { try? await model.client.syncNow() } }
+                .keyboardShortcut("r")
+                .disabled(isOff)
+            Divider()
+            Button("Sign Out") { Task { await state.signOut(model.client) } }
+                .disabled(isOff)
+        }
+    }
+
+    private func modeItem(_ mode: CalendarMode, _ key: KeyEquivalent) -> some View {
+        Toggle(isOn: Binding(get: { state.mode == mode }, set: { _ in state.mode = mode })) {
+            Text(mode.title)
+        }
+        .keyboardShortcut(key)
+    }
+}

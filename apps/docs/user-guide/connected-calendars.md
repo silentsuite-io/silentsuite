@@ -27,7 +27,7 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 You can connect up to eight calendars. The list from **Find calendars** expires after five minutes. If it expires, cancel and start again. The server removes unused discovery data during cleanup.
 
-On Android, look under **CalDAV** in SilentSuite’s Android settings. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
+On Android, open **Settings → Experimental**. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
 
 ## Check an edit
 

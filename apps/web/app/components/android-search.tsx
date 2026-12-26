@@ -28,9 +28,9 @@ export function SearchAllSetting() {
   const t = useTranslations('Navigation')
   const android = useTranslations('AndroidSettings')
   return (
-    <label className="flex items-center justify-between gap-4 rounded-xl bg-[rgb(var(--surface))] p-4 text-sm">
+    <label className="flex items-center justify-between gap-4 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-sm">
       <span>{t('searchAll')}<span className="mt-1 block text-[rgb(var(--muted))]">{t('searchScope')}</span></span>
-      <input type="checkbox" className="h-5 w-5 shrink-0 accent-emerald-700" checked={enabled} disabled={!fingerprint}
+      <input type="checkbox" role="switch" className="h-5 w-5 shrink-0 accent-emerald-700" checked={enabled} disabled={!fingerprint}
         onChange={() => {
           try {
             if (enabled) localStorage.removeItem(key)

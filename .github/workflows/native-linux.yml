@@ -5,6 +5,9 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - apps/web/public/icon-512.png
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
@@ -13,6 +16,9 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - apps/web/public/icon-512.png
+      - packages/core/src/utils/windows-zones.ts
+      - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
@@ -41,27 +47,51 @@ jobs:
         with:
           toolchain: '1.98.0'
           components: clippy, rustfmt
-      - name: Install GTK and the screenshot tools
+      - name: Install GTK and the test tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev adwaita-icon-theme \
-            xvfb xauth dbus xdotool imagemagick \
+            libgtk-4-dev libadwaita-1-dev libsecret-1-dev adwaita-icon-theme librsvg2-common \
+            xvfb xauth openbox dbus xdotool imagemagick \
+            at-spi2-core gir1.2-atspi-2.0 python3-gi gnome-keyring \
             fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
       - name: Check out and patch etebase-rs
         run: ../core/scripts/prepare-etebase.sh
       - name: Build
         run: cargo build --locked
-      - name: Take a screenshot
-        run: |
-          xvfb-run -a -s '-screen 0 1100x760x24' dbus-run-session -- \
-            scripts/screenshot.sh target/debug/silentsuite "$RUNNER_TEMP/linux-month.png"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Unit tests
+        run: cargo test --locked
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          name: linux-app-screenshot
-          path: ${{ runner.temp }}/linux-month.png
-          if-no-files-found: error
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      # The same local server and certificates as in native-core.yml.
+      - name: Prepare the sync server
+        working-directory: .
+        run: |
+          pnpm --filter @silentsuite/core install --frozen-lockfile
+          python -m venv "$RUNNER_TEMP/server-venv"
+          "$RUNNER_TEMP/server-venv/bin/python" -m pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+          bash desktop/test/fixtures/make-certs.sh "$RUNNER_TEMP/test-ca"
+          node desktop/test/fixtures/hosts.mjs | sudo tee -a /etc/hosts >/dev/null
+      - name: UI tests
+        # The system's Python has the bindings for the accessibility bus.
+        run: |
+          node tests/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
+            xvfb-run -a -s '-screen 0 1100x760x24' dbus-run-session -- \
+            /usr/bin/python3 tests/ui.py target/debug/silentsuite "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
       - name: Lint
+        if: ${{ !cancelled() }}
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings

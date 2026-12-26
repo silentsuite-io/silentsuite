@@ -4,21 +4,34 @@ package io.silentsuite.sync.syncadapter
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SystemSyncVisibilityTest {
-    private fun shown(mode: Mode, taskApp: Boolean, permitted: Boolean): Set<Type> {
-        val snapshot = SystemSyncPolicy.Snapshot(Type.values().associateWith {
+    private fun snapshot(mode: Mode, taskApp: Boolean, permitted: Boolean) =
+        SystemSyncPolicy.Snapshot(Type.values().associateWith {
             SystemSyncPolicy.Effective(mode, providerAvailable = taskApp, permissionGranted = permitted,
                 manual = permitted, automatic = permitted, waiting = false)
         }, interval = 3600, readable = true)
-        return Type.values().filterTo(mutableSetOf(), snapshot::visible)
-    }
+
+    private fun shown(mode: Mode, taskApp: Boolean, permitted: Boolean): Set<Type> =
+        Type.values().filterTo(mutableSetOf(), snapshot(mode, taskApp, permitted)::visible)
 
     @Test fun tasksStayInSilentSuiteUntilAPermittedTaskAppCanShowThem() {
         assertEquals(setOf(Type.TASKS), shown(Mode.ANDROID_ONLY, taskApp = false, permitted = false))
         assertEquals(setOf(Type.TASKS), shown(Mode.ANDROID_ONLY, taskApp = true, permitted = false))
         assertEquals(emptySet<Type>(), shown(Mode.ANDROID_ONLY, taskApp = true, permitted = true))
+    }
+
+    @Test fun onlyAMissingTaskAppMakesAndroidSyncIrrelevant() {
+        for (mode in listOf(Mode.ANDROID_ONLY, Mode.BOTH)) {
+            assertTrue(snapshot(mode, taskApp = false, permitted = false).onlyInApp(Type.TASKS))
+            // A task app without permission still needs attention, and so does every other type.
+            assertFalse(snapshot(mode, taskApp = true, permitted = false).onlyInApp(Type.TASKS))
+            assertFalse(snapshot(mode, taskApp = false, permitted = false).onlyInApp(Type.CALENDAR))
+        }
+        assertTrue(snapshot(Mode.WEB_ONLY, taskApp = true, permitted = true).onlyInApp(Type.CALENDAR))
     }
 
     @Test fun aModeThatIncludesSilentSuiteAlwaysShowsEveryType() {

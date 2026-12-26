@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Proves that the app, while it runs on the made-up account, opens no network connection and looks
+# up no name. With a real account it may only talk to the test server. Windows itself records both for every process. Run -Start before the app and -Report
+# after it, as administrator.
+param([switch] $Start, [switch] $Report, [string] $ProcessList, [string] $Server)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
+$names = 'Microsoft-Windows-DNS-Client/Operational'
+$telemetry = '{4F50731A-89CF-4782-B3E0-DCE8C90476BA}'
+$controlId = '5B1E1C52-8C0C-4E0B-9C5E-3F1B6A0D7E21'
+$trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
+
+# A provider joins a group by its traits: total size, name, then size, type 1 (group) and the group.
+$controlSource = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class TelemetryControl
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Descriptor { public ushort Id; public byte Version, Channel, Level, Opcode; public ushort Task; public ulong Keyword; }
+
+    [DllImport("advapi32")] static extern uint EventRegister(in Guid id, IntPtr callback, IntPtr context, out ulong handle);
+    [DllImport("advapi32")] static extern uint EventSetInformation(ulong handle, int kind, byte[] data, int size);
+    [DllImport("advapi32")] static extern byte EventProviderEnabled(ulong handle, byte level, ulong keyword);
+    [DllImport("advapi32")] static extern uint EventWrite(ulong handle, in Descriptor descriptor, uint count, IntPtr data);
+    [DllImport("advapi32")] static extern uint EventUnregister(ulong handle);
+
+    public static bool Write(string id, string group)
+    {
+        var traits = new MemoryStream();
+        var writer = new BinaryWriter(traits);
+        var name = Encoding.UTF8.GetBytes("SilentSuite-Control\0");
+        writer.Write((ushort)(2 + name.Length + 19));
+        writer.Write(name);
+        writer.Write((ushort)19);
+        writer.Write((byte)1);
+        writer.Write(new Guid(group).ToByteArray());
+
+        Check(EventRegister(new Guid(id), IntPtr.Zero, IntPtr.Zero, out var handle));
+        Check(EventSetInformation(handle, 2, traits.ToArray(), (int)traits.Length));
+        Thread.Sleep(500);
+        var enabled = EventProviderEnabled(handle, 4, 1) != 0;
+        Check(EventWrite(handle, new Descriptor { Id = 1, Level = 4, Keyword = 1 }, 0, IntPtr.Zero));
+        EventUnregister(handle);
+        return enabled;
+    }
+
+    static void Check(uint error)
+    {
+        if (error != 0) throw new System.ComponentModel.Win32Exception((int)error);
+    }
+}
+'@
+
+if ($Start) {
+    wevtutil sl Security /ms:1073741824
+    auditpol /set /subcategory:$connections /success:enable /failure:enable | Out-Null
+    wevtutil sl $names /e:true /q:true
+    # Every provider that Microsoft marks as telemetry is in this group (0x20: a group, not a provider).
+    New-EtwTraceSession -Name ss-telemetry -LocalFilePath $trace | Out-Null
+    Add-EtwTraceProvider -SessionName ss-telemetry -Guid $telemetry -Level 5 -Property 0x20 | Out-Null
+}
+
+if ($Report) {
+    # Without a program that does connect, an empty log would prove nothing.
+    $curl = Start-Process curl.exe '-s', '-o', 'NUL', 'https://github.com' -PassThru -NoNewWindow
+    $curl.WaitForExit()
+    Start-Sleep -Seconds 3
+    $ids = [Collections.Generic.HashSet[int]]::new([int[]](Get-Content $ProcessList))
+    "Processes of the app: $($ids.Count)"
+
+    $all = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5154, 5155, 5156, 5157, 5158, 5159 } | ForEach-Object {
+        $data = @{}
+        foreach ($field in ([xml]$_.ToXml()).Event.EventData.Data) { $data[$field.Name] = $field.'#text' }
+        [pscustomobject]$data
+    }
+    $control = @($all | Where-Object { $_.Application -like '*\curl.exe' })
+    $own = @($all | Where-Object { $_.Application -like '*\silentsuite.exe' -and $ids.Contains([int]$_.ProcessID) })
+    "Recorded connections: $(@($all).Count), of curl: $($control.Count), of the app: $($own.Count)"
+    $own | Group-Object DestAddress, DestPort | Format-Table Count, Name
+
+    $lookups = @(Get-WinEvent -FilterHashtable @{ LogName = $names; Id = 3006 })
+    $ownLookups = @($lookups | Where-Object { $ids.Contains($_.ProcessId) })
+    $curlLookups = @($lookups | Where-Object { $_.ProcessId -eq $curl.Id })
+    "Recorded name lookups: $($lookups.Count), of curl: $($curlLookups.Count), of the app: $($ownLookups.Count)"
+    $ownLookups | ForEach-Object { $_.Properties[0].Value } | Group-Object | Format-Table Count, Name
+    if (-not $control -or -not $curlLookups) { throw 'A control was not recorded, so this proves nothing' }
+
+    if ($Server) {
+        # A line without a destination is the app's own end of a connection.
+        $others = @($own | Where-Object { $_.DestAddress -and $_.DestAddress -ne '127.0.0.1' })
+        $otherNames = @($ownLookups | Where-Object { $_.Properties[0].Value.TrimEnd('.') -ne $Server })
+        if (-not ($own | Where-Object DestAddress)) { throw 'No connection to the test server was recorded' }
+        if ($others -or $otherNames) { throw 'The app used the network for something else' }
+        return
+    }
+    if ($own -or $ownLookups) { throw 'The app used the network' }
+
+    # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
+    # privacy settings what it sends on, so this is information and not a failure.
+    # An event of our own, from a provider in the same group, shows whether the recording works.
+    Add-Type -TypeDefinition $controlSource -IgnoreWarnings
+    "Windows says the control is enabled: $([TelemetryControl]::Write($controlId, $telemetry))"
+    Stop-EtwTraceSession -Name ss-telemetry
+    tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
+    $recorded = @([IO.File]::ReadAllText("$trace.xml") -split '</Event>')
+    $ownEvents = @($recorded | Where-Object { $_ -match $controlId })
+    "Recorded telemetry events: $($recorded.Count), of the control: $($ownEvents.Count)"
+    $events = $recorded | Where-Object {
+        $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]$Matches[1])
+    }
+    if (-not $ownEvents) { 'The control is missing, so the next number proves nothing.' }
+    "Telemetry events of the app: $(@($events).Count)"
+    $events | ForEach-Object {
+        $provider = if ($_ -match '<Provider Name="([^"]*)"') { $Matches[1] } else { '?' }
+        $task = if ($_ -match '<Task>([^<]*)</Task>\s*</RenderingInfo>' -or $_ -match '<EventName>([^<]*)<') { $Matches[1] } else { '?' }
+        $keywords = if ($_ -match '<Keywords>(0x[0-9a-fA-F]+)<') { $Matches[1] } else { '?' }
+        "$provider | $task | $keywords"
+    } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
+}

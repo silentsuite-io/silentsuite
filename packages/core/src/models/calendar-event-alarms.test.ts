@@ -24,4 +24,9 @@ describe('event reminders survive unrelated edits', () => {
   });
 
   it('writes a reminder at start', () => expect(buildAlarmTrigger(0)).toBe('PT0S'));
+
+  it.each([[-540, 'PT9H'], [-570, 'PT570M']])('writes %i minutes, after the start, as %s', (minutes, trigger) => {
+    expect(buildAlarmTrigger(minutes)).toBe(trigger);
+    expect(parseAlarmTriggerMinutes(trigger)).toBe(minutes);
+  });
 });

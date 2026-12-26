@@ -80,7 +80,7 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_block(
     handle: i64,
     uid: i64,
 ) {
-    let _ = catch_unwind(|| host::block(handle, uid));
+    end_on_panic(handle, || host::block(handle, uid));
 }
 
 /// `RustSync.row(long, long, long, int)`
@@ -94,7 +94,7 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_row(
     etag: i64,
     flags: i32,
 ) {
-    let _ = catch_unwind(|| host::row(handle, uid, etag, flags));
+    end_on_panic(handle, || host::row(handle, uid, etag, flags));
 }
 
 /// `RustSync.next(long, long)`. Runs until the runner needs the caller again.
@@ -118,6 +118,14 @@ pub extern "system" fn Java_io_silentsuite_sync_syncadapter_RustSync_close(
     handle: i64,
 ) {
     let _ = catch_unwind(|| host::close(handle));
+}
+
+/// These calls return nothing. A row that got lost on the way must not go unnoticed, so its run ends and the
+/// next `next` answers "broken".
+fn end_on_panic(handle: i64, call: impl FnOnce() + std::panic::UnwindSafe) {
+    if catch_unwind(call).is_err() {
+        let _ = catch_unwind(|| host::close(handle));
+    }
 }
 
 fn action_code(collection: i32, flags: i32) -> i32 {
@@ -161,5 +169,18 @@ fn action_code(collection: i32, flags: i32) -> i32 {
         Some(Action::KeepEdit) => KEEP_EDIT,
         Some(Action::Apply { may_reuse: false }) => APPLY,
         Some(Action::Apply { may_reuse: true }) => APPLY_MAY_REUSE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_while_a_row_is_taken_ends_the_run() {
+        let handle = host::start(Target::Calendar, true, 0, 0, false);
+        assert!(host::next(handle, 0) > 0);
+        end_on_panic(handle, || panic!("test"));
+        assert_eq!(host::next(handle, 0), -1);
     }
 }

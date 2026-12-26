@@ -127,4 +127,32 @@ describe('usePreferencesStore synced preferences', () => {
       defaultTimezone: 'Europe/Amsterdam',
     })
   })
+
+  it('follows the device time zone until one is chosen, also after another device synced its own', () => {
+    expect(usePreferencesStore.getState().defaultTimezone).toBe('system')
+    const unchosen = createSyncedPreferences({ defaultTimezone: 'UTC' }, { defaultTimezone: 0 }, 50)
+    usePreferencesStore.getState().applySyncedPreferences(unchosen)
+    expect(usePreferencesStore.getState().defaultTimezone).toBe('system')
+
+    usePreferencesStore.getState().setDefaultTimezone('UTC')
+    usePreferencesStore.getState().applySyncedPreferences(unchosen)
+    expect(usePreferencesStore.getState().defaultTimezone).toBe('UTC')
+
+    usePreferencesStore.getState().setDefaultTimezone('system')
+    const chosenBefore = createSyncedPreferences({ defaultTimezone: 'UTC' }, { defaultTimezone: 10 }, 10)
+    usePreferencesStore.getState().applySyncedPreferences(chosenBefore)
+    expect(usePreferencesStore.getState().defaultTimezone).toBe('system')
+  })
+
+  it.each([
+    ['one the browser filled in', 0, 'system'],
+    ['a chosen one', 10, 'UTC'],
+  ])('upgrades a stored time zone: %s', async (_, updatedAt, expected) => {
+    localStorage.setItem('silentsuite-preferences', JSON.stringify({
+      state: { defaultTimezone: 'UTC', syncedPreferenceUpdatedAt: { defaultTimezone: updatedAt } },
+      version: 2,
+    }))
+    await usePreferencesStore.persist.rehydrate()
+    expect(usePreferencesStore.getState().defaultTimezone).toBe(expected)
+  })
 })

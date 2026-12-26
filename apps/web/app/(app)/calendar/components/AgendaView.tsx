@@ -9,7 +9,8 @@ import { resolveTimeZone, type CalendarEvent, type DateRange } from '@silentsuit
 import type { CalendarList } from '@/app/stores/use-calendar-list-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { resolveUserTimezone, shortTimezoneLabel } from '@/app/lib/tz'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
+import { shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
 import { dateToPlainDate } from '../lib/all-day'
 import { expandEventsForRange, expandGridEventsForRange, floatingFromDisplay, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
@@ -91,10 +92,9 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   const t = useTranslations('CalendarViewsAgenda')
   const customText = useTranslations('CustomCalendarViews')
   const locale = useLocale()
-  const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const canWrite = useAuthStore((s) => s.canWrite())
-  const userTz = resolveUserTimezone(defaultTimezonePref)
+  const userTz = useUserTimezone()
   const use12h = timeFormat !== '24h'
   const calendarMeta = useMemo(() => {
     const map = new Map<string, { name: string; color: string }>()

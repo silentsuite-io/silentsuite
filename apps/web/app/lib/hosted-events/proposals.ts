@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { openQueuePayload, sealQueuePayload } from '../data-cache'
-import { HostedError, identifier, type HostedScope, type HostedSession, type HostedSource } from '../hosted-caldav/client'
+import { HostedError, type HostedScope, type HostedSession, type HostedSource } from '../hosted-caldav/client'
+import { identifier } from '../hosted-caldav/fields'
 import { calendarId, expired, stale, type Operation, type Snapshot } from './events'
 
 const receipt = z.object({

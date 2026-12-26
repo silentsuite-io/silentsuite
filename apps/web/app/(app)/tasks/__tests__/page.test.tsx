@@ -694,7 +694,7 @@ describe('TasksPage search and mobile editor', () => {
     window.history.back()
     await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull())
     expect(window.location.pathname).toBe('/tasks/')
-    fireEvent.click(screen.getByRole('checkbox', { name: /Search all/ }))
+    fireEvent.click(screen.getByRole('switch', { name: /Search all/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     const search = within(screen.getByRole('dialog', { name: 'Search' }))
     fireEvent.change(search.getByRole('searchbox'), { target: { value: 'koln' } })
@@ -1673,7 +1673,7 @@ describe('TasksPage due-date headings', () => {
     expect(dueLabel('Day one')).toBe('Tomorrow')
     expect(dueLabel('Day six')).toBe('In 6d')
     expect(dueLabel('Day seven')).toBe(formatDate(new Date(2026, 11, 12), 'system', { month: 'short', day: 'numeric' }))
-    expect(dueLabel('Last night')).toBe('Yesterday')
+    expect(dueLabel('Last night')).toBe('Yesterday 11:59 PM')
     expect(dueLabel('Old')).toBe('15d overdue')
     // A cancelled task is never overdue.
     expect(dueLabel('Dropped')).toBe(formatDate(new Date(2026, 10, 20), 'system', { month: 'short', day: 'numeric' }))

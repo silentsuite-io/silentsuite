@@ -15,7 +15,7 @@ Install **Tasks.org** from one of these sources:
 
 1. Install Tasks.org 15.14 or later and [SilentSuite for Android](./android.md).
 2. On the Tasks.org welcome screen, tap **Continue without sync**. SilentSuite will handle sync on this device. If you already use Tasks.org, skip the welcome screen step.
-3. Open SilentSuite and sign in to your account. If you already used SilentSuite on this phone before installing Tasks.org, set **Tasks** to **Only sync to Android** in **Settings** → **Android** → **System sync**. If the **Tasks** row says **Permission needed**, tap **Allow access** → **Request Tasks.org permissions** → **Allow**.
+3. Open SilentSuite and sign in to your account. If you already used SilentSuite on this phone before installing Tasks.org, set **Tasks** to **Android only** in **Settings → Sync**. If the **Tasks** row says **Permission needed**, tap **Allow access** → **Request Tasks.org permissions** → **Allow**.
 4. Tap **Sync now** in SilentSuite. Open the navigation drawer in Tasks.org and look for your list under the account labeled **SilentSuite**. The default list is **Personal Tasks**.
 
 Create tasks in that list to sync them back to SilentSuite. Tasks saved under **Local lists** stay on the device.

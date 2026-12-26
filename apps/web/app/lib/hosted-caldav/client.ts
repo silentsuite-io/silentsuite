@@ -5,6 +5,7 @@ import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
 import { z } from 'zod'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidCalendarsEnabled, subscribeAndroidCalendars } from './android'
+import { identifier, rights } from './fields'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { openCalendarScope, useCalendarSession } from '../calendar-session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -70,8 +71,6 @@ export function notifyHostedChanges(sourceId?: string) {
   channel?.close()
 }
 
-export const identifier = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
-export const rights = z.array(z.enum(['read', 'create', 'update', 'delete'])).max(4)
 const timestamp = z.iso.datetime({ offset: true }).nullable()
 const source = z.object({
   sourceId: identifier, epoch: z.int().positive(), revision: z.int().nonnegative(),

@@ -188,6 +188,7 @@ export type { DateRange, Priority, SortOrder } from './models/types.js';
 // Synced preferences model
 export {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceValues,
   getSyncedPreferenceTimestamps,
