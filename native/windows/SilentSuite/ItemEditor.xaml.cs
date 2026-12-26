@@ -43,6 +43,9 @@ public sealed partial class ItemEditor : UserControl
         if (form is NoteForm note)
         {
             note.SaveDue += () => AutoSave(note);
+            DeleteButton.Content = "…";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteButton, "Note actions");
+            ToolTipService.SetToolTip(DeleteButton, "Note actions");
             if (note.NeedsCopy) OfferCopy(note);
         }
         else if (!form.IsNew && form.HasChanges(isKept: false))

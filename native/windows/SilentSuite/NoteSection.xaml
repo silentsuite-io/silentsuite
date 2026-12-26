@@ -8,7 +8,7 @@
   <local:Section.KeyboardAccelerators>
     <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
   </local:Section.KeyboardAccelerators>
-  <Grid RowSpacing="12">
+  <Grid Margin="0,4,0,0" RowSpacing="12">
     <Grid.RowDefinitions>
       <RowDefinition Height="40" />
       <RowDefinition Height="*" />
@@ -17,18 +17,26 @@
         FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1" />
     <TextBlock x:Name="ReadOnlyLabel" Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
         Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
-    <Button x:Name="NewButton" HorizontalAlignment="Right" Content="New note" Click="OnNew"
-        Style="{StaticResource MainButton}" Visibility="Collapsed" IsEnabled="False">
-      <Button.KeyboardAccelerators>
-        <KeyboardAccelerator Key="N" Modifiers="Control" />
-      </Button.KeyboardAccelerators>
-    </Button>
+    <StackPanel x:Name="CreateBar" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+      <Button x:Name="NewButton" Click="OnNew" Style="{StaticResource MainButton}" Height="40"
+          AutomationProperties.Name="New note" CornerRadius="8,0,0,8" IsEnabled="False">
+        <Button.KeyboardAccelerators>
+          <KeyboardAccelerator Key="N" Modifiers="Control" />
+        </Button.KeyboardAccelerators>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <local:Icon Symbol="plus" FontSize="16" Foreground="White" />
+          <TextBlock Text="New note" />
+        </StackPanel>
+      </Button>
+      <DropDownButton x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
+          CornerRadius="0,8,8,0" AutomationProperties.Name="Notebook for new notes" />
+    </StackPanel>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
         <ColumnDefinition x:Name="ListWidth" Width="320" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
-      <Grid x:Name="Browser" RowSpacing="12" BorderBrush="{ThemeResource border}">
+      <Grid x:Name="Browser" RowSpacing="8" BorderBrush="{ThemeResource border}">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
@@ -47,7 +55,7 @@
           <ListView.ItemTemplate>
             <DataTemplate x:DataType="local:NoteLine">
               <Grid Background="{ThemeResource surface}" BorderBrush="{ThemeResource border}"
-                  BorderThickness="1" CornerRadius="8" Padding="12,9" RowSpacing="4" ColumnSpacing="8">
+                  Height="60" BorderThickness="1" CornerRadius="8" Padding="12,10" RowSpacing="4" ColumnSpacing="8">
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" />
                   <RowDefinition Height="Auto" />
@@ -57,12 +65,15 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <Border Grid.RowSpan="2" Grid.ColumnSpan="3" Margin="-12,-10" CornerRadius="8"
+                    BorderThickness="1" BorderBrush="{ThemeResource primary}" Background="{ThemeResource primary-10}"
+                    Visibility="{x:Bind Active}" />
                 <local:Icon Symbol="sticky-note" FontSize="16" Foreground="{ThemeResource muted}" />
                 <TextBlock Grid.Column="1" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis"
                     Style="{StaticResource text-sm}" FontWeight="Medium" />
                 <TextBlock Grid.Column="2" Text="{x:Bind Edited}" Foreground="{ThemeResource muted}"
                     FontSize="11" VerticalAlignment="Center" />
-                <Grid Grid.Row="1" Grid.ColumnSpan="3" ColumnSpacing="6">
+                <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" ColumnSpacing="6">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -73,7 +84,7 @@
                         Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
                     <TextBlock Text="·" Foreground="{ThemeResource muted}" Style="{StaticResource text-xs}" />
                   </StackPanel>
-                  <TextBlock Grid.Column="1" Text="{x:Bind Excerpt}" TextTrimming="CharacterEllipsis"
+                  <TextBlock Grid.Column="1" Text="{x:Bind Excerpt}" MaxLines="1" TextTrimming="CharacterEllipsis"
                       Style="{StaticResource text-xs}" Foreground="{ThemeResource muted}" />
                 </Grid>
               </Grid>
@@ -109,10 +120,14 @@
             </Button>
           </StackPanel>
         </Grid>
-        <ScrollViewer x:Name="Reader" Grid.Row="1">
-          <TextBlock x:Name="NoteBody" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        <ScrollViewer x:Name="Reader" Grid.Row="1" Background="{ThemeResource surface}" CornerRadius="6"
+            BorderBrush="{ThemeResource border}" BorderThickness="1" Padding="12">
+          <TextBlock x:Name="NoteBody" MaxWidth="540" HorizontalAlignment="Left" FontSize="15" LineHeight="24"
+              TextWrapping="Wrap" IsTextSelectionEnabled="True" />
         </ScrollViewer>
       </Grid>
+      <ContentControl x:Name="InlineHost" Grid.Column="1" Visibility="Collapsed" IsTabStop="False"
+          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     </Grid>
   </Grid>
 </local:Section>

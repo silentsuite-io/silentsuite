@@ -63,10 +63,11 @@ public sealed partial class MainPage : UserControl
 
     private void ShowSidebar(CalendarSection calendar)
     {
-        Side.PlaceChosen += Show;
+        Side.PlaceChosen += Navigate;
         Side.ListToggled += list => Current?.Toggle(list);
         Side.ActionsRequested += row => Try(() => ListMenu(row));
         Side.AddRequested += AddList;
+        Side.AllRequested += Notes.ShowAll;
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
         // The web app starts without it in a window that is not wide.
         Loaded += (_, _) =>
@@ -107,7 +108,8 @@ public sealed partial class MainPage : UserControl
 
     internal bool IsLocked => copyState == OfflineCopy.Locked;
 
-    private ItemEditor? Editor => EditorArea.Content as ItemEditor;
+    private NoteSection Notes => (NoteSection)sections[Place.Notes];
+    private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor;
     internal bool IsEditing => Editor is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
@@ -176,8 +178,9 @@ public sealed partial class MainPage : UserControl
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
         // The lists are empty then, and an empty calendar would look like lost data.
-        LockedText.Visibility = VisibleIf(isLocked && Current is not null);
-        SectionArea.Visibility = VisibleIf(!isLocked || Current is null);
+        var hideSection = isLocked && Current is not null && Notes.InlineEditor is null;
+        LockedText.Visibility = VisibleIf(hideSection);
+        SectionArea.Visibility = VisibleIf(!hideSection);
     }
 
     internal void OnCoreChanged(CoreChange change)
@@ -216,6 +219,11 @@ public sealed partial class MainPage : UserControl
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
         editor.Reopened += stored => Unless(Editor != editor, () => Edit(stored));
         editor.SignInRequested += signInAgain;
+        if (form is NoteForm && Current == Notes)
+        {
+            Notes.Host(editor);
+            return;
+        }
         EditorArea.Content = editor;
         ShowPane(false);
     }
@@ -224,6 +232,11 @@ public sealed partial class MainPage : UserControl
     {
         if (!IsEditing) return;
         EditorArea.Content = null;
+        if (Notes.InlineEditor is not null)
+        {
+            Notes.Host(null);
+            ShowAccount();
+        }
         ShowPane(true);
         UpdateLayout();
         Current?.OnEditorClosed();
@@ -235,6 +248,7 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (!await LeaveNote()) return;
         if (!await Messages.Confirm(XamlRoot, "Log out?", "Your data is removed from this device.", "Log out")) return;
         try
         {
@@ -374,6 +388,26 @@ public sealed partial class MainPage : UserControl
     });
 
     private void OnSignInAgain(object sender, RoutedEventArgs e) => signInAgain();
+
+    internal async Task<bool> LeaveNote()
+    {
+        if (Notes.InlineEditor is not { } editor) return !IsEditing;
+        if (!await editor.FlushNote() || Editor != editor || editor.HasUnsavedText) return false;
+        CloseEditor();
+        return true;
+    }
+
+    private async void Navigate(Place chosen)
+    {
+        if (chosen == place && Notes.InlineEditor is not null) return;
+        if (Notes.InlineEditor is not null)
+        {
+            Side.Choose(place);
+            if (await LeaveNote()) Side.Choose(chosen);
+            return;
+        }
+        Show(chosen);
+    }
 
     private void Show(Place chosen)
     {

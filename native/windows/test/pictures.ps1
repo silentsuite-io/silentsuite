@@ -149,10 +149,12 @@ foreach ($theme in 'light', 'dark') {
             Take "$($page.ToLower())-list"
             if ($page -eq 'Notes') {
                 Open-Line 'Lisbon in December' 'NoteBody'
-                Take 'notes-preview'
                 Invoke-Element (Wait-Name 'Edit note' $types::Button)
                 Wait-Id 'BodyBox' | Out-Null
                 Take 'notes-editor'
+                Toggle-Element (Wait-Id 'PreviewButton')
+                Wait-Id 'FormattedText' | Out-Null
+                Take 'notes-preview'
                 Send '{ESC}'
                 Wait-Closed
                 Invoke-Element (Wait-Name 'Close note preview' $types::Button)

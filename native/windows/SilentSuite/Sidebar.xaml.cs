@@ -34,6 +34,7 @@ public sealed partial class Sidebar : UserControl
     internal event Action<Place>? PlaceChosen;
 
     internal event Action<Collection>? ListToggled;
+    internal event Action? AllRequested;
     internal event Action<ListRow>? ActionsRequested;
     internal event Action? AddRequested;
 
@@ -83,6 +84,17 @@ public sealed partial class Sidebar : UserControl
         AutomationProperties.SetName(AddList, $"Add {place.List}");
         nameEditor = null;
         Rows.Children.Clear();
+        if (place == Place.Notes)
+        {
+            var all = new Button
+            {
+                Content = "All notebooks", Style = (Style)Application.Current.Resources["QuietButton"],
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(12, 0, 12, 0),
+            };
+            all.Click += (_, _) => AllRequested?.Invoke();
+            Rows.Children.Add(all);
+        }
         foreach (var list in lists)
         {
             var row = new ListRow(list, place, list.Id == preferred, count(list.Id));

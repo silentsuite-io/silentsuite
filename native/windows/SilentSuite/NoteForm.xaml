@@ -3,11 +3,25 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
-  <StackPanel MaxWidth="800" Margin="0,0,12,12" Spacing="12">
-    <TextBox x:Name="TitleBox" Header="Title" PlaceholderText="Untitled" />
-    <local:CollectionField x:Name="Notebook" />
+  <StackPanel Spacing="12">
+    <Grid ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <local:CollectionField x:Name="Notebook" />
+      <ToggleButton x:Name="PreviewButton" Grid.Column="1" Content="Preview" Height="40"
+          VerticalAlignment="Bottom" Checked="OnPreview" Unchecked="OnPreview" />
+    </Grid>
+    <TextBox x:Name="TitleBox" FontWeight="SemiBold" FontSize="18" AutomationProperties.Name="Note title"
+        PlaceholderText="Note title" />
     <TextBlock x:Name="StatusText" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" />
-    <TextBox x:Name="BodyBox" Header="Markdown" MinHeight="320" MaxHeight="560"
-        AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+    <TextBox x:Name="BodyBox" AutomationProperties.Name="Markdown" MinHeight="320" MaxHeight="560" FontSize="15"
+        Padding="12" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+    <Border x:Name="Formatted" Background="{ThemeResource surface}" BorderThickness="1" CornerRadius="6"
+        BorderBrush="{ThemeResource border}" Padding="12" Visibility="Collapsed">
+      <TextBlock x:Name="FormattedText" HorizontalAlignment="Left" MaxWidth="540" FontSize="15" LineHeight="24"
+          TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+    </Border>
   </StackPanel>
 </local:EditorForm>

@@ -747,7 +747,7 @@ Check 'read notes from visible notebooks with the keyboard' {
     Open-Section 'Notes'
     Wait-Line 'Lisbon in December' | Out-Null
     Open-Line 'Planning' 'NoteBody'
-    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('## Agenda')) 'Markdown stays plain text'
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'Markdown heading'
     Save-Screenshot 'note-preview'
     Send '{ESC}'
     Wait-For 'focus restored to the note' { (Wait-Line 'Planning').Current.HasKeyboardFocus } | Out-Null
@@ -769,6 +769,11 @@ Check 'create, edit and delete a Markdown note' {
     (Wait-Id 'NewButton').SetFocus()
     Send '^n'
     Set-Text 'TitleBox' 'Train tickets'
+    Set-Text 'BodyBox' '![badge](https://example.invalid/image)'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Assert ((Wait-Id 'FormattedText').Current.Name -eq 'Image not shown: badge') 'no external images'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Assert ((Get-Text 'BodyBox') -eq '![badge](https://example.invalid/image)') 'preview preserves source'
     Set-Text 'BodyBox' '## Tickets'
     Send '^s'
     Wait-Closed
@@ -785,7 +790,7 @@ Check 'create, edit and delete a Markdown note' {
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
     Wait-Line 'Return tickets' | Out-Null
-    Wait-For 'updated note preview' { (Find-Id 'NoteBody').Current.Name -eq '## Keep this' } | Out-Null
+    Wait-For 'updated note preview' { (Find-Id 'NoteBody').Current.Name -eq 'Keep this' } | Out-Null
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)

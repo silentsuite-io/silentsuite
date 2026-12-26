@@ -15,6 +15,7 @@ public sealed partial class NoteSection : Section
     private int latestOpen;
     private NoteLine? selected;
     private NoteDetails? previewed;
+    private string? chosenBook;
 
     internal NoteSection(CoreClient core, MainPage page) : base(core, page)
     {
@@ -29,14 +30,65 @@ public sealed partial class NoteSection : Section
 
     internal void ShowAccess()
     {
-        NewButton.Visibility = VisibleIf(Page.CanManageLists);
+        CreateBar.Visibility = VisibleIf(Page.CanManageLists);
         ReadOnlyLabel.Visibility = VisibleIf(!Page.CanManageLists);
         EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
     }
 
-    private void OnNew(object sender, RoutedEventArgs e)
+    internal ItemEditor? InlineEditor => InlineHost.Content as ItemEditor;
+
+    internal void Host(ItemEditor? editor)
     {
-        if (!Page.CanManageLists || Page.IsEditing || DefaultCollection is not { } book) return;
+        InlineHost.Content = editor;
+        ArrangePanes();
+    }
+
+    private void Highlight(string? id)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var active = lines[i].Id == id;
+            if (lines[i].Active != active) lines[i] = lines[i] with { Active = active };
+        }
+    }
+
+    private string? NewBook => Collections.FirstOrDefault(b => b.Id == chosenBook && b.CanWrite && b.IsShown)?.Id
+        ?? DefaultCollection;
+
+    private void ShowBooks()
+    {
+        var menu = new MenuFlyout();
+        var current = NewBook;
+        ChooseBook.Visibility = VisibleIf(current is not null);
+        foreach (var book in Collections.Where(b => b.CanWrite))
+        {
+            if (book.Id == current)
+            {
+                var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                bar.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Fill = book.Brush });
+                bar.Children.Add(new TextBlock { Text = book.Name, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis });
+                ChooseBook.Content = bar;
+            }
+            var choice = new MenuFlyoutItem { Text = book.Name };
+            choice.Click += (_, _) =>
+            {
+                chosenBook = book.Id;
+                if (!book.IsShown)
+                {
+                    book.IsShown = true;
+                    Toggle(book);
+                    Page.ShowCollections(this);
+                }
+                else ShowBooks();
+            };
+            menu.Items.Add(choice);
+        }
+        ChooseBook.Flyout = menu;
+    }
+
+    private async void OnNew(object sender, RoutedEventArgs e)
+    {
+        if (!Page.CanManageLists || !await Page.LeaveNote() || NewBook is not { } book) return;
         ClearPreview();
         Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(book, "", "")));
     }
@@ -74,7 +126,11 @@ public sealed partial class NoteSection : Section
         return new NoteForm(Core, Collections, details, draft, conflict: true);
     }
 
-    internal override void ShowItems() => Page.Try(LoadItems);
+    internal override void ShowItems()
+    {
+        ShowBooks();
+        Page.Try(LoadItems);
+    }
 
     private protected override async Task LoadItems()
     {
@@ -84,7 +140,7 @@ public sealed partial class NoteSection : Section
         var query = SearchBox.Text;
         var notes = await Core.Notes(query, books.Keys.ToArray());
         if (request != latestSearch) return;
-        NoteLine[] now = [.. notes.Select(n => NoteLine.For(n, books[n.NotebookId], books.Count > 1))];
+        NoteLine[] now = [.. notes.Select(n => NoteLine.For(n, books[n.NotebookId], books.Count > 1) with { Active = selected?.Id == n.Id })];
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
         EmptyText.Text = now.Length > 0 ? "" : books.Count == 0 ? "No visible notes"
             : string.IsNullOrWhiteSpace(query) ? "No notes yet" : "No matching notes";
@@ -101,6 +157,7 @@ public sealed partial class NoteSection : Section
 
     internal override async Task Open(string id)
     {
+        if (!await Page.LeaveNote()) return;
         if (lines.FirstOrDefault(line => line.Id == id) is { } line) await ReadNote(line, focus: true);
     }
 
@@ -109,13 +166,13 @@ public sealed partial class NoteSection : Section
         var request = ++latestOpen;
         var details = await Core.NoteDetails(line.Id);
         if (request != latestOpen || Page.IsEditing || details.Revision != line.Revision
-            || !lines.Contains(line) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
+            || !lines.Any(current => current.Id == line.Id && current.Revision == line.Revision) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
+        Highlight(line.Id);
         selected = line;
         previewed = details;
         ShowAccess();
         NoteTitle.Text = line.Title;
-        // Treat all Markdown as text. Opening a note must never fetch linked content.
-        NoteBody.Text = details.Draft.Text;
+        NoteMarkdown.Show(NoteBody, details.Draft.Text);
         ArrangePanes();
         if (focus)
         {
@@ -128,6 +185,7 @@ public sealed partial class NoteSection : Section
     {
         latestOpen++;
         selected = null;
+        Highlight(null);
         previewed = null;
         ShowAccess();
         NoteTitle.Text = NoteBody.Text = "";
@@ -146,13 +204,17 @@ public sealed partial class NoteSection : Section
     private void ArrangePanes()
     {
         var wide = ActualWidth >= 720;
-        ListWidth.Width = wide ? new GridLength(320) : selected is null ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        Browser.Visibility = VisibleIf(wide || selected is null);
+        var editing = InlineHost.Content is not null;
+        var browsing = selected is null && !editing;
+        ListWidth.Width = wide ? new GridLength(320) : browsing ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Browser.Visibility = VisibleIf(wide || browsing);
         Browser.BorderThickness = new Thickness(0, 0, wide ? 1 : 0, 0);
         Browser.Padding = new Thickness(0, 0, wide ? 16 : 0, 0);
         Preview.Margin = new Thickness(wide ? 16 : 0, 0, 0, 0);
-        Preview.Visibility = VisibleIf(selected is not null);
-        Prompt.Visibility = VisibleIf(wide && selected is null);
+        InlineHost.Margin = Preview.Margin;
+        InlineHost.Visibility = VisibleIf(editing);
+        Preview.Visibility = VisibleIf(!editing && selected is not null);
+        Prompt.Visibility = VisibleIf(wide && browsing);
     }
 
     private void OnSearch(object sender, TextChangedEventArgs e) => ShowItems();
@@ -169,6 +231,8 @@ public sealed partial class NoteSection : Section
 internal sealed partial record NoteLine(string Id, string Revision, string Title, string Excerpt, string Edited,
     string BookId, string Book, SolidColorBrush Color, bool ShowBook, bool CanWrite) : ILine
 {
+    public bool Active { get; init; }
+
     public static NoteLine For(NoteEntry note, Collection book, bool showBook)
     {
         var edited = "";
@@ -183,7 +247,8 @@ internal sealed partial record NoteLine(string Id, string Revision, string Title
                 : local.Year == Dates.Today.Year ? "MMM d" : "MMM d, yyyy");
         }
         var title = string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title;
-        return new(note.Id, note.Revision, title, note.Excerpt, edited, book.Id, book.Name, book.Brush, showBook, note.CanWrite);
+        var excerpt = string.Join(" ", note.Excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return new(note.Id, note.Revision, title, excerpt.Length == 0 ? "Empty note" : excerpt, edited, book.Id, book.Name, book.Brush, showBook, note.CanWrite);
     }
 
     public override string ToString() => $"{Title}, {Book}, {Edited}, {Excerpt}";

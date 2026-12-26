@@ -163,6 +163,15 @@ public abstract partial class Section : UserControl
         Page.ShowCollections(this);
     }
 
+    internal void ShowAll()
+    {
+        foreach (var list in Collections) list.IsShown = true;
+        hidden.Clear();
+        StoreChoice("hidden", "[]");
+        ShowItems();
+        Page.ShowCollections(this);
+    }
+
     internal void Toggle(Collection list)
     {
         if (list.IsShown) hidden.Remove(list.Id);

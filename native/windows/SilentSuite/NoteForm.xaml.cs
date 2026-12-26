@@ -41,6 +41,15 @@ public sealed partial class NoteForm : EditorForm
         Unloaded += (_, _) => timer.Stop();
     }
 
+    private void OnPreview(object sender, RoutedEventArgs e)
+    {
+        var preview = PreviewButton.IsChecked == true;
+        if (preview) NoteMarkdown.Show(FormattedText, body.Value);
+        BodyBox.Visibility = VisibleIf(!preview);
+        Formatted.Visibility = VisibleIf(preview);
+        if (!preview) BodyBox.Focus(FocusState.Keyboard);
+    }
+
     private void Changed()
     {
         timer.Stop();
