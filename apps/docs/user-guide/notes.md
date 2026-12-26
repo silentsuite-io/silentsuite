@@ -214,7 +214,7 @@ The sign-in page then says how many changes are kept and until when they can be 
 - **Signing in to the same account** puts them back with the changes waiting to sync, and they are sent from there. Kept note text whose save failed is sent once you open that note in this browser; text the server refused comes back with **Save as a copy**. If the browser cannot check its local data for that account then, they wait for a later start.
   - If you changed an item again in this browser since its changes were kept, that newer change replaces a kept deletion, move, or edit of a calendar event or task, which is never sent.
   - Until that newer change is sent or you discard it, the kept one it replaces stays kept. It is deleted at the next start after that.
-  - A kept note edit or contact change is put back and sent before the newer change.
+  - If this browser can read a kept note edit or contact change, it puts it back and sends it before the newer change.
   - A kept new item is put back with the edits made to it since. If it was deleted since, neither is sent.
   - A kept change this browser cannot decrypt stays listed at the top of the page, and is never sent, until you discard it or it expires.
   - Before it puts back an edit, move or deletion of an item the page had loaded, the app asks the server for that item's current version.
@@ -223,7 +223,7 @@ The sign-in page then says how many changes are kept and until when they can be 
   - An edit that carries the version it was made on, as contact and note edits do, is not asked about: it is checked against that version when it syncs.
   - If the server cannot be asked, or does not answer within 10 seconds (one limit for all of these changes), the change waits for a later start.
   - Until those answers arrive, the sign-in holds this browser's offline queue. A save in another tab that has to wait for that queue shows an error after 10 seconds and is not saved; save it again.
-  - While a change waits or stays listed, the other kept changes of its item stay kept with it.
+  - While a change waits for a version check or stays listed because the item changed or was deleted, other kept changes to that item wait too. If this browser can’t decrypt a kept change, it can’t tell which item it belongs to. Other edits to the same note can still sync, so you may see a later edit on another device while the earlier one is missing.
   - A change to an item the page had not loaded when the session ended is put back without this check.
 - **Signing in to another account**, or signing up, deletes them when that account opens in this browser, as does reloading a tab still signed in to another account. A sign-up left unfinished keeps them.
 - **A failed sign-in** keeps them.
