@@ -1,3 +1,5 @@
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { deserializeCalendarEvent } from '@silentsuite/core'
@@ -82,7 +84,7 @@ function installCalendarAccount(batches: ('ok' | 'offline-before-apply' | 'appli
       upload: async () => undefined,
       fetch: async (uid: string) => collection(uid, { name: uid }),
       getItemManager: (target: { uid: string }) => ({
-        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content }),
+        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content, etag: 'r1', encryptedItem: { lastEtag: 'r1' } }),
         batch: async (items: { uid: string; content: string }[]) => {
           const outcome = plan.shift() ?? 'ok'
           written.push({ collectionUid: target.uid, contents: items.map(({ content }) => content), outcome })
@@ -93,6 +95,7 @@ function installCalendarAccount(batches: ('ok' | 'offline-before-apply' | 'appli
         list: async () => ({
           data: (server.get(target.uid) ?? []).map(({ uid, content }) => ({
             uid,
+            etag: 'r1', encryptedItem: { lastEtag: 'r1' },
             isDeleted: false,
             getContent: async () => {
               if (contentUnreadable) throw new Error('Decryption failed')
@@ -129,6 +132,36 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true }], defaultCalendarId: 'cal-work' })
     toastMock.showErrorToast.mockReset()
     onlyPersonal = false
+  })
+
+  it('keeps moved and cancelled dates on the original series when updating from Google', async () => {
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'google-import-fixture', activeIds: [], retiredIds: [] } })
+    const written = installCalendarAccount([])
+    useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
+    const complete = vi.fn()
+    renderWithIntl(<CalendarImport onImportComplete={complete} />)
+    const start = async () => {
+      fireEvent.click(screen.getByText('Import from Google'))
+      fireEvent.click(await screen.findByRole('button', { name: /Import all into one calendar/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Import 3 events' }))
+    }
+    await start()
+    await waitFor(() => expect(complete).toHaveBeenCalledWith(3))
+    const series = useCalendarStore.getState().events.find(event => event.title === 'Standup')!
+    const updateItem = vi.fn().mockResolvedValue('remote')
+    useEtebaseStore.setState({ updateItem })
+    await start()
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2))
+    expect(written).toHaveLength(1)
+    const content = updateItem.mock.calls.find(([, id]) => id === series.id)![2]
+    const saved = deserializeCalendarEvent(content)
+    expect(saved.uid).toBe(series.uid)
+    expect(saved.exceptions).toEqual(series.exceptions)
+    expect(saved.overrides?.[0]).toContain('SUMMARY:Standup (moved)')
+    expect(saved.overrides?.[0]).toContain('UID:' + series.uid)
+    expect(saved.overrides?.[0]).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20260608T090000')
   })
 
   it('writes each series whole, retries only what failed, and a re-import adds nothing', async () => {

@@ -300,6 +300,8 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
       await screen.findByText('1 events imported')
       const original = useCalendarStore.getState().events[0]!
+      const link = 'X-SILENTSUITE-IMPORT-SOURCE:google/account/work/event'
+      useCalendarStore.setState({ events: [{ ...original, unknownProperties: [link] }] })
       const updateItem = vi.fn().mockResolvedValue('remote')
       useEtebaseStore.setState({ updateItem })
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('Work', ['Edited'])] } })
@@ -309,8 +311,27 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       await screen.findByText('1 events imported')
       expect(updateItem).toHaveBeenCalledWith('calendar', original.id, expect.stringContaining('SUMMARY:Edited'),
         expect.objectContaining({ expectedRevision: 'v1' }))
+      expect(updateItem.mock.calls[0]![2]).toContain(link)
       expect(account.batchCalls).toHaveLength(1)
       expect(useCalendarStore.getState().events).toMatchObject([{ id: original.id, title: 'Edited' }])
+    })
+
+    it('asks before creating separate calendars when one file was already imported', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
+      const { container } = await dropFiles([ics('Work', ['Original'])])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      await screen.findByText('1 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, {
+        target: { files: [ics('Work', ['Already here']), ics('Home', ['New'])] },
+      })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import into 2 calendars' }))
+      await screen.findByText('1 event already exists')
+      expect(account.created).toHaveLength(0)
+      fireEvent.click(screen.getByText('Continue'))
+      await screen.findByText('1 events imported')
+      expect(account.created.map(item => item.name)).toEqual(['Home'])
+      expect(account.batchCalls.map(batch => batch.summaries)).toEqual([['Original'], ['New']])
     })
 
     it('writes nothing when the calendar cannot be read first, and keeps the events for a retry', async () => {

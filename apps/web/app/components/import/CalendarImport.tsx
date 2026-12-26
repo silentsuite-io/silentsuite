@@ -295,16 +295,16 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         setError('Choose or create a calendar to import into.')
         return
       }
-      const matches = await calendarMatches(groups, single, report.facts)
+      const destinations = new Map(calendars.filter(canWriteCollection).map(calendar => [calendar.id, calendar.name]))
+      const matches = await calendarMatches(groups, single, [...destinations.keys()], report.facts)
       if (!isCurrentAccountEpoch(epoch)) return
       if (!matches) {
         report.finish('not_saved')
         failSave(RECONCILE_FAILED_MESSAGE)
         return
       }
-      // Separate provider calendars have no single destination. Name the original
+      // Separate calendars have no single destination. Name the original
       // calendars before asking permission to replace any events in them.
-      const destinations = new Map(calendars.filter(canWriteCollection).map(calendar => [calendar.id, calendar.name]))
       const names = new Set<string>()
       if (!single) for (const original of matches.values()) {
         const name = original?.calendarId && destinations.get(original.calendarId)
@@ -322,9 +322,10 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         const seen = new Set<string>()
         for (const [event, original] of matches) {
           const group = groups.find(group => group.events.includes(event))
-          const target = single ?? group?.calendarId ?? (group?.provider ? original?.calendarId : undefined)
+          const target = single ?? group?.calendarId ?? original?.calendarId
           if (!original || seen.has(original.id) || !target || !destinations.has(target) ||
               state.resolveCollectionUid('calendar', target) !== state.resolveCollectionUid('calendar', original.calendarId)) {
+            report.finish('not_saved')
             failSave('Choose the calendar with the original events and sync before updating. Each event needs one matching original.')
             return
           }
