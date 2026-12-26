@@ -79,6 +79,10 @@ const settings = [
 
 export const signedIn = [
   // Right after signing in: with the user's own server, the web app forgets the address on a reload.
+  { name: 'calendar-week', what: 'Week' },
+  { name: 'shell-sync', pointer: true, what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
+  { name: 'shell-theme-menu', what: 'Menu for light and dark', open: page => button(page, 'Toggle theme').click(),
+    after: page => page.keyboard.press('Escape') },
   { name: 'shell-account-menu', what: 'Account menu', open: page => button(page, 'User menu').click(),
     after: page => page.keyboard.press('Escape') },
   { name: 'settings-account', what: 'Settings, Account', whole: true,
@@ -89,7 +93,6 @@ export const signedIn = [
     } },
 
   // Calendar
-  { name: 'calendar-week', path: '/calendar', what: 'Week' },
   { name: 'calendar-month', path: '/calendar', what: 'Month', open: month },
   { name: 'calendar-week-previous', path: '/calendar', what: 'Another week, with an event over midnight',
     open: page => button(main(page), 'Previous').locator('visible=true').click() },
@@ -282,8 +285,6 @@ export const signedIn = [
     open: page => main(page).getByRole('button', { name: /Team holidays/ }).click() },
 
   // Around the pages
-  { name: 'shell-theme-menu', path: '/calendar', what: 'Menu for light and dark', open: page => button(page, 'Toggle theme').click() },
-  { name: 'shell-sync', pointer: true, path: '/calendar', what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
   { name: 'shell-hover-navigation', pointer: true, path: '/calendar', what: 'Pointer on a page in the sidebar',
     open: page => sidebar(page).getByRole('link', { name: 'Contacts' }).hover() },
   { name: 'shell-focus-navigation', path: '/calendar', what: 'Keyboard focus on a page in the sidebar',
