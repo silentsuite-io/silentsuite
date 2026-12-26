@@ -8,7 +8,7 @@ vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: { getState: () => ({ accountFingerprint: 'account-1113' }) },
 }))
 
-import { captureSignOutAccount, countLocalOnlyChanges } from '../local-only-changes'
+import { captureSignOutAccount, readLocalOnlyChanges } from '../local-only-changes'
 
 describe('#1113 D1 the Log out count', () => {
   afterEach(() => {
@@ -17,7 +17,7 @@ describe('#1113 D1 the Log out count', () => {
 
   it('counts as unknown, not as zero, when the queue does not answer', async () => {
     vi.useFakeTimers()
-    const counting = countLocalOnlyChanges(captureSignOutAccount())
+    const counting = readLocalOnlyChanges(captureSignOutAccount())
     await vi.advanceTimersByTimeAsync(5000)
 
     await expect(counting).resolves.toBeNull()

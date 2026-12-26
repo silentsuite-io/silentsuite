@@ -134,11 +134,12 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                             return@withContext false
                         etebase.changePassword(new_password)
 
-                        if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
-                                AccountManager.get(applicationContext)) == null)
-                            return@withContext false
                         val saved = etebase.save(null)
                         synchronized(io.silentsuite.sync.SessionRenewal.pairLock(account.name)) {
+                            // Checked under the lock: never write to a same-name row added since.
+                            if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
+                                    AccountManager.get(applicationContext)) == null)
+                                return@withContext false
                             // The password change revoked this session's renewal grant on the server.
                             // Clear it before the new session lands; the next expiry asks to sign in.
                             AccountSettings.writeVerified(AccountManager.get(applicationContext), account,

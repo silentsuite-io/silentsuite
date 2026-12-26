@@ -4,7 +4,7 @@ import json
 import os
 import re
 from concurrent.futures import Future
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from threading import Lock
@@ -249,12 +249,22 @@ def chunk_payloads(items, collection):
 
 @contextmanager
 def write(user_id, uid, *, items=(), creating=False, upload=None):
-    if not enabled():
-        with models.stoken_write_transaction():
-            yield None
-        return
+    from .hosted_uploads import claim, discard, prepare
 
-    from .hosted_uploads import claim, prepare
+    if not enabled():
+        # The names of the chunk files this write stores.
+        saved = []
+        try:
+            with models.stoken_write_transaction():
+                yield saved
+        except Exception:
+            # The rows are rolled back, the files are not. discard() keeps a file that a row still uses.
+            # A leftover file is harmless, so a failed cleanup must not hide the original error.
+            with suppress(Exception):
+                for name in saved:
+                    discard(name)
+            raise
+        return
 
     collection = None if creating else models.Collection.objects.filter(uid=uid, members__user_id=user_id).first()
     if not creating and collection is None:

@@ -51,7 +51,10 @@ type SyncCycleSource = 'background-recovery' | 'foreground'
 let activeManualSync: {
   epoch: number
   foreground: boolean
-  /** A full refresh asked for during a foreground cycle, which only reads changes. Runs once after it. */
+  /**
+   * A full refresh asked for during a foreground cycle, which only reads changes, or by a reconnect
+   * during a full one, which may have listed the collections already. Runs once after it.
+   */
   next?: { source?: SyncCycleSource; afterReplay: boolean }
 } | null = null
 
@@ -261,7 +264,7 @@ interface SyncActions {
    * Trigger a real sync cycle via the SyncEngine.
    * Falls back to a brief visual indicator if no SyncEngine is available.
    * Returns false when skipped because the browser is offline or a cycle is already running.
-   * A full refresh asked for during a foreground cycle runs after it.
+   * A full refresh asked for during a foreground cycle, or by a reconnect, runs after it.
    */
   simulateSyncCycle: (source?: SyncCycleSource, current?: () => boolean) => boolean
   /** Replay queued offline mutations. Resolves to how many were confirmed remotely. */
@@ -491,7 +494,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     const foreground = source === 'foreground'
     if (!isOnline) return false
     if (activeManualSync?.epoch === accountEpoch) {
-      if (foreground || !activeManualSync.foreground) return false
+      if (foreground || (!activeManualSync.foreground && reconnectEpoch !== accountEpoch)) return false
       // A recovery also sends the queue, so a later manual refresh does not replace it.
       activeManualSync.next = { source: activeManualSync.next?.source ?? source, afterReplay }
       return true

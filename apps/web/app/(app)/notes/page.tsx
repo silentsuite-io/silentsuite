@@ -1,6 +1,6 @@
 'use client'
 
-import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds, useFreeSelection } from '@/app/lib/hosted-plan'
 import { androidDomainCanWrite } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
@@ -1552,7 +1552,7 @@ export default function NotesPage() {
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">{androidNotes('nativeOwns')}</p>
-        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openExperimentalSettings')}</Link>
+        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openNotesSettings')}</Link>
       </section>
     )
   }
@@ -1743,7 +1743,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     freeUsageLoaded: usage !== null,
     notebookPaused: collectionPaused(selectedNote.notebookId, usage),
     notebookIncoming: usage?.incomingCollections.includes(selectedNote.notebookId ?? '') ?? false,
-    noteEditableOnFree: editableNotes(notes, selection).includes(selectedNote.id),
+    noteEditableOnFree: unlistedNoteIds.has(selectedNote.id) || editableNotes(notes, selection).includes(selectedNote.id),
     noteChoiceLoaded: (usage !== null && selection.notes !== null) || preferencesLoaded,
   })
   const canStartNote = canWrite && isOnline && !isLoading && !creating

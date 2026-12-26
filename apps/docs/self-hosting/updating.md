@@ -25,7 +25,7 @@ This re-pulls the image already pinned in `.env`, recreates the containers, and 
 The updater supports standard Compose installations from `v0.5.21-beta.2`,
 `v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
-optional proxy override are supported. A custom Compose file, a changed
+generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
 
@@ -41,7 +41,7 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.5.27-beta` or earlier to a later release.
+`v0.6.0-beta` or earlier to a later release.
 
 Stage the published target with your installed installer, then run the updater
 from the staged release. The sibling directory must be new.
@@ -85,6 +85,21 @@ if the target had not started. If the target may have run a migration, the
 updater instead points you to the private backup and recovery instructions.
 
 See [Backup and Restore](./backup-and-restore.md) for recovery.
+
+## Adding the Web App
+
+You can add the [web app](./quick-start.md#host-the-web-app-too) to a server you already run. Upgrade to a release that includes it, then run this in the installation directory:
+
+```bash
+./update.sh enable-web-app
+```
+
+This restarts the server and database containers and keeps your data. It then prints two things:
+
+- the routes to add to your reverse proxy
+- the installation password that new accounts need
+
+Existing accounts and app.silentsuite.io sign-in keep working. New accounts are then created in your own web app.
 
 ## Verify
 

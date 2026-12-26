@@ -41,33 +41,33 @@ pub trait Adapter {
     fn check_run(&mut self) -> Result<(), Self::Error>;
     /// Runs before either query. Calendars fold changed exceptions into their
     /// master row, address books process label group edits without marking contacts.
-    fn prepare(&mut self) -> Result<(), Self::Error>;
-    fn deleted(&mut self) -> Result<Vec<Self::Row>, Self::Error>;
+    async fn prepare(&mut self) -> Result<(), Self::Error>;
+    async fn deleted(&mut self) -> Result<Vec<Self::Row>, Self::Error>;
     /// Exclude deletions. Address books apply the limit to contacts and groups separately.
-    fn dirty(&mut self, limit: usize) -> Result<Vec<Self::Row>, Self::Error>;
+    async fn dirty(&mut self, limit: usize) -> Result<Vec<Self::Row>, Self::Error>;
     fn file_name(row: &Self::Row) -> Option<&str>;
     /// Whether the row's UUID is set. An empty value counts. For a group it is the file name.
-    fn has_uuid(&mut self, row: &Self::Row) -> Result<bool, Self::Error>;
+    async fn has_uuid(&mut self, row: &Self::Row) -> Result<bool, Self::Error>;
     /// Contact groups have no content restore. Their edit is only marked clean.
     fn is_group(row: &Self::Row) -> bool;
 
     /// Clear only the deleted flag. A row that is also dirty must stay dirty.
-    fn reset_deleted(&mut self, row: &Self::Row) -> Result<(), Self::Error>;
-    fn delete_local(&mut self, row: Self::Row) -> Result<(), Self::Error>;
-    fn cached(&mut self, uid: &str) -> Result<Option<Cached<Self::Content>>, Self::Error>;
+    async fn reset_deleted(&mut self, row: &Self::Row) -> Result<(), Self::Error>;
+    async fn delete_local(&mut self, row: Self::Row) -> Result<(), Self::Error>;
+    async fn cached(&mut self, uid: &str) -> Result<Option<Cached<Self::Content>>, Self::Error>;
     /// Decode first and fail on empty or invalid content before touching the
     /// row. Then write the first entry and the etag, keeping the file name.
-    fn apply(
+    async fn apply(
         &mut self,
         row: &mut Self::Row,
         remote: &Cached<Self::Content>,
     ) -> Result<(), Self::Error>;
     /// Clear the dirty flag and any upload marker. None keeps the stored etag.
     /// A group also takes its current members as its cached memberships.
-    fn clear_dirty(&mut self, row: &Self::Row, etag: Option<&str>) -> Result<(), Self::Error>;
+    async fn clear_dirty(&mut self, row: &Self::Row, etag: Option<&str>) -> Result<(), Self::Error>;
     /// Runs after the rows, even when there were none. Address books mark
     /// groups whose members changed in contacts that are still dirty.
-    fn finish(&mut self) -> Result<(), Self::Error>;
+    async fn finish(&mut self) -> Result<(), Self::Error>;
 
     /// The storage error to report for a row that cannot be restored.
     fn unavailable(reason: Unavailable) -> Self::Error;
@@ -78,41 +78,41 @@ pub trait Adapter {
 /// Returns how many changes were discarded. Notify the user only once the
 /// listing ends in Complete or Skipped, as failed runs report no count. A row
 /// both deleted and dirty counts twice, as in SyncManager.
-pub fn discard_local_changes<A: Adapter>(
+pub async fn discard_local_changes<A: Adapter>(
     adapter: &mut A,
     blocked: &HashSet<String>,
 ) -> Result<usize, A::Error> {
     adapter.check_run()?;
-    adapter.prepare()?;
+    adapter.prepare().await?;
     let mut discarded = 0;
 
     // No cancellation checks between rows: SyncManager finishes this bounded
     // local work, then stops before the listing.
-    for row in adapter.deleted()? {
+    for row in adapter.deleted().await? {
         if is_blocked::<A>(&row, blocked) {
             continue;
         }
-        adapter.reset_deleted(&row)?;
+        adapter.reset_deleted(&row).await?;
         discarded += 1;
     }
 
     // Query after the resets. Providers usually mark a deleted row dirty too,
     // and it must get the server's content back in this same run.
-    for mut row in adapter.dirty(MAX_ROWS + blocked.len())? {
+    for mut row in adapter.dirty(MAX_ROWS + blocked.len()).await? {
         if is_blocked::<A>(&row, blocked) {
             continue;
         }
-        if adapter.has_uuid(&row)? {
-            let etag = restore(adapter, &mut row)?;
-            adapter.clear_dirty(&row, etag.as_deref())?;
+        if adapter.has_uuid(&row).await? {
+            let etag = restore(adapter, &mut row).await?;
+            adapter.clear_dirty(&row, etag.as_deref()).await?;
         } else {
             // It was only ever local, so the server has nothing to restore.
-            adapter.delete_local(row)?;
+            adapter.delete_local(row).await?;
         }
         discarded += 1;
     }
 
-    adapter.finish()?;
+    adapter.finish().await?;
     adapter.check_run()?;
     Ok(discarded)
 }
@@ -121,24 +121,28 @@ fn is_blocked<A: Adapter>(row: &A::Row, blocked: &HashSet<String>) -> bool {
     A::file_name(row).is_some_and(|uid| blocked.contains(uid))
 }
 
-fn restore<A: Adapter>(adapter: &mut A, row: &mut A::Row) -> Result<Option<String>, A::Error> {
+async fn restore<A: Adapter>(
+    adapter: &mut A,
+    row: &mut A::Row,
+) -> Result<Option<String>, A::Error> {
     if A::is_group(row) {
         return Ok(None);
     }
     let Some(uid) = A::file_name(row) else {
         return Err(A::unavailable(Unavailable::ItemUid));
     };
-    let remote = match adapter.cached(uid)? {
+    let remote = match adapter.cached(uid).await? {
         Some(remote) if !remote.deleted => remote,
         _ => return Err(A::unavailable(Unavailable::LiveCopy)),
     };
-    adapter.apply(row, &remote)?;
+    adapter.apply(row, &remote).await?;
     Ok(Some(remote.etag))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::Now;
     use std::collections::HashMap;
 
     #[derive(Clone)]
@@ -214,7 +218,7 @@ pub(crate) mod tests {
         }
 
         fn run(&mut self) -> TestResult<usize> {
-            discard_local_changes(self, &HashSet::new())
+            discard_local_changes(self, &HashSet::new()).now()
         }
 
         fn select(&self, wanted: impl Fn(&Row) -> bool) -> Vec<Row> {
@@ -252,7 +256,7 @@ pub(crate) mod tests {
             }
         }
 
-        fn prepare(&mut self) -> TestResult<()> {
+        async fn prepare(&mut self) -> TestResult<()> {
             self.step("prepare")?;
             if let Some(id) = self.exception_of.take() {
                 self.row(id).dirty = true;
@@ -260,12 +264,12 @@ pub(crate) mod tests {
             Ok(())
         }
 
-        fn deleted(&mut self) -> TestResult<Vec<Row>> {
+        async fn deleted(&mut self) -> TestResult<Vec<Row>> {
             self.step("deleted")?;
             Ok(self.select(|r| r.deleted))
         }
 
-        fn dirty(&mut self, limit: usize) -> TestResult<Vec<Row>> {
+        async fn dirty(&mut self, limit: usize) -> TestResult<Vec<Row>> {
             self.step("dirty")?;
             self.limits.push(limit);
             let mut rows = self.select(|r| r.dirty && !r.deleted);
@@ -277,7 +281,7 @@ pub(crate) mod tests {
             row.uid.as_deref()
         }
 
-        fn has_uuid(&mut self, row: &Row) -> TestResult<bool> {
+        async fn has_uuid(&mut self, row: &Row) -> TestResult<bool> {
             self.step("uuid")?;
             Ok(row.uuid)
         }
@@ -286,19 +290,19 @@ pub(crate) mod tests {
             row.group
         }
 
-        fn reset_deleted(&mut self, row: &Row) -> TestResult<()> {
+        async fn reset_deleted(&mut self, row: &Row) -> TestResult<()> {
             self.step("reset")?;
             self.row(row.id).deleted = false;
             Ok(())
         }
 
-        fn delete_local(&mut self, row: Row) -> TestResult<()> {
+        async fn delete_local(&mut self, row: Row) -> TestResult<()> {
             self.step("delete")?;
             self.rows[row.id] = None;
             Ok(())
         }
 
-        fn cached(&mut self, uid: &str) -> TestResult<Option<Cached<&'static str>>> {
+        async fn cached(&mut self, uid: &str) -> TestResult<Option<Cached<&'static str>>> {
             self.step("cached")?;
             Ok(self.cache.get(uid).map(|&(deleted, content)| Cached {
                 etag: "new".into(),
@@ -307,7 +311,7 @@ pub(crate) mod tests {
             }))
         }
 
-        fn apply(&mut self, row: &mut Row, remote: &Cached<&'static str>) -> TestResult<()> {
+        async fn apply(&mut self, row: &mut Row, remote: &Cached<&'static str>) -> TestResult<()> {
             self.step("apply")?;
             row.text = remote.content;
             row.etag = remote.etag.clone();
@@ -318,7 +322,7 @@ pub(crate) mod tests {
             Ok(())
         }
 
-        fn clear_dirty(&mut self, row: &Row, etag: Option<&str>) -> TestResult<()> {
+        async fn clear_dirty(&mut self, row: &Row, etag: Option<&str>) -> TestResult<()> {
             self.step("clear")?;
             let stored = self.row(row.id);
             stored.dirty = false;
@@ -328,7 +332,7 @@ pub(crate) mod tests {
             Ok(())
         }
 
-        fn finish(&mut self) -> TestResult<()> {
+        async fn finish(&mut self) -> TestResult<()> {
             self.step("finish")
         }
 
@@ -411,7 +415,7 @@ pub(crate) mod tests {
         store.row(1).deleted = true;
         let blocked = HashSet::from(["0".to_owned(), "1".to_owned()]);
         // 32 rows are dirty and not deleted, including the blocked first one.
-        assert_eq!(discard_local_changes(&mut store, &blocked), Ok(31));
+        assert_eq!(discard_local_changes(&mut store, &blocked).now(), Ok(31));
         assert_eq!(store.limits, [32]);
         store.assert_edited(0);
         store.assert_edited(1);

@@ -16,14 +16,6 @@ vi.mock('@silentsuite/ui', () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }))
 
-vi.mock('lucide-react', () => ({
-  ArrowLeft: () => <svg />,
-  ExternalLink: () => <svg />,
-  Crown: () => <svg />,
-  Lock: () => <svg />,
-  Zap: () => <svg />,
-}))
-
 vi.mock('@/app/lib/config', () => ({
   BILLING_API_URL: 'https://billing.example.test',
   ETEBASE_SERVER_URL: 'https://server.example.test',

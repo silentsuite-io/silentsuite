@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -143,6 +144,60 @@ test('the Android webpack resolver replaces browser-only component imports', asy
       assert.equal(await resolveImport({}, importer, request, {}), stub, request)
     }
   }
+})
+
+test('shared chunk numbers do not depend on the order modules finished loading', async (t) => {
+  const require = createRequire(import.meta.url)
+  const nextWebpack = require('next/dist/compiled/webpack/webpack')
+  nextWebpack.init()
+  const { webpack } = nextWebpack
+  const Inventory = require('./webpack-inventory.cjs')
+  const dir = mkdtempSync(join(tmpdir(), 'android-bundle-chunks-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // An import cycle: webpack names the shared chunk after the modules it finds at the top of it.
+  writeFileSync(join(dir, 'a.js'), "import './b.js'; import './c.js'; console.log('a')")
+  writeFileSync(join(dir, 'b.js'), "import './c.js'; console.log('b')")
+  writeFileSync(join(dir, 'c.js'), "import './a.js'; console.log('c')")
+  writeFileSync(join(dir, 'entry.js'), "import './a.js'")
+
+  async function sharedChunkId(order) {
+    const position = (module) => order.indexOf(basename(module.resource, '.js'))
+    const compiler = webpack({
+      mode: 'none',
+      context: dir,
+      entry: join(dir, 'entry.js'),
+      output: { path: join(dir, 'out') },
+      optimization: {
+        chunkIds: 'deterministic',
+        splitChunks: { cacheGroups: { shared: { test: /[abc]\.js$/, chunks: 'all', enforce: true } } },
+      },
+      plugins: [
+        // Finding a file takes longer the later it is in the order: a module's imports are linked as they are found.
+        { apply: ({ hooks }) => hooks.normalModuleFactory.tap('LoadOrder', (factory) => {
+          factory.hooks.beforeResolve.tapPromise('LoadOrder', ({ request }) => new Promise((resolve) => {
+            setTimeout(resolve, 20 * Math.max(0, order.indexOf(basename(request, '.js'))))
+          }))
+        }) },
+        { apply: ({ hooks }) => hooks.compilation.tap('LoadOrder', (compilation) => {
+          compilation.hooks.afterOptimizeChunks.tap('LoadOrder', (chunks) => {
+            for (const chunk of chunks) {
+              compilation.chunkGraph.getOrderedChunkModulesIterable(chunk, (x, y) => position(x) - position(y))
+            }
+          })
+        }) },
+        Inventory,
+      ],
+    })
+    const stats = await promisify(compiler.run.bind(compiler))()
+    assert.deepEqual(stats.compilation.errors, [])
+    const shared = [...stats.compilation.chunks].filter((chunk) => !chunk.name)
+    assert.equal(shared.length, 1)
+    return shared[0].id
+  }
+
+  const ids = []
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) ids.push(await sharedChunkId(order))
+  assert.equal(new Set(ids).size, 1, `chunk numbers by load order: ${ids}`)
 })
 
 test('every runtime export app code imports from a stubbed module is exported by the stub', () => {

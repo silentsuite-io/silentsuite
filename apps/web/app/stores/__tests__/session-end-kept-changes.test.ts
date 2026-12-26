@@ -238,7 +238,7 @@ import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { taskEditBinding, clearAll as clearQueue, clearExpiredSessionEnded, clearOtherAccounts, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
-import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
+import { captureSignOutAccount, readLocalOnlyChanges } from '@/app/lib/local-only-changes'
 import { browserCloses, stopTracking, trackConnections } from '@/app/lib/__tests__/closed-database'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
@@ -804,7 +804,7 @@ describe('session end without Log out (#1267)', () => {
     await keepAnotherAccountsChange()
     expect(await readKeptChangesSummary(fingerprint)).toBeNull()
 
-    expect(await countLocalOnlyChanges(captureSignOutAccount())).toBe(2)
+    expect((await readLocalOnlyChanges(captureSignOutAccount()))?.count).toBe(2)
     await useAuthStore.getState().logout()
 
     expect(await readKeptChangesSummary()).toBeNull()
@@ -2574,7 +2574,7 @@ describe('session end without Log out (#1267)', () => {
     // Nothing is deleted: one change is kept, returned at the next start, and one stays queued.
     expect((await getAll()).map(record => record.id)).toEqual(['record-note-1'])
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
-    expect(await countLocalOnlyChanges(captureSignOutAccount())).toBe(2)
+    expect((await readLocalOnlyChanges(captureSignOutAccount()))?.count).toBe(2)
   })
 
   it('a later session end tries again to keep what a refused session could not', async () => {

@@ -4,7 +4,6 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 
 import {
-  DOCS_CANONICAL_REFERRERS,
   buildDocsPageviewPayload,
   canonicalDocsPath,
   canonicalizeDocsReferrer,
@@ -64,30 +63,33 @@ test('maps all admitted docs sources to fixed Plausible referrers', () => {
   ] as const) assert.equal(canonicalizeDocsReferrer(raw), referrer)
 })
 
-test('omits docs referrer for unsafe or unrecognized sources', () => {
+test('omits the docs referrer for malformed input, ports, credentials and IPs', () => {
   for (const raw of [
-    '', 'not a url', 'https://google.com.evil.example/search', 'https://google.zip/search',
-    'https://google.dev/search', 'https://google.co.io/search', 'https://google.ab.cd/search',
-    'https://x.com.evil.example/post',
-    'https://reddit.com.evil.example/r/privacy', 'https://gοogle.com/search', 'https://ｇoogle.com/search',
-    'https://google。com/search', 'https://google%E3%80%82com/search', 'https://google%2ecom/search', 'https://xn--googl-fsa.com/search',
+    '', 'not a url', 'https://gοogle.com/search', 'https://ｇoogle.com/search',
+    'https://google。com/search', 'https://google%E3%80%82com/search', 'https://google%2ecom/search',
     'https:///google%2ecom/search', 'https:////google%2ecom/search',
     'https:google%2ecom/search', 'https:google%E3%80%82com/search', 'https:github.com:443/private',
     'https://.github.com/private', 'https://a..github.com/private',
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
-    'https://localhost/private', 'ftp://github.com/private', 'javascript://github.com/private',
+    'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
   ]) {
     assert.equal(canonicalizeDocsReferrer(raw), undefined)
     assert.equal('referrer' in buildDocsPageviewPayload('/user-guide/faq', raw), false)
   }
 })
 
-test('publishes a closed referrer vocabulary using the Plausible-recognized Twitter source', () => {
-  assert.equal(DOCS_CANONICAL_REFERRERS.includes('https://twitter.com/'), true)
-  assert.equal(DOCS_CANONICAL_REFERRERS.some((referrer) => referrer === 'https://x.com/'), false)
-  for (const referrer of DOCS_CANONICAL_REFERRERS) assert.equal(canonicalizeDocsReferrer(referrer), referrer)
+test('reports any other source as its bare origin or package, which the relay accepts unchanged', () => {
+  for (const [raw, referrer] of [
+    ['https://forum.example/thread/1?email=user@example.com#private', 'https://forum.example/'],
+    ['http://www.LinuxNews.de/2026/12/post', 'https://www.linuxnews.de/'],
+    ['https://google.com.evil.example/search', 'https://google.com.evil.example/'],
+    ['android-app://com.example.reader', 'android-app://com.example.reader/'],
+  ] as const) {
+    assert.equal(canonicalizeDocsReferrer(raw), referrer)
+    assert.equal(canonicalizeDocsReferrer(referrer), referrer)
+  }
 })
 
 test('runtime passes document.referrer into docs pageview construction', async () => {

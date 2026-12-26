@@ -18,14 +18,6 @@ vi.mock('@silentsuite/ui', () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }))
 
-vi.mock('lucide-react', () => ({
-  ArrowLeft: () => <svg />,
-  Crown: () => <svg />,
-  ExternalLink: () => <svg />,
-  Lock: () => <svg />,
-  Zap: () => <svg />,
-}))
-
 vi.mock('@/app/lib/config', () => ({
   BILLING_API_URL: 'https://billing.example.test',
   ETEBASE_SERVER_URL: 'https://server.example.test',
@@ -140,6 +132,10 @@ function renderPanel() {
   return onCancel
 }
 
+const CREATE_CARD = /continue to card payment/i
+const CREATE_BITCOIN = /continue to crypto payment/i
+const CHOOSE_BITCOIN = 'Bitcoin, Lightning or Monero'
+
 async function openInlineStripePanel() {
   mockBilling({
     paymentFlow: async () => response({ contractVersion: 2, kind: 'stripe', authorityId: serverFlowId, clientSecret: 'pi_secret_value' }),
@@ -161,7 +157,8 @@ async function openInlineBitcoinPanel() {
     }),
   })
   renderPanel()
-  fireEvent.click(await screen.findByRole('button', { name: /pay .* with bitcoin, lightning and monero for/i }))
+  fireEvent.click(await screen.findByRole('radio', { name: CHOOSE_BITCOIN }))
+  fireEvent.click(screen.getByRole('button', { name: CREATE_BITCOIN }))
   await screen.findByRole('heading', { name: /pay .* annual with bitcoin/i })
 }
 
@@ -213,7 +210,7 @@ describe('explicit provider-switch consequence labels', () => {
     await openInlineStripePanel()
 
     const switches = screen.getAllByRole('button', { name: 'Cancel card payment and choose cryptocurrency' })
-    expect(switches).toHaveLength(2)
+    expect(switches).toHaveLength(1)
     expect(screen.queryByRole('button', { name: /back to (payment )?options/i })).not.toBeInTheDocument()
   })
 
@@ -232,8 +229,9 @@ describe('explicit provider-switch consequence labels', () => {
     renderPanel()
 
     expect(await screen.findByText('€36.00 now · renews at €36.00/year until cancelled.')).toBeInTheDocument()
-    expect(screen.getByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /continue to card payment/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: CHOOSE_BITCOIN }))
+    expect(screen.getByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /back to payment options/i })).not.toBeInTheDocument()
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/offers/v2/activate'))).toBe(false)
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/payment-flows/cancel'))).toBe(false)
@@ -363,13 +361,12 @@ describe('Bitcoin cancellation acknowledgement', () => {
   })
 })
 
-const CREATE_CARD = /continue to card payment/i
-const CREATE_BITCOIN = /pay .* with bitcoin, lightning and monero for/i
 
 function creationActions() {
   return [
     ...screen.queryAllByRole('button', { name: CREATE_CARD }),
     ...screen.queryAllByRole('button', { name: CREATE_BITCOIN }),
+    ...screen.queryAllByRole('radio', { name: CHOOSE_BITCOIN }),
   ]
 }
 
@@ -400,8 +397,9 @@ describe('provider switching never creates a second authority', () => {
 
     await act(async () => { secondLookup.resolve(response({ flow: null })) })
 
-    expect(await screen.findByRole('button', { name: CREATE_BITCOIN })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: CREATE_CARD })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: CHOOSE_BITCOIN })).toBeChecked()
+    expect(screen.getByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: 'Card' })).toBeEnabled()
   })
 
   it('exposes card creation only after an acknowledged Bitcoin cancellation is proven by a null current flow', async () => {
@@ -527,7 +525,7 @@ describe('provider switching never creates a second authority', () => {
 
     // The neutral heading, the signed price and the exact Bitcoin terms are
     // shown before the new choice; there is no unconditional bonus promise.
-    expect(await screen.findByRole('button', { name: /continue to card payment/i })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: CHOOSE_BITCOIN })).toBeChecked()
     expect(screen.getByText(/^€36\.00\/year/)).toBeInTheDocument()
     expect(screen.getByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
     expect(screen.queryByText(/14 bonus days/i)).not.toBeInTheDocument()
@@ -586,8 +584,9 @@ describe('post-cancellation provider creation stays closed until the lookup prov
 
     await act(async () => { secondLookup.resolve(response({ flow: null })) })
 
-    expect(await screen.findByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
-    expect(screen.getByRole('button', { name: CREATE_CARD })).toBeEnabled()
+    expect(await screen.findByRole('radio', { name: CHOOSE_BITCOIN })).toBeChecked()
+    expect(screen.getByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: 'Card' })).toBeEnabled()
   })
 
   it('keeps creation closed when the re-proof returns an authority the cancellation did not release', async () => {
@@ -637,7 +636,7 @@ describe('a 2xx current-flow lookup releases creation only when the body proves 
     current = null
     fireEvent.click(retry)
     expect(await screen.findByRole('button', { name: CREATE_CARD })).toBeEnabled()
-    expect(screen.getByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: CHOOSE_BITCOIN })).toBeEnabled()
   })
 
   it('keeps cancellation, but no continuation, for an unidentified payment Billing says can be cancelled', async () => {
@@ -718,7 +717,7 @@ describe('a 2xx current-flow lookup releases creation only when the body proves 
     renderPanel()
 
     expect(await screen.findByRole('button', { name: CREATE_CARD })).toBeEnabled()
-    expect(screen.getByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: CHOOSE_BITCOIN })).toBeEnabled()
     expect(screen.queryByText(/could not verify whether a payment is already in progress/i)).not.toBeInTheDocument()
   })
 

@@ -27,31 +27,11 @@ export const REGISTERED_DOCS_PATHS = new Set([
 export const DOCS_ANALYTICS_DOMAIN = 'docs.silentsuite.io'
 export const DOCS_ANALYTICS_ORIGIN = `https://${DOCS_ANALYTICS_DOMAIN}` as const
 
-// Closed referrer vocabulary. Plausible's source list still recognizes twitter.com/t.co
-// rather than x.com, so every X-family host collapses onto the twitter.com origin.
-export const DOCS_CANONICAL_REFERRERS = [
-  'https://www.google.com/',
-  'https://www.bing.com/',
-  'https://duckduckgo.com/',
-  'https://search.brave.com/',
-  'https://www.ecosia.org/',
-  'https://twitter.com/',
-  'https://www.reddit.com/',
-  'https://github.com/',
-  'https://mastodon.social/',
-  'https://bsky.app/',
-  'https://alternativeto.net/',
-  'https://www.privacyguides.org/',
-  'https://news.ycombinator.com/',
-] as const
-
-export type DocsCanonicalReferrer = (typeof DOCS_CANONICAL_REFERRERS)[number]
-
 export type DocsPageviewPayload = {
   domain: typeof DOCS_ANALYTICS_DOMAIN
   name: 'pageview'
   url: string
-  referrer?: DocsCanonicalReferrer
+  referrer?: string
 }
 
 function hostMatches(host: string, domain: string): boolean {
@@ -92,14 +72,22 @@ function hasNonCanonicalAuthoritySyntax(raw: string): boolean {
   return !authority || !isCanonicalDnsAuthority(authority)
 }
 
-export function canonicalizeDocsReferrer(raw: string): DocsCanonicalReferrer | undefined {
+// IP addresses and names that only exist inside a private network do not match.
+const SITE_REFERRER = /^https:\/\/(?!.*\.(?:local|localdomain|lan|internal|home|home\.arpa)\/$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
+const APP_REFERRER = /^android-app:\/\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\/?$/
+
+// The site or Android app a visit came from: a bare origin or package, never a path, query,
+// credential, port or IP address. Services with several domains share one origin. Plausible
+// recognizes twitter.com/t.co rather than x.com, so every X-family host becomes twitter.com.
+export function canonicalizeDocsReferrer(raw: string): string | undefined {
   if (!raw) return undefined
   if (hasNonCanonicalRawSyntax(raw)) return undefined
+  if (APP_REFERRER.test(raw)) return raw.endsWith('/') ? raw : `${raw}/`
   try {
     const url = new URL(raw)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
     const host = url.hostname.toLowerCase()
-    if (url.username || url.password || hasExplicitPort(raw) || hasNonCanonicalAuthoritySyntax(raw) || host === 'localhost' || host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host) || host.includes('xn--')) return undefined
+    if (url.username || url.password || hasExplicitPort(raw) || hasNonCanonicalAuthoritySyntax(raw)) return undefined
     if (GOOGLE_SEARCH_DOMAINS.some((domain) => hostMatches(host, domain))) return 'https://www.google.com/'
     if (hostMatches(host, 'bing.com')) return 'https://www.bing.com/'
     if (hostMatches(host, 'duckduckgo.com')) return 'https://duckduckgo.com/'
@@ -113,7 +101,8 @@ export function canonicalizeDocsReferrer(raw: string): DocsCanonicalReferrer | u
     if (hostMatches(host, 'alternativeto.net')) return 'https://alternativeto.net/'
     if (hostMatches(host, 'privacyguides.org')) return 'https://www.privacyguides.org/'
     if (host === 'news.ycombinator.com') return 'https://news.ycombinator.com/'
-    return undefined
+    const origin = `https://${host}/`
+    return SITE_REFERRER.test(origin) ? origin : undefined
   } catch {
     return undefined
   }

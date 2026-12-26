@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { emulateInert, type InertEmulation } from '@/app/lib/__tests__/inert-test-utils'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePremiumStore } from '@/app/stores/use-premium-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import SubscriptionPage from '../page'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
@@ -27,17 +28,6 @@ vi.mock('@silentsuite/ui', () => ({
     onClick?: () => void
     disabled?: boolean
   }) => <button onClick={onClick} disabled={disabled} {...props}>{children}</button>,
-}))
-
-vi.mock('lucide-react', () => ({
-  Crown: ({ className }: { className?: string }) => <svg data-testid="crown-icon" className={className} />,
-  Loader2: ({ className }: { className?: string }) => <svg data-testid="loader-icon" className={className} />,
-  Check: ({ className }: { className?: string }) => <svg data-testid="check-icon" className={className} />,
-  CreditCard: ({ className }: { className?: string }) => <svg data-testid="credit-card-icon" className={className} />,
-  Clock: ({ className }: { className?: string }) => <svg data-testid="clock-icon" className={className} />,
-  X: ({ className }: { className?: string }) => <svg data-testid="x-icon" className={className} />,
-  Lock: ({ className }: { className?: string }) => <svg data-testid="lock-icon" className={className} />,
-  Zap: ({ className }: { className?: string }) => <svg data-testid="zap-icon" className={className} />,
 }))
 
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
@@ -170,14 +160,42 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     } })
     try {
       render(<SubscriptionPage />)
-      expect(await screen.findByText('32% of your free storage is used.')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Upgrade to Premium' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: 'Your plan' })).toBeInTheDocument()
+      expect(screen.getByRole('progressbar', { name: 'Storage' })).toHaveAttribute('aria-valuenow', '32')
+      expect(screen.getByText('32%')).toBeInTheDocument()
+      expect(screen.getByText('More storage')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument()
+      expect(screen.queryByText(/Free includes/)).not.toBeInTheDocument()
       expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
       expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
     } finally {
       cleanup()
       seedAccount(null)
       useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
+  it.each([['free', true, 1], ['premium', false, 0]] as const)('opens the checkout once after Get Premium only on %s', async (hostedPlan, canStartPaidSubscription, shown) => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: hostedPlan === 'free' ? 'expired' : 'active', hostedPlan, renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription },
+    })
+    usePremiumStore.setState({ checkoutRequested: true })
+    try {
+      render(<SubscriptionPage />)
+      await screen.findByRole('heading', { name: hostedPlan === 'free' ? 'Your plan' : 'Subscription', hidden: true })
+      await waitFor(() => expect(usePremiumStore.getState().checkoutRequested).toBe(false))
+      expect(screen.queryAllByRole('dialog', { name: 'Get Premium' })).toHaveLength(shown)
+      expect(vi.mocked(fetch).mock.calls.some(([url]) => /activate|payment-flows\/v2/.test(String(url)))).toBe(false)
+      if (!shown) return
+      const dialog = screen.getByRole('dialog', { name: 'Get Premium' })
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Your plan' })).toHaveFocus()
+    } finally {
+      cleanup()
+      seedAccount(null)
     }
   })
 
@@ -262,6 +280,29 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     expect(screen.queryByRole('button', { name: /cancel subscription/i })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['premium', /If you do nothing, your account returns to Free when the trial ends/],
+    [undefined, /If you do nothing, your account becomes read-only when the trial ends/],
+  ])('says what follows a no-card trial for hostedPlan %s', async (hostedPlan, text) => {
+    mockSubscription({
+      status: 'trialing',
+      ...(hostedPlan && { hostedPlan }),
+      trial: { active: true, endsAt: '2026-07-03T00:00:00.000Z', daysRemaining: 3 },
+      trialPath: '7day',
+      renewalDate: null,
+      capabilities: {
+        ...baseSubscription.capabilities,
+        trialActive: true,
+        needsPaymentMethod: true,
+        canSetupCard: true,
+      },
+    })
+
+    render(<SubscriptionPage />)
+
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
   it('routes the no-card CTA through the sole labelled, inert, focus-restoring payment dialog and permits direct close only after no-flow verification', async () => {
     mockSubscription({
       status: 'trialing',
@@ -284,7 +325,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     const dialog = await screen.findByRole('dialog', { name: /choose how to pay/i })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAttribute('aria-describedby')
-    expect(screen.getByText('Plan').closest('[aria-hidden="true"]')).toHaveAttribute('inert')
+    expect(screen.getAllByText('Plan')[0]!.closest('[aria-hidden="true"]')).toHaveAttribute('inert')
     await screen.findByRole('button', { name: /continue to card payment/i })
     await waitFor(() => expect(dialog).toContainElement(document.activeElement))
     // The background really was inerted while the opener held focus, so the
@@ -549,7 +590,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled())
 
     releaseStart()
-    expect(await within(dialog).findByText('Amount due')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Powered by Stripe')).toBeInTheDocument()
     // Idle on the card form: the payment exists, so Close is offered again.
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).not.toBeDisabled())
 
@@ -561,7 +602,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     expect(screen.getByText(/confirming your payment/i)).toBeInTheDocument()
   })
 
-  it('shows no extra Close once Billing has verified there is no payment in progress', async () => {
+  it('offers Close and Cancel once Billing has verified there is no payment in progress', async () => {
     mockSubscription({
       status: 'cancelled',
       capabilities: { ...baseSubscription.capabilities, canReactivate: true },
@@ -570,7 +611,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     fireEvent.click(await screen.findByRole('button', { name: /reactivate/i }))
     const dialog = await screen.findByRole('dialog', { name: /choose how to pay/i })
     await within(dialog).findByRole('button', { name: /continue to card payment/i })
-    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument())
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled()
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
@@ -590,7 +631,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     expect(opener.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
     expect(dialog.closest('[inert]')).toBeNull()
     await screen.findByRole('button', { name: /continue to card payment/i })
-    await waitFor(() => expect(document.activeElement).toHaveTextContent(/continue to card payment/i))
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
 
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /choose how to pay/i })).not.toBeInTheDocument())
@@ -659,8 +700,8 @@ describe('SubscriptionPage billing recovery CTAs', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /reactivate/i }))
     fireEvent.click(await screen.findByRole('button', { name: /continue to card payment/i }))
-    expect(await screen.findByText('Amount due')).toBeInTheDocument()
-    expect(screen.getByText('Powered by Stripe')).toBeInTheDocument()
+    expect(await screen.findByText('Powered by Stripe')).toBeInTheDocument()
+    expect(screen.getByText('Due today')).toBeInTheDocument()
     vi.useFakeTimers()
     fireEvent.click(screen.getByRole('button', { name: /mock payment success/i }))
 
@@ -1100,6 +1141,77 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('An unexpected error occurred. Check your connection and try again.')
     expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Report this problem' }))
       .toHaveAttribute('href', '/settings/report?code=subscription_failed')
+  })
+
+  describe('after a failed renewal', () => {
+    const pastDue = { ...baseSubscription, status: 'past_due', capabilities: { ...baseSubscription.capabilities, canCancelNow: true } }
+    const ended = { ...pastDue, status: 'cancelled', capabilities: { ...baseSubscription.capabilities, canReactivate: true, canCancelNow: false } }
+
+    it('says that the subscription ends now, without promising access until the unpaid period ends', async () => {
+      routeBilling([() => json(pastDue)])
+      render(<SubscriptionPage />)
+      fireEvent.click(await screen.findByRole('button', { name: /^cancel subscription$/i }))
+      const dialog = await screen.findByRole('dialog', { name: /cancel your subscription/i })
+      expect(within(dialog).getByText('Your subscription ends now and nothing more is charged.', { selector: '.space-y-2 p' })).toBeInTheDocument()
+      expect(dialog).not.toHaveTextContent(/access continues/i)
+      expect(dialog).toHaveAccessibleDescription('Your subscription ends now and nothing more is charged.')
+    })
+
+    it.each([
+      ['an older API does not offer it', { ...pastDue, capabilities: baseSubscription.capabilities }],
+      ['Billing refuses it', { ...pastDue, capabilities: { ...pastDue.capabilities, canCancelNow: false } }],
+    ])('shows no cancel button when %s', async (_label, subscription) => {
+      routeBilling([() => json(subscription)])
+      render(<SubscriptionPage />)
+      expect(await screen.findByText(/last payment didn.t go through/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /cancel subscription/i })).not.toBeInTheDocument()
+    })
+
+    it('waits for Billing to record the end and then shows the cancelled account', async () => {
+      vi.useFakeTimers()
+      seedAccount(ACCOUNT_A)
+      useAuthStore.setState({ subscriptionStatus: 'past_due' } as unknown as Partial<AuthStoreState>)
+      const calls = routeBilling([() => json(pastDue), () => json(pastDue), () => json(ended)], () => json({}))
+      render(<SubscriptionPage />)
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: /^cancel subscription$/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+      await settle()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      await settle(1000)
+      expect(calls.cancels).toBe(1)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Cancelled')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^cancel subscription$/i })).not.toBeInTheDocument()
+      // The rest of the app follows without a reload.
+      expect(useAuthStore.getState().subscriptionStatus).toBe('cancelled')
+    })
+
+    it('confirms the cancellation and offers no second one while Billing is still catching up', async () => {
+      vi.useFakeTimers()
+      routeBilling([() => json(pastDue)], () => json({}))
+      render(<SubscriptionPage />)
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: /^cancel subscription$/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+      await settle()
+      for (const delay of [1000, 2000, 4000]) await settle(delay)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Your subscription was cancelled.')).toBeInTheDocument()
+      expect(screen.queryByText(/last payment didn.t go through/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^cancel subscription$/i })).not.toBeInTheDocument()
+    })
+
+    it.each([409, 502])('keeps the dialog open with the reason and allows another try after HTTP %i', async (status) => {
+      const calls = routeBilling([() => json(pastDue)], () => ({ ok: false, status, json: async () => ({ detail: 'Please try again shortly.' }) }))
+      render(<SubscriptionPage />)
+      await confirmCancellation()
+      const dialog = screen.getByRole('dialog')
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Please try again shortly.')
+      fireEvent.click(within(dialog).getByRole('button', { name: /^cancel subscription$/i }))
+      await waitFor(() => expect(calls.cancels).toBe(2))
+      expect(screen.queryByText('Your subscription was cancelled.')).not.toBeInTheDocument()
+    })
   })
 
   it('clears cancellation errors before retry and keeps the existing success refresh', async () => {

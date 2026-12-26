@@ -702,6 +702,10 @@ def test_the_bundle_is_packed_by_trusted_code_from_candidate_content():
     assert "--self-host-dir candidate/self-host" in build
     verify = step_named(RELEASE["jobs"]["publish-index"], "Verify the self-host release bundle")["run"]
     assert "python3 trusted/scripts/verify-self-host-bundle.py" in verify
+    # The bundle pins the web app image this same run verified.
+    attach = step_named(RELEASE["jobs"]["attach-release-assets"], "Re-verify the assets before they leave the workflow")
+    for run in (build, verify, attach["run"]):
+        assert '--web-index-digest "$WEB_INDEX"' in run
 
 
 @pytest.mark.parametrize(

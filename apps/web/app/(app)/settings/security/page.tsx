@@ -2,7 +2,6 @@
 
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -474,7 +473,6 @@ function IOSSecurityPage() {
 }
 
 function WebSecurityPage() {
-  const android = useTranslations('AndroidSettings')
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)
   const mfa = useMfaStatus()
@@ -485,9 +483,6 @@ function WebSecurityPage() {
       <RestoreDiagnosticsSection />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
       <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
-      {isAndroidBundle && (
-        <Link href="/settings/android/#account" className="text-sm text-[rgb(var(--primary-text))] underline">{android('removeAccount')}</Link>
-      )}
       {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
         <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} />

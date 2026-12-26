@@ -152,6 +152,13 @@ class BirthdayChildContactSyncRuntimeTest {
             assertTrue("the child has its own creation id", !childCreationId.isNullOrBlank())
             assertEquals("no contact in the child yet", 0, childContactNames(childAccount).size)
 
+            // A row from before 0.5 stores no owner. The parent's update records it, or the sync below is refused.
+            manager.setUserData(childAccount, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY, null)
+            addressBook.update(cached)
+            assertEquals("the updated row keeps its name", childAccount, addressBook.androidAccount)
+            assertEquals("the updated row records its owner", SyncStatusStore(context).identity(main).storageKey,
+                manager.getUserData(childAccount, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY))
+
             // The contacts attempt the parent would have begun for exactly this child, and its target.
             val store = SyncStatusStore(context)
             val mainIdentity = store.identity(main)

@@ -72,7 +72,7 @@ function renderPanel(withoutClose = false) {
   const { unmount } = render(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={withoutClose ? undefined : onCancel} onDismissibilityChange={onDismissibilityChange} />)
   return { onCancel, unmount, dismissible: () => onDismissibilityChange.mock.calls.at(-1)?.[0] }
 }
-const creationButtons = () => screen.queryAllByRole('button', { name: /continue to card payment|bitcoin, lightning and monero/i })
+const creationButtons = () => [...screen.queryAllByRole('button', { name: /continue to (card|crypto) payment/i }), ...screen.queryAllByRole('radio')]
 
 let refresh: ReturnType<typeof vi.fn<() => Promise<boolean>>>
 const originalRefresh = useAuthStore.getState().refreshSession

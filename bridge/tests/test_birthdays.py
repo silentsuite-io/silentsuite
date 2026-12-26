@@ -967,6 +967,20 @@ def test_dashboard_turn_on_creates_a_private_marked_calendar_and_fills_it(monkey
     assert [(uid, _semantic_fields(item.content)["uid"]) for uid, item in account.created] == [(created[0].uid, ALEX_FIELDS["uid"])]
 
 
+@pytest.mark.parametrize("plan, reason", [("free", "needs-premium"), ("unknown", "hosted-plan"),
+                                          ("unauthorized", "hosted-plan")])
+def test_dashboard_turn_on_names_premium_only_for_a_free_plan(monkeypatch, plan, reason):
+    """An unreadable plan can belong to a Premium account, so it keeps the general message."""
+    _calendar, account = _account()
+    _configured_account(monkeypatch, account)
+    monkeypatch.setattr(birthdays.hosted_plan, "for_service", lambda _service: birthdays.hosted_plan.Plan(plan))
+
+    result = birthdays.set_dashboard_birthdays(USERNAME, "on")
+
+    assert (result["status"], result["reason"]) == ("skipped", reason)
+    account.col_mgr.create.assert_not_called()
+
+
 def test_dashboard_turn_on_reuses_an_existing_qualifying_calendar(monkeypatch):
     """INTENDED-RED (done) with CONTROL (no second calendar is created)."""
     calendar, account = _account()
@@ -1363,6 +1377,8 @@ def test_dashboard_birthdays_requires_csrf(monkeypatch):
 
 @pytest.mark.parametrize("result, http, payload", [
     ({"status": "skipped", "reason": "offline"}, 200, {"ok": False, "status": "skipped"}),
+    ({"status": "skipped", "reason": "hosted-plan"}, 200, {"ok": False, "status": "skipped"}),
+    ({"status": "skipped", "reason": "needs-premium"}, 200, {"ok": False, "status": "skipped", "needsPremium": True}),
     ({"status": "pending", "reason": "post-check"}, 200, {"ok": False, "status": "pending"}),
     ({"status": "unexpected"}, 200, {"ok": False, "status": "failed"}),
     (None, 200, {"ok": False, "status": "failed"}),

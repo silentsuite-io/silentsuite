@@ -8,12 +8,13 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { normalizeServerUrl } from '@/app/lib/server-url'
 import { classifyEndedHistory, parseAccountNotice, parseFreeOffer, type AccountNotice, type EndedHistory, type FreeOffer } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
-import { refreshHostedSession } from '@/app/lib/hosted-session'
+import { refreshHostedSession, withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
-import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
+import { storedSessionIdentity, removeReplica, secureGet, secureGetSessionOf, secureSet, secureRemove, secureRemoveIfEqual, secureClear, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
 import { carrySavedCopies, holdOwnedPreferences, releaseOwnedPreferences, removeOtherSavedCopies, rereadScopedStores, resetOwnedPreferencesInMemory, resetNamesInMemory, rememberTabPlace, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
@@ -622,6 +623,54 @@ function billingRequestDeadline(timeoutMs: number): { signal: AbortSignal; end: 
   return { signal: controller.signal, end: () => clearTimeout(timer) }
 }
 
+function isRefreshUnconfirmed(problem: unknown): boolean {
+  return isRecord(problem)
+    && problem.type === 'https://api.silentsuite.io/errors/refresh-unconfirmed'
+    && problem.status === 503
+}
+
+// Once per page load, not once per Retry: the exchange shares its request limit with password sign-in.
+let spentRefreshRecoveryTried = false
+
+/**
+ * When the answer to a refresh never arrived, the browser keeps a spent cookie that no later refresh can
+ * renew. A remembered device still holds its Etebase session, so that session gets a new Billing session,
+ * as a password sign-in would. Returns the exchange's answer only if it confirms the remembered account.
+ * Otherwise null, and this tab's sign-in material stays as it was.
+ */
+async function recoverSpentRefresh(current: () => boolean): Promise<Response | null> {
+  if (spentRefreshRecoveryTried) return null
+  const deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
+  try {
+    return await withSessionLock(async () => {
+      if (!current()) return null
+      const marker = readHostedValidationMarker()
+      if (!marker?.rememberDevice) return null
+      const savedSession = await secureGetSessionOf(marker.userId)
+      if (!current() || !savedSession || spentRefreshRecoveryTried) return null
+      spentRefreshRecoveryTried = true
+      const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+      if (!current()) return null
+      const etebaseLinkProof = await issueBillingLinkProof(savedSession, undefined, deadline.signal)
+      if (!current()) return null
+      const res = await fetch(`${BILLING_API_URL}/auth/token-exchange`, {
+        method: 'POST', credentials: 'include', signal: deadline.signal,
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ etebaseLinkProof, rememberDevice: true }),
+      })
+      if (!current() || !res.ok) return null
+      const profile: unknown = await res.clone().json()
+      if (!current()) return null
+      return isRecord(profile) && profile.id === marker.userId && profile.rememberDevice === true ? res : null
+    }, deadline.signal)
+  } catch (err) {
+    logger.warn('[auth-store] Session recovery failed, leaving session intact:', getSafeErrorDetails(err))
+    return null
+  } finally {
+    deadline.end()
+  }
+}
+
 const PAID_SIGNUP_RECOVERY_KEY = 'silentsuite-paid-signup-recovery'
 const RECOVERY_SECRET_BYTES = 32
 
@@ -1131,7 +1180,7 @@ function isSignInCancelled(err: unknown): boolean {
   return err instanceof Error && err.name === 'MfaLoginCancelled'
 }
 
-function authErrorMessage(err: unknown): string {
+function authErrorMessage(err: unknown, serverUrl?: string): string {
   if (!(err instanceof Error)) return 'Login failed'
   const mfa = mfaPageText(err)
   if (mfa) return mfa
@@ -1142,9 +1191,15 @@ function authErrorMessage(err: unknown): string {
     return AUTH_RATE_LIMIT_MESSAGE
   }
   if (raw.includes('fetch') || raw.includes('network') || raw.includes('timeout') || raw.includes('timed out')) {
-    return AUTH_TEMPORARY_UNAVAILABLE_MESSAGE
+    return withLocalNetworkHint(AUTH_TEMPORARY_UNAVAILABLE_MESSAGE, serverUrl)
   }
   return 'Login failed. Please try again.'
+}
+
+/** Browsers block a public site such as app.silentsuite.io from a local-network server until the user allows it. */
+function withLocalNetworkHint(message: string, serverUrl?: string): string {
+  return isSelfHosted || !isCustomServer(serverUrl) ? message
+    : `${message} If your server is on your local network, allow this site to access your local network.`
 }
 
 // A cached limit can restrict a validated offline session. It can never
@@ -2906,7 +2961,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     })
   },
 
-  createEtebaseAccount: signupSingleFlight(async (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => {
+  createEtebaseAccount: signupSingleFlight(async (email: string, password: string, signupUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => {
+    // Only the sign-up request itself may carry the URL's one-time ?bootstrap_token=.
+    const serverUrl = signupUrl && normalizeServerUrl(signupUrl)
     const existing = get().pendingSignup
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
@@ -2933,7 +2990,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             ? await etebaseSignUp(email, password, serverUrl, owner)
             : hosted
               ? await hostedEtebaseSignUp(email, password, serverUrl, signupAuthority, current)
-              : await etebaseSignUp(email, password, serverUrl)
+              : await etebaseSignUp(email, password, signupUrl)
       } catch (signupErr) {
         // Owner-authorization failures and cancellations never fall back to login.
         if (isOwnerOperationFailure(signupErr)) throw signupErr
@@ -2996,7 +3053,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (raw.includes('conflict') || raw.includes('409') || raw.includes('already')) {
           message = 'An account with this email already exists. Please log in instead.'
         } else if (raw.includes('fetch') || raw.includes('network')) {
-          message = 'Unable to reach the server. Please check your connection and try again.'
+          message = withLocalNetworkHint('Unable to reach the server. Please check your connection and try again.', serverUrl)
         } else {
           message = err.message
         }
@@ -3531,7 +3588,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // The reset also ended the binding by which this page hears a Log out in another tab.
       if (shown && !boundLogoutGeneration()) establishLogoutGeneration(readLogoutGeneration())
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
-      const message = authErrorMessage(err)
+      const message = authErrorMessage(err, serverUrl)
       set({ isLoading: false, error: message })
     } finally {
       // An unbound tab has no logout listener to release a cancelled sign-in.
@@ -3632,7 +3689,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoading: false })
     } catch (err) {
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
-      const message = authErrorMessage(err)
+      const message = authErrorMessage(err, serverUrl)
       set({ isLoading: false, error: message })
     }
   },
@@ -3888,17 +3945,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         })
         deadline.end()
         if (!current()) return
-        if (!isRecord(problem)
-          || problem.type !== 'https://api.silentsuite.io/errors/refresh-unconfirmed'
-          || problem.status !== 503) {
-          break
-        }
+        if (!isRefreshUnconfirmed(problem)) break
 
         // Enter only after parsing confirmed this problem and ownership
         // remained current. Retain this through subsequent response reads.
         confirmedRefreshRetrySequence = true
 
         if (attempt === 3) {
+          const recovered = await recoverSpentRefresh(current)
+          if (!current()) return
+          if (recovered) {
+            res = recovered
+            break
+          }
           set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
           return
         }
@@ -4143,7 +4202,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
-      const { response: refreshRes, revoked } = await refreshHostedSession(current, deadline.signal)
+      const { response, revoked } = await refreshHostedSession(current, deadline.signal)
+      let refreshRes = response
       if (!current()) return false
       if (refreshRes.status === 401 || refreshRes.status === 403 || (refreshRes.status >= 400 && refreshRes.status < 500 && refreshRes.status !== 429)) {
         const pageText = await readPageTextAtSessionEnd()
@@ -4153,6 +4213,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!signedOut()) return false
         await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText, !revoked)
         return false
+      }
+      if (refreshRes.status === 503 && isRefreshUnconfirmed(await refreshRes.json())) {
+        deadline.end()
+        refreshRes = await recoverSpentRefresh(current) ?? refreshRes
+        if (!current()) return false
       }
       if (!refreshRes.ok) return false
       const refreshData = await refreshRes.json()

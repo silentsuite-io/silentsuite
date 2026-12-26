@@ -258,15 +258,17 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
     @Throws(CalendarStorageException::class, ContactsStorageException::class, IOException::class)
     private fun createInviteAttendeesNotification() {
-        for (local in localDirty) {
-            val event = local.event ?: continue
+        localDirty.forEach(::inviteAttendees)
+    }
 
-            if (!event.canEmailAttendees() || event.organizer?.value?.replace("mailto:", "") != account.name) {
-                continue
-            }
-            local.prepareOutgoingSequence()
-            createInviteAttendeesNotification(event, local.content)
+    internal fun inviteAttendees(local: LocalEvent) {
+        val event = local.event ?: return
+
+        if (!event.canEmailAttendees() || event.organizer?.value?.replace("mailto:", "") != account.name) {
+            return
         }
+        local.prepareOutgoingSequence()
+        createInviteAttendeesNotification(event, local.content)
     }
 
     private fun createInviteAttendeesNotification(event: Event, icsContent: String) {

@@ -12,15 +12,6 @@ vi.mock('@silentsuite/ui', () => ({
   Button: ({ children, variant = 'default', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string }) => <button data-variant={variant} {...props}>{children}</button>,
 }))
 
-vi.mock('lucide-react', () => ({
-  // BitcoinPaymentPanel renders now that a Bitcoin choice goes straight to the invoice.
-  ArrowLeft: () => <svg />,
-  ExternalLink: () => <svg />,
-  Crown: () => <svg />,
-  Lock: () => <svg />,
-  Zap: () => <svg />,
-}))
-
 vi.mock('@/app/lib/config', () => ({
   BILLING_API_URL: 'https://billing.example.test',
   ETEBASE_SERVER_URL: 'https://server.example.test',
@@ -153,14 +144,18 @@ describe('PaymentChoicePanel direct progression with terms before choice', () =>
       return response({}, false)
     })
     render(<BitcoinPanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
-    const crypto = await screen.findByRole('button', { name: /pay .* with bitcoin, lightning and monero/i })
-    const card = screen.getByRole('button', { name: /continue to card payment/i })
-    expect(crypto).toHaveAttribute('data-variant', 'default')
+    const card = await screen.findByRole('button', { name: /continue to card payment/i })
+    const cardClass = card.className
     expect(card).toHaveAttribute('data-variant', 'default')
-    expect(crypto.className).toBe(card.className)
     expect(screen.queryByRole('heading', { name: 'Pay now' })).not.toBeInTheDocument()
     expect(screen.queryByText(/server-authorized|server-owned|conversion bonus|current subscription period|refund window/i)).not.toBeInTheDocument()
     expect(screen.getByText('€36.00 now · renews at €36.00/year until cancelled.')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Card' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Bitcoin, Lightning or Monero' }))
+    const crypto = screen.getByRole('button', { name: /continue to crypto payment/i })
+    expect(crypto).toHaveAttribute('data-variant', 'default')
+    expect(crypto.className).toBe(cardClass)
+    expect(screen.queryByRole('button', { name: /continue to card payment/i })).not.toBeInTheDocument()
     expect(screen.getByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute('data-variant', 'outline')
     expect(called('/subscription/offers/v2/activate')).toHaveLength(0)
@@ -219,10 +214,11 @@ describe('PaymentChoicePanel direct progression with terms before choice', () =>
       return response({}, false)
     })
     render(<BitcoinPanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
-    expect(await screen.findByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Bitcoin, Lightning or Monero' }))
+    expect(screen.getByText('€36.00 for one year · no automatic renewal.')).toBeInTheDocument()
     expect(screen.queryByText(/paid or free trial/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /pay .* with bitcoin, lightning and monero/i }))
+    fireEvent.click(screen.getByRole('button', { name: /continue to crypto payment/i }))
     await waitFor(() => expect(called('/subscription/payment-flows/v2')).toHaveLength(1))
     expect(screen.queryByRole('heading', { name: /confirm annual terms/i })).not.toBeInTheDocument()
     expect(JSON.parse(String(called('/subscription/offers/v2/activate')[0]![1]!.body))).toMatchObject({ provider: 'btcpay', termsProfile: PROFILE })
@@ -526,7 +522,7 @@ describe('PaymentChoicePanel owned-flow recovery without a fresh offer', () => {
     fireEvent.click(await screen.findByRole('button', { name: /resume card payment/i }))
     expect(await screen.findByTestId('stripe-payment-form')).toHaveAttribute('data-submit-label', 'Pay €48.00')
     expect(screen.getByText(/invitation adds 30 days/i)).toBeVisible()
-    expect(screen.getByText('Amount due').nextSibling).toHaveTextContent('€48.00')
+    expect(screen.getByText('Due today').nextSibling).toHaveTextContent('€48.00')
     expect(screen.queryByText(/€36\.00/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Early Adopter|Standard Plan|early_annual|standard_annual/)).not.toBeInTheDocument()
   })
@@ -624,7 +620,8 @@ describe('PaymentChoicePanel displayed-authority cancellation binding', () => {
       return response({}, false)
     })
     render(<BitcoinPanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /pay .* with bitcoin, lightning and monero/i }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Bitcoin, Lightning or Monero' }))
+    fireEvent.click(screen.getByRole('button', { name: /continue to crypto payment/i }))
     const back = () => screen.getAllByRole('button', { name: /cancel cryptocurrency payment and choose card/i })[0]!
     await screen.findAllByRole('button', { name: /cancel cryptocurrency payment and choose card/i })
     expect(back()).toBeDisabled()

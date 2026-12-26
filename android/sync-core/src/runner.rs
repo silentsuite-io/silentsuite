@@ -26,7 +26,7 @@ pub trait Source: Destination {
     /// Request the page after `cursor`, or the first page for None. Keep a clone
     /// of the handle to reach payloads in `local` and `apply`: match both UID and
     /// etag, since a page may repeat a UID. Never turn an error into an empty page.
-    fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<Self::Page>, Self::Error>;
+    async fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<Self::Page>, Self::Error>;
 }
 
 /// Only Complete certified a listing. Any error means restart from durable state.
@@ -44,20 +44,20 @@ pub enum Outcome {
 
 /// `remote_ctag` is the cached collection's token, read once before uploads as in
 /// SyncManager's prepareFetch and kept for the whole listing.
-pub fn run<S: Source>(
+pub async fn run<S: Source>(
     mut listing: Listing,
     remote_ctag: Option<&str>,
     source: &mut S,
 ) -> Result<Outcome, S::Error> {
     loop {
         source.check_run()?;
-        let progress = match listing.before_fetch(remote_ctag, source)? {
+        let progress = match listing.before_fetch(remote_ctag, source).await? {
             Progress::More(request) => {
-                let page = source.fetch(request.cursor())?;
+                let page = source.fetch(request.cursor()).await?;
                 // The run may have been cancelled while the request was in flight.
                 source.check_run()?;
                 let items = page.items();
-                request.apply_page(&items, page.cursor(), page.done(), source)?
+                request.apply_page(&items, page.cursor(), page.done(), source).await?
             }
             finished => finished,
         };
@@ -101,7 +101,7 @@ pub trait Session: Source {
     fn restorer(&mut self) -> &mut Self::Restore;
     /// Deliver any completed calendar upload report, then retain this run
     /// for pending_etag checks in Destination::local until listing ends.
-    fn after_upload(
+    async fn after_upload(
         &mut self,
         accepted: crate::upload::UploadRun<Self::Upload>,
     ) -> Result<(), Self::Error>;
@@ -117,7 +117,7 @@ pub struct Report {
 
 /// Complete the local phase before fetching even when the tokens already match.
 /// A local failure must never advance a cursor or certify a remote listing.
-pub fn sync<S: Session>(plan: Plan, session: &mut S) -> Result<Report, S::Error> {
+pub async fn sync<S: Session>(plan: Plan, session: &mut S) -> Result<Report, S::Error> {
     use crate::Collection;
 
     session.check_run()?;
@@ -128,15 +128,15 @@ pub fn sync<S: Session>(plan: Plan, session: &mut S) -> Result<Report, S::Error>
         Target::AddressBook => Collection::AddressBook { writable },
     };
     let discarded = if writable {
-        let accepted = crate::upload::UploadRun::run(session.uploader(), &plan.blocked)?;
-        session.after_upload(accepted)?;
+        let accepted = crate::upload::UploadRun::run(session.uploader(), &plan.blocked).await?;
+        session.after_upload(accepted).await?;
         0
     } else {
-        crate::restore::discard_local_changes(session.restorer(), &plan.blocked)?
+        crate::restore::discard_local_changes(session.restorer(), &plan.blocked).await?
     };
 
     let listing = Listing::new(collection, plan.shared_token, plan.rebuild, plan.blocked);
-    let outcome = run(listing, plan.remote_ctag.as_deref(), session)?;
+    let outcome = run(listing, plan.remote_ctag.as_deref(), session).await?;
     let discarded = match outcome {
         Outcome::Complete | Outcome::Skipped => discarded,
         Outcome::Stalled | Outcome::Unresolved(_) => 0,
@@ -147,7 +147,7 @@ pub fn sync<S: Session>(plan: Plan, session: &mut S) -> Result<Report, S::Error>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Applied, Collection, Local};
+    use crate::{Action, Applied, Collection, Local, Now};
     use std::collections::VecDeque;
 
     struct FakePage {
@@ -215,7 +215,7 @@ mod tests {
             &mut self.restore
         }
 
-        fn after_upload(
+        async fn after_upload(
             &mut self,
             accepted: crate::upload::UploadRun<Self::Upload>,
         ) -> Result<(), Self::Error> {
@@ -240,7 +240,7 @@ mod tests {
     fn upload_before_skipping_unchanged_listing() {
         let mut fake = Fake::default();
         fake.upload = crate::upload::tests::Store::new(1);
-        let report = sync(plan(Target::Calendar, true), &mut fake).unwrap();
+        let report = sync(plan(Target::Calendar, true), &mut fake).now().unwrap();
         assert_eq!(report.outcome, Outcome::Skipped);
         assert_eq!(report.discarded, 0);
         assert_eq!(fake.events, ["upload", "after upload", "post"]);
@@ -251,7 +251,7 @@ mod tests {
         let mut fake = Fake::default();
         fake.upload = crate::upload::tests::Store::new(1);
         fake.upload.fail = Some("lost");
-        assert_eq!(sync(plan(Target::Calendar, true), &mut fake), Err("lost"));
+        assert_eq!(sync(plan(Target::Calendar, true), &mut fake).now(), Err("lost"));
         assert_eq!(fake.events, ["upload"]);
     }
 
@@ -263,7 +263,7 @@ mod tests {
         fake.upload.edit_during_batch = true;
         let mut update = plan(Target::Tasks, true);
         update.remote_ctag = Some("end".into());
-        let report = sync(update, &mut fake).unwrap();
+        let report = sync(update, &mut fake).now().unwrap();
         assert_eq!(report.outcome, Outcome::Complete);
         assert_eq!(
             fake.events,
@@ -290,7 +290,7 @@ mod tests {
             let mut fake = Fake::default();
             fake.restore = crate::restore::tests::Store::new(1);
             let writable = matches!(target, Target::ActiveBirthdays);
-            let report = sync(plan(target, writable), &mut fake).unwrap();
+            let report = sync(plan(target, writable), &mut fake).now().unwrap();
             assert_eq!(report.outcome, Outcome::Skipped);
             assert_eq!(report.discarded, 1);
             assert_eq!(fake.events, ["restore", "post"]);
@@ -303,7 +303,7 @@ mod tests {
         fake.restore = crate::restore::tests::Store::new(2);
         let mut retry = plan(Target::AddressBook, false);
         retry.blocked.insert("0".into());
-        let report = sync(retry, &mut fake).unwrap();
+        let report = sync(retry, &mut fake).now().unwrap();
         assert_eq!(report.outcome, Outcome::Complete);
         assert_eq!(report.discarded, 1);
         assert_eq!(&fake.events[..2], ["restore", "fetch start"]);
@@ -315,7 +315,7 @@ mod tests {
         fake.restore = crate::restore::tests::Store::new(1);
         let mut retry = plan(Target::Calendar, false);
         retry.blocked.insert("absent".into());
-        let report = sync(retry, &mut fake).unwrap();
+        let report = sync(retry, &mut fake).now().unwrap();
         assert_eq!(report.outcome, Outcome::Unresolved(1));
         assert_eq!(report.discarded, 0);
     }
@@ -324,7 +324,7 @@ mod tests {
     fn cancelled_before_any_local_or_remote_work() {
         let mut fake = Fake::default();
         fake.cancel_at = 1;
-        assert_eq!(sync(plan(Target::Tasks, true), &mut fake), Err("cancelled"));
+        assert_eq!(sync(plan(Target::Tasks, true), &mut fake).now(), Err("cancelled"));
         assert!(fake.events.is_empty());
     }
 
@@ -332,7 +332,7 @@ mod tests {
     fn same_page_repeated_uid_uses_each_exact_revision() {
         let rows = [("a", "first"), ("a", "second")];
         let mut fake = Fake::new(vec![page(&rows, Some("end"), true)]);
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Complete));
         assert_eq!(&fake.events[1..3], ["persist a first", "persist a second"]);
     }
@@ -348,16 +348,16 @@ mod tests {
             Ok(())
         }
 
-        fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error> {
+        async fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error> {
             let mut local = Local::default();
             if let Some(run) = &self.accepted {
                 local.pending_upload_etag =
-                    run.pending_etag(&mut self.upload, item.uid, item.etag)?;
+                    run.pending_etag(&mut self.upload, item.uid, item.etag).await?;
             }
             Ok(local)
         }
 
-        fn apply(
+        async fn apply(
             &mut self,
             item: &Item<'_>,
             _: Action,
@@ -375,28 +375,28 @@ mod tests {
             Ok(Applied::Persisted)
         }
 
-        fn mark_failure(&mut self, uid: &str) -> Result<(), Self::Error> {
+        async fn mark_failure(&mut self, uid: &str) -> Result<(), Self::Error> {
             self.events.push(format!("failed {uid}"));
             Ok(())
         }
 
-        fn save_cursor(&mut self, cursor: &str) -> Result<(), Self::Error> {
+        async fn save_cursor(&mut self, cursor: &str) -> Result<(), Self::Error> {
             self.events.push(format!("save {cursor}"));
             Ok(())
         }
 
-        fn post_process(&mut self) -> Result<(), Self::Error> {
+        async fn post_process(&mut self) -> Result<(), Self::Error> {
             self.events.push("post".into());
             Ok(())
         }
 
-        fn complete(&mut self, cursor: Option<&str>) -> Result<(), Self::Error> {
+        async fn complete(&mut self, cursor: Option<&str>) -> Result<(), Self::Error> {
             self.events
                 .push(format!("complete {}", cursor.unwrap_or("none")));
             Ok(())
         }
 
-        fn clear_failure(&mut self, uid: &str) -> Result<(), Self::Error> {
+        async fn clear_failure(&mut self, uid: &str) -> Result<(), Self::Error> {
             self.events.push(format!("clear {uid}"));
             Ok(())
         }
@@ -405,7 +405,7 @@ mod tests {
     impl Source for Fake {
         type Page = FakePage;
 
-        fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<FakePage>, Self::Error> {
+        async fn fetch(&mut self, cursor: Option<&str>) -> Result<Rc<FakePage>, Self::Error> {
             self.events
                 .push(format!("fetch {}", cursor.unwrap_or("start")));
             let page = Rc::new(self.pages.pop_front().ok_or("offline")?);
@@ -441,7 +441,7 @@ mod tests {
             page(&[("a", "one")], Some("mid"), false),
             page(&[("a", "two")], Some("end"), true),
         ]);
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Complete));
         assert_eq!(
             fake.events,
@@ -472,7 +472,7 @@ mod tests {
         for (check, reached) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3), (6, 4)] {
             let mut fake = Fake::new(vec![page(&[("a", "one")], Some("end"), true)]);
             fake.cancel_at = check;
-            let result = run(listing(false, &[]), Some("new"), &mut fake);
+            let result = run(listing(false, &[]), Some("new"), &mut fake).now();
             assert_eq!(result, Err("cancelled"), "check {check}");
             assert_eq!(fake.events, &all[..reached], "check {check}");
         }
@@ -486,7 +486,7 @@ mod tests {
         ]);
         // An empty first page checks before and after its fetch and before its checkpoint.
         fake.cancel_at = 4;
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Err("cancelled"));
         assert_eq!(fake.events, ["fetch old", "save mid"]);
     }
@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn failed_fetch_keeps_the_last_checkpoint_and_does_not_finalize() {
         let mut fake = Fake::new(vec![page(&[("a", "one")], Some("mid"), false)]);
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Err("offline"));
         assert_eq!(
             fake.events,
@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn unchanged_token_post_processes_without_a_request_or_certification() {
         let mut fake = Fake::default();
-        let result = run(listing(false, &[]), Some("old"), &mut fake);
+        let result = run(listing(false, &[]), Some("old"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Skipped));
         assert_eq!(fake.events, ["post"]);
     }
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn reaching_the_collection_token_before_a_done_page_does_not_certify() {
         let mut fake = Fake::new(vec![page(&[], Some("new"), false)]);
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Skipped));
         assert_eq!(fake.events, ["fetch old", "save new", "post"]);
     }
@@ -524,7 +524,7 @@ mod tests {
             page(&[("a", "one")], Some("old"), false),
             page(&[], Some("end"), true),
         ]);
-        let result = run(listing(false, &["a"]), Some("old"), &mut fake);
+        let result = run(listing(false, &["a"]), Some("old"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Complete));
         assert_eq!(
             fake.events,
@@ -547,7 +547,7 @@ mod tests {
             page(&[("b", "two")], Some("end"), true),
         ]);
         fake.malformed = Some("a");
-        let result = run(listing(false, &[]), Some("new"), &mut fake);
+        let result = run(listing(false, &[]), Some("new"), &mut fake).now();
         assert_eq!(result, Ok(Outcome::Unresolved(1)));
         assert_eq!(
             fake.events,
@@ -562,7 +562,7 @@ mod tests {
                 page(&[], cursor, false),
                 page(&[], Some("end"), true),
             ]);
-            let result = run(listing(false, &[]), Some("new"), &mut fake);
+            let result = run(listing(false, &[]), Some("new"), &mut fake).now();
             assert_eq!(result, Ok(Outcome::Stalled));
             let expected: Vec<_> = ["fetch old"].into_iter().chain(saved).collect();
             assert_eq!(fake.events, expected);

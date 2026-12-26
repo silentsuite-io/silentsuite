@@ -13,7 +13,7 @@ import msgpack
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-from silentsuite_bridge import scheduler_busy, sharing_approvals
+from silentsuite_bridge import local_cache, scheduler_busy, sharing_approvals
 
 SOURCE = "C" * 32
 OTHER = "D" * 32
@@ -466,6 +466,61 @@ def test_refusals_and_failures_never_raise(server, caplog):
     # Logs carry no identifiers or times.
     for text in (CREATED, SOURCE, "2027", TOKEN):
         assert text not in caplog.text
+
+
+def test_only_an_unreported_upload_ends_the_reports(server):
+    written = [item(CREATED, OLD)]
+    server([grant("synthetic-share", [SOURCE])])
+    assert scheduler_busy.report_upload(object(), FakeItems(), SOURCE, written) is True
+    # The share's token and generation move with every report, so each batch reads them again.
+    server([grant("synthetic-share", [SOURCE])], busy_add_status=409)
+    assert scheduler_busy.report_upload(object(), FakeItems(), SOURCE, written) is True
+
+    server([grant("synthetic-share", [OTHER])])
+    assert scheduler_busy.report_upload(object(), FakeItems(), SOURCE, written) is False
+    server([], grants_status=404)
+    assert scheduler_busy.report_upload(object(), FakeItems(), SOURCE, written) is False
+    server([grant("synthetic-share", [SOURCE])], approved={})
+    assert scheduler_busy.report_upload(object(), FakeItems(), SOURCE, written) is False
+
+
+@pytest.mark.parametrize("sources, lookups, reports", [([], 1, 0), ([SOURCE], 3, 3)])
+def test_a_large_upload_looks_for_shares_again_only_while_one_covers_it(
+    server, mem_db, monkeypatch, sources, lookups, reports
+):
+    fake = server([grant("synthetic-share", sources)] if sources else [])
+    user = local_cache.models.User.create(username="synthetic@example.invalid")
+    cached = local_cache.models.CollectionEntity.create(local_user=user, uid=SOURCE, eb_col=b"collection")
+    uids = [f"{index:032d}" for index in range(65)]
+    for uid in uids:
+        local_cache.models.ItemEntity.create(collection=cached, uid=uid, eb_item=uid.encode(), dirty=True)
+
+    class Items(FakeItems):
+        uploaded = []
+
+        def cache_load(self, saved):
+            return item(saved.decode(), OLD)
+
+        def cache_save(self, uploaded):
+            return uploaded.uid.encode()
+
+        def transaction(self, items, *_args):
+            self.uploaded.append(len(items))
+
+    items = Items()
+    collection = SimpleNamespace(uid=SOURCE, collection_type=scheduler_busy.CALENDAR_TYPE, verify=lambda: True)
+    manager = SimpleNamespace(cache_load=lambda _saved: collection, get_item_manager=lambda _col: items)
+    service = local_cache.Etebase.__new__(local_cache.Etebase)
+    service.etebase = SimpleNamespace(get_collection_manager=lambda: manager)
+    service.user = user
+    service._sync_plan = SimpleNamespace(allows_premium=True, paused=lambda _uid: False)
+    monkeypatch.setattr(mem_db, "close", lambda: False)
+
+    service.push_collection(SOURCE)
+
+    assert items.uploaded == [30, 30, 5]
+    assert len([request for request in fake.requests if request[0] == "GET"]) == lookups
+    assert len(fake.posts()) == reports
 
 
 def test_an_unreadable_session_never_raises():

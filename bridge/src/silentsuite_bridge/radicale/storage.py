@@ -734,10 +734,8 @@ _VCARD_ESCAPE_REGEX = re.compile(r'\\([;,nN"\\])')
 _URI_SCHEME_REGEX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 
 
-class _VCardRawBehavior(vobject.behavior.Behavior):
+class _RawBehavior(vobject.behavior.Behavior):
     """Pass a value through as written, for properties without rules of their own."""
-
-    allowGroup = True
 
     @classmethod
     def encode(cls, line):
@@ -746,6 +744,18 @@ class _VCardRawBehavior(vobject.behavior.Behavior):
             # never add a content line.
             line.value = _LINE_BREAK_REGEX.sub(r"\\n", line.value)
             line.encoded = True
+
+
+# Calendar lines have the same problem: X- fields, CONFERENCE, IMAGE and an alarm's
+# ATTACH were cut at a comma, or failed the response with ENCODING=BASE64.
+# Time zone definitions keep vobject's rule, because event times are read from them.
+vobject.icalendar.VCalendarComponentBehavior.defaultBehavior = _RawBehavior
+for _behavior in (vobject.icalendar.VTimezone, vobject.icalendar.DaylightOrStandard):
+    _behavior.defaultBehavior = vobject.icalendar.TextBehavior
+
+
+class _VCardRawBehavior(_RawBehavior):
+    allowGroup = True
 
 
 def _unescape_vcard_text(value):

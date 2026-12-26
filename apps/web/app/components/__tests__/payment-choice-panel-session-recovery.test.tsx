@@ -177,7 +177,7 @@ describe('rendered Billing session recovery', () => {
     expect(useAuthStore.getState().user).toEqual(ACCOUNT)
     expect(calls.some(call => /activate$|payment-flows\/v2$/.test(call.path))).toBe(false)
     if (path === RESUME) expect(await screen.findByTestId('stripe-payment-form')).toBeInTheDocument()
-    else expect(await screen.findByRole('button', { name: /continue to card payment/i })).toBeEnabled()
+    else expect(await screen.findByRole('button', { name: /continue to (card|crypto) payment/i })).toBeEnabled()
   })
 
   it.each([401, 403])('offers existing login with safe subscription return after definitive refresh %s, without stale-auth redirect', async status => {

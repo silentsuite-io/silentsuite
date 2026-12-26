@@ -8,6 +8,7 @@
 package io.silentsuite.sync.syncadapter
 
 import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.*
 import android.os.Bundle
 import android.provider.ContactsContract
@@ -100,6 +101,10 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 }
             }
             for ((addressBookAccount, childIdentity) in childTargets) {
+                val refused = failRefusedContactsChild(statusStore, ContactsChildTarget(mainIdentity, attemptId, childIdentity),
+                    AccountManager.get(context).getUserData(addressBookAccount, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY))
+                if (refused == SyncStatusStore.MutationResult.STORAGE_FAILURE) signalPersistenceRetry(syncResult)
+                if (refused != null) continue
                 Logger.log.info("Running sync for address book")
                 val syncExtras = Bundle(extras)
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_SETTINGS, true)

@@ -6,6 +6,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useHydratedNativeAccount } from '../calendar-session'
 import { verifiedNativeOrigin } from '../native-origin'
+import { useOwnServerLacks } from '../own-server-feature'
 import {
   HostedError, identifier, listSources, notifyHostedChanges, openHostedScope, rights,
   setHostedEnabled, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
@@ -27,9 +28,16 @@ export function ConnectedCalendarsSetting() {
   return <AccountSetting />
 }
 
+async function askSources(session: HostedSession) {
+  const scope = openHostedScope(session, 'manage')
+  try { await listSources(scope) }
+  finally { scope.close() }
+}
+
 function AccountSetting() {
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
+  const lacks = useOwnServerLacks(session, askSources)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -40,7 +48,8 @@ function AccountSetting() {
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
   }, [])
-  if (!session) return null
+  // A switch that is already on stays, so it can be turned off.
+  if (!session || (lacks && !enabled)) return null
   return <div id="caldav-connections" className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
     {!isAndroidBundle && <>
     <div className="flex items-center justify-between gap-4">

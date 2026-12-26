@@ -6,6 +6,8 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/SyncStatusStore.kt"
@@ -133,6 +135,19 @@ def test_address_book_child_persists_only_hashed_parent_generation_on_creation_a
     assert "setUserData(account, USER_DATA_MAIN_ACCOUNT_IDENTITY, mainIdentity.storageKey)" in source
     assert "setUserData(account, USER_DATA_MAIN_ACCOUNT_IDENTITY, creationId)" not in source
     assert "LocalAddressBook.initialUserData(target.account, SyncStatusStore(target.context).identity(target.account)," in runtime
+
+
+def test_address_book_child_without_a_current_owner_is_repaired_or_reported_by_the_parent():
+    source = (ROOT / "android/app/src/main/java/io/silentsuite/sync/resource/LocalAddressBook.kt").read_text(encoding="utf-8")
+    parent = ADDRESS_BOOKS.read_text(encoding="utf-8")
+
+    # Rows from before 0.5 store no owner generation; the parent run's update records it.
+    update = source.split("fun update(cachedCollection: CachedCollection) {", 1)[1].split("fun delete()", 1)[0]
+    assert update.index("recordCurrentOwner()") < update.index("renameAccount(")
+    assert parent.index("updateLocalAddressBooks(contactsProvider") < parent.index("LocalAddressBook.find(context, null, account)")
+    # A child that would still refuse the run is reported before it could be dispatched.
+    dispatch = parent.split("for ((addressBookAccount, childIdentity) in childTargets) {", 1)[1]
+    assert dispatch.index("failRefusedContactsChild(") < dispatch.index("ContentResolver.requestSync(")
 
 
 def test_address_book_child_identity_missing_or_malformed_fails_closed_and_replacement_cannot_fallback():
@@ -516,7 +531,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 466
+    assert len(canonical) == len(runtime_methods) == ledger_size == 502
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -546,8 +561,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 464, 466)
-    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 236, 146)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 500, 502)
+    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 271, 147)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -598,7 +613,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 236, 146)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 271, 147)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -1004,13 +1019,18 @@ def test_contacts_failed_admission_attachment_preserves_request_correlation_cont
     assert "failed admission pre attachment parent failure clears its matching request" in provider_tests
 
 
-def test_calendar_wake_consent_is_read_back_by_another_app_process():
+@pytest.mark.parametrize("variable, class_name, methods", [
+    ("calendar_wake_class", "io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest",
+     ["savesConsentAndStopsBeforeThePushAppIsAsked", "aNewProcessContinuesTheSavedEnrolment"]),
+    ("rust_sync_class", "io.silentsuite.sync.syncadapter.RustSyncProcessBoundaryRuntimeTest",
+     ["everySyncIsInTheMiddleOfItsWorkWhenTheProcessEnds", "theOtherSyncFinishesTheWorkInANewProcess"]),
+])
+def test_the_next_step_runs_in_another_app_process(variable, class_name, methods):
     script = (ROOT / "android/scripts/run-registry-process-boundary.sh").read_text(encoding="utf-8")
-    class_name = "io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
     source = ROOT / "android/app/src/androidTest/java" / Path(*class_name.split(".")).with_suffix(".kt")
-    assert f'calendar_wake_class="{class_name}"' in script
+    assert f'{variable}="{class_name}"' in script
     # Every checked step stops the app process first and accepts only its own passing method.
-    steps = re.findall(r'^run_checked_step "\$\{calendar_wake_class\}" (\S+)$', script, re.MULTILINE)
-    assert steps == ["savesConsentAndStopsBeforeThePushAppIsAsked", "aNewProcessContinuesTheSavedEnrolment"]
+    steps = re.findall(rf'^run_checked_step "\$\{{{variable}\}}" (\S+)$', script, re.MULTILINE)
+    assert steps == methods
     assert re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8")) == steps
     assert "terminate_app_process" in script.split("run_checked_step() {", 1)[1].split("\n}\n", 1)[0]

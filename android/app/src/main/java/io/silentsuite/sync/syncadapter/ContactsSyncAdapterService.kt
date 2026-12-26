@@ -129,6 +129,19 @@ internal fun closeReplacedContactsChildAtAdapterBoundary(
     recordContactsChildAtAdapterBoundary(store, target, SyncStatusStore.ChildResult.REMOVED,
         SyncStatusStore.FailureCategory.CHILD_REMOVED)
 
+/**
+ * A child whose row doesn't record this parent generation as its owner refuses the sync and can't report, so the
+ * attempt would stay open. Reports it as failed at once; null when the child can run and report itself.
+ */
+internal fun failRefusedContactsChild(
+    store: SyncStatusStore,
+    target: ContactsChildTarget,
+    recordedOwner: String?,
+    timestamp: Long = System.currentTimeMillis(),
+): SyncStatusStore.MutationResult? = if (recordedOwner == target.mainIdentity.storageKey) null else
+    recordContactsChildAtAdapterBoundary(store, target, SyncStatusStore.ChildResult.FAILURE,
+        SyncStatusStore.FailureCategory.STORAGE, timestamp)
+
 internal fun putContactsAttempt(extras: Bundle, attemptId: String) {
     extras.putString(SyncStatusStore.EXTRA_CONTACTS_ATTEMPT, attemptId)
 }

@@ -27,7 +27,7 @@ import { useHostedEvents } from '@/app/stores/hosted-events'
 import { ConnectedCalendarStatus } from './components/ConnectedCalendarStatus'
 import { HostedCalendarStatus } from './components/HostedCalendarStatus'
 import { CalendarTimezoneNote } from './components/CalendarTimezoneNote'
-import { resolveUserTimezone } from '@/app/lib/tz'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { logCalendarPaintTiming } from '@/app/lib/sync-timing'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
@@ -208,12 +208,12 @@ function CalendarPageBody() {
   const calendars = useMemo(() => [...shownNativeCalendars, ...connected.calendars], [shownNativeCalendars, connected.calendars])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
-  const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
-  const userTz = resolveUserTimezone(defaultTimezonePref)
+  const userTz = useUserTimezone()
 
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null)
   const [eventInstanceDate, setEventInstanceDate] = useState<Date | undefined>(undefined)
+  const [eventDropped, setEventDropped] = useState<EventClickInfo['dropped']>(undefined)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
   const customText = useTranslations('CustomCalendarViews')
@@ -469,6 +469,7 @@ function CalendarPageBody() {
 
   const handleEventClick = useCallback((info: EventClickInfo) => {
     setEventInstanceDate(info.instanceDate)
+    setEventDropped(info.dropped)
     // Close create dialog if open
     setCreateDialog(null)
   }, [])
@@ -476,6 +477,7 @@ function CalendarPageBody() {
   const handleEventDetailClose = useCallback(() => {
     setSelectedEvent(null)
     setEventInstanceDate(undefined)
+    setEventDropped(undefined)
   }, [setSelectedEvent])
 
   const selectedEvent = useMemo(
@@ -862,6 +864,8 @@ function CalendarPageBody() {
           mode="edit"
           event={selectedEvent}
           instanceDate={eventInstanceDate}
+          startDate={eventDropped?.startDate}
+          endDate={eventDropped?.endDate}
           onClose={handleEventDetailClose}
         />
       )}

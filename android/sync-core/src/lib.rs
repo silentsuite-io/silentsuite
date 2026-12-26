@@ -8,8 +8,12 @@
 
 //! Upload and remote listing policy for Android's SyncManager. One listing per
 //! collection and run, after uploads. Adapters own SDK, provider and durable state.
+//! The steps are async so that a caller can do the adapter's work between two polls, all on
+//! its own thread. There is no executor and nothing here waits for anything else.
 
 #![forbid(unsafe_code)]
+// A run never moves to another thread, so its futures need no Send bound.
+#![allow(async_fn_in_trait)]
 
 pub mod restore;
 pub mod runner;
@@ -68,19 +72,19 @@ pub trait Destination {
 
     fn check_run(&mut self) -> Result<(), Self::Error>;
     /// May borrow an accepted upload revision from this item, or a revision from the provider.
-    fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error>;
-    fn apply(
+    async fn local<'a>(&'a mut self, item: &'a Item<'_>) -> Result<Local<'a>, Self::Error>;
+    async fn apply(
         &mut self,
         item: &Item<'_>,
         action: Action,
     ) -> Result<Applied<Self::Error>, Self::Error>;
-    fn mark_failure(&mut self, uid: &str) -> Result<(), Self::Error>;
-    fn save_cursor(&mut self, cursor: &str) -> Result<(), Self::Error>;
+    async fn mark_failure(&mut self, uid: &str) -> Result<(), Self::Error>;
+    async fn save_cursor(&mut self, cursor: &str) -> Result<(), Self::Error>;
     /// Reconcile memberships even when the collection token skipped the fetch.
-    fn post_process(&mut self) -> Result<(), Self::Error>;
+    async fn post_process(&mut self) -> Result<(), Self::Error>;
     /// Certify via onListingCompleted only after a fully resolved done page.
-    fn complete(&mut self, cursor: Option<&str>) -> Result<(), Self::Error>;
-    fn clear_failure(&mut self, uid: &str) -> Result<(), Self::Error>;
+    async fn complete(&mut self, cursor: Option<&str>) -> Result<(), Self::Error>;
+    async fn clear_failure(&mut self, uid: &str) -> Result<(), Self::Error>;
 }
 
 pub struct Listing {
@@ -132,7 +136,7 @@ impl Listing {
 
     /// Call before each fetch. Only More requests a page. An unchanged token
     /// still requires finalization, but cannot certify a listing.
-    pub fn before_fetch<D: Destination>(
+    pub async fn before_fetch<D: Destination>(
         self,
         remote_ctag: Option<&str>,
         dest: &mut D,
@@ -140,7 +144,7 @@ impl Listing {
         if self.replaying() || self.cursor() != remote_ctag {
             return Ok(Progress::More(self));
         }
-        self.finish(false, dest)
+        self.finish(false, dest).await
     }
 
     pub fn cursor(&self) -> Option<&str> {
@@ -178,7 +182,7 @@ impl Listing {
     }
 
     /// Consumes the current request. On error restart from durable state.
-    pub fn apply_page<D: Destination>(
+    pub async fn apply_page<D: Destination>(
         mut self,
         items: &[Item<'_>],
         cursor: Option<&str>,
@@ -187,8 +191,9 @@ impl Listing {
     ) -> Result<Progress, D::Error> {
         for item in items {
             dest.check_run()?;
-            if let Some(action) = self.action(item, dest.local(item)?) {
-                match dest.apply(item, action)? {
+            let local = dest.local(item).await?;
+            if let Some(action) = self.action(item, local) {
+                match dest.apply(item, action).await? {
                     Applied::Persisted => {
                         self.unresolved.remove(item.uid);
                     }
@@ -197,7 +202,7 @@ impl Listing {
                             return Err(error);
                         }
                         dest.check_run()?;
-                        dest.mark_failure(item.uid)?;
+                        dest.mark_failure(item.uid).await?;
                         self.unresolved.insert(item.uid.to_owned());
                     }
                 }
@@ -209,7 +214,7 @@ impl Listing {
         // during a rebuild. A retry must retain its old cursor until certification.
         if self.blocked.is_empty() && self.unresolved.is_empty() {
             if let Some(token) = cursor {
-                dest.save_cursor(token)?;
+                dest.save_cursor(token).await?;
             }
         }
         self.pages += 1;
@@ -225,29 +230,29 @@ impl Listing {
         }
 
         self.cursor = cursor.map(str::to_owned);
-        self.finish(true, dest)
+        self.finish(true, dest).await
     }
 
-    fn finish<D: Destination>(self, done: bool, dest: &mut D) -> Result<Progress, D::Error> {
+    async fn finish<D: Destination>(self, done: bool, dest: &mut D) -> Result<Progress, D::Error> {
         dest.check_run()?;
         if !self.unresolved.is_empty() {
             for uid in self.blocked.difference(&self.unresolved) {
-                dest.clear_failure(uid)?;
+                dest.clear_failure(uid).await?;
             }
             return Ok(Progress::Unresolved(self.unresolved.len()));
         }
-        dest.post_process()?;
+        dest.post_process().await?;
         dest.check_run()?;
         if !done {
             return Ok(Progress::Skipped);
         }
-        dest.complete(self.cursor())?;
+        dest.complete(self.cursor()).await?;
         if !self.blocked.is_empty() {
             if let Some(token) = self.cursor() {
-                dest.save_cursor(token)?;
+                dest.save_cursor(token).await?;
             }
             for uid in &self.blocked {
-                dest.clear_failure(uid)?;
+                dest.clear_failure(uid).await?;
             }
         }
         Ok(Progress::Complete)
@@ -256,3 +261,18 @@ impl Listing {
 
 #[cfg(test)]
 mod tests;
+
+/// The test adapters never wait, so the first poll finishes every call.
+#[cfg(test)]
+trait Now: std::future::Future + Sized {
+    fn now(self) -> Self::Output {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(self).poll(&mut context) {
+            std::task::Poll::Ready(output) => output,
+            std::task::Poll::Pending => panic!("a test adapter waited"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<F: std::future::Future> Now for F {}

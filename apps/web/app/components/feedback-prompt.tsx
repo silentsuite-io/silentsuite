@@ -133,7 +133,7 @@ export function FeedbackPrompt() {
             {t('reportProblem')}
           </Link>
           <Link href="/settings/report?kind=feature" onClick={() => setOpen(false)}
-            className={buttonVariants({ variant: 'outline', className: `${action} border-[rgb(var(--border))] hover:bg-[rgb(var(--background))]` })}>
+            className={buttonVariants({ variant: 'outline', className: action })}>
             {t('suggestFeature')}
           </Link>
         </div>

@@ -37,8 +37,13 @@ case "${1:-} ${2:-}" in
     if [ -f "$env_file" ]; then
       ref="$(sed -n 's/^SILENTSUITE_SERVER_IMAGE=//p' "$env_file")"
       translated="$(fixture_image "$ref")"
+      web_ref="$(sed -n 's/^SILENTSUITE_WEB_IMAGE=//p' "$env_file")"
       if [ -n "$translated" ]; then
         export SILENTSUITE_SERVER_IMAGE="$translated"
+        if [ -n "$web_ref" ]; then
+          SILENTSUITE_WEB_IMAGE="$(fixture_image "$web_ref")"
+          export SILENTSUITE_WEB_IMAGE
+        fi
         if [ "${args[-1]}" = pull ]; then
           # The unpublished target is built locally. The database pull on
           # restart and restore still goes to its real immutable registry pin.
@@ -46,7 +51,8 @@ case "${1:-} ${2:-}" in
           exec "$FIXTURE_REAL_DOCKER" "$@" postgres
         fi
         if [[ " $* " == *' config --format json '* ]]; then
-          "$FIXTURE_REAL_DOCKER" "$@" | jq --arg ref "$ref" '.services.server.image = $ref'
+          "$FIXTURE_REAL_DOCKER" "$@" | jq --arg ref "$ref" --arg web "$web_ref" '
+            .services.server.image = $ref | if .services.web then .services.web.image = $web else . end'
           exit
         fi
       fi

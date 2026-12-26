@@ -10,7 +10,7 @@ vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light', setTh
 function SettingsTitle() {
   const locale = useLocale()
   const t = useTranslations('AndroidSettings')
-  return <h1 lang={locale}>{t('title')}</h1>
+  return <h1 lang={locale}>{t('signOut')}</h1>
 }
 
 describe('Android bundle language', () => {
@@ -24,12 +24,12 @@ describe('Android bundle language', () => {
   })
 
   it.each([
-    ['de', 'de', 'Android-Einstellungen'],
-    ['it', 'it', 'Impostazioni Android'],
-    ['en', 'en', 'Android settings'],
-    ['fr', 'en', 'Android settings'],
-    ['de-DE', 'en', 'Android settings'],
-    [undefined, 'en', 'Android settings'],
+    ['de', 'de', 'Abmelden'],
+    ['it', 'it', 'Esci'],
+    ['en', 'en', 'Sign out'],
+    ['fr', 'en', 'Sign out'],
+    ['de-DE', 'en', 'Sign out'],
+    [undefined, 'en', 'Sign out'],
   ])('uses the supported language from the local document (%s)', (language, locale, title) => {
     if (language !== undefined) {
       marker = document.createComment(`android-web-language:${language}`)

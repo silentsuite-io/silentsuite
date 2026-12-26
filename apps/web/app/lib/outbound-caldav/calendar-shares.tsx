@@ -17,7 +17,7 @@ const card = 'space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(va
 const failure = 'Could not verify this share. Check existing shares before trying again.'
 
 function access(s: Selection) {
-  if (s.mode === 'scheduler') return s.accessLevel === 'read_write' ? 'Scheduling access' : 'Availability only'
+  if (s.mode === 'scheduler') return s.accessLevel === 'read_write' ? 'Availability + bookings' : 'Availability only'
   return s.accessLevel === 'read_write' ? 'Full access' : 'Read only'
 }
 
@@ -170,7 +170,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
     <fieldset disabled={busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
       <label className="block">Access<select className={field} value={level}
         onChange={(e) => { setLevel(e.target.value); setPicked([]); setDestination('') }}>
-        <option value="availability">Availability only</option><option value="scheduler">Scheduling access</option>
+        <option value="availability">Availability only</option><option value="scheduler">Availability + bookings</option>
         <option value="read_only">Read only</option><option value="full">Full access</option>
       </select></label>
       <fieldset className="space-y-1"><legend>Calendars</legend>

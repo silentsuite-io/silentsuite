@@ -1103,6 +1103,8 @@ function DateInput({
 
 // ── TaskItem ──
 
+type UnsavedText = { sent: string; replaced: string; refused?: boolean }
+
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -1124,27 +1126,74 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
   const titleInputRef = useRef<HTMLInputElement>(null)
   useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
 
+  // Text sent but not confirmed as saved, with the text it replaces. When a save is refused the
+  // store puts the old text back in the task; the typed text stays in its field for another try.
+  const unsaved = useRef<{ title?: UnsavedText; description?: UnsavedText }>({})
+  const [refused, setRefused] = useState({ title: false, description: false })
+  const titleRefused = refused.title && titleValue !== task.title
+  const descRefused = refused.description && descValue !== task.description
+
+  const forgetText = useCallback((field: 'title' | 'description') => {
+    delete unsaved.current[field]
+    setRefused((current) => (current[field] ? { ...current, [field]: false } : current))
+  }, [])
+
   useEffect(() => {
-    setTitleValue(task.title)
-    setDescValue(task.description)
+    const keep = (field: 'title' | 'description') => {
+      const text = unsaved.current[field]
+      if (text && (task[field] === text.replaced || (task[field] === text.sent && !text.refused))) return true
+      // The refused text was saved after all, or something newer replaced it, such as an edit
+      // from another device.
+      forgetText(field)
+      return false
+    }
+    if (!keep('title')) setTitleValue(task.title)
+    if (!keep('description')) setDescValue(task.description)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a changed text may reset a field
   }, [task.title, task.description])
 
   useEffect(() => {
-    if (editingTitle && titleInputRef.current) {
+    // A title shown again after a refused save must not take the focus from what is typed now.
+    if (editingTitle && !refused.title && titleInputRef.current) {
       titleInputRef.current.focus()
       titleInputRef.current.select()
     }
-  }, [editingTitle])
+  }, [editingTitle, refused.title])
+
+  const saveText = useCallback(async (field: 'title' | 'description', sent: string) => {
+    const text: UnsavedText = { sent, replaced: unsaved.current[field]?.replaced ?? task[field] }
+    unsaved.current[field] = text
+    setRefused((current) => ({ ...current, [field]: false }))
+    let saved = false
+    try {
+      saved = Boolean(await updateTask(task.id, { [field]: sent }))
+    } finally {
+      const latest = unsaved.current[field]
+      if (latest === text) {
+        if (saved) {
+          delete unsaved.current[field]
+        } else {
+          text.refused = true
+          setRefused((current) => ({ ...current, [field]: true }))
+        }
+      } else if (latest && saved) {
+        // A newer edit reports its own outcome; if it is refused, the task goes back to this text.
+        latest.replaced = sent
+      }
+    }
+  }, [task, updateTask])
 
   const handleTitleBlur = useCallback(() => {
     setEditingTitle(false)
     const trimmed = titleValue.trim()
     if (canWrite && trimmed && trimmed !== task.title) {
-      updateTask(task.id, { title: trimmed })
+      setTitleValue(trimmed)
+      void saveText('title', trimmed)
     } else {
       setTitleValue(task.title)
+      if (unsaved.current.title?.refused) forgetText('title')
     }
-  }, [canWrite, titleValue, task.title, task.id, updateTask])
+  }, [canWrite, titleValue, task.title, saveText, forgetText])
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -1154,16 +1203,20 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       if (e.key === 'Escape') {
         setTitleValue(task.title)
         setEditingTitle(false)
+        // An earlier edit that is still being saved keeps its record.
+        if (unsaved.current.title?.refused) forgetText('title')
       }
     },
-    [task.title],
+    [task.title, forgetText],
   )
 
   const handleDescBlur = useCallback(() => {
     if (canWrite && descValue !== task.description) {
-      updateTask(task.id, { description: descValue })
+      void saveText('description', descValue)
+    } else if (descValue === task.description && unsaved.current.description?.refused) {
+      forgetText('description')
     }
-  }, [canWrite, descValue, task.description, task.id, updateTask])
+  }, [canWrite, descValue, task.description, saveText, forgetText])
 
   return (
     <div className="group rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-colors hover:border-[rgb(var(--muted))]/30">
@@ -1200,15 +1253,17 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             if (!editingTitle) setExpanded(!expanded)
           }}
         >
-          {editingTitle ? (
+          {editingTitle || titleRefused ? (
             <input
               ref={titleInputRef}
               type="text"
               value={titleValue}
+              aria-invalid={titleRefused || undefined}
+              onFocus={() => setEditingTitle(true)}
               onChange={(e) => setTitleValue(e.target.value)}
               onBlur={handleTitleBlur}
               onKeyDown={handleTitleKeyDown}
-              className="w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none"
+              className={`w-full bg-transparent text-sm text-[rgb(var(--foreground))] focus:outline-none ${titleRefused ? 'rounded ring-1 ring-red-500' : ''}`}
             />
           ) : (
             <span
@@ -1220,6 +1275,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               onDoubleClick={(e) => {
                 if (!canWrite) return
                 e.stopPropagation()
+                setRefused((current) => ({ ...current, title: false }))
                 setEditingTitle(true)
               }}
             >
@@ -1313,7 +1369,8 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             placeholder={tp('addDescription')}
             rows={3}
             readOnly={!canWrite}
-            className={`w-full resize-none rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
+            aria-invalid={descRefused || undefined}
+            className={`w-full resize-none rounded-md border ${descRefused ? 'border-red-500' : 'border-[rgb(var(--border))]'} bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 ${!canWrite ? 'opacity-60' : ''}`}
           />
           <div className="flex items-start gap-2">
             <Tag className="mt-2.5 h-3.5 w-3.5 shrink-0 text-[rgb(var(--muted))]" />

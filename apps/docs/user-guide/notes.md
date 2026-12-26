@@ -373,7 +373,7 @@ Linked contacts appear under the title, only when the note has some. Select one 
 - Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share a notebook or address book with do not see them. You can also link notes and contacts that others shared with you, including read-only ones.
 - Links are in the web app only. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
 - Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts…** is turned off in the menu and the **X** buttons are hidden.
-- On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. In the iOS app, which has no plans page, it is turned off and says "Link notes to contacts with Premium." A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
+- On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
 - A note does not show links to contacts in hidden address books.
 - If links cannot be loaded, the note shows **Could not load links.** with a **Reload links** button.
 - Exports leave links out: the Markdown files and the `.vcf` file do not mention them.

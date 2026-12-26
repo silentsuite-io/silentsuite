@@ -19,7 +19,7 @@ You can create multiple calendars. Each calendar is a separate encrypted collect
 
 To block time for a task in the week view, see [Plan Time for a Task](./tasks.md#plan-time-for-a-task-experimental) (experimental).
 
-Each event can be all-day or have a start and end time. New events use your preferred time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
+Each event can be all-day or have a start and end time. New events use your calendar's time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
 
 ## Edit an Event
 
@@ -55,6 +55,8 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 Both are built from the data already decrypted on your device, so they work offline once your data is loaded. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection.
 
 ## Time Zones
+
+The calendar shows times in your device's time zone. To always use another one, such as UTC, choose it in **Settings → Account → Default timezone**; **System default** follows the device again.
 
 All-day events use dates. Timed events can use UTC, a named time zone (`TZID`), or a floating time that follows local time. If an imported event has different start and end zones, SilentSuite keeps the start zone and drops the separate end-zone label.
 
@@ -102,7 +104,7 @@ Sharing gives another account access to a whole calendar. To invite someone to a
 Turn on **Settings → Experimental → Event invitations** (off by default, per browser). Events in calendars you own then have **Invite people** below the location. An event with guests cannot be moved to a calendar someone shared with you. Enter up to 10 email addresses and save the event. An event without a time zone needs one first. Once the server has confirmed the save, choose how to tell your guests:
 
 - **Send invitation** (Premium on SilentSuite's hosted service): SilentSuite emails each guest an invitation file. The app marks this option **Not end-to-end encrypted.** SilentSuite, its email provider and each guest's mail and calendar providers can read the title, time, place and, if you include it, the description. Replies go to your own inbox.
-- **Use my email app**: your device creates one `invite.ics` file per guest. Download or share it, select **Email** and attach the file. SilentSuite never receives the invitation, but your and your guests' email and calendar providers can read it. This option is not offered in the Android and iOS apps. Self-hosted servers offer only this option.
+- **Use my email app**: your device creates one `invite.ics` file per guest. Download or share it, select **Email** and attach the file. SilentSuite never receives the invitation, but your and your guests' email and calendar providers can read it. This option is not offered in the Android app. Self-hosted servers offer only this option.
 
 Each guest receives only their own address, never the other guests'. The description is sent only when you select **Include description**. The guest list is stored inside the encrypted event, so anyone with access to the calendar can see it.
 

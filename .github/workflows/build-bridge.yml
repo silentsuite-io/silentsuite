@@ -63,24 +63,24 @@ jobs:
           - runner: ubuntu-22.04
             os-label: linux-x86_64
             rust-toolchain: "1.96.0"
-            etebase-version: "0.32.0"
+            etebase-version: "0.32.1"
             asset-name: silentsuite-bridge-linux-x86_64
             exe-suffix: ""
 
           # Build in the pinned ARM container on native hardware.
           - runner: ubuntu-22.04-arm
             os-label: linux-arm64
-            etebase-version: "0.32.0"
+            etebase-version: "0.32.1"
             asset-name: silentsuite-bridge-linux-arm64
             exe-suffix: ""
 
           # macOS x86_64 (Intel)
-          # PyPI etebase 0.32.0 and current cryptography have no macOS x86_64
+          # PyPI etebase 0.32.1 and current cryptography have no macOS x86_64
           # wheel, so this lane builds their hash-pinned PyPI sdists with Rust
           # (see the install step).
           - runner: macos-15-intel
             os-label: macos-x86_64
-            etebase-version: "0.32.0"
+            etebase-version: "0.32.1"
             asset-name: silentsuite-bridge-macos-x86_64
             exe-suffix: ""
             rust-toolchain: "1.96.0"
@@ -88,14 +88,14 @@ jobs:
           # macOS arm64 (Apple Silicon)
           - runner: macos-15
             os-label: macos-arm64
-            etebase-version: "0.32.0"
+            etebase-version: "0.32.1"
             asset-name: silentsuite-bridge-macos-arm64
             exe-suffix: ""
 
           # Windows x86_64
           - runner: windows-latest
             os-label: windows-x86_64
-            etebase-version: "0.32.0"
+            etebase-version: "0.32.1"
             asset-name: silentsuite-bridge-windows-x86_64.exe
             exe-suffix: ".exe"
 

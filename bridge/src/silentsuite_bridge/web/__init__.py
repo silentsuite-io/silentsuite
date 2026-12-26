@@ -685,7 +685,10 @@ def _handle_birthdays_request(environ):
     status = outcome.get("status") if isinstance(outcome, dict) else None
     if status not in ("done", "skipped", "pending"):
         status = "failed"
-    return _json_response(200, {"ok": status == "done", "status": status})
+    payload = {"ok": status == "done", "status": status}
+    if status == "skipped" and outcome.get("reason") == "needs-premium":
+        payload["needsPremium"] = True
+    return _json_response(200, payload)
 
 
 def _handle_refused_changes_request(environ):
@@ -1688,6 +1691,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var wanted = box.checked ? 'on' : 'off';
                 var st = document.getElementById(box.getAttribute('data-birthdays-status'));
                 if (st) st.textContent = '';
+                var needsPremium = false;
                 box.disabled = true;
                 return fetch('/.web/api/accounts/birthdays', {
                     method:'POST',
@@ -1695,7 +1699,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     body: JSON.stringify({username: account, action: wanted})
                 })
                     .then(handleJsonResponse)
-                    .then(function(data) { return !!(data && data.ok === true); }, function() { return false; })
+                    .then(function(data) {
+                        needsPremium = !!(data && data.needsPremium === true);
+                        return !!(data && data.ok === true);
+                    }, function() { return false; })
                     // Whatever the call returned, show what the server now holds.
                     .then(function(done) {
                         return readBirthdays(box).then(function(state) {
@@ -1704,7 +1711,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             // for is shown as one, so the box never flips back without a reason.
                             if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
                             if (st && state !== wanted && !(done && state === 'unknown')) {
-                                st.textContent = 'Could not turn it ' + wanted + '. Try again.';
+                                st.textContent = needsPremium ? 'Needs Premium.' : 'Could not turn it ' + wanted + '. Try again.';
                             }
                         });
                     });
@@ -3573,6 +3580,7 @@ class Web(BaseWeb):
                 "syncInterval": "the sync interval",
                 "e2eeLockPrefix": "the lock setting",
                 sharing: "the external sharing setting",
+                session_key.SETTING: "the sign-in key setting",
             }
             updates = {key: data[key] for key in labels if key in data}
             if "syncInterval" in updates:
@@ -3629,16 +3637,8 @@ class Web(BaseWeb):
                 config.E2EE_LOCK_PREFIX = saved["e2eeLockPrefix"] = updates["e2eeLockPrefix"]
             if sharing in updates:
                 saved[sharing] = config.outbound_sharing_enabled()
-            if session_key.SETTING in data:
+            if session_key.SETTING in updates:
                 # Existing sessions move at the next start, before any account is restored.
-                try:
-                    config.save_settings({session_key.SETTING: data[session_key.SETTING]})
-                except config.SettingsDurabilityError:
-                    return _json_response(500, {"error": "Sign-in key setting was not confirmed durable"})
-                except config.SettingsLockError:
-                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
-                except (config.SettingsFileError, OSError):
-                    return _json_response(500, {"error": "Could not save the sign-in key setting"})
                 saved[session_key.SETTING] = session_key.enabled()
             return _json_response(200, saved)
 

@@ -249,6 +249,28 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         store(linked, hiddenFromIncremental = false)
     }
 
+    /** Everything stored here, so that a test can go on with it in another app process. */
+    fun save(): ByteArray = synchronized(lock) {
+        TestMsgPack.encode(listOf(counter, collections.values.map { stored ->
+            listOf(stored.uid, stored.body, stored.changedAt, stored.itemStoken, stored.hiddenFromIncremental,
+                stored.removedAt, stored.accessLevel, stored.items.map { (uid, item) -> listOf(uid, item.body, item.changedAt) })
+        }))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun load(saved: ByteArray) = synchronized(lock) {
+        check(collections.isEmpty() && counter == 0L)
+        val (savedCounter, savedCollections) = TestMsgPack.decode(saved) as List<Any?>
+        counter = savedCounter as Long
+        for (row in savedCollections as List<List<Any?>>) {
+            val stored = StoredCollection(row[0] as String, row[1] as Map<String, Any?>, row[2] as Long, row[3] as String,
+                row[4] as Boolean, row[5] as Long?, accessLevel = row[6] as Long)
+            for ((uid, body, changedAt) in row[7] as List<List<Any?>>)
+                stored.items[uid as String] = StoredItem(body as Map<String, Any?>, changedAt as Long)
+            collections[stored.uid] = stored
+        }
+    }
+
     /**
      * As if an invitation to [uid] was just accepted: the collection changes now, but a listing that
      * starts from an earlier cursor does not show it, only one from scratch does. This is the case
