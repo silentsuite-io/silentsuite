@@ -366,6 +366,7 @@ impl CoreClient {
         let mut names: Vec<_> = jiff::tz::db()
             .available()
             .map(|name| name.to_string())
+            .filter(|name| !matches!(name.as_str(), "localtime" | "posixrules"))
             .collect();
         names.sort();
         Ok(names)
