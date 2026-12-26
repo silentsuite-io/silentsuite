@@ -8,6 +8,7 @@ const POLL_INTERVAL_MS = 1_500
 const RENEW_AFTER_MS = 45_000
 const SCHEDULER_RENEW_BEFORE_MS = 30 * 86_400_000
 const REFRESH_RETRY_MS = 15_000
+const MAX_INSPECTIONS = 2
 const MAX_SNAPSHOT_READS = 2
 // A passive session wakes after calendar writes and settles within this time even if a share cannot be renewed.
 const PASSIVE_WAKE_MS = 60_000
@@ -45,6 +46,8 @@ export function startPolling(
 ): Poller {
   const { control, assertCurrent } = context
   const inspecting = new Set<string>()
+  const queued = new Map<string, Grant>()
+  let group = 0
   const refreshing = new Set<string>()
   const latestAttempt = new Map<string, number>()
   const latestCopy = new Map<string, { attempt: string; at: number }>()
@@ -88,10 +91,29 @@ export function startPolling(
   let awakeUntil = Date.now() + PASSIVE_WAKE_MS
   let grants: Grant[] | undefined
 
+  function needsSnapshot(g: Grant, now: number) {
+    const scheduler = g.mode === 'scheduler'
+    const published = Date.parse(g.lastPublishedAt ?? '')
+    const currentCopy = g.phase === 'fresh' || g.phase === 'conflict'
+    // The source token can stay current while the booking window runs out.
+    const due = forceRefresh.has(g.id) || !currentCopy
+      || (scheduler && Date.parse(g.coverageEnd ?? '') <= now + SCHEDULER_RENEW_BEFORE_MS)
+      || (!scheduler && (!Number.isFinite(published) || published > now || now - published >= RENEW_AFTER_MS))
+    return due && !refreshing.has(g.id) && now - (latestAttempt.get(g.id) ?? -Infinity) >= REFRESH_RETRY_MS
+  }
+
+  function drain() {
+    for (const [id, grant] of queued) {
+      if (stopped || signal.aborted || inspecting.size >= MAX_INSPECTIONS) return
+      queued.delete(id)
+      void inspect(grant)
+    }
+  }
+
   async function inspect(g: Grant) {
     inspecting.add(g.id)
     try {
-      const state = await control.state(g.id)
+      let state = await control.state(g.id)
       assertCurrent()
       if (state.grant.sourceUid !== g.sourceUid || state.grant.mode !== g.mode || state.grant.zone !== g.zone) return
       if (!state.grant.sourceToken) return
@@ -107,8 +129,13 @@ export function startPolling(
       }
       const scheduler = state.grant.mode === 'scheduler'
       if (hasLiveWork(state, now)) {
-        if (await processWork(context, state)) latestAttempt.delete(g.id)
-        return
+        if (!await processWork(context, state)) return
+        assertCurrent()
+        // A commit invalidates the lease. Start rebuilding without waiting for another browser timer.
+        latestAttempt.delete(g.id)
+        state = await control.state(g.id)
+        assertCurrent()
+        if (state.grant.mode !== 'full' || !state.grant.sourceToken || hasLiveWork(state, Date.now())) return
       }
       const work = scheduler ? nextWork(state, now) : undefined
       const attempt = work && `${work.id}:${work.version}`
@@ -122,15 +149,7 @@ export function startPolling(
         if (work.kind !== 'create') forceRefresh.add(g.id)
         return
       }
-      const published = Date.parse(state.grant.lastPublishedAt ?? '')
-      const currentCopy = state.grant.phase === 'fresh' || state.grant.phase === 'conflict'
-      // The source token can stay current while the booking window runs out.
-      const coverageEnd = Date.parse(state.grant.coverageEnd ?? '')
-      const due = forceRefresh.has(g.id) || !currentCopy
-        || (scheduler && coverageEnd <= now + SCHEDULER_RENEW_BEFORE_MS)
-        || (!scheduler && (!Number.isFinite(published) || published > now || now - published >= RENEW_AFTER_MS))
-      if (!due || refreshing.has(g.id) || refreshing.size >= MAX_SNAPSHOT_READS
-        || now - (latestAttempt.get(g.id) ?? -Infinity) < REFRESH_RETRY_MS) return
+      if (!needsSnapshot(state.grant, now) || refreshing.size >= MAX_SNAPSHOT_READS) return
       latestAttempt.set(g.id, now)
       forceRefresh.delete(g.id)
       refreshing.add(g.id)
@@ -139,11 +158,12 @@ export function startPolling(
       // A revoked grant, stale generation or interrupted request is reconciled by the next list.
     } finally {
       inspecting.delete(g.id)
+      drain()
     }
   }
 
   function settled(current: Grant[]) {
-    return refreshing.size === 0 && inspecting.size === 0 && forceRefresh.size === 0
+    return queued.size === 0 && refreshing.size === 0 && inspecting.size === 0 && forceRefresh.size === 0
       && current.every((g) => g.pendingCopies === 0 && (g.phase === 'fresh' || g.phase === 'conflict') && checked.get(g.id) === approvalKey(g))
   }
 
@@ -175,7 +195,20 @@ export function startPolling(
         awakeUntil = 0
         return
       }
-      for (const grant of kept) if (grant.sourceToken && !inspecting.has(grant.id)) void inspect(grant)
+      // Only writable full shares hide pending intents from the list. Alternate halves so
+      // each gets a check every three seconds, within the ten-second recipient deadline.
+      let writable = 0
+      for (const id of queued.keys()) if (!current.has(id)) queued.delete(id)
+      for (const grant of kept) {
+        const live = grant.mode === 'full' && grant.accessLevel === 'read_write'
+        const probe = live && writable++ % 2 === group
+        if (!grant.sourceToken) { queued.delete(grant.id); continue }
+        if (inspecting.has(grant.id)) continue
+        if (probe || queued.has(grant.id) || needsSnapshot(grant, Date.now())
+          || (!live && (grant.pendingCopies || checked.get(grant.id) !== approvalKey(grant)))) queued.set(grant.id, grant)
+      }
+      group = 1 - group
+      drain()
     } catch (error) {
       if (signal.aborted || stopped) return
       if (error instanceof ControlError && error.status === 404) {
@@ -192,7 +225,7 @@ export function startPolling(
 
   function stop() {
     stopped = true
-    clearInterval(timer)
+    stopTimer()
   }
 
   function wake(sourceUids?: readonly string[]) {
@@ -207,7 +240,36 @@ export function startPolling(
     void tick()
   }
 
-  const timer = setInterval(() => { void tick() }, POLL_INTERVAL_MS)
+  const stopTimer = startTimer(() => { void tick() }, passive)
   void tick()
   return { stop, wake }
+}
+
+// Hidden pages can go a minute between timer callbacks. Keep the clock in a dedicated
+// worker for active publishers. All account access and network requests stay on the page.
+function startTimer(tick: () => void, passive: boolean) {
+  let worker: Worker | undefined
+  let timer = setInterval(tick, POLL_INTERVAL_MS)
+  function fallback() {
+    worker?.terminate()
+    worker = undefined
+    clearInterval(timer)
+    timer = setInterval(tick, POLL_INTERVAL_MS)
+  }
+  if (!passive && typeof Worker !== 'undefined') {
+    try {
+      worker = new Worker(new URL('./poll.worker.ts', import.meta.url))
+      worker.onmessage = tick
+      worker.onerror = fallback
+      worker.postMessage(POLL_INTERVAL_MS)
+      clearInterval(timer)
+    } catch { fallback() }
+  }
+  return () => {
+    if (worker) {
+      worker.onerror = null
+      worker.terminate()
+    }
+    clearInterval(timer)
+  }
 }
