@@ -85,6 +85,16 @@ describe('Header route title', () => {
     expect(document.title).toBe('SilentSuite')
   })
 
+  it.each([false, true])('shows an accessible lock beside the title (Android: %s)', (android) => {
+    nav.android = android
+    renderHeader('en')
+    const label = en.SharedChrome.e2eEncrypted
+    const lock = screen.getByRole('img', { name: label })
+    expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(lock)
+    expect(lock).toHaveAttribute('title', label)
+    expect(screen.queryByText(label)).toBeNull()
+  })
+
   it('keeps the email in the Android menu and out of the header', () => {
     nav.android = true
     renderHeader('en')

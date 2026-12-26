@@ -10,7 +10,7 @@ import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { LogOut, Menu, Settings } from 'lucide-react'
+import { LogOut, Menu, Settings, Lock } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -144,6 +144,14 @@ export function Header() {
         <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${isAndroidBundle ? 'font-medium' : 'font-semibold'}`}>
           {title}
         </h1>
+        <span
+          role="img"
+          aria-label={chrome('e2eEncrypted')}
+          title={chrome('e2eEncrypted')}
+          className="flex shrink-0 text-success-500"
+        >
+          <Lock aria-hidden="true" className="h-4 w-4" />
+        </span>
       </div>
 
       <div className="flex items-center gap-1">
