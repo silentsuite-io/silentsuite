@@ -210,7 +210,7 @@ self.addEventListener('message', (event) => {
       // Deep links reuse the query-free shells. Never fetch caller-supplied
       // URLs when preparing pages the user hasn't visited.
       const pages = prepare
-        ? ['/calendar', '/tasks', '/contacts', '/notes', '/settings/experimental']
+        ? ['/calendar', '/tasks', '/contacts', '/notes', '/settings/experimental', '/settings/extras', '/settings/appearance']
           .map(path => self.location.origin + path).filter(url => !urls.includes(url))
         : urls
       return Promise.all(pages.map(url => keepPage(url, controller.signal, prepare).catch(() => {})))

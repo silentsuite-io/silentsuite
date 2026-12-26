@@ -56,7 +56,7 @@ Both are built from the data already decrypted on your device, so they work offl
 
 ## Time Zones
 
-The calendar shows times in your device's time zone. To always use another one, such as UTC, choose it in **Settings → Account → Default timezone**; **System default** follows the device again.
+The calendar shows times in your device's time zone. To always use another one, such as UTC, choose it in **Settings → Language and time → Default timezone**; **System default** follows the device again.
 
 All-day events use dates. Timed events can use UTC, a named time zone (`TZID`), or a floating time that follows local time. If an imported event has different start and end zones, SilentSuite keeps the start zone and drops the separate end-zone label.
 
@@ -70,8 +70,8 @@ When you edit or delete one occurrence of a recurring event, SilentSuite asks wh
 
 SilentSuite can show your contacts' birthdays in a calendar named Birthdays. It is off until you turn it on, and the choice applies to the whole account:
 
-- Web app: **Settings → Account → Birthdays calendar**.
-- Android app: the account's **Settings → Sync → Birthdays calendar**.
+- Web app and Android web home: **Settings → Extras → Birthdays calendar**.
+- Classic Android overview: the account's **Settings → Sync → Birthdays calendar**.
 - Bridge: the **Birthdays calendar** card in the dashboard, with one checkbox per account.
 
 Turn it on in one place and your other devices show it after their next sync.

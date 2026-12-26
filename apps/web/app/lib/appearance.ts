@@ -1,4 +1,4 @@
-// Experimental appearance choices (Settings > Experimental): an accent preset and
+// Appearance choices (Settings > Appearance): an accent preset and
 // Increase contrast. Both are saved per browser and applied as attributes on <html>,
 // which app/globals.css reads. No stored choice means the original look.
 

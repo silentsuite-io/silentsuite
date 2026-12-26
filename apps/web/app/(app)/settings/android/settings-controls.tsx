@@ -9,6 +9,7 @@ import { useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
+import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
@@ -57,9 +58,11 @@ async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnap
 
 /** The controls of one topic. Every topic reads the same native snapshot and shares the write rules in `run`. */
 export function AndroidSettingsControls({ topic, plan }: {
-  topic: Exclude<AndroidSettingsTopic, 'calendar'> | 'account' | 'experimental'; plan?: string
+  topic: Exclude<AndroidSettingsTopic, 'calendar' | 'date-time'> | 'account' | 'experimental'; plan?: string
 }) {
   const experimental = topic === 'experimental'
+  const appearance = topic === 'appearance'
+  const extras = topic === 'extras'
   const t = useTranslations('AndroidSettings')
   const navigation = useTranslations('Navigation')
   const report = useTranslations('SettingsReport')
@@ -126,10 +129,12 @@ export function AndroidSettingsControls({ topic, plan }: {
       const request = ++readSequence.current
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
-      if (experimental) {
+      if (appearance) {
         void readReminders(client).then(state => {
           if (currentRead()) setReminders(state)
         })
+      }
+      if (extras) {
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
           if (currentRead()) setBirthdays(state)
         }, () => {
@@ -158,7 +163,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       window.removeEventListener('focus', refresh)
       client.close()
     }
-  }, [experimental])
+  }, [appearance, extras])
 
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
@@ -408,12 +413,38 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
 
   function appearanceRows() {
+    const blocked = (['calendar', 'tasks'] as const).filter(type =>
+      account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
+    const reminderStatus = !reminders?.enabled ? null
+      : reminders.retrying ? t('remindersRetrying')
+      : !reminders.permitted ? t('notificationsOff')
+      : blocked.length === 2 ? t('remindersBothBlocked')
+      : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
+      : !reminders.exact ? t('remindersLate')
+      : reminders.limited ? t('remindersLimited') : null
     return (
-      <Group>
-        <Row label={t('notifications')} value={device && !device.notificationsAllowed ? navigation('off') : undefined}
-          onClick={open({ operation: 'openNotificationSettings', args: {} })} />
-        <SwitchRow label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
-      </Group>
+      <>
+        <Group>
+          <Row label={t('notifications')} value={device && !device.notificationsAllowed ? navigation('off') : undefined}
+            onClick={open({ operation: 'openNotificationSettings', args: {} })} />
+          <SwitchRow label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
+        </Group>
+        {account?.useWebHome && reminders === null && (
+          <Group>
+            <NoticeRow action={<>
+              <TextButton onClick={retry}>{t('retryRead')}</TextButton>
+              <TextButton onClick={open({ operation: 'setReminders', args: { enabled: false } })}>{t('disableReminders')}</TextButton>
+            </>}>{t('reminders')}</NoticeRow>
+          </Group>
+        )}
+        {account?.useWebHome && reminders && (
+          <Group>
+            <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+            {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
+            {reminders.enabled && !reminders.exact && <Row label={t('exactAlarmSettings')} onClick={open({ operation: 'openExactAlarms', args: {} })} />}
+          </Group>
+        )}
+      </>
     )
   }
 
@@ -474,31 +505,36 @@ export function AndroidSettingsControls({ topic, plan }: {
     )
   }
 
-  function advancedRows() {
+  function networkRows() {
     const port = Number(proxyPort)
     const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
     return (
-      <>
-        <Group>
-          <SwitchRow label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => {
-            // Android has nothing to turn on until an address is saved.
-            if (enabled && !device?.proxyConfigured) setProxyOpen(true)
-            else void run({ operation: 'setNativeProxy', args: { enabled } })
-          }} />
-          <Row label={t('proxyAddress')} value={device?.proxyConfigured ? t('proxySaved') : undefined} expanded={proxyOpen} onClick={() => setProxyOpen(!proxyOpen)} />
-          {proxyOpen && (
-            <div className="space-y-3 px-4 py-3 text-sm">
-              <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
-                <label>{t('proxyHost')}<Input value={proxyHost} maxLength={253} autoCapitalize="none" onChange={event => setProxyHost(event.target.value)} /></label>
-                <label>{t('proxyPort')}<Input value={proxyPort} inputMode="numeric" maxLength={5} onChange={event => setProxyPort(event.target.value)} /></label>
-              </div>
-              <div className="text-right">
-                <TextButton disabled={!validEndpoint} onClick={open({ operation: 'setNativeProxy', args: { enabled: true, endpoint: { host: proxyHost.trim(), port } } })}>{t('setProxy')}</TextButton>
-              </div>
+      <Group>
+        <SwitchRow label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => {
+          // Android has nothing to turn on until an address is saved.
+          if (enabled && !device?.proxyConfigured) setProxyOpen(true)
+          else void run({ operation: 'setNativeProxy', args: { enabled } })
+        }} />
+        <Row label={t('proxyAddress')} value={device?.proxyConfigured ? t('proxySaved') : undefined} expanded={proxyOpen} onClick={() => setProxyOpen(!proxyOpen)} />
+        {proxyOpen && (
+          <div className="space-y-3 px-4 py-3 text-sm">
+            <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+              <label>{t('proxyHost')}<Input value={proxyHost} maxLength={253} autoCapitalize="none" onChange={event => setProxyHost(event.target.value)} /></label>
+              <label>{t('proxyPort')}<Input value={proxyPort} inputMode="numeric" maxLength={5} onChange={event => setProxyPort(event.target.value)} /></label>
             </div>
-          )}
-          <SwitchRow label={t('distrustSystemCertificates')} checked={device?.distrustSystemCertificates} onChange={enabled => void run({ operation: 'setDistrustSystemCertificates', args: { enabled } })} />
-        </Group>
+            <div className="text-right">
+              <TextButton disabled={!validEndpoint} onClick={open({ operation: 'setNativeProxy', args: { enabled: true, endpoint: { host: proxyHost.trim(), port } } })}>{t('setProxy')}</TextButton>
+            </div>
+          </div>
+        )}
+        <SwitchRow label={t('distrustSystemCertificates')} checked={device?.distrustSystemCertificates} onChange={enabled => void run({ operation: 'setDistrustSystemCertificates', args: { enabled } })} />
+      </Group>
+    )
+  }
+
+  function diagnosticsRows() {
+    return (
+      <>
         <Group>
           <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
           <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
@@ -514,46 +550,21 @@ export function AndroidSettingsControls({ topic, plan }: {
     )
   }
 
-  function experimentalRows() {
-    const blocked = (['calendar', 'tasks'] as const).filter(type =>
-      account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
-    const reminderStatus = !reminders?.enabled ? null
-      : reminders.retrying ? t('remindersRetrying')
-      : !reminders.permitted ? t('notificationsOff')
-      : blocked.length === 2 ? t('remindersBothBlocked')
-      : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
-      : !reminders.exact ? t('remindersLate')
-      : reminders.limited ? t('remindersLimited') : null
+  function homeRows() {
+    return (
+      <Group>
+        <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
+        {account?.useWebHome && account.backgroundRefresh !== undefined && (
+          <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+        )}
+        <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData} onClick={open({ operation: 'reviewWebAppData', args: {} })} />
+      </Group>
+    )
+  }
+
+  function extrasRows() {
     return (
       <>
-        <Group>
-          <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
-          {account?.useWebHome && account.backgroundRefresh !== undefined && (
-            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
-          )}
-          <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData} onClick={open({ operation: 'reviewWebAppData', args: {} })} />
-        </Group>
-        {account?.useWebHome && reminders === null && (
-          <Group>
-            <NoticeRow action={<>
-              <TextButton onClick={retry}>{t('retryRead')}</TextButton>
-              <TextButton onClick={open({ operation: 'setReminders', args: { enabled: false } })}>{t('disableReminders')}</TextButton>
-            </>}>{t('reminders')}</NoticeRow>
-          </Group>
-        )}
-        {account?.useWebHome && reminders && (
-          <Group>
-            <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
-            {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
-            {reminders.enabled && !reminders.permitted && <Row label={t('notifications')} onClick={open({ operation: 'openNotificationSettings', args: {} })} />}
-            {reminders.enabled && !reminders.exact && <Row label={t('exactAlarmSettings')} onClick={open({ operation: 'openExactAlarms', args: {} })} />}
-          </Group>
-        )}
-        <Group id="connected-calendars">
-          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
-            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
-            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-        </Group>
         <Group>
           <SwitchRow label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null}
             describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
@@ -567,16 +578,31 @@ export function AndroidSettingsControls({ topic, plan }: {
           {!loading && birthdays?.enabled == null && !birthdays?.blockedBy && <div role="status"><NoticeRow>{t('birthdaysUnavailable')}</NoticeRow></div>}
           <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
             checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
-          <SwitchRow label={t('newSync')} note={account?.newSync === 'paused' ? t('newSyncPaused') : undefined}
-            checked={!!account && account.newSync !== 'off'} onChange={enabled => void run({ operation: 'setNewSync', args: { enabled } })} />
         </Group>
+        <Group id="connected-calendars">
+          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
+            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
+            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
+        </Group>
+        <ConnectedCalendarsSetting />
       </>
+    )
+  }
+
+  function experimentalRows() {
+    return (
+      <Group>
+        <SwitchRow label={t('newSync')} note={account?.newSync === 'paused' ? t('newSyncPaused') : undefined}
+          checked={!!account && account.newSync !== 'off'} onChange={enabled => void run({ operation: 'setNewSync', args: { enabled } })} />
+      </Group>
     )
   }
 
   const rows = {
     account: accountRows, sync: syncRows, notes: notesRows, appearance: appearanceRows, transfers: transferRows,
-    help: helpRows, advanced: advancedRows, experimental: experimentalRows,
+    help: helpRows, network: networkRows, diagnostics: diagnosticsRows, 'android-home': homeRows,
+    advanced: () => <>{networkRows()}{diagnosticsRows()}</>,
+    extras: extrasRows, experimental: experimentalRows,
   }[topic]
 
   return (

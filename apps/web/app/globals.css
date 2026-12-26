@@ -8,7 +8,7 @@
   --foreground: 17 27 39;
   --muted: 71 85 105;
   --border: 200 210 222;
-  /* Accent scale. The original look is stock emerald; Settings > Experimental can
+  /* Accent scale. The original look is stock emerald; Settings > Appearance can
      store another preset per browser, which sets data-accent on <html> (see
      app/lib/appearance.ts). Every preset shade has the same relative luminance as
      the emerald shade, and the opted-in mappings below route the colours that carry

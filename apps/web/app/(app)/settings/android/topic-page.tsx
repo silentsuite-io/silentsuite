@@ -2,7 +2,8 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { CalendarContactsSettings } from './calendar-contacts'
+import { SharedExtras } from '../extras/shared-extras'
+import { CalendarSettings, ContactsMapRows, DateTimeSettings } from './calendar-contacts'
 import { AndroidSettingsControls } from './settings-controls'
 import { androidSettingsTopic, useAndroidSettingsHash } from './settings-list'
 
@@ -20,5 +21,13 @@ export function AndroidSettingsTopicPage() {
     else if (current === '#contacts-sync') document.getElementById('contacts-sync')?.scrollIntoView?.({ block: 'center' })
   }, [hash, router])
   if (!topic) return null
-  return topic === 'calendar' ? <CalendarContactsSettings /> : <AndroidSettingsControls topic={topic} />
+  if (topic === 'calendar') return <CalendarSettings />
+  if (topic === 'date-time') return <DateTimeSettings />
+  if (topic === 'extras') return (
+    <SharedExtras>
+      <ContactsMapRows />
+      <AndroidSettingsControls topic="extras" />
+    </SharedExtras>
+  )
+  return <AndroidSettingsControls key={topic} topic={topic} />
 }

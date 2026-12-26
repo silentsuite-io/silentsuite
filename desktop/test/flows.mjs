@@ -216,7 +216,7 @@ try {
     await calendar(page).waitFor()
     await page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true }).first().click()
     await page.getByRole('navigation', { name: 'Settings' }).filter({ visible: true }).first()
-      .getByRole('link', { name: /^Language/ }).click()
+      .getByRole('link', { name: 'Language of this app' }).click()
     await page.waitForURL(/\/settings\/language\/?$/)
 
     await page.locator('html[lang="en"]').waitFor()

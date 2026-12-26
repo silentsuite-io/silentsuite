@@ -55,7 +55,7 @@ export default async function RootLayout({
         <meta httpEquiv="x-dns-prefetch-control" content="off" />
       </head>
       <body className="font-sans">
-        {/* Stored appearance (Settings > Experimental) before the first paint. */}
+        {/* Stored appearance (Settings > Appearance) before the first paint. */}
         {!isAndroidBundle && <script dangerouslySetInnerHTML={{ __html: APPEARANCE_INIT_SCRIPT }} />}
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
