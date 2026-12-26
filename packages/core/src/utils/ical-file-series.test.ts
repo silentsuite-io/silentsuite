@@ -18,6 +18,16 @@ describe('file recurrence units', () => {
     expect(events[0]?.unknownProperties).toContain('RECURRENCE-ID:20261118T100000Z');
     expect(events[1]?.status).toBe('CANCELLED');
   });
+  it('keeps distinct source slots for detached dates that lose their recurrence ID', () => {
+    const day = ['DTSTART;VALUE=DATE:20261120', 'DTEND;VALUE=DATE:20261121', 'END:VEVENT'];
+    const file = calendar([...moved.slice(0, 3), ...day], [...cancelled.slice(0, 3), ...day]);
+    const events = parseVCalendar(file, { keepMissingUid: true });
+    expect(events.map(event => event.uid)).toEqual(['', '']);
+    expect(events.map(event => event.detachedSource)).toEqual(['series\n20261118T100000Z', 'series\n20261119T100000Z']);
+    const [withoutUid] = parseVCalendar(calendar([moved[0]!, moved[2]!, ...day]), { keepMissingUid: true });
+    expect(withoutUid?.detachedSource).toBeUndefined();
+    expect(parseVCalendar(file).every(event => event.uid && event.uid !== 'series')).toBe(true);
+  });
   it('rejects an entire unit with an undefined zone only in its override', () => {
     const bad = moved.map(line => line.replace('RECURRENCE-ID:', 'RECURRENCE-ID;TZID=Custom/Missing:'));
     const events = parseVCalendar(calendar(master, bad, master.map(line => line.replace('UID:series', 'UID:other'))));
