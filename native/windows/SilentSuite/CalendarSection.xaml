@@ -37,7 +37,7 @@
                 </VisualStateGroup>
               </VisualStateManager.VisualStateGroups>
               <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
-                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
             </Border>
           </ControlTemplate>
         </Setter.Value>
@@ -150,7 +150,7 @@
           <KeyboardAccelerator Key="N" Modifiers="Control" />
         </Button.KeyboardAccelerators>
         <StackPanel Orientation="Horizontal" Spacing="6">
-          <local:Icon FontSize="16" Symbol="plus" />
+          <local:Icon FontSize="16" Symbol="plus" Foreground="White" />
           <TextBlock x:Name="NewLabel" Text="New event" />
         </StackPanel>
       </Button>
@@ -184,7 +184,7 @@
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Ellipse Width="10" Height="10" Margin="0,5,0,0" VerticalAlignment="Top" Fill="{x:Bind Color}" />
-                <StackPanel Grid.Column="1">
+                <StackPanel Grid.Column="1" Spacing="4">
                   <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
                   <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
                       Foreground="{ThemeResource muted}" />
@@ -193,7 +193,7 @@
             </DataTemplate>
           </ListView.ItemTemplate>
         </ListView>
-        <TextBlock x:Name="NoResults" Text="No results" FontSize="12" Margin="12,16,0,8"
+        <TextBlock x:Name="NoResults" Text="No results" FontSize="12" Height="16" Margin="12,8,0,0"
             Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
       </StackPanel>
     </Grid>

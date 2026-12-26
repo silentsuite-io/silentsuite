@@ -103,10 +103,10 @@ public sealed partial class MonthView : UserControl
             if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
             var button = buttons.Block(item, date, EventButtons.Text(caption), 20, width > 1);
             button.Padding = new Thickness(6, 0, 6, 0);
-            button.Margin = new Thickness(5, top + row * 28, 14, 0);
+            button.Margin = new Thickness(5, top + row * 28, 5 + width * 9, 0);
             Grid.SetColumnSpan(button, width);
             Place(button, column);
-            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * 28);
+            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * 28 + 2);
         }
 
         for (var i = 0; i < hidden.Length; i++)

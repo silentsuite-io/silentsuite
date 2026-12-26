@@ -101,9 +101,7 @@ public sealed partial class WeekView : UserControl
         var allDay = week.Select(day => events.On(day).Where(item => item.Span is EventSpan.AllDay).ToArray()).ToArray();
         foreach (var (item, column, width, row) in DayLayout.Bars(allDay))
         {
-            var title = EventButtons.Text(EventButtons.Caption(item), 12, true);
-            var button = events.Block(item, week[column].Date, title, 20, false);
-            button.Padding = new Thickness(5, 0, 5, 0);
+            var button = AllDayButton(events, item, week[column].Date);
             button.Margin = new Thickness(0, 86 + row * 22, 2, 0);
             Grid.SetColumnSpan(button, width);
             Place(Top, button, 0, column + 1);
@@ -116,6 +114,35 @@ public sealed partial class WeekView : UserControl
         }
         Selection.Visibility = Visibility.Collapsed;
         ShowTime();
+    }
+
+    private Button AllDayButton(EventButtons events, Occurrence item, CivilDate day)
+    {
+        var span = (EventSpan.AllDay)item.Span;
+        var before = span.FirstDay.ToDate() < week[0].Date.ToDate();
+        var after = span.LastDay.ToDate() > week[^1].Date.ToDate();
+        var bar = new Grid();
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var button = events.Block(item, day, bar, 20, false);
+        var label = new Border
+        {
+            Background = button.Background,
+            CornerRadius = new CornerRadius(before ? 0 : 4, after ? 0 : 4, after ? 0 : 4, before ? 0 : 4),
+            Child = EventButtons.Text(EventButtons.Caption(item), 12, true),
+            Padding = new Thickness(4, 0, 4, 0),
+        };
+        button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Place(bar, label, 0, 1);
+        if (before) Place(bar, new Microsoft.UI.Xaml.Shapes.Path { Style = StyleFor("FromPrevious") }, 0, 0);
+        else
+        {
+            label.Style = StyleFor("StartStripe");
+            label.BorderThickness = new Thickness(4, 0, 0, 0);
+        }
+        if (after) Place(bar, new Microsoft.UI.Xaml.Shapes.Path { Style = StyleFor("IntoNext") }, 0, 2);
+        return button;
     }
 
     private void ShowTime()
@@ -174,6 +201,11 @@ public sealed partial class WeekView : UserControl
             var content = Details(item, events.Date, height);
             var button = buttons.Block(item, events.Date, content, height, true);
             button.Padding = new Thickness(6, 0, 6, 0);
+            if (height >= 60)
+            {
+                button.VerticalContentAlignment = VerticalAlignment.Top;
+                button.Padding = new Thickness(6, 2, 6, 0);
+            }
             var lanes = new Grid
             {
                 Height = height,

@@ -106,6 +106,8 @@ foreach ($theme in 'light', 'dark') {
         Send '^1'
         Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
         Assert (@(Get-Events 'Lisbon').Count -eq 2) 'one bar per week of a long event'
+        $spans = @(Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle.Width } | Sort-Object)
+        Assert ([Math]::Abs($spans[0] - 259) -le 2 -and [Math]::Abs($spans[1] - 394) -le 2) 'two and three day month widths at 1280'
         Take 'calendar-month'
         Send '^3'
         Wait-For 'one card for Lisbon' {
