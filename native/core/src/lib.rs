@@ -361,6 +361,29 @@ impl CoreClient {
         .await
     }
 
+    /// Local to this account and device. An unremembered session keeps choices in memory.
+    pub async fn device_value(&self, name: String) -> Result<Option<String>> {
+        self.save(move |account| match account {
+            Account::Fake(account) => Ok(account.device()?.get(&name).cloned()),
+            Account::Real(account) => account.device_value(&name),
+        })
+        .await
+    }
+
+    pub async fn set_device_value(&self, name: String, value: Option<String>) -> Result<()> {
+        if name.is_empty() || name.len() > 128 || value.as_ref().is_some_and(|v| v.len() > 65536) {
+            return Err(days::invalid("invalid device preference"));
+        }
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                set_choice(account.device()?, name, value);
+                Ok(())
+            }
+            Account::Real(account) => account.set_device_value(name, value),
+        })
+        .await
+    }
+
     pub async fn list_controls(&self, id: String) -> Result<ListControls> {
         self.save(move |account| match account {
             Account::Fake(account) => account.list_controls(&id),
@@ -917,6 +940,18 @@ impl CoreClient {
             result
         })
         .await
+    }
+}
+
+fn set_choice(
+    choices: &mut std::collections::BTreeMap<String, String>,
+    name: String,
+    value: Option<String>,
+) {
+    if let Some(value) = value {
+        choices.insert(name, value);
+    } else {
+        choices.remove(&name);
     }
 }
 
