@@ -65,12 +65,13 @@ struct SettingsDetail: View {
                 webLink()
             case .import:
                 heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
-                formats(exporting: false)
+                importFormats()
                 webLink()
             case .export:
-                heading("Export Data", "Download your data in standard formats (ICS, VCF, Markdown) from the web app.")
-                formats(exporting: true)
-                webLink()
+                heading("Export Data", "Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours.")
+                if let account = model.account, !model.hasEnded {
+                    ExportForm(model: model, account: account)
+                }
             case .mobile:
                 mobile
             case .desktop:
@@ -118,7 +119,7 @@ struct SettingsDetail: View {
 
     private func heading(_ title: LocalizedStringResource, _ description: LocalizedStringResource) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).line(.base, .semibold).accessibilityAddTraits(.isHeader)
+            Text(state.language.text(title)).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
             Text(description).paragraph(.sm).foregroundStyle(Look.muted)
         }
     }
@@ -145,12 +146,11 @@ struct SettingsDetail: View {
         Text(text).paragraph(.xs).foregroundStyle(Look.muted)
     }
 
-    private func formats(exporting: Bool) -> some View {
+    private func importFormats() -> some View {
         VStack(alignment: .leading, spacing: 20) {
             format(.calendar, "Calendar Events", "ICS")
             format(.squareCheckBig, "Tasks", "ICS")
             format(.users, "Contacts", "VCF")
-            if exporting { format(.stickyNote, "Notes", "Markdown") }
         }
     }
 

@@ -145,6 +145,9 @@ final class PictureTests: AppTestCase {
                              ("Export", "export"), ("Mobile app", "mobile"), ("Desktop bridge", "desktop"),
                              ("Experimental", "experimental"), ("Report a problem", "report")] {
             app.buttons[page].firstMatch.click()
+            if name == "export" {
+                XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
+            }
             take("settings-" + name)
         }
         app.buttons["Calendar"].click()
