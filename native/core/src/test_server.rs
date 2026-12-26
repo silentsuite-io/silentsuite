@@ -283,6 +283,12 @@ impl TestServer {
         #[derive(Deserialize)]
         struct Body {
             items: Vec<SentItem>,
+            deps: Option<Vec<Dependency>>,
+        }
+        #[derive(Deserialize)]
+        struct Dependency {
+            uid: String,
+            etag: Option<String>,
         }
         if let Some((status, code)) = self.refuses.get() {
             return answer(status, &[("code", code), ("detail", "refused")]);
@@ -297,7 +303,22 @@ impl TestServer {
         if stored.collection.access_level == 0 {
             return answer(403, &[("code", "no_write_access")]);
         }
-        let mut items = decode::<Body>(body).unwrap().items;
+        let Body { mut items, deps } = decode(body).unwrap();
+        let root = &stored.collection.item;
+        for dep in deps.into_iter().flatten() {
+            if dep.uid != root.uid || dep.etag.as_ref() != Some(&root.content.uid) {
+                return answer(409, &[("code", "wrong_etag")]);
+            }
+        }
+        if items.len() == 1 && items[0].uid == root.uid {
+            if items[0].etag.as_ref() != Some(&root.content.uid) {
+                return answer(409, &[("code", "wrong_etag")]);
+            }
+            *clock += 1;
+            stored.changed = *clock;
+            stored.collection.item = items.remove(0);
+            return answer(200, &[]);
+        }
         // What is there already counts as saved.
         items.retain(|item| {
             let now = stored.items.get(&item.uid);
@@ -348,6 +369,13 @@ impl Http for TestServer {
             ["billing", "status-proof"] => proof(),
             ["collection"] => self.create(request.body),
             ["collection", "list_multi"] => self.list_collections(&query, request.body),
+            ["collection", calendar] => {
+                let state = self.state.borrow();
+                match state.collections.get(*calendar) {
+                    Some(stored) => encoded(200, &stored.collection),
+                    None => missing(),
+                }
+            }
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
             ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
@@ -370,6 +398,8 @@ pub(crate) enum Loses {
     Requests,
     /// It is saved, but the app gets no answer.
     Answers,
+    /// A conflict arrives but the answer to the successful retry does not.
+    Confirmation,
     /// What is to be saved arrives only just before the next one.
     Time,
 }
@@ -411,6 +441,13 @@ impl Http for Line {
             Loses::Time if is_save => {
                 let calendar = request.url.path().split('/').nth(4).unwrap();
                 *self.late.borrow_mut() = Some((calendar.to_owned(), request.body.to_vec()));
+                Err(NoAnswer::Unanswered)
+            }
+            Loses::Confirmation if is_save => {
+                let answer = self.server.send(request)?;
+                if answer.status == 409 {
+                    return Ok(answer);
+                }
                 Err(NoAnswer::Unanswered)
             }
             Loses::Answers if is_save => {
@@ -459,6 +496,19 @@ impl Other {
         let collection = collection.unwrap();
         manager.upload(&collection, None).unwrap();
         collection.uid().to_owned()
+    }
+
+    pub(crate) fn change_list(&self, id: &str, name: Option<&str>) {
+        let manager = self.0.collection_manager().unwrap();
+        let mut list = manager.fetch(id, None).unwrap();
+        if let Some(name) = name {
+            let mut meta = list.meta().unwrap();
+            meta.set_name(Some(name));
+            list.set_meta(&meta).unwrap();
+        } else {
+            list.delete().unwrap();
+        }
+        manager.transaction(&list, None).unwrap();
     }
 
     fn items(&self, calendar: &str) -> ItemManager {

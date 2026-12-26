@@ -342,7 +342,7 @@ impl Open {
         };
         // On a full disk it is sent from memory.
         let is_stored = self.store_queue("", &[]);
-        let sent = self.send(&calendar, &items);
+        let sent = self.send(id, &calendar, &items);
         let is_refused = match &sent {
             Ok(Sent::Conflict | Sent::Refused(_)) | Err(_) => true,
             Ok(Sent::Unsent) => !is_stored && self.copy.has_store(),
@@ -479,7 +479,7 @@ impl Open {
             return Ok(());
         }
         let conflict = WaitingState::Conflict;
-        let sent = self.send(&calendar, &items)?;
+        let sent = self.send(id, &calendar, &items)?;
         // Only answers in a row count.
         if self.queue.get(id).is_some_and(|change| change.tries > 0) {
             if let Some(change) = self.queue.edit(id) {
@@ -662,9 +662,54 @@ impl Open {
 
     /// The server takes all items or none, and only if each is still at the revision it is based
     /// on. An error is only the end of the session.
-    fn send(&mut self, calendar: &str, items: &[Item]) -> Attempt<Sent> {
+    fn send(&mut self, id: u32, calendar: &str, items: &[Item]) -> Attempt<Sent> {
+        // A server can accept an item in a deleted list. Bind the transaction to
+        // the list revision we actually read, even for an offline creation.
+        let known = self.collections.get(calendar).ok_or(Failure::Other)?;
+        let root = known.collection.item().map_err(|_| Failure::Other)?;
+        let sent = self.transaction(calendar, items, &root)?;
+        if !matches!(sent, Sent::Conflict) {
+            return Ok(sent);
+        }
+
+        // A rename alone need not lose an edit. Refresh the list and item,
+        // keeping the original item revisions on the single retry.
+        self.hurry();
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|_| Failure::Other)?;
+        let fresh = match manager.fetch(calendar, None) {
+            Err(SdkError::NotFound(_)) => return Ok(Sent::Refused(RefusalReason::NotWritable)),
+            result => result.map_err(|error| self.failure(&error))?,
+        };
+        let verified = contained(|| fresh.verify().unwrap_or(false));
+        if fresh.uid() != calendar || verified != Some(true) {
+            return Err(Failure::Other);
+        }
+        self.admit(std::slice::from_ref(&fresh))?;
+        let kind = self.queue.get(id).ok_or(Failure::Other)?.kind;
+        if fresh.is_deleted()
+            || kind_of(&fresh) != Some(kind)
+            || fresh.access_level() == CollectionAccessLevel::ReadOnly
+            || (kind == Kind::Event && birthdays(&fresh).is_some())
+        {
+            return Ok(Sent::Refused(RefusalReason::NotWritable));
+        }
+        if fresh.etag() == root.etag() {
+            return Ok(Sent::Conflict);
+        }
+        if !matches!(self.find(id, &mut Now::default())?, Found::NotSaved) {
+            return Ok(Sent::Conflict);
+        }
+        let root = fresh.item().map_err(|_| Failure::Other)?;
+        self.transaction(calendar, items, &root)
+    }
+
+    fn transaction(&mut self, calendar: &str, items: &[Item], root: &Item) -> Attempt<Sent> {
         let manager = self.items_of(calendar).map_err(|_| Failure::Other)?;
-        let Err(error) = manager.transaction(items.iter(), None) else {
+        let deps = std::iter::once(root);
+        let Err(error) = manager.transaction_deps(items.iter(), deps, None) else {
             return Ok(Sent::Saved);
         };
         let failure = self.failure(&error);
