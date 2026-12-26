@@ -152,6 +152,28 @@ await Check("closed objects are refused and freed", async () =>
     });
 });
 
+await Check("a timed event ending at midnight stays on its last occupied day", () =>
+{
+    var midnight = new DateTime(2027, 1, 1);
+    var start = midnight.AddHours(-2);
+    var restore = false;
+    DateTime Toggle(DateTime from, DateTime end, bool allDay) =>
+        SilentSuite.Dates.ToggleAllDayEnd(from, end, allDay, ref restore);
+
+    var lastDay = Toggle(start, midnight, true);
+    Equal(new DateTime(2026, 12, 31), lastDay);
+    Equal(midnight, Toggle(start, lastDay, false));
+    Equal(midnight, Toggle(midnight, midnight, true));
+    Equal(midnight, Toggle(midnight, midnight, false));
+    Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), true));
+    Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), false));
+
+    // The user can change the inclusive end date while All day is checked.
+    Equal(lastDay, Toggle(start, midnight, true));
+    Equal(DateTime.MaxValue.Date, Toggle(start, DateTime.MaxValue.Date, false));
+    return Task.CompletedTask;
+});
+
 await Check("overlapping events share the width of the day", () =>
 {
     // Two that overlap, a third that fits below the first, one alone, then two that only touch.

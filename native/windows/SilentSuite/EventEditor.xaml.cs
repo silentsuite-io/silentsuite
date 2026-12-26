@@ -30,6 +30,7 @@ public sealed partial class EventEditor : UserControl
     private readonly Dictionary<Weekday, ToggleButton> weekdays = [];
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
+    private bool restoreMidnight;
     private string? unconfirmedSave;
     private string? replaces;
     private bool sessionEnded;
@@ -95,8 +96,8 @@ public sealed partial class EventEditor : UserControl
         DeleteButton.Visibility = VisibleIf(canWrite && opened is not null);
         if (!canWrite) MakeReadOnly();
 
-        AllDayBox.Checked += (_, _) => ShowFields();
-        AllDayBox.Unchecked += (_, _) => ShowFields();
+        AllDayBox.Checked += (_, _) => OnAllDayChanged();
+        AllDayBox.Unchecked += (_, _) => OnAllDayChanged();
         RepeatBox.SelectionChanged += (_, _) => ShowFields();
         EndsBox.SelectionChanged += (_, _) => ShowFields();
         StartDate.DateChanged += (_, _) => OnStartChanged();
@@ -190,6 +191,14 @@ public sealed partial class EventEditor : UserControl
             control.IsEnabled = false;
         }
         foreach (var button in weekdays.Values) button.IsEnabled = false;
+    }
+
+    private void OnAllDayChanged()
+    {
+        var current = end.Value.ToDateTime();
+        var next = Dates.ToggleAllDayEnd(start.Value.ToDateTime(), current, IsAllDay, ref restoreMidnight);
+        if (next != current) end.Move(next - current);
+        ShowFields();
     }
 
     // The end keeps its distance from the start, and so does the weekday of a weekly event.

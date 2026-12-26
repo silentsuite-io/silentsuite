@@ -18,6 +18,21 @@ internal static class Dates
     public static DateTime ToDateTime(this CivilDateTime time) =>
         time.Date.ToDate().ToDateTime(new TimeOnly(time.Hour, time.Minute, time.Second));
 
+    // The all-day end is inclusive. The picker has no seconds, so remember a midnight
+    // adjustment separately and give the day back when the event gets its times again.
+    public static DateTime ToggleAllDayEnd(DateTime start, DateTime end, bool allDay, ref bool restoreMidnight)
+    {
+        if (allDay)
+        {
+            restoreMidnight = end > start && end.TimeOfDay == TimeSpan.Zero;
+            return restoreMidnight ? end.AddDays(-1) : end;
+        }
+
+        if (!restoreMidnight) return end;
+        restoreMidnight = false;
+        return end.Date == DateTime.MaxValue.Date ? end : end.Date.AddDays(1);
+    }
+
     public static Weekday ToWeekday(this DayOfWeek day) => (Weekday)(((int)day + 6) % 7);
 
     public static DayOfWeek ToDayOfWeek(this Weekday day) => (DayOfWeek)(((int)day + 1) % 7);
