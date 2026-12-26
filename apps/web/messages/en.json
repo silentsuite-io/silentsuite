@@ -1717,6 +1717,7 @@
     "weekly": "Weekly",
     "monthly": "Monthly",
     "keep": "Keep",
+    "weekRetention": "7 days",
     "copies": "{count, plural, one {# copy} other {# copies}}",
     "cannotDelete": "Old copies can’t be deleted in this folder.",
     "accessFolder": "Our server keeps access to this folder so it can upload your encrypted backups. To remove it, switch this off and delete the link in your cloud.",

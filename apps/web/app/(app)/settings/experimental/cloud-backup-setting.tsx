@@ -24,7 +24,7 @@ type Account = NonNullable<ReturnType<typeof useHydratedNativeAccount>>
 const DOCS_URL = 'https://docs.silentsuite.io/user-guide/automatic-backups'
 const INTERVALS = [[1, 'daily'], [7, 'weekly'], [30, 'monthly']] as const
 const COPIES = [7, 14, 30, 60]
-const DEFAULTS: BackupSchedule = { intervalDays: 1, keep: 14 }
+const DEFAULTS: BackupSchedule = { intervalDays: 1, keep: 7 }
 const POLL_MS = 5000
 /** The worker ends a check after two minutes. Far beyond that, it is not running. */
 const CHECK_LIMIT_MS = 10 * 60_000
@@ -251,7 +251,7 @@ function ScheduleFields({ schedule: { intervalDays, keep }, disabled, canDelete 
         <label className={label}>{t('keep')}
           <select className={field} value={keep} disabled={disabled}
             onChange={(e) => onChange({ intervalDays, keep: Number(e.target.value) })}>
-            {copies.map((count) => <option key={count} value={count}>{t('copies', { count })}</option>)}
+            {copies.map((count) => <option key={count} value={count}>{intervalDays === 1 && count === 7 ? t('weekRetention') : t('copies', { count })}</option>)}
           </select>
         </label>
       ) : <p className="self-end text-xs text-[rgb(var(--muted))]">{t('cannotDelete')}</p>}
