@@ -42,6 +42,7 @@ use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 mod changes;
 mod details;
 mod device;
+mod export;
 mod list_edit;
 mod reminders;
 mod settings;
@@ -220,6 +221,8 @@ struct Synced {
     /// How far its items were read.
     stoken: Option<String>,
     items: BTreeMap<String, Item>,
+    /// An unreadable item disappears from the view but must still count in exports.
+    unreadable: HashSet<String>,
     /// While everything is read again: what was here before and has not come again.
     unseen: HashSet<String>,
 }
@@ -800,6 +803,7 @@ impl Open {
             let items = contained(|| self.load_items(&mut synced, &mut shown, &stored.items));
             if items.flatten().is_none() {
                 synced.items.clear();
+                synced.unreadable.clear();
                 synced.stoken = None;
                 shown.items.clear();
                 unread.push(uid.clone());
@@ -881,6 +885,7 @@ impl Open {
         describe(&collection, &mut shown);
         let synced = Synced {
             collection,
+            unreadable: HashSet::new(),
             stoken: stored.stoken.clone(),
             items: BTreeMap::new(),
             unseen: HashSet::new(),
@@ -1055,6 +1060,7 @@ impl Open {
                 Entry::Vacant(new) => {
                     new.insert(Synced {
                         collection,
+                        unreadable: HashSet::new(),
                         stoken: None,
                         items: BTreeMap::new(),
                         unseen: HashSet::new(),
@@ -1120,6 +1126,7 @@ impl Open {
         let Some(list) = list else {
             // The server has forgotten that point, so everything is read again.
             synced.stoken = None;
+            synced.unreadable.clear();
             synced.unseen = synced.items.keys().cloned().collect();
             drop(view);
             self.copy.write(|copy| {
@@ -1154,6 +1161,11 @@ impl Open {
         let synced = &*synced;
         self.copy.write(|copy| {
             write_items(copy, &manager, synced, list.data().iter().map(Item::uid))?;
+            // Keep the cache behind at its previous cursor until every unreadable
+            // item is resolved. Otherwise restarting could silently omit those items.
+            if !synced.unreadable.is_empty() {
+                return Ok(());
+            }
             copy.set_read(uid, synced.stoken.as_deref(), list.done())
         });
         Ok(Page {
@@ -1185,7 +1197,13 @@ impl Open {
 fn take_in(item: &Item, synced: &mut Synced, shown: &mut CollectionView) -> bool {
     let uid = item.uid();
     // An item that cannot be read must not hide the others.
-    let content = content_of(item).filter(|_| !item.is_deleted());
+    let content = content_of(item);
+    if content.is_none() && !item.is_deleted() && shown.kind != Kind::Note {
+        synced.unreadable.insert(uid.to_owned());
+    } else {
+        synced.unreadable.remove(uid);
+    }
+    let content = content.filter(|_| !item.is_deleted());
     let Some(content) = content else {
         synced.items.remove(uid);
         return shown.items.remove(uid).is_some();
