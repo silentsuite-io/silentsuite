@@ -210,7 +210,7 @@ impl Event {
     fn first_times(&self, host: &TimeZone) -> (i64, i64) {
         let zone = self.repeat_zone().map(known_zone);
         let start = self.start.civil().expect("checked when it was read");
-        if let Some(end) = self.end.as_ref().filter(|end| self.all_day && end.is_date()) {
+        if let Some(end) = self.end.as_ref().filter(|e| self.all_day && e.is_date()) {
             return (start, end.civil().expect("checked when it was read").max(start));
         }
         let end = self.end_from(self.start_at(host), host);
