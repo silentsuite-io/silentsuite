@@ -137,7 +137,7 @@ private struct MenuCommands: Commands {
         CommandGroup(after: .textEditing) {
             Button("Find") { state.searchRequests += 1 }
                 .keyboardShortcut("f")
-                .disabled(isOff || (state.area != .tasks && state.area != .contacts && state.area != .calendar))
+                .disabled(isOff || (state.area == .admin || state.area == .settings))
         }
         CommandGroup(after: .toolbar) {
             Button(state.isCollapsed ? "Show Sidebar" : "Hide Sidebar") { state.toggleSidebar(model.settings) }

@@ -24,6 +24,8 @@ final class AppModel {
     /// Those the search finds, which are all without one.
     private(set) var contacts: [ContactEntry] = []
     private(set) var contactsFailed = false
+    private(set) var notebooks: [ItemList] = []
+    private(set) var notesGeneration = 0
 
     /// How many there are in each address book.
     private(set) var contactCounts: [String: Int] = [:]
@@ -119,6 +121,7 @@ final class AppModel {
                 comeUp()
             case .tasks: await readTasks()
             case .contacts: await readContacts()
+            case .notes: notesGeneration += 1
             case .reminders: await reminders.showDue()
             }
         }
@@ -135,6 +138,8 @@ final class AppModel {
             let session = try await client.sessionState()
             // First, because it says whether the account's access is still being asked for.
             await readSync()
+            notebooks = []
+            notesGeneration += 1
             self.session = session
             reminders.follow(session)
             comeUp()
@@ -164,6 +169,16 @@ final class AppModel {
     private func readSync() async {
         sync = try? await client.syncStatus()
         waiting = (try? await client.waitingChanges()) ?? []
+    }
+
+    func readNotebooks() async throws {
+        let generation = notesGeneration
+        let books = try await client.notebooks()
+        guard !Task.isCancelled, generation == notesGeneration else { return }
+        notebooks = books.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
     }
 
     func findTasks(_ search: String) async {

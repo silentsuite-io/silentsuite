@@ -106,6 +106,16 @@ final class PictureTests: AppTestCase {
         for (name, page) in pages.dropLast() {
             app.buttons[page].click()
             take("\(name)-list")
+            if name == "notes" {
+                let field = app.textFields["search"]
+                type("plan", into: field)
+                XCTAssertTrue(text("Empty page", in: app).waitForNonExistence(timeout: 5))
+                take("notes-search")
+                type("no such note", into: field)
+                XCTAssertTrue(text("No matching notes", in: app).waitForExistence(timeout: 5))
+                take("notes-search-none")
+                app.typeKey(.escape, modifierFlags: [])
+            }
         }
         app.buttons["Settings"].firstMatch.click()
         take("app-settings")

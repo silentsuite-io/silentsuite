@@ -81,11 +81,20 @@ final class WindowState {
         didSet {
             if area != oldValue {
                 search = ""
+                notebook = nil
                 preferences?.set(area == .admin ? WindowArea.calendar.rawValue : area.rawValue, forKey: Self.areaKey)
             }
         }
     }
     var search = ""
+    var notebook: String?
+    var hiddenNotebooks: Set<String> = []
+
+    func chooseNotebook(_ id: String) {
+        hiddenNotebooks.remove(id)
+        notebook = notebook == id ? nil : id
+    }
+
     var mode = CalendarMode.week
     var date = Clock.now
     var today = Clock.now
@@ -332,6 +341,8 @@ final class WindowState {
         do {
             try await client.signOut(discardWaitingChanges: discardingChanges)
             hidden = []
+            notebook = nil
+            hiddenNotebooks = []
             search = ""
             date = Clock.now
         } catch CoreError.WaitingChanges(let count) {

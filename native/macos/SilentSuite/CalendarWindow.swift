@@ -62,7 +62,7 @@ struct CalendarWindow: View {
 
     private func skipToContent() {
         switch state.area {
-        case .tasks, .contacts: state.searchRequests += 1
+        case .tasks, .contacts, .notes: state.searchRequests += 1
         default: contentFocused = true
         }
     }
@@ -84,7 +84,14 @@ struct CalendarWindow: View {
             .padding(.bottom, Look.Layout.contentPadding)
         case .tasks: TasksView(model: model, state: state)
         case .contacts: ContactsView(model: model, state: state)
-        case .notes, .admin:
+        case .notes:
+            if model.isLocked {
+                Color.clear
+            } else {
+                // Invalidate both list and preview together after a sync or account change.
+                NotesView(model: model, state: state).id(model.notesGeneration)
+            }
+        case .admin:
             EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.")
                 .focusable()
                 .focused($contentFocused)

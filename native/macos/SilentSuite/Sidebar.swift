@@ -21,7 +21,9 @@ struct Sidebar: View {
                         SmallCalendar(model: model, state: state)
                             .padding(.top, 1)
                             .overlay(alignment: .top) { Look.border.frame(height: 1) }
-                        if let words = state.area.words {
+                        if state.area == .notes && !model.isLocked {
+                            NotebookPanel(books: model.notebooks, state: state)
+                        } else if let words = state.area.words {
                             ListPanel(model: model, state: state, words: words)
                         }
                         Look.border.frame(height: 1)
@@ -161,11 +163,7 @@ extension WindowArea {
                   delete: "Delete address book",
                   onlyAdmin: "Only an admin of this shared address book can delete it.",
                   another: "Create another address book before deleting.")
-        case .notes:
-            Words(title: "Notebooks", add: "Add notebook", theDefault: "Default notebook", delete: "Delete notebook",
-                  onlyAdmin: "Only an admin of this shared notebook can delete it.",
-                  another: "Create another notebook before deleting.")
-        case .admin, .settings: nil
+        case .notes, .admin, .settings: nil
         }
     }
 }
@@ -309,5 +307,61 @@ private struct ColorBox: ToggleStyle {
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
         }
+    }
+}
+
+/// Hiding a notebook excludes it from both the list and local search.
+private struct NotebookPanel: View {
+    let books: [ItemList]
+    let state: WindowState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Notebooks").textCase(.uppercase).tracking(0.5)
+                .line(.px10, .semibold).foregroundStyle(Look.muted)
+                .accessibilityAddTraits(.isHeader)
+            Button { state.notebook = nil } label: {
+                HStack(spacing: 8) {
+                    Icon(.layers, 14)
+                    Text("All notebooks").line(.xs, .medium)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+                .contentShape(.rect)
+                .focusMark()
+            }
+            .buttonStyle(Bare())
+            .foregroundStyle(state.notebook == nil ? Look.primaryText : Look.foreground)
+            .background(state.notebook == nil ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
+            .accessibilityAddTraits(state.notebook == nil ? .isSelected : [])
+            ForEach(books, id: \.id) { book in
+                let selected = state.notebook == book.id
+                let visible = !state.hiddenNotebooks.contains(book.id)
+                HStack(spacing: 8) {
+                    Toggle(book.name, isOn: Binding(get: { visible }, set: { shown in
+                        if shown {
+                            state.hiddenNotebooks.remove(book.id)
+                        } else {
+                            state.hiddenNotebooks.insert(book.id)
+                            if selected { state.notebook = nil }
+                        }
+                    }))
+                    .toggleStyle(ColorBox(color: Color(hex: book.color)))
+                    Button { state.chooseNotebook(book.id) } label: {
+                        Text(book.name).line(.xs, selected ? .medium : .normal)
+                            .foregroundStyle(selected ? Look.primaryText : visible ? Look.foreground : Look.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                            .focusMark()
+                    }
+                    .buttonStyle(Bare())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                .padding(4)
+                .background(selected ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
