@@ -435,10 +435,14 @@ export function generateLastingVTimezone(tzid: string, zone: string, firstYear: 
   }
   for (const changes of groups.values()) {
     const tail = yearlyTail(changes, endYear - 1);
-    const [first, ...others] = tail ? changes.slice(0, tail.start) : changes;
+    const listed = tail ? changes.slice(0, tail.start) : changes;
+    const first = listed[0];
     if (first) {
-      const dates = others.map(({ at, before }) => civilValue(at + before, true));
-      lines.push(...observance(first, dates.length ? [`RDATE:${dates.join(',')}`] : []));
+      // ical.js 2.2.1 reads only the first value per RDATE and skips DTSTART when RDATE is present.
+      const dates = listed.length > 1
+        ? listed.map(({ at, before }) => `RDATE:${civilValue(at + before, true)}`)
+        : [];
+      lines.push(...observance(first, dates));
     }
     if (tail) lines.push(...observance(changes[tail.start]!, [tail.rule]));
   }

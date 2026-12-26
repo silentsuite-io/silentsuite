@@ -227,9 +227,18 @@ describe('invitation file', () => {
     expect(tz.filter((line) => line.startsWith('BEGIN:')).length).toBeLessThan(10);
     // New York moved its changes in 2007: dates before, rules after.
     const newYork = generateLastingVTimezone('America/New_York', 'America/New_York', 2026);
-    expect(newYork.filter((line) => line.startsWith('RDATE'))).toHaveLength(2);
+    expect(newYork.filter((line) => line.startsWith('RDATE'))).toHaveLength(14);
     const rule = newYork.indexOf('RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU');
     expect(newYork[rule - 3]).toBe('DTSTART:20070311T020000');
+  });
+
+  it('lists every clock change separately, including the first, for readers that use one date per RDATE', () => {
+    const zone = generateLastingVTimezone('America/Sao_Paulo', 'America/Sao_Paulo', 2026);
+    const dates = zone.filter((line) => line.startsWith('RDATE:'));
+    expect(dates).toContain('RDATE:20190217T000000');
+    for (const date of dates) expect(date).toMatch(/^RDATE:\d{8}T\d{6}$/);
+    expect(dates).toContain('RDATE:20000227T000000');
+    expect(dates).toContain('RDATE:20001008T000000');
   });
 
   it('writes a removed guest a cancellation of their place only, without notes or RSVP', () => {
