@@ -15,6 +15,7 @@ export interface VEvent {
   duration?: string;
   summary?: string;
   description?: string;
+  descriptionLine?: string;
   location?: string;
   rrule?: string;
   exdate?: string[];
@@ -309,6 +310,8 @@ export function parseVEvent(ical: string): VEvent {
         break;
       case 'DESCRIPTION':
         event.description = unescapeText(prop.value);
+        if (prop.params['ALTREP']) event.descriptionLine = line;
+        else delete event.descriptionLine;
         break;
       case 'LOCATION':
         event.location = unescapeText(prop.value);
@@ -404,7 +407,15 @@ export function generateVEvent(event: VEvent): string {
 
   if (event.duration) lines.push(foldLine(`DURATION:${event.duration}`));
   if (event.summary) lines.push(foldLine(`SUMMARY:${escapeText(event.summary)}`));
-  if (event.description) lines.push(foldLine(`DESCRIPTION:${escapeText(event.description)}`));
+  // Other editors can supply HTML alongside the text. An edit to the text invalidates that copy.
+  const original = event.descriptionLine;
+  const property = isRetainableProperty(original, null) ? parseProperty(original) : undefined;
+  if (original && property?.name === 'DESCRIPTION' && property.params['ALTREP']
+      && unescapeText(property.value) === event.description) {
+    lines.push(foldLine(original));
+  } else if (event.description) {
+    lines.push(foldLine(`DESCRIPTION:${escapeText(event.description)}`));
+  }
   if (event.location) lines.push(foldLine(`LOCATION:${escapeText(event.location)}`));
   if (event.rrule) lines.push(foldLine(`RRULE:${event.rrule}`));
 

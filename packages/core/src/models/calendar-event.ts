@@ -11,6 +11,7 @@ export interface CalendarEvent {
   uid: string;
   title: string;
   description: string;
+  descriptionLine?: string;
   location: string;
   startDate: Date;
   endDate: Date;
@@ -343,7 +344,8 @@ export function toVEvent(event: CalendarEvent): string {
     dtend: keepDuration ? undefined : formatTimed(event.endDate),
     duration: keepDuration ? event.duration : undefined,
     summary: event.title,
-    description: event.description || undefined,
+    description: event.description,
+    descriptionLine: event.descriptionLine,
     location: event.location || undefined,
     rrule: event.recurrenceRule ?? undefined,
     exdate:
@@ -446,6 +448,7 @@ function readVEvent(veventStr: string): CalendarEvent {
     uid: vevent.uid,
     title: vevent.summary ?? '',
     description: vevent.description ?? '',
+    ...(vevent.descriptionLine ? { descriptionLine: vevent.descriptionLine } : {}),
     location: vevent.location ?? '',
     startDate: startParsed.date,
     endDate: endParsed.date,

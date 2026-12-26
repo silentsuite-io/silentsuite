@@ -194,6 +194,7 @@ function withOccurrenceWallClock(base: CalendarEvent, master: CalendarEvent, ins
  * separately. VTIMEZONE blocks still describe the copy's TZID and stay.
  */
 const WITHOUT_RETAINED_CONTENT = {
+  descriptionLine: undefined,
   unknownProperties: undefined,
   unknownComponents: undefined,
   overrides: undefined,
