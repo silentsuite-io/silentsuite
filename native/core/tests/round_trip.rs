@@ -489,9 +489,15 @@ fn dates_without_a_rule_are_read_only(app: &Writer) {
         let mut moved = opened.draft.clone();
         moved.span = draft(&app.calendar, "Extra date", 2).span;
         let update = client.update_event(id.clone(), rev.clone(), moved, scope);
-        assert!(matches!(block_on(update), Err(CoreError::Unsupported { .. })));
+        assert!(matches!(
+            block_on(update),
+            Err(CoreError::Unsupported { .. })
+        ));
         let delete = client.delete_event(id, rev, scope);
-        assert!(matches!(block_on(delete), Err(CoreError::Unsupported { .. })));
+        assert!(matches!(
+            block_on(delete),
+            Err(CoreError::Unsupported { .. })
+        ));
     }
     assert_eq!(stored_with("SUMMARY:Extra date")["content"], content);
     other_client(WRITER, &["delete", &uid], "");
