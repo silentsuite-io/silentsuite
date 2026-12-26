@@ -10,6 +10,29 @@ using SilentSuite.Core;
 var today = new CivilDate(2026, 12, 24);
 var failed = 0;
 
+await Check("preferences affect calendar dates and task groups and can be sent", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    try
+    {
+        var settings = await core.Settings();
+        Equal("15", settings.DefaultReminder);
+        Equal(true, settings.Loaded);
+        await core.ChangeSetting("firstDayOfWeek", "sunday");
+        await core.ChangeSetting("timeFormat", "24h");
+        await core.ChangeSetting("tasksCancelledExpanded", "true");
+        SilentSuite.Dates.Settings = await core.ChangeSetting("dateFormat", "DD.MM.YYYY");
+        Equal(true, SilentSuite.Dates.Settings.TasksCancelledExpanded);
+        Equal(true, SilentSuite.Dates.Settings.Unsent);
+        Equal(new DateOnly(2026, 12, 20), SilentSuite.Dates.StartOfWeek(new DateOnly(2026, 12, 24)));
+        Equal("24.12.2026", SilentSuite.Dates.Date(new DateOnly(2026, 12, 24), "d"));
+        Equal("13:05", SilentSuite.Dates.Time(new DateTime(2026, 12, 24, 13, 5, 0)));
+        Equal(ListStatus.Done, await core.SendSettings());
+        Equal(false, (await core.Settings()).Unsent);
+    }
+    finally { SilentSuite.Dates.Settings = null; }
+});
+
 await Check("text and lists arrive intact", async () =>
 {
     using var core = CoreClient.Fake(today);

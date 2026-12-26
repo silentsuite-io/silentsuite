@@ -107,6 +107,7 @@ function Assert-Disk([string[]] $More) {
     $names = @($files | Where-Object { $_.FullName -notlike '*\collection-keys\*' } | ForEach-Object {
             switch -Wildcard ($_.FullName) {
                 '*\offline\*.db*' { 'copy' }
+                '*\offline\*.device' { 'device' }
                 '*\offline\*.wipe' { 'wipe' }
                 default { Split-Path $_ -Leaf }
             }
@@ -157,12 +158,15 @@ Check 'a real account from sign-in to sign-out' {
     Wait-Closed
     Wait-Event 'Made here' | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Made here').Count -eq 1) 'the new event on the server'
+    Assert ((Get-Stored 'SUMMARY:Made here').content.Contains('TRIGGER:-PT15M')) 'stored default alarm'
     Open-Event 'Made here'
+    Assert (-not (Find-Id 'ReminderBox')) 'editing cannot add a second default alarm'
     Save-As 'Changed here'
     Wait-Closed
     Wait-Event 'Changed here' | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Changed here').Count -eq 1) 'the change on the server'
     Assert (-not (Get-Stored 'SUMMARY:Made here')) 'the same event on the server'
+    Assert ((Get-Stored 'SUMMARY:Changed here').content.Contains('TRIGGER:-PT15M')) 'existing alarm preserved'
     Open-Event 'Changed here'
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
@@ -395,7 +399,7 @@ Check 'tasks with a real account, which the other client reads whole' {
     Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
     Wait-NoLine 'Milk'
     Wait-Stored 'STATUS:COMPLETED' 'tasks'
-    Toggle-Element (Wait-Id 'CompletedButton')
+    if (-not (Test-On 'CompletedButton')) { Toggle-Element (Wait-Id 'CompletedButton') }
     Wait-Line 'Milk' | Out-Null
     Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
     Wait-Stored 'STATUS:NEEDS-ACTION' 'tasks'
@@ -494,7 +498,7 @@ Set-Content $lose 'everything'
 $ready = { Wait-For 'the sync to say so' { (Get-Sync).StartsWith('Offline') } | Out-Null }
 Check 'tasks and contacts without a connection' {
     Open-Section 'Tasks'
-    Toggle-Element (Wait-Id 'CompletedButton')
+    if (-not (Test-On 'CompletedButton')) { Toggle-Element (Wait-Id 'CompletedButton') }
     # Done, not done, done. Each click counts.
     foreach ($state in 'On', 'Off', 'On') {
         Toggle-Element (Wait-Name 'Milk' $types::CheckBox)
@@ -526,14 +530,17 @@ Check 'tasks and contacts without a connection' {
     Wait-NoLine 'Old Card'
     Wait-For 'the count' { (Get-Sync) -match '^Offline \(\d+ queued\)' } | Out-Null
     Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
-    Assert-Disk 'copy', 'session'
+    Assert-Disk 'copy', 'session', 'device'
     # All of it is stored, so the window closes without a question.
 }
 
 Check 'tasks and contacts that wait outlast a restart and are sent once' {
     Open-Section 'Tasks'
     Wait-Line 'Made offline' | Out-Null
-    Assert (-not (Get-Lines 'Milk')) 'the task that was done is done'
+    Wait-Line 'Milk' | Out-Null
+    Assert (Test-On 'CompletedButton') 'completed tasks stay expanded after restart'
+    Toggle-Element (Wait-Id 'CompletedButton')
+    Wait-NoLine 'Milk'
     Assert (-not (Get-Lines 'Old errand')) 'the deleted task is still gone'
     Open-Section 'Contacts'
     Wait-Line 'Joan Offline' | Out-Null
@@ -566,7 +573,7 @@ function Add-Line([string] $List, [string] $Uid, [string] $Line, [string] $End) 
 $ready = { Wait-Synced }
 Check 'a task and a contact that another client changed at the same time keep both changes' {
     Open-Section 'Tasks'
-    Toggle-Element (Wait-Id 'CompletedButton')
+    if (-not (Test-On 'CompletedButton')) { Toggle-Element (Wait-Id 'CompletedButton') }
     Set-Content $lose 'changes'
     Open-Line 'Milk' 'TitleBox'
     Set-Text 'TitleBox' 'Oat milk'
@@ -734,6 +741,21 @@ Check 'the next sign-in stores the session again' {
     Send-RecoveryCode $script:codes[5]
     Wait-Event 'Kept' | Out-Null
     Assert-Disk 'copy', 'session'
+    Choose-Page 'Settings'
+    Invoke-Element (Wait-Id 'SettingsSecurity')
+    Assert (-not (Find-Name 'Copy fingerprint')) 'copy unavailable before reveal'
+    Invoke-Element (Wait-Name 'Reveal fingerprint' $types::Button)
+    Wait-Name 'Copy fingerprint' $types::Button | Out-Null
+    Invoke-Element (Wait-Name 'Hide fingerprint' $types::Button)
+    Wait-For 'fingerprint hidden again' { -not (Find-Name 'Copy fingerprint') } | Out-Null
+    if (Find-Name 'Back to Settings') { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
+    Invoke-Element (Wait-Id 'SettingsAccount')
+    Wait-For 'server preferences loaded' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+    Select-Item 'dayStartHour' '08:00'
+    Wait-Name 'Changes saved on this device only.' | Out-Null
+    Invoke-Element (Wait-Id 'SendSettings')
+    Wait-For 'settings confirmed' { -not (Find-Name 'Changes saved on this device only.') } | Out-Null
+    Assert-Disk 'copy', 'session', 'device'
 }
 
 # While another program has the file open like this, it can be read but not deleted.

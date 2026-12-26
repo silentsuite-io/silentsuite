@@ -243,8 +243,9 @@ internal sealed partial record NoteLine(string Id, string Revision, string Title
             var instant = DateTimeOffset.FromUnixTimeMilliseconds(note.EditedMs);
             var local = TimeZoneInfo.TryFindSystemTimeZoneById(Dates.Zone, out var zone)
                 ? TimeZoneInfo.ConvertTime(instant, zone).DateTime : instant.LocalDateTime;
-            edited = local.ToString(DateOnly.FromDateTime(local) == Dates.Today ? "t"
-                : local.Year == Dates.Today.Year ? "MMM d" : "MMM d, yyyy");
+            var day = DateOnly.FromDateTime(local);
+            edited = day == Dates.Today ? Dates.Time(local)
+                : Dates.Date(day, local.Year == Dates.Today.Year ? "MMM d" : "MMM d, yyyy");
         }
         var title = string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title;
         var excerpt = string.Join(" ", note.Excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

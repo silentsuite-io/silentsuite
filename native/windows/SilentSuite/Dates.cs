@@ -10,11 +10,25 @@ internal static class Dates
     private static DateTime? stopped;
     private static string? otherZone;
 
-    public static DateTime Now => stopped ?? DateTime.Now;
+    internal static DesktopSettings? Settings { get; set; }
+    public static bool Uses24Hours => Settings?.TimeFormat == "24h";
+    public static DayOfWeek FirstDay => Settings?.FirstDayOfWeek == "sunday" ? DayOfWeek.Sunday : DayOfWeek.Monday;
+    public static DateTime Now
+    {
+        get
+        {
+            if (Settings?.DefaultTimezone is not { } target || target == "system"
+                || !TimeZoneInfo.TryFindSystemTimeZoneById(target, out var zone)) return stopped ?? DateTime.Now;
+            if (stopped is { } demo && otherZone is not null && TimeZoneInfo.TryFindSystemTimeZoneById(otherZone, out var source))
+                return TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(demo, DateTimeKind.Unspecified), source, zone);
+            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
+        }
+    }
 
     public static DateOnly Today => DateOnly.FromDateTime(Now);
 
-    public static string Zone => otherZone ?? SilentsuiteCoreMethods.DeviceZone();
+    public static string Zone => Settings?.DefaultTimezone is { } zone && zone != "system"
+        ? zone : otherZone ?? SilentsuiteCoreMethods.DeviceZone();
 
     public static void StopTheClock(string? time, string? zone) =>
         (stopped, otherZone) = (time is null ? null : DateTime.Parse(time, CultureInfo.InvariantCulture), zone);
@@ -54,13 +68,12 @@ internal static class Dates
 
     public static string Name(DateOnly day)
     {
-        var culture = CultureInfo.CurrentCulture;
         return (day.DayNumber - Today.DayNumber) switch
         {
             -1 => "Yesterday",
             0 => "Today",
             1 => "Tomorrow",
-            _ => day.ToString(day.Year == Today.Year ? "M" : "d", culture),
+            _ => Date(day, day.Year == Today.Year ? "M" : "d"),
         };
     }
 
@@ -72,12 +85,24 @@ internal static class Dates
         _ => "",
     };
 
-    public static string Time(CivilDateTime time) => time.ToDateTime().ToString("t", CultureInfo.CurrentCulture);
+    public static string Time(DateTime value) => value.ToString(Uses24Hours ? "HH:mm" : "h:mm tt", CultureInfo.CurrentCulture);
+
+    public static string Date(DateOnly day, string fallback) => Settings?.DateFormat switch
+    {
+        "DD/MM/YYYY" => day.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+        "MM/DD/YYYY" => day.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture),
+        "DD.MM.YYYY" => day.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
+        "YYYY/MM/DD" => day.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture),
+        "YYYY-MM-DD" => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        _ => day.ToString(fallback, CultureInfo.CurrentCulture),
+    };
+
+    public static string Time(CivilDateTime time) => Time(time.ToDateTime());
 
     // The first day, in the user's week, of the week that holds `day`.
     public static DateOnly StartOfWeek(DateOnly day)
     {
-        var first = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        var first = FirstDay;
         return day.AddDays(-(((int)day.DayOfWeek - (int)first + 7) % 7));
     }
 }

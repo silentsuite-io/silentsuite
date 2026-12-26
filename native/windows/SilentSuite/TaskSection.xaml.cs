@@ -60,9 +60,11 @@ public sealed partial class TaskSection : Section
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
         var showsCompleted = CompletedButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
+        var showsCancelled = CancelledButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
         var now = tasks
             .Where(task => shown.ContainsKey(task.ListId))
-            .Where(task => showsCompleted || task.Group is not (TaskGroup.Completed or TaskGroup.Cancelled))
+            .Where(task => (showsCompleted || task.Group != TaskGroup.Completed)
+                && (showsCancelled || task.Group != TaskGroup.Cancelled))
             .ToLookup(task => task.Group);
         Lines.KeepFocus(List, () =>
         {
@@ -152,7 +154,27 @@ public sealed partial class TaskSection : Section
         if (!Page.IsEditing) SearchBox.Focus(FocusState.Keyboard);
     }
 
-    private void OnCompleted(object sender, RoutedEventArgs e) => ShowItems();
+    internal void SavingPreferences(bool saving)
+    {
+        CompletedButton.IsEnabled = CancelledButton.IsEnabled = !saving;
+        if (!saving && Dates.Settings is { } settings) ApplySettings(settings);
+    }
+
+    internal void ApplySettings(DesktopSettings settings)
+    {
+        CompletedButton.IsChecked = settings.TasksCompletedExpanded;
+        CancelledButton.IsChecked = settings.TasksCancelledExpanded;
+        OnTimeChanged();
+    }
+
+    private void OnCompleted(object sender, RoutedEventArgs e)
+    {
+        var completed = ReferenceEquals(sender, CompletedButton);
+        var button = completed ? CompletedButton : CancelledButton;
+        Page.ChangeSetting(completed ? "tasksCompletedExpanded" : "tasksCancelledExpanded",
+            button.IsChecked == true ? "true" : "false");
+        ShowItems();
+    }
 }
 
 internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollection<TaskLine>

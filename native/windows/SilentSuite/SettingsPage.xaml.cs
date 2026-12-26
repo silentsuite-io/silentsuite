@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SilentSuite.Core;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace SilentSuite;
 
@@ -16,8 +17,20 @@ public sealed partial class SettingsPage : UserControl
     private bool narrow;
     private bool overview;
 
-    internal SettingsPage(SessionState session, Action reminders)
+    private readonly MainPage page;
+    private readonly Dictionary<string, ComboBox> fields = [];
+    private readonly Button send = new() { Content = "Send settings" };
+    private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap };
+    private bool filling;
+    private bool signedIn;
+    private bool busy;
+    private readonly CoreClient core;
+    private int detailRequest;
+
+    internal SettingsPage(CoreClient core, MainPage page, SessionState session, Action reminders)
     {
+        this.core = core;
+        this.page = page;
         this.reminders = reminders;
         InitializeComponent();
         var (user, server, hosted) = session switch
@@ -38,23 +51,162 @@ public sealed partial class SettingsPage : UserControl
         Value(Profile, "Member since", "—");
         status = Value(Profile, "Status", "");
         Value(Profile, "Connected server", server);
-        SetSession(session);
-        var format = CultureInfo.CurrentCulture.DateTimeFormat;
         Value(Preferences, "Language", "English");
-        Value(Preferences, "Time format", new TimeOnly(19, 0).ToString("t"));
-        Value(Preferences, "First day of week", format.GetDayName(format.FirstDayOfWeek));
-        Value(Preferences, "Time zone", Dates.Zone);
-        Value(Preferences, "Date format", Dates.Today.ToString("d"));
+        AddChoice("timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
+        AddChoice("firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
+        AddChoice("defaultReminder", "Default reminder", EventForm.ReminderOptions);
+        AddChoice("defaultTimezone", "Time zone", [("system", "System default")]);
+        string[] formats = ["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"];
+        AddChoice("dateFormat", "Date format", formats.Select(f => (f, f)).Prepend(("system", "System default")));
+        AddChoice("dayStartHour", "Day starts", Hours(0));
+        AddChoice("dayEndHour", "Day ends", Hours(1));
+        AutomationProperties.SetAutomationId(send, "SendSettings");
+        AutomationProperties.SetLiveSetting(notice, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        send.Click += (_, _) => page.SendSettings();
+        Preferences.Children.Add(notice);
+        Preferences.Children.Add(send);
+        SetSession(session);
         Show();
+        Unloaded += (_, _) => ClearDetails();
+        Loaded += (_, _) => page.Try(async () =>
+        {
+            ShowDetails();
+            page.ReadSettings();
+            var zones = await core.TimeZones();
+            if (!IsLoaded || fields["defaultTimezone"].Items.Count > 1) return;
+            foreach (var zone in zones)
+                fields["defaultTimezone"].Items.Add(new ComboBoxItem { Content = zone, Tag = zone });
+            ShowValues();
+        });
     }
 
-    internal void SetSession(SessionState session) => status.Text = session switch
+    private static IEnumerable<(string, string)> Hours(int start) =>
+        Enumerable.Range(start, 24).Select(h => (h.ToString(CultureInfo.InvariantCulture), $"{h:00}:00"));
+
+    private void AddChoice(string key, string label, IEnumerable<(string Value, string Label)> choices)
     {
-        SessionState.Ended => "Session ended",
-        SessionState.SignedIn { Hosted: true } => "Hosted",
-        SessionState.SignedIn => "Self-Hosted",
-        _ => "—",
-    };
+        var box = new ComboBox { Header = label, Width = 240 };
+        AutomationProperties.SetAutomationId(box, key);
+        AutomationProperties.SetName(box, label);
+        foreach (var (value, text) in choices)
+            box.Items.Add(new ComboBoxItem { Content = text, Tag = value });
+        box.SelectionChanged += (_, _) =>
+        {
+            if (!filling && box.IsEnabled && box.SelectedItem is ComboBoxItem { Tag: string value })
+                page.ChangeSetting(key, value);
+        };
+        fields.Add(key, box);
+        Preferences.Children.Add(box);
+    }
+
+    internal void Busy(bool value)
+    {
+        busy = value;
+        ShowValues();
+    }
+
+    internal void ShowValues()
+    {
+        var settings = Dates.Settings;
+        var enabled = !busy && signedIn && settings is not null;
+        send.Visibility = page.CanManageLists ? Visibility.Visible : Visibility.Collapsed;
+        send.IsEnabled = enabled && settings?.Unsent == true;
+        notice.Text = settings is null ? "Settings unavailable." : settings.Unsent
+            ? "Changes saved on this device only." : settings.Loaded ? "" : "Showing local settings.";
+        filling = true;
+        foreach (var (key, box) in fields)
+        {
+            var bounds = key is "dayStartHour" or "dayEndHour";
+            box.IsEnabled = enabled && (!bounds || page.HasDayBounds);
+            if (settings is null) continue;
+            var value = key switch
+            {
+                "timeFormat" => settings.TimeFormat,
+                "firstDayOfWeek" => settings.FirstDayOfWeek,
+                "defaultReminder" => settings.DefaultReminder,
+                "defaultTimezone" => settings.DefaultTimezone,
+                "dateFormat" => settings.DateFormat,
+                "dayStartHour" => settings.DayStartHour.ToString(CultureInfo.InvariantCulture),
+                _ => settings.DayEndHour.ToString(CultureInfo.InvariantCulture),
+            };
+            foreach (ComboBoxItem item in box.Items)
+            {
+                if (bounds)
+                {
+                    var hour = uint.Parse((string)item.Tag, CultureInfo.InvariantCulture);
+                    item.IsEnabled = key == "dayStartHour" ? hour < settings.DayEndHour : hour > settings.DayStartHour;
+                }
+                if (Equals(item.Tag, value)) box.SelectedItem = item;
+            }
+        }
+        filling = false;
+    }
+
+    internal void SetSession(SessionState session)
+    {
+        signedIn = session is SessionState.SignedIn;
+        status.Text = session switch
+        {
+            SessionState.Ended => "Session ended",
+            SessionState.SignedIn { Hosted: true } => "Hosted",
+            SessionState.SignedIn => "Self-Hosted",
+            _ => "—",
+        };
+        ShowValues();
+        ShowDetails();
+    }
+
+    private void ClearDetails()
+    {
+        detailRequest++;
+        AccountDetails.Children.Clear();
+    }
+
+    internal void ShowDetails()
+    {
+        ClearDetails();
+        if (!IsLoaded || overview || !signedIn || page.IsLocked || selected is not ("Security" or "Subscription")) return;
+        var request = detailRequest;
+        page.Try(async () =>
+        {
+            var account = await core.AccountDetails();
+            if (request != detailRequest || !IsLoaded || page.IsLocked) return;
+            if (selected == "Subscription")
+            {
+                if (account.Plan is { } plan) Value(AccountDetails, "Plan", plan == "premium" ? "Premium" : "Free");
+                if (account.StoragePercent is { } used) Value(AccountDetails, "Storage used", $"{used}%");
+                if (account.TrialDaysLeft is { } days) Value(AccountDetails, "Trial days left", days.ToString());
+                return;
+            }
+            if (account.Fingerprint is not { Length: > 0 } fingerprint) return;
+            var reveal = new Button { Content = "Reveal fingerprint" };
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var copy = new Button { Content = "Copy fingerprint", Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(text, "Fingerprint");
+            reveal.Click += (_, _) =>
+            {
+                if (request != detailRequest || !IsLoaded || page.IsLocked) return;
+                var show = text.Text.Length == 0;
+                text.Text = show ? fingerprint : "";
+                reveal.Content = show ? "Hide fingerprint" : "Reveal fingerprint";
+                copy.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            };
+            copy.Click += (_, _) =>
+            {
+                if (request != detailRequest || !IsLoaded || page.IsLocked || text.Text.Length == 0) return;
+                try
+                {
+                    var data = new DataPackage();
+                    data.SetText(fingerprint);
+                    Clipboard.SetContent(data);
+                }
+                catch (Exception) { page.Tell("Could not copy the fingerprint."); }
+            };
+            AccountDetails.Children.Add(reveal);
+            AccountDetails.Children.Add(text);
+            AccountDetails.Children.Add(copy);
+        });
+    }
 
     private TextBlock Value(StackPanel card, string label, string value)
     {
@@ -134,5 +286,6 @@ public sealed partial class SettingsPage : UserControl
         SectionTitle.Text = selected;
         Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         Scroll.ChangeView(null, 0, null, true);
+        ShowDetails();
     }
 }

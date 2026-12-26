@@ -65,6 +65,7 @@
           </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
             <TextBlock x:Name="SectionTitle" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+            <StackPanel x:Name="AccountDetails" Spacing="8" />
             <TextBlock x:Name="Description" TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
           </StackPanel>
         </StackPanel>

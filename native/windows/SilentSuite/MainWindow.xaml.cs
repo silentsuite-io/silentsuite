@@ -148,6 +148,7 @@ public sealed partial class MainWindow : Window
         if (session is SessionState.SignedOut)
         {
             main = null;
+            Dates.Settings = null;
             Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
             ShowTitle();
             // The next account starts without them.
@@ -166,6 +167,7 @@ public sealed partial class MainWindow : Window
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
             isBlockTold = false;
+            Dates.Settings = null;
             main = new MainPage(core, reminders, choices, SignInAgain);
             main.Renamed += ShowTitle;
             main.Locked += ShowIfHidden;

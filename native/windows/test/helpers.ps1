@@ -267,9 +267,14 @@ function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
 
 # --- Reminders, and the app without a window
 
-function Open-Settings {
+function Open-Preferences {
     Choose-Account 'Account settings'
     if (-not (Find-Id 'RemindersButton')) { Invoke-Element (Wait-Id 'SettingsAccount') }
+    Wait-Id 'RemindersButton' | Out-Null
+}
+
+function Open-Settings {
+    Open-Preferences
     Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
 }

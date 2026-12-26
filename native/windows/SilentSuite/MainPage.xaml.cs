@@ -52,6 +52,7 @@ public sealed partial class MainPage : UserControl
             [Place.Contacts] = new ContactSection(core, this),
         };
         ShowSidebar(calendar);
+        Loaded += (_, _) => ReadSettings();
         Top.SyncRequested += () => Try(core.SyncNow);
         Top.ThemeChosen += theme => choices.Theme = theme;
         Top.SettingsRequested += () => Side.Choose(Place.Settings);
@@ -114,7 +115,7 @@ public sealed partial class MainPage : UserControl
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
-    internal bool IsSaving => Editor?.IsSaving == true;
+    internal bool IsSaving => savingSettings || Editor?.IsSaving == true;
     internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
 
     internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
@@ -141,7 +142,12 @@ public sealed partial class MainPage : UserControl
         Side.AllowListCreation(CanManageLists);
         if (SectionArea.Content is SettingsPage settings) settings.SetSession(session);
         ShowAccount();
-        if (session is SessionState.SignedIn) Editor?.OnSignedIn();
+        if (session is SessionState.SignedIn)
+        {
+            Editor?.OnSignedIn();
+            if (IsLoaded && Dates.Settings is null) ReadSettings();
+        }
+        else settingsRequest++;
     }
 
     private void ShowAccount()
@@ -199,13 +205,20 @@ public sealed partial class MainPage : UserControl
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
+            if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
             ShowAccount();
             if (IsLocked) Locked?.Invoke();
+            else if (IsLoaded && Dates.Settings is null) ReadSettings();
         }
         waiting = await core.WaitingChanges();
         Top.ShowSync(status, needsAnswer: waiting.Any(change => change.State is not WaitingState.Waiting));
         // Each try to sync without a connection begins as if there was one.
-        if (!syncing) isOffline = status.Phase == SyncPhase.Offline;
+        if (!syncing)
+        {
+            var wasOffline = isOffline;
+            isOffline = status.Phase == SyncPhase.Offline;
+            if (IsLoaded && wasOffline && !isOffline && !HasDayBounds) ReadSettings();
+        }
         // Without a connection it is no news that changes wait. While locked, nothing can be done.
         Waiting.Show(copyState == OfflineCopy.Locked ? []
             : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting)]);
@@ -249,8 +262,15 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (savingSettings) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!await LeaveNote()) return;
-        if (!await Messages.Confirm(XamlRoot, "Log out?", "Your data is removed from this device.", "Log out")) return;
+        var warning = Dates.Settings switch
+        {
+            { Unsent: true } => "Logging out discards unsent settings and removes your data from this device.",
+            null => "Settings could not be verified. Logging out discards any unsent settings and removes your data from this device.",
+            _ => "Your data is removed from this device.",
+        };
+        if (!await Messages.Confirm(XamlRoot, "Log out?", warning, "Log out")) return;
         try
         {
             await core.SignOut(discardWaitingChanges: false);
@@ -415,7 +435,7 @@ public sealed partial class MainPage : UserControl
         place = chosen;
         Problem.IsOpen = false;
         SectionArea.Content = Current is { } section ? section
-            : place == Place.Settings ? new SettingsPage(session, OpenReminders) : new NotYetView(place);
+            : place == Place.Settings ? new SettingsPage(core, this, session, OpenReminders) : new NotYetView(place);
         Top.Title = place.Title;
         ShowLists();
         ShowAccount();

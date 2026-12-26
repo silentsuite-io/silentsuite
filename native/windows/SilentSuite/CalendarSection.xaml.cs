@@ -87,7 +87,7 @@ public sealed partial class CalendarSection : Section
         if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
         // The occurrence and the draft fit this version. Without one the next save is a conflict.
         if (details is not null) details = details with { Revision = kept.Revision ?? "" };
-        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced);
+        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced, keptDraft: true);
     }
 
     private protected override async Task LoadItems()
@@ -173,6 +173,8 @@ public sealed partial class CalendarSection : Section
         Shown?.Invoke();
         Page.Try(LoadItems);
     }
+
+    internal void ApplySettings(DateOnly oldToday) => GoTo(day == oldToday ? Dates.Today : day);
 
     internal void GoToMonth(int direction) => GoTo(FirstOfMonth(day).AddMonths(direction));
 
@@ -344,7 +346,7 @@ internal sealed partial record EventLine(string Id, DateOnly Date, Brush Color, 
     internal static EventLine For(Occurrence item, Collection calendar)
     {
         var date = item.Span is EventSpan.Timed span ? span.Start.Date : ((EventSpan.AllDay)item.Span).FirstDay;
-        var detail = $"{calendar.Name} · {date.ToDate():MMM d, yyyy}";
+        var detail = $"{calendar.Name} · {Dates.Date(date.ToDate(), "MMM d, yyyy")}";
         if (EventButtons.StartOn(item, date) is { } time) detail += $", {time}";
         var title = string.IsNullOrWhiteSpace(item.Title) ? "Untitled" : item.Title;
         return new EventLine(item.Id, date.ToDate(), calendar.Brush, title, detail);

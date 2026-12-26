@@ -55,7 +55,7 @@ public sealed partial class SmallCalendar : UserControl
     internal void Show(DateOnly firstDay, DateOnly selectedDay, Func<DateOnly, Brush[]> brushes)
     {
         var culture = CultureInfo.CurrentCulture;
-        var hasMoved = selected != selectedDay;
+        var hasMoved = selected != selectedDay || first != firstDay;
         (first, selected) = (firstDay, selectedDay);
         Month.Text = selected.ToString("MMMM yyyy", culture);
         for (var i = 0; i < 7; i++) weekdays[i].Text = TwoLetters(first.AddDays(i));

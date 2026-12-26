@@ -38,6 +38,7 @@
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
         <!-- What is completed or cancelled stays out of the way until it is asked for. -->
         <ToggleButton x:Name="CompletedButton" Click="OnCompleted" Content="Completed" />
+        <ToggleButton x:Name="CancelledButton" Click="OnCompleted" Content="Cancelled" />
         <Button
             x:Name="NewButton"
             Click="OnNew"

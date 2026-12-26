@@ -61,6 +61,7 @@ internal sealed class MomentField
     {
         this.date = date;
         this.time = time;
+        time.ClockIdentifier = Dates.Uses24Hours ? "24HourClock" : "12HourClock";
         this.original = original;
         Show(original.ToDateTime());
         shown = (date.Date, time.SelectedTime);

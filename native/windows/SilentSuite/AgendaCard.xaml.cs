@@ -66,7 +66,7 @@ public sealed partial class AgendaCard : UserControl
             || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var to)
             || from.IsInvalidTime(start) || from.IsInvalidTime(end)
             || from.IsAmbiguousTime(start) || from.IsAmbiguousTime(end)) return zone;
-        return $"{TimeZoneInfo.ConvertTime(start, from, to):t} – {TimeZoneInfo.ConvertTime(end, from, to):t} {zone}";
+        return $"{Dates.Time(TimeZoneInfo.ConvertTime(start, from, to))} – {Dates.Time(TimeZoneInfo.ConvertTime(end, from, to))} {zone}";
     }
 
     private void ShowLabels(string[] labels)

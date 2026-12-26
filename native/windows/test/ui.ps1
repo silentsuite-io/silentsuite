@@ -190,7 +190,7 @@ Check 'the date menu opens Agenda with the keyboard' {
 Check 'the week and the agenda' {
     (Wait-Id 'NewButton').SetFocus()
     Send '^2'
-    Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
+    Wait-Name ([DateTime]::Today.AddHours(13).ToString('h:mm tt')) | Out-Null
     Wait-Event 'Stand-up' | Out-Null
     Save-Screenshot 'week'
     Open-Agenda
@@ -595,6 +595,8 @@ Check 'the task list' {
     Hide-List 'Work'
     Wait-NoLine 'Send the offer'
     Toggle-Element (Wait-Id 'CompletedButton')
+    Wait-For 'ready to save another preference' { (Find-Id 'CancelledButton').Current.IsEnabled } | Out-Null
+    Toggle-Element (Wait-Id 'CancelledButton')
     Show-End
     Wait-Line 'Bake bread' | Out-Null
     Wait-Line 'Sell the old bike' | Out-Null
@@ -1227,6 +1229,30 @@ Check 'keyboard navigation in Settings' {
     Close-Settings
 }
 
+Check 'new events use the visible reminder preference and allow removal' {
+    Open-Preferences
+    Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+    Select-Item 'defaultReminder' '1 day before'
+    Wait-Name 'Changes saved on this device only.' | Out-Null
+    Choose-Account 'Log out'
+    Wait-Name 'Logging out discards unsent settings and removes your data from this device.' | Out-Null
+    Send '{ESC}'
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'NewButton')
+    Assert ((Get-Choice 'Reminder') -eq '1 day before') 'the saved default'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert ((Get-Choice 'Reminder') -eq 'Previous day at 09:00') 'all-day reminder at nine'
+    Select-Item 'ReminderBox' 'None'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert ((Get-Choice 'Reminder') -eq 'None') 'no alarm after switching back'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    Open-Preferences
+    Invoke-Element (Wait-Id 'SendSettings')
+    Wait-For 'settings confirmed' { -not (Find-Name 'Changes saved on this device only.') } | Out-Null
+}
+
 Check 'keyboard navigation in the header and sidebar' {
     (Wait-Name 'Previous month').SetFocus()
     Send '+{TAB}'
@@ -1263,7 +1289,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
         'PreviousButton', 'NextButton', 'TodayButton', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Hide Personal', 'AccountButton'
     Send '^2'
-    Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null
+    Wait-Name ([DateTime]::Today.AddHours(13).ToString('h:mm tt')) | Out-Null
     Test-View 'Week' 'NewButton', 'ViewButton', 'WeekItem', 'Search events', 'Stand-up'
     Open-Settings
     Test-View 'Settings' 'RemindersSwitch' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
@@ -1339,6 +1365,11 @@ Set-Theme $true
 $culture = Get-Culture
 Set-Culture de-DE
 Check 'weeks that start on Monday and 24-hour times' {
+    Open-Preferences
+    Wait-For 'loaded preferences' { (Find-Id 'timeFormat').Current.IsEnabled } | Out-Null
+    Select-Item 'timeFormat' '24-hour'
+    Wait-Name 'Changes saved on this device only.' | Out-Null
+    Choose-Page 'Calendar'
     (Wait-Id 'NewButton').SetFocus()
     Send '^2'
     Wait-Name '13:00' | Out-Null

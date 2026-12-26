@@ -54,8 +54,8 @@ public sealed partial class WeekView : UserControl
         if (week.Length == 0 || days[0].Date != week[0].Date) Scroller.ChangeView(null, 0, null, true);
         week = days;
         buttons = events;
-        firstHour = 7;
-        lastHour = 23;
+        firstHour = (int)(Dates.Settings?.DayStartHour ?? 7);
+        lastHour = (int)(Dates.Settings?.DayEndHour ?? 23);
         foreach (var day in days)
         {
             foreach (var span in events.On(day).Select(item => item.Span).OfType<EventSpan.Timed>())
@@ -83,7 +83,7 @@ public sealed partial class WeekView : UserControl
         Hours.Children.Clear();
         Hours.RowDefinitions.Clear();
         var culture = CultureInfo.CurrentCulture;
-        var format = culture.DateTimeFormat.ShortTimePattern.Contains('H') ? "HH" : "h tt";
+        var format = Dates.Uses24Hours ? "HH" : "h tt";
         for (var hour = firstHour; hour < lastHour; hour++)
         {
             Hours.RowDefinitions.Add(new RowDefinition { Height = new GridLength(hourHeight) });
@@ -93,7 +93,7 @@ public sealed partial class WeekView : UserControl
             if (hour == firstHour) continue;
             var at = new TimeOnly(hour, 0);
             var label = new TextBlock { Text = at.ToString(format, culture), Style = StyleFor("Hour") };
-            AutomationProperties.SetName(label, at.ToString("t", culture));
+            AutomationProperties.SetName(label, Dates.Time(Dates.Today.ToDateTime(at)));
             Place(Hours, label, hour - firstHour, 0);
         }
 

@@ -27,11 +27,40 @@ public sealed partial class EventForm : EditorForm
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
     private bool restoreMidnight;
+    internal static readonly (string Value, string Label)[] ReminderOptions =
+    [
+        ("none", "None"), ("5", "5 minutes before"), ("15", "15 minutes before"),
+        ("30", "30 minutes before"), ("60", "1 hour before"), ("1440", "1 day before"),
+    ];
+    private readonly string? initialReminder;
+    private string? reminder;
+
+    private int? ReminderMinutes => int.TryParse(reminder, CultureInfo.InvariantCulture, out var minutes)
+        ? IsAllDay ? minutes / 1440 * 1440 - 540 : minutes
+        : null;
+
+    private void ShowReminder()
+    {
+        if (initialReminder is null) return;
+        // A 5, 15, 30 or 60 minute default maps to the same 09:00 choice.
+        // Preserve the original value when switching back to a timed event.
+        var sameDay = reminder is "5" or "15" or "30" or "60" ? reminder : "15";
+        (string Value, string Label)[] options = IsAllDay
+            ? [("none", "None"), (sameDay, "Same day at 09:00"), ("1440", "Previous day at 09:00")]
+            : ReminderOptions;
+        ReminderBox.Items.Clear();
+        foreach (var (value, label) in options)
+        {
+            var choice = new ComboBoxItem { Content = label, Tag = value };
+            ReminderBox.Items.Add(choice);
+            if (value == reminder) ReminderBox.SelectedItem = choice;
+        }
+    }
 
     // `draft` is not what is stored if it comes from a change that was not saved.
     // Then `scheduleReplaced` says that its date or repeat is not what the user typed.
     internal EventForm(
-        CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft, bool scheduleReplaced = false)
+        CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft, bool scheduleReplaced = false, bool keptDraft = false)
     {
         this.core = core;
         this.collections = collections;
@@ -72,6 +101,16 @@ public sealed partial class EventForm : EditorForm
         }
         lastStart = start.Value.ToDateTime();
         FillRepeat(draft.Repeat);
+        if (IsNew && !keptDraft)
+        {
+            reminder = initialReminder = Dates.Settings?.DefaultReminder ?? "none";
+            ReminderBox.Visibility = Visibility.Visible;
+            ReminderBox.SelectionChanged += (_, _) =>
+            {
+                if (ReminderBox.SelectedItem is ComboBoxItem { Tag: string value }) reminder = value;
+            };
+            ShowReminder();
+        }
 
         if (!CanWrite) MakeReadOnly();
 
@@ -112,7 +151,7 @@ public sealed partial class EventForm : EditorForm
         var names = CultureInfo.CurrentCulture.DateTimeFormat;
         for (var i = 0; i < 7; i++)
         {
-            var day = (DayOfWeek)(((int)names.FirstDayOfWeek + i) % 7);
+            var day = (DayOfWeek)(((int)Dates.FirstDay + i) % 7);
             var button = new ToggleButton { Content = names.GetAbbreviatedDayName(day) };
             AutomationProperties.SetName(button, names.GetDayName(day));
             weekdays[day.ToWeekday()] = button;
@@ -173,6 +212,7 @@ public sealed partial class EventForm : EditorForm
 
     private void OnAllDayChanged()
     {
+        ShowReminder();
         var current = end.Value.ToDateTime();
         var next = Dates.ToggleAllDayEnd(start.Value.ToDateTime(), current, IsAllDay, ref restoreMidnight);
         if (next != current) end.Move(next - current);
@@ -267,7 +307,7 @@ public sealed partial class EventForm : EditorForm
     internal override bool HasChanges(bool isKept)
     {
         var safe = isKept ? shown : original;
-        return !HasRepeatOf(safe) || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat } != safe;
+        return reminder != initialReminder || !HasRepeatOf(safe) || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat } != safe;
     }
 
     internal override string? Mistake => EndsBeforeStart ? "The end is before the start." : null;
@@ -279,7 +319,11 @@ public sealed partial class EventForm : EditorForm
     {
         if (opened is null)
         {
-            submit(replaces => core.CreateEvent(Read(EditScope.AllOccurrences), replaces));
+            var draft = Read(EditScope.AllOccurrences);
+            var minutes = ReminderMinutes;
+            submit(replaces => replaces is null && initialReminder is not null
+                ? core.CreateEventWithReminder(draft, null, minutes)
+                : core.CreateEvent(draft, replaces));
         }
         else if (opened.Repeats)
         {
