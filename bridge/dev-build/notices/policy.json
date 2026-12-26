@@ -1,7 +1,7 @@
 {
   "admission": {
-    "candidate_manifest_sha256": "3897da9a84aac802298e6f602fc5c64d35167bd2b99ca18d7efa4d697d7d5e2f",
-    "review": "admission-v15-3897da9a"
+    "candidate_manifest_sha256": "d57785233fd8765594c72d25ab28e0c79491909196302e14821101d411dd3c7b",
+    "review": "admission-v16-d5778523"
   },
   "admitted": true,
   "platforms": {

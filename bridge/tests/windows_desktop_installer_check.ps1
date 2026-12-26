@@ -55,7 +55,7 @@ Assert ((Get-ItemProperty $uninstallKey).DisplayName -eq "SilentSuite Bridge") "
 # As at sign-in: the registered command.
 Start-Process $exe -ArgumentList "--background"
 Assert (Wait-Until 90 { Get-Dashboard }) "the installed app serves its dashboard"
-Assert ((Get-Dashboard) -notmatch 'id="startAtLoginUnavailable"') "start at sign-in can be changed in the app"
+Assert ((Get-Dashboard) -match 'id="startAtLoginToggle"[^>]*data-editable="true"') "start at sign-in can be changed in the app"
 
 # Update over a running app, with a file the new version no longer has and the setting turned off.
 Set-Content "$app\_internal\left-over.txt" "old"

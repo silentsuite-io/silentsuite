@@ -245,7 +245,10 @@
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/freetype/ZLIB-LICENSE.txt",
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/freetype/BDF-LICENSE.txt",
       "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/freetype/PCF-LICENSE.txt",
-      "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/gui/painting/NOTICE-qimagescale.txt"
+      "NOTICES/shared/qt-6.12.0-carriers/qtbase/src/gui/painting/NOTICE-qimagescale.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
+      "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/rhi/LICENSE.MiniEngine.txt"
     ],
     "LGPL-3.0-only (Qt Multimedia) with the MIT notice of pipewire/qpipewire_spa_compat_p.h retained": [
       "NOTICES/LGPL-3.0.txt",
@@ -298,7 +301,8 @@
     "PSF-2.0": [
       "NOTICES/windows-x86_64/distributions/defusedxml/LICENSE",
       "NOTICES/windows-x86_64/distributions/typing_extensions/licenses/LICENSE",
-      "NOTICES/shared/cpython-3.12.10/LICENSE"
+      "NOTICES/shared/cpython-3.12.10/LICENSE",
+      "NOTICES/shared/cpython-3.12.10/license.rst"
     ]
   },
   "licence_texts": {
@@ -743,7 +747,22 @@
     "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-MIT",
     "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-UNICODE",
     "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-APACHE",
-    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-MIT"
+    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-MIT",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtdeclarative/src/quickcontrols/material/LICENSE.ANGULARJS.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/eigen/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/pffft/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/resonance-audio/COPYRIGHTS",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtmultimedia/src/3rdparty/tlsf/tlsf.h",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/SPIRV-Cross/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtshadertools/src/3rdparty/glslang/COPYRIGHT.txt",
+    "NOTICES/shared/qt-6.12.0-3rdparty/qtbase/src/gui/rhi/LICENSE.MiniEngine.txt",
+    "NOTICES/shared/cpython-3.12.10/license.rst",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/webrtc/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/libyuv/PATENTS",
+    "NOTICES/shared/qtwebengine-6.140.0-declared/src/3rdparty/chromium/third_party/dav1d/libdav1d/doc/PATENTS"
   ],
   "required_statements": [
     {
