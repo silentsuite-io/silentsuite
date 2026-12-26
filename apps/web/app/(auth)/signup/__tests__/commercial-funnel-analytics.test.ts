@@ -133,7 +133,6 @@ describe('signup step events', () => {
     [{ step: 'vault', awaitingEmailProof: false, usingSelfHostedServer: false }, 'account_created'],
     [{ step: 'vault', awaitingEmailProof: false, usingSelfHostedServer: true }, null],
     [{ step: 'selfhost', awaitingEmailProof: false, usingSelfHostedServer: true }, null],
-    [{ step: 'admin', awaitingEmailProof: false, usingSelfHostedServer: true }, null],
   ])('maps %o to %s', (view, expected) => {
     expect(signupStepFor(view)).toBe(expected)
   })

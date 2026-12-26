@@ -230,7 +230,10 @@ class LocalCalendarImportFragment : ListFragment() {
 
         lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { doImportEvents(fromCalendar, progressDialog, identity, applicationContext, profile) }
+                withContext(Dispatchers.IO) {
+                    doImportEvents(fromCalendar, progressDialog, identity, applicationContext, profile)
+                        .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
+                }
             } finally {
                 importInProgress = false
             }

@@ -31,7 +31,7 @@ function install(read: (request: AndroidSettingsRequest) => unknown) {
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
-it('keeps the previous success distinct from an error and a new request', async () => {
+it('keeps the previous success distinct from an error and through a new request', async () => {
   vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
   let snapshot = sample
   const commands = install(command => {
@@ -40,7 +40,7 @@ it('keeps the previous success distinct from an error and a new request', async 
   })
   renderWithIntl(<AndroidSystemSync type="calendar" />)
   expect(await screen.findByText('Check your connection')).toBeInTheDocument()
-  expect(screen.getByText(/Last successful sync/)).not.toHaveTextContent('2023')
+  expect(screen.getByText(/Last synced/)).not.toHaveTextContent('2023')
   expect(screen.getByText('Read only')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Sync interval 30 minutes All synced types' })).toHaveAttribute('href', '/settings/android/#system-sync')
   fireEvent.click(screen.getByRole('button', { name: 'Open calendar app' }))
@@ -50,7 +50,10 @@ it('keeps the previous success distinct from an error and a new request', async 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Add calendar' })).toBeEnabled())
   snapshot = { ...sample, label: 'REQUESTED' }
   fireEvent(window, new Event('systemsyncchange'))
-  expect(await screen.findByText('Sync requested')).toBeInTheDocument()
+  // The header shows the sync in progress; the card stays with the last success.
+  await waitFor(() => expect(screen.queryByText('Check your connection')).toBeNull())
+  expect(screen.getByText(/Last synced/)).toBeInTheDocument()
+  expect(screen.queryByText('Sync requested')).toBeNull()
   expect(commands.filter(c => c.operation !== 'readSystemSync')).toMatchObject([
     { operation: 'openSystemApp', args: { type: 'calendar' } },
     { operation: 'createCollection', args: { type: 'calendar' } },
@@ -72,7 +75,7 @@ it('offers permission repair and refreshes the contacts tab on return', async ()
   permitted = true
   fireEvent.focus(window)
   expect(await screen.findByText('Not synced yet')).toBeInTheDocument()
-  expect(screen.queryByText(/Last successful sync/)).toBeNull()
+  expect(screen.queryByText(/Last synced/)).toBeNull()
 })
 
 // Answers like the device: one name per page, and a stale revision restarts at the first page.

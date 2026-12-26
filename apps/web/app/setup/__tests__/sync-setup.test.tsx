@@ -58,7 +58,7 @@ describe('Android first-open sync choice', () => {
     expect(title()).toBe('Welcome to SilentSuite')
     expect(screen.getAllByRole('radio')).toHaveLength(2)
     expect(screen.getByRole('radio', { name: 'Use the recommended setup' })).toBeChecked()
-    for (const [type, lead] of [['Calendar', /Synced with your phone/], ['Contacts', /Synced with your phone/], ['Tasks', /Stay in SilentSuite/], ['Notes', /Stay in SilentSuite/]] as const) {
+    for (const [type, lead] of [['Calendar', /Synced with your phone/], ['Contacts', /Synced with your phone/], ['Tasks', /Synced with your tasks app/], ['Notes', /Stay in SilentSuite/]] as const) {
       next()
       expect(title()).toBe(type)
       expect(screen.getByText(lead)).toBeTruthy()
@@ -71,7 +71,7 @@ describe('Android first-open sync choice', () => {
     next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
     expect(bridge.commands[0].operation).toBe('saveSetupModes')
-    expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' })
+    expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'androidOnly' })
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -94,9 +94,8 @@ describe('Android first-open sync choice', () => {
     expect(title()).toBe('Calendar')
     next()
     expect(title()).toBe('Tasks')
-    expect(screen.getByRole('radio', { name: 'SilentSuite' })).toBeChecked()
-    expect(screen.getByRole('radio', { name: 'A tasks app' })).toHaveAccessibleDescription('Not recommended Needs Tasks.org or OpenTasks.')
-    fireEvent.click(screen.getByRole('radio', { name: 'A tasks app' }))
+    expect(screen.getByRole('radio', { name: 'A tasks app' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'A tasks app' })).toHaveAccessibleDescription('Recommended Needs Tasks.org or OpenTasks.')
     next()
     expect(title()).toBe('Notes')
     expect(screen.queryByRole('radio')).toBeNull()
@@ -112,12 +111,11 @@ describe('Android first-open sync choice', () => {
     renderSetup()
     fireEvent.click(screen.getByRole('radio', { name: 'Choose yourself' }))
     next()
-    for (const type of ['Contacts', 'Calendar']) {
+    for (const type of ['Contacts', 'Calendar', 'Tasks']) {
       expect(title()).toBe(type)
       fireEvent.click(screen.getByRole('radio', { name: 'SilentSuite' }))
       next()
     }
-    next()
     expect(title()).toBe('Notes')
     next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))

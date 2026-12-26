@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
@@ -19,6 +20,7 @@ export function CalendarListPanel() {
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const managedIds = useManagedBirthdayCalendarIds()
   const [isAdding, setIsAdding] = useState(false)
+  const offerPremiumIfFull = useNewCollectionOffer('calendar')
   const [newName, setNewName] = useState('')
   const isCreatingRef = useRef(false)
 
@@ -69,7 +71,7 @@ export function CalendarListPanel() {
           {t('title')}
         </span>
         <button
-          onClick={() => setIsAdding(true)}
+          onClick={() => { if (!offerPremiumIfFull()) setIsAdding(true) }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('add')}
         >
@@ -86,7 +88,8 @@ export function CalendarListPanel() {
             color={cal.color}
             visible={cal.visible}
             isDefault={cal.id === defaultCalendarId}
-            canDelete={calendars.length > 1 && !managedIds.includes(cal.id)}
+            canDelete={calendars.length > 1}
+            managed={managedIds.includes(cal.id)}
             isAdmin={canDeleteCollection(cal)}
             itemLabel="calendar"
             defaultLabel={t('defaultLabel')}

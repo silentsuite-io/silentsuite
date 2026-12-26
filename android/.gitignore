@@ -5,6 +5,8 @@
 *.apk
 *.ap_
 app/libs/client-*-16kb.aar
+# The Rust sync core that CI adds to the test APK
+app/src/androidTest/jniLibs/
 
 # Files for the Dalvik VM
 *.dex

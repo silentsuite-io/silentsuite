@@ -1,6 +1,6 @@
 # GNOME Evolution
 
-GNOME Evolution has native Etebase support, allowing you to sync your SilentSuite calendar, contacts, and tasks directly -- no DAV bridge required.
+GNOME Evolution has native Etebase support, allowing you to sync your SilentSuite calendar, contacts, and tasks directly -- no DAV bridge required. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead.
 
 Once configured in Evolution, your data also appears in **GNOME Calendar**, **GNOME Contacts**, and **GNOME To Do**.
 
@@ -24,9 +24,13 @@ sudo dnf install evolution-etesync
 
 ### Debian / Ubuntu
 
-Packages are built for Ubuntu 24.04 and earlier. On newer releases, such as 26.04, use the [DAV bridge](#alternative-via-dav-bridge).
+Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
 
-Add the OBS repository for `home:fawz:libetebase` and install:
+::: warning Outdated packages
+A volunteer's OBS repository, `home:fawz:libetebase`, offers `evolution-etesync` for Ubuntu 24.04 and earlier. It ships libetebase 0.5.3, which lacks the security fixes in libetebase 0.6.0. SilentSuite does not maintain these packages.
+:::
+
+To use the native module anyway, add that repository and install:
 
 ```bash
 sudo apt install evolution-etesync
@@ -63,7 +67,7 @@ No additional configuration is needed for these apps.
 
 ## Alternative: Via DAV Bridge
 
-If the native module is not available for your distribution, you can use the [DAV bridge](./dav-bridge.md) instead:
+On Debian and Ubuntu, or if the native module is not available for your distribution, use the [DAV bridge](./dav-bridge.md):
 
 1. Set up the [SilentSuite Bridge](./dav-bridge.md).
 2. In Evolution: **New** > **Collection Account**.
@@ -76,7 +80,7 @@ If the native module is not available for your distribution, you can use the [DA
 
 ### Module not found
 
-If the "EteSync account" option doesn't appear, the `evolution-etesync` package may not be installed correctly. Verify:
+If the "EteSync account" option doesn't appear, the `evolution-etesync` package may not be installed correctly. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead. On other distributions, verify:
 
 ```bash
 # Check for the module

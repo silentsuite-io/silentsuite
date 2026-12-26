@@ -118,6 +118,9 @@ If it's still not healthy after 2 minutes, check the logs for errors.
 - Test from outside your server: `curl -s https://your-domain.com/`.
 - Check that your reverse proxy is running and forwarding to port 3735.
 - Check your firewall allows inbound traffic on port 443.
+- If your server has a local network address, Chrome asks before app.silentsuite.io may reach it. Allow local network access for the site. [Hosting the web app](./quick-start.md#host-the-web-app-too) on the same domain avoids this.
+
+**If you host the web app yourself:** `/api/` must go to port 3735 and everything else to port 3736. Run `./verify.sh` to check that both containers answer.
 
 ---
 

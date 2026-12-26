@@ -25,6 +25,12 @@ MANIFEST_NAME = "server-image.json"
 # ghcr.io/silent-suite, so the schema accepts both names for reading.
 IMAGE_REPOSITORY = "ghcr.io/silentsuite-io/silentsuite-server"
 SUPPORTED_PLATFORMS = ("linux/amd64", "linux/arm64")
+# The optional web app is pinned by one comment line in the bundled Compose file.
+# Installed copies of install.sh reject any new manifest field or bundle file, and
+# installed copies of update.sh reject any new service in docker-compose.yml.
+WEB_IMAGE_REPOSITORY = "ghcr.io/silentsuite-io/silentsuite-web-selfhost"
+WEB_PIN_PREFIX = "# Web app image: "
+WEB_PIN_PLACEHOLDER = f"{WEB_PIN_PREFIX}set by the release build"
 
 # Every tracked self-host file ships in the bundle. The inventory is explicit so
 # a new operator-facing file cannot be silently dropped from a release; the
@@ -74,6 +80,24 @@ class ReleaseIdentity:
             "platforms": list(SUPPORTED_PLATFORMS),
             "expectedRevision": self.source_commit,
         }
+
+
+def render_web_pin(compose_text: str, web_index_digest: str) -> str:
+    """Replace the tracked placeholder with the verified web image."""
+
+    if not DIGEST_PATTERN.fullmatch(web_index_digest):
+        raise ContractError(f"web index digest {web_index_digest!r} is not immutable")
+    if compose_text.splitlines().count(WEB_PIN_PLACEHOLDER) != 1:
+        raise ContractError("docker-compose.yml must contain the web app image placeholder exactly once")
+    return compose_text.replace(
+        WEB_PIN_PLACEHOLDER, f"{WEB_PIN_PREFIX}{WEB_IMAGE_REPOSITORY}@{web_index_digest}"
+    )
+
+
+def assert_web_pin(compose_text: str, web_index_digest: str) -> None:
+    pins = [line for line in compose_text.splitlines() if line.startswith(WEB_PIN_PREFIX)]
+    if pins != [f"{WEB_PIN_PREFIX}{WEB_IMAGE_REPOSITORY}@{web_index_digest}"]:
+        raise ContractError("bundled docker-compose.yml does not pin the verified web app image")
 
 
 def load_schema() -> dict:

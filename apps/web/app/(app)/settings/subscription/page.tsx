@@ -7,8 +7,10 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
+import { ChevronDown, X } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
 import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -18,8 +20,10 @@ import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment
 import { annualOfferClassLabel, formatAnnualOfferAmount } from '@/app/lib/annual-offer-presentation'
 import { formatDaysLeft, isHostedBillingAccount, useEligibleAccountNotice, useTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePremiumStore } from '@/app/stores/use-premium-store'
 import AddCardBanner from '@/app/components/add-card-banner'
 import { ModalDialog } from '@/app/components/modal-dialog'
+import { PremiumBenefits } from '@/app/components/premium-offer'
 import PaymentChoicePanel, { readCurrentPaymentFlow } from '@/app/components/payment-choice-panel'
 import { useReportCardEndedNotice } from '@/app/components/read-only-overlay'
 import { getPaidBonusAccessDate } from './bonus-access'
@@ -36,6 +40,8 @@ interface SubscriptionCapabilities {
   canReactivate: boolean
   canRetryPayment: boolean
   canResumeCancellation: boolean
+  /** After a failed renewal: cancelling ends the subscription at once. Absent on older servers. */
+  canCancelNow?: boolean
 }
 
 interface SubscriptionData {
@@ -191,9 +197,15 @@ function ActionFailure({ message }: { message: string }) {
   )
 }
 
+/** Until Billing records the end of a past-due subscription the customer just cancelled. */
+function EndedHere() {
+  return <>{useTranslations('PastDueCancel')('cancelled')}</>
+}
+
 function CancelDialog({
   error,
   accessUntil,
+  endsNow,
   returnsToFree,
   cancelling,
   onConfirm,
@@ -202,17 +214,19 @@ function CancelDialog({
 }: {
   error: string | null
   accessUntil: string
+  endsNow: boolean
   returnsToFree: boolean
   cancelling: boolean
   onConfirm: () => void
   onClose: () => void
   restoreFocusTo: HTMLElement | null
 }) {
+  const t = useTranslations('PastDueCancel')
   const afterwards = returnsToFree ? 'your account returns to Free' : 'your account becomes read-only'
   return (
     <ModalDialog
       title="Cancel your subscription"
-      description={`Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
+      description={endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
       onClose={onClose}
       closeOnEscape={!cancelling}
       closeOnBackdrop={!cancelling}
@@ -220,7 +234,7 @@ function CancelDialog({
     >
       <div className="space-y-4">
         <div className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-          <p>Your access continues until {accessUntil}. After that, {afterwards}, and you can subscribe again from this page.</p>
+          <p>{endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards}, and you can subscribe again from this page.`}</p>
           <p>Your data stays safe and encrypted. You can export it anytime.</p>
         </div>
         {error !== null && <ActionFailure message={error} />}
@@ -290,6 +304,7 @@ function PaymentChoiceDialog({
   onDismissibilityChange,
   onBusyChange,
   restoreFocusTo,
+  title = 'Choose how to pay',
 }: {
   dismissible: boolean
   busy: boolean
@@ -298,43 +313,60 @@ function PaymentChoiceDialog({
   onDismissibilityChange: (dismissible: boolean) => void
   onBusyChange: (busy: boolean) => void
   restoreFocusTo: HTMLElement | null
+  title?: string
 }) {
+  const t = useTranslations('Premium')
   // The settings pane sits below the fixed mobile navigation. Keep checkout
   // outside that stacking context so its controls stay reachable.
   return createPortal(
     <ModalDialog
-      title="Choose how to pay"
-      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4"
+      title={title}
+      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4 md:max-w-3xl [&>h2]:mb-4 [&>h2]:pr-9"
       description="Choose a payment method for your annual plan."
       onClose={onClose}
       closeOnEscape={dismissible}
       closeOnBackdrop={dismissible}
       restoreFocusTo={restoreFocusTo}
     >
-      <PaymentChoicePanel
-        onSuccess={onSuccess}
-        onCancel={onClose}
-        onDismissibilityChange={onDismissibilityChange}
-        onBusyChange={onBusyChange}
-        title={null}
-      />
       {/* While a payment may exist, Escape and the backdrop stay disabled, but
           the user can leave on purpose. Close only unmounts the panel: it
           cancels and starts nothing, and reopening mounts a fresh panel that
           re-checks the current payment before any new payment can start. It
           waits while a start, a card confirmation or a crypto completion is
           in flight, because unmounting then would drop the success handling. */}
-      {!dismissible && (
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={busy} className="mt-3 w-full max-md:min-h-[44px]">
-          Close
-        </Button>
-      )}
+      <button type="button" aria-label="Close" onClick={onClose} disabled={busy}
+        className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50">
+        <X className="h-5 w-5" aria-hidden="true" />
+      </button>
+      <PaymentChoicePanel
+        onSuccess={onSuccess}
+        onCancel={onClose}
+        onDismissibilityChange={onDismissibilityChange}
+        onBusyChange={onBusyChange}
+        title={null}
+        benefits={(
+          <details className="group border-t border-[rgb(var(--border))] pt-2">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-semibold text-[rgb(var(--foreground))] [&::-webkit-details-marker]:hidden">
+              {t('whatYouGet')}
+              <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <PremiumBenefits />
+          </details>
+        )}
+      />
     </ModalDialog>,
     document.body,
   )
 }
 
 export default function SubscriptionPage() {
+  const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
+  if (ownServer) return <p className="text-sm text-[rgb(var(--muted))]">Your own server needs no subscription.</p>
+  return <HostedSubscriptionPage />
+}
+
+function HostedSubscriptionPage() {
+  const t = useTranslations('Premium')
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'
       ? { hasStripeParameters: false, paymentIntent: null, redirectStatus: null }
@@ -469,7 +501,8 @@ export default function SubscriptionPage() {
   useEffect(() => {
     const sequence = ++offerSequenceRef.current
     setOfferQuote(null)
-    if (!purchaseAction) return
+    // A Free account sees its price in the checkout, not on this card.
+    if (!purchaseAction || data?.hostedPlan === 'free') return
     const owner = captureOwner()
     if (!owner) return
     const live = () => sequence === offerSequenceRef.current && ownerCurrent(owner)
@@ -631,7 +664,9 @@ export default function SubscriptionPage() {
   }
 
   function captureModalOpener() {
-    setModalOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    // Opened from another page: its button is gone, so focus returns to the card's heading.
+    const opener = document.activeElement === document.body ? cardHeadingRef.current : document.activeElement
+    setModalOpener(opener instanceof HTMLElement ? opener : null)
   }
 
   function openPaymentRecovery() {
@@ -645,6 +680,17 @@ export default function SubscriptionPage() {
     setShowPlanSelection(true)
   }
 
+  // "Get Premium" elsewhere in the app lands here with the checkout open. The dialog itself still
+  // checks for a payment in progress, and nothing starts before a method is confirmed.
+  const checkoutRequested = usePremiumStore((state) => state.checkoutRequested)
+  useEffect(() => {
+    if (!checkoutRequested || loading) return
+    usePremiumStore.setState({ checkoutRequested: false })
+    if (data?.hostedPlan === 'free' && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) openPaymentRecovery()
+  // One request opens the dialog at most once, with the account data already on the page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkoutRequested, loading])
+
   function closePaymentRecovery() {
     setPaymentChoiceDismissible(false)
     setPaymentChoiceBusy(false)
@@ -656,6 +702,7 @@ export default function SubscriptionPage() {
     if (!owner) return
     setCancelError(null)
     setCancelling(true)
+    const wasPastDue = data?.status === 'past_due'
     try {
       const res = await fetch(`${BILLING_API_URL}/subscription/cancel`, {
         method: 'POST',
@@ -668,12 +715,14 @@ export default function SubscriptionPage() {
           if (delayMs > 0) await new Promise(resolve => window.setTimeout(resolve, delayMs))
           if (!captureOwner()) return
           const nextData = await fetchSubscription()
-          if (nextData && (nextData.cancelAtPeriodEnd || nextData.hostedPlan === 'free' || (nextData.status !== 'active' && nextData.status !== 'trialing'))) break
+          if (nextData && (nextData.cancelAtPeriodEnd || nextData.hostedPlan === 'free' || (nextData.status !== 'active' && nextData.status !== 'trialing' && !(wasPastDue && nextData.status === 'past_due')))) break
         }
         if (!captureOwner()) return
         setShowCancelDialog(false)
         setCancelledHere(true)
         setKeeping('idle')
+        // This cancellation ends paid access at once, so the rest of the app must know too.
+        if (wasPastDue && owner.user) void useAuthStore.getState().fetchSubscription()
       } else {
         const message = await readFailureDetail(res)
         if (ownerCurrent(owner)) setCancelError({ owner, message })
@@ -827,8 +876,10 @@ export default function SubscriptionPage() {
     && !capabilities.trialExpired
     && !capabilities.canRetryPayment
     && !capabilities.canStartPaidSubscription
+  const endedHere = pageOwned && cancelledHere
+  const canCancelNow = data.status === 'past_due' && capabilities.canCancelNow === true && !endedHere
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
-  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? 'Upgrade to Premium' : capabilities.canRetryPayment
+  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
     ? 'Retry payment'
     : endedHistory === 'subscription'
       ? 'Reactivate'
@@ -850,7 +901,7 @@ export default function SubscriptionPage() {
       {/* Subscription details card */}
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
+          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : 'Subscription'}</h2>
           {!notice && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
@@ -883,7 +934,7 @@ export default function SubscriptionPage() {
         {!notice && data.status === 'past_due' && !capabilities.canRetryPayment && (
           <p className="text-sm text-[rgb(var(--muted))]">
             {/* Only a confirmed open flow changes what Subscribe does; a failed or pending read keeps the plain sentence. */}
-            Your last payment didn&apos;t go through.{showPaidRecovery && (showCryptoFlowNotice
+            {endedHere ? <EndedHere /> : <>Your last payment didn&apos;t go through.</>}{showPaidRecovery && (showCryptoFlowNotice
               ? ` ${paidRecoveryLabel} to open the cryptocurrency payment you already started.`
               : ` ${paidRecoveryLabel} to start a new yearly plan.`)}
           </p>
@@ -997,15 +1048,15 @@ export default function SubscriptionPage() {
           </p>
         )}
 
-        {purchaseAction && (!free || offerPrice) && (
+        {purchaseAction && !free && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            {!free && <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>}
+            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
 
         {showAddCard && (
-          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} onChoosePayment={openPaymentRecovery} />
+          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} returnsToFree={data.hostedPlan === 'premium'} onChoosePayment={openPaymentRecovery} />
         )}
 
         {showCryptoFlowNotice && (
@@ -1035,14 +1086,21 @@ export default function SubscriptionPage() {
           </div>
         )}
 
-        {(showPaidRecovery || hasLiveSubscriptionActions) && (
+        {free && purchaseAction && (
+          <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
+            <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h3>
+            <PremiumBenefits />
+          </div>
+        )}
+
+        {(showPaidRecovery || hasLiveSubscriptionActions || canCancelNow) && (
           <div className="flex flex-col gap-3 sm:flex-row">
             {showPaidRecovery && (
               <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}
-            {hasLiveSubscriptionActions && (
+            {(hasLiveSubscriptionActions || canCancelNow) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1095,6 +1153,7 @@ export default function SubscriptionPage() {
         <CancelDialog
           error={cancelError && ownerCurrent(cancelError.owner) ? cancelError.message : null}
           accessUntil={accessUntilFormatted}
+          endsNow={data.status === 'past_due'}
           returnsToFree={data.hostedPlan === 'premium'}
           cancelling={cancelling}
           onConfirm={handleCancel}
@@ -1112,6 +1171,7 @@ export default function SubscriptionPage() {
           onDismissibilityChange={setPaymentChoiceDismissible}
           onBusyChange={setPaymentChoiceBusy}
           restoreFocusTo={modalOpener}
+          title={free ? 'Get Premium' : undefined}
         />
       )}
     </>

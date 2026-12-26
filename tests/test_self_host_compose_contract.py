@@ -9,6 +9,7 @@ stale digest or a mutable tag can never be reintroduced as source.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -82,17 +83,20 @@ COMPOSE_SOURCE = COMPOSE.read_text(encoding="utf-8")
 COMPOSE_DOCUMENT = parse(COMPOSE_SOURCE)
 
 
-def generated_override(proxy_network: str = "npm_proxy") -> str:
-    """The override install.sh writes when the operator names a proxy network."""
+def override_function(script: str) -> str:
+    source = (SELF_HOST / script).read_text(encoding="utf-8")
+    match = re.search(r"^generated_override\(\) \{\n.*?^\}\n", source, re.DOTALL | re.MULTILINE)
+    assert match, f"{script} must define generated_override"
+    return match.group(0)
 
-    installer = INSTALLER.read_text(encoding="utf-8")
-    match = re.search(
-        r"cat > docker-compose\.override\.yml <<OVERRIDE\n(?P<body>.*?)\nOVERRIDE\n",
-        installer,
-        re.DOTALL,
+
+def generated_override(proxy_network: str = "npm_proxy", web: str = "no") -> str:
+    """The override install.sh writes for these two answers."""
+
+    return subprocess.check_output(
+        ["bash", "-c", override_function("install.sh") + 'generated_override "$1" "$2"', "_", proxy_network, web],
+        text=True,
     )
-    assert match, "install.sh should still generate docker-compose.override.yml"
-    return match.group("body").replace("$PROXY_NETWORK", proxy_network)
 
 
 def merge(base: dict, override: dict) -> dict:
@@ -169,6 +173,12 @@ def test_calendar_wake_setting_is_documented_and_off_by_default():
     assert "| `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty |" in text
     assert "## Faster Android calendar updates" in text
     assert "ETEBASE_CALENDAR_WAKE_ORIGIN=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+
+
+def test_item_purge_setting_is_documented_and_on_by_default():
+    text = CONFIGURATION_DOC.read_text(encoding="utf-8")
+    assert "| `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` |" in text
+    assert "ETEBASE_ITEM_PURGE_ENABLED=true" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
 
 
 ORIGIN_UPGRADES = [
@@ -359,6 +369,56 @@ def test_existing_override_merges_without_losing_the_managed_image():
     assert set(merged["networks"]) == {"silentsuite", "proxy"}
 
 
+# What every installer before the web app option wrote. The updater compares an
+# installed file with this text byte for byte, so it can never change.
+PROXY_ONLY_OVERRIDE = """\
+# Auto-generated: connects the server to your reverse proxy network.
+# Delete this file if you no longer need proxy network integration.
+services:
+  server:
+    networks:
+      - silentsuite
+      - proxy
+
+networks:
+  silentsuite:
+    driver: bridge
+  proxy:
+    external: true
+    name: npm_proxy
+"""
+
+
+def test_existing_proxy_overrides_stay_recognized():
+    assert generated_override() == PROXY_ONLY_OVERRIDE
+
+
+def test_installer_and_updater_generate_the_same_override():
+    assert override_function("install.sh") == override_function("update.sh")
+
+
+@pytest.mark.parametrize("proxy", ["", "npm_proxy"])
+def test_web_app_override_adds_only_the_web_app_and_the_installation_password(proxy):
+    override = parse(generated_override(proxy, "yes"))
+    assert set(override["services"]) == {"server", "web"}
+    server, web = override["services"]["server"], override["services"]["web"]
+    assert set(server["environment"]) == {"ETEBASE_OWNER_PASSWORD", "ETEBASE_REGISTRATION_TOKEN"}
+    assert all(value.startswith("${" + name + ":?") for name, value in server["environment"].items())
+    assert set(server) == {"environment"} | ({"networks"} if proxy else set())
+    assert web["image"].startswith("${SILENTSUITE_WEB_IMAGE:?")
+    assert web["ports"] == ["127.0.0.1:${WEB_PORT:-3736}:3000"]
+    # Never on the network that reaches the database.
+    assert web["networks"] == (["web", "proxy"] if proxy else ["web"])
+    assert "volumes" not in web and "environment" not in web
+
+
+def test_the_web_app_is_not_part_of_the_base_compose_file():
+    """Installed updaters refuse a release that adds a service to this file."""
+
+    assert "web" not in COMPOSE_DOCUMENT["services"]
+    assert COMPOSE_SOURCE.splitlines().count("# Web app image: set by the release build") == 1
+
+
 @pytest.mark.parametrize("service", ["server", "postgres"])
 def test_both_services_stay_on_the_internal_network(service):
     assert COMPOSE_DOCUMENT["services"][service]["networks"] == ["silentsuite"]
@@ -368,19 +428,8 @@ def test_both_services_stay_on_the_internal_network(service):
 
 
 def test_effective_config_check_uses_the_installer_generated_override():
-    installer_body = re.search(
-        r"cat > docker-compose\.override\.yml <<OVERRIDE\n(?P<body>.*?)\nOVERRIDE\n",
-        INSTALLER.read_text(encoding="utf-8"),
-        re.DOTALL,
-    ).group("body")
-    checker_body = re.search(
-        r'cat > "\$WORKDIR/docker-compose\.override\.yml" <<OVERRIDE\n(?P<body>.*?)\nOVERRIDE\n',
-        EFFECTIVE_CHECK.read_text(encoding="utf-8"),
-        re.DOTALL,
-    ).group("body")
-    assert checker_body == installer_body, (
-        "the effective-config check must render the same override the installer writes"
-    )
+    source = EFFECTIVE_CHECK.read_text(encoding="utf-8")
+    assert "sed -n '/^generated_override() {/,/^}/p' \"$ROOT/self-host/install.sh\"" in source
 
 
 def test_effective_config_check_asserts_the_compatibility_identities():
@@ -419,3 +468,18 @@ def test_the_guide_uses_the_verified_cross_version_upgrade_procedure():
     assert "--stage-only" in upgrade_section, "staging a release stays a safe, non-mutating action"
     for unsafe in ("docker volume rm", "docker compose down", "manage.py migrate", "curl -fsSL"):
         assert unsafe not in upgrade_section, f"the upgrade section must not script {unsafe!r}"
+
+
+def test_the_web_app_override_text_is_frozen():
+    """Installed updaters accept only the exact override text of their own release.
+
+    Changing it makes existing web app installations impossible to upgrade.
+    """
+
+    digests = {
+        proxy: hashlib.sha256(generated_override(proxy, "yes").encode()).hexdigest() for proxy in ("", "npm_proxy")
+    }
+    assert digests == {
+        "": "9e66fe17e044b3b7968daaf6988ad9d19c13f0c8fe9974bf2d83c1d903993899",
+        "npm_proxy": "2578b9e93f741f1c3150ae0e2f2aad926d592f4894f0073919761eba27415626",
+    }

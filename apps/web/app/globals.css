@@ -1052,3 +1052,49 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-scroller {
 html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
   min-height: calc(100% + 1px);
 }
+
+/* Settings in the Android app: every switch looks like a phone switch, also in the cards shared with the website. */
+[data-android-settings] input[role="switch"] {
+  appearance: none;
+  position: relative;
+  width: 2.75rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border: 2px solid rgb(var(--muted));
+  border-radius: 9999px;
+  transition: background-color 150ms, border-color 150ms;
+}
+
+[data-android-settings] input[role="switch"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  margin-block: auto;
+  inset-inline-start: 0.1875rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 9999px;
+  background: rgb(var(--muted));
+  transition: transform 150ms;
+}
+
+[data-android-settings] input[role="switch"]:checked {
+  border-color: rgb(var(--primary-strong));
+  background: rgb(var(--primary-strong));
+}
+
+[data-android-settings] input[role="switch"]:checked::before {
+  background: white;
+  transform: translateX(1.25rem);
+}
+
+[data-android-settings] input[role="switch"]:disabled {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-android-settings] input[role="switch"],
+  [data-android-settings] input[role="switch"]::before {
+    transition: none;
+  }
+}

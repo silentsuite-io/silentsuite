@@ -13,7 +13,7 @@ from radicale.app import Application
 import silentsuite_bridge.auth_browser as auth_browser
 import silentsuite_bridge.web as web_module
 from silentsuite_bridge import __main__ as bridge_main
-from silentsuite_bridge import accounts, config
+from silentsuite_bridge import accounts, config, session_key
 from silentsuite_bridge.accounts import AccountOperationResult
 from silentsuite_bridge.auth_browser import AuthenticatedAccount, AuthenticationError
 from silentsuite_bridge.local_cache.models import CollectionEntity, ItemEntity
@@ -1591,7 +1591,10 @@ def test_dashboard_settings_save_applies_completely_or_not_at_all(tmp_path, monk
         replace(src, dst)
 
     monkeypatch.setattr(config.os, "replace", failing_replace)
-    changes = {"syncInterval": 60, "e2eeLockPrefix": False, config.OUTBOUND_SHARING_SETTING: True}
+    changes = {
+        "syncInterval": 60, "e2eeLockPrefix": False,
+        config.OUTBOUND_SHARING_SETTING: True, session_key.SETTING: True,
+    }
 
     status, response = _post_settings(json.dumps(changes).encode())
 

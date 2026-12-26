@@ -8,9 +8,6 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildPlanSelectedPayload,
   buildSignupPageviewPayload,
-  CAMPAIGN_NAMES,
-  CAMPAIGN_SOURCES,
-  CANONICAL_REFERRERS,
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
   SIGNUP_STEPS,
@@ -65,26 +62,26 @@ function hostedEnv(commercial = 'true') {
 describe('app analytics relay', () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  it('relays every published channel and link pair', async () => {
+  it.each([
+    ['?utm_source=mastodon&utm_campaign=c07&utm_medium=social&token=secret#private', ''],
+    ['?utm_source=OpenAlternative.co', 'https://openalternative.co/alternatives/x'],
+    ['?utm_source=x', 'https://t.co/opaque'],
+    ['', 'https://forum.example/thread/1?token=secret'],
+    ['', 'android-app://com.example.reader'],
+    ['/success', 'https://pay.example/'],
+  ])('relays the pageview built from "%s" and "%s"', async (rest, referrer) => {
     hostedEnv()
     const fetcher = upstream()
-    const sent = new Set<string>()
-    for (const source of ['', ...CAMPAIGN_SOURCES]) {
-      for (const campaign of ['', ...CAMPAIGN_NAMES]) {
-        const search = new URLSearchParams({ ...(source && { utm_source: source }), ...(campaign && { utm_campaign: campaign }) })
-        const payload = buildSignupPageviewPayload(`https://app.silentsuite.io/signup?${search}&utm_medium=email&token=secret#private`, '')
-        sent.add(payload.url)
-        expect((await relayAnalyticsEvent(relayRequest(payload), fetcher)).status).toBe(202)
-        expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body))).toEqual(payload)
-      }
-    }
-    // x and twitter share one label, so 17 names (or none) times 61 codes (or none), less one source.
-    expect(sent.size).toBe(17 * 62)
+    const payload = buildSignupPageviewPayload(`https://app.silentsuite.io/signup${rest}`, referrer)
+    expect((await relayAnalyticsEvent(relayRequest(payload), fetcher)).status).toBe(202)
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(payload)
+    expect(JSON.stringify(payload)).not.toMatch(/secret|thread|private/)
   })
 
   it.each([
-    'utm_source=mastodon&utm_campaign=c61', 'utm_source=Mastodon', 'utm_source=x', 'utm_campaign=c07&utm_source=mastodon',
-    'utm_source=mastodon&utm_medium=social', 'utm_source=mastodon&utm_campaign=c07&token=x', 'utm_source=mastodon&utm_source=mastodon', '',
+    'utm_source=Mastodon', 'utm_source=x', 'utm_campaign=c07&utm_source=mastodon', 'utm_source=mastodon&utm_medium=social',
+    'utm_source=mastodon&utm_campaign=c07&token=x', 'utm_source=mastodon&utm_source=mastodon', 'utm_source=a%40example.com',
+    'utm_campaign=550e8400-e29b-41d4-a716-446655440000', 'utm_source=550e8400e29b41d4a716446655440000', '',
   ])('drops a forged tagged address with ?%s', async (query) => {
     hostedEnv()
     const fetcher = upstream()
@@ -93,23 +90,18 @@ describe('app analytics relay', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it('drops a tagged address on a payment return page or with a referrer', async () => {
+  it('drops a tagged address on a payment return page and malformed referrers', async () => {
     hostedEnv()
     const fetcher = upstream()
-    const page = { domain: 'app.silentsuite.io', name: 'pageview' }
+    const page = { domain: 'app.silentsuite.io', name: 'pageview', url: 'https://app.silentsuite.io/signup' }
     for (const body of [
-      { ...page, url: 'https://app.silentsuite.io/signup/success?utm_source=mastodon' },
-      { ...page, url: 'https://app.silentsuite.io/signup?utm_source=mastodon', referrer: CANONICAL_REFERRERS[0] },
+      { ...page, url: `${page.url}/success?utm_source=mastodon` },
+      { ...page, url: `${page.url}/success`, referrer: 'https://pay.example/' },
+      { ...page, url: 7 }, { ...page, url: 'not a url' }, { ...page, referrer: 7 }, { ...page, referrer: '' },
+      { ...page, referrer: 'https://forum.example' }, { ...page, referrer: 'http://forum.example/' },
+      { ...page, referrer: 'https://192.0.2.7/' }, { ...page, referrer: 'https://nas.local/' }, { ...page, referrer: 'https://forum.example:8443/' },
     ]) expect((await relayAnalyticsEvent(relayRequest(body), fetcher)).status).toBe(204)
     expect(fetcher).not.toHaveBeenCalled()
-  })
-
-  it.each(['selfhst-extra', 'selfhst&utm_source=selfhst', 'other&utm_medium=email'])('keeps an untagged pageview for %s', async (source) => {
-    hostedEnv()
-    const url = 'https://app.silentsuite.io/signup'
-    const payload = buildSignupPageviewPayload(url + '?utm_source=' + source, '')
-    expect(payload.url).toBe(url)
-    expect((await relayAnalyticsEvent(relayRequest(payload), upstream())).status).toBe(202)
   })
 
   it.each([

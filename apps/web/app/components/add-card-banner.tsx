@@ -7,10 +7,12 @@ import { Button } from '@silentsuite/ui'
 interface AddCardBannerProps {
   /** Days left from Billing's seven-day notice; null shows no count. */
   daysRemaining: number | null
+  /** Accounts on the hosted Free system go back to Free; older trials become read-only. */
+  returnsToFree: boolean
   onChoosePayment: () => void
 }
 
-export default function AddCardBanner({ daysRemaining, onChoosePayment }: AddCardBannerProps) {
+export default function AddCardBanner({ daysRemaining, returnsToFree, onChoosePayment }: AddCardBannerProps) {
   const [dismissed, setDismissed] = useState(false)
 
   if (dismissed) return null
@@ -27,7 +29,7 @@ export default function AddCardBanner({ daysRemaining, onChoosePayment }: AddCar
               </p>
             )}
             <p className="text-xs text-[rgb(var(--muted))]">
-              Choose an annual payment option and get 14 bonus days. If you do nothing, your account becomes read-only when the trial ends.
+              Choose an annual payment option and get 14 bonus days. If you do nothing, your account {returnsToFree ? 'returns to Free' : 'becomes read-only'} when the trial ends.
             </p>
           </div>
         </div>

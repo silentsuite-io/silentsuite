@@ -3,14 +3,15 @@
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, CalendarDays, CheckSquare, CirclePlus, CircleUserRound, LockKeyhole, Smartphone, StickyNote, Users, type LucideIcon } from 'lucide-react'
-import { connectAndroidSettings, integrationTypes, type AndroidSettingsArgs, type SetupMode } from '@/app/lib/android-settings-channel'
+import { connectAndroidSettings, integrationTypes, setupModes, type AndroidSettingsArgs, type SetupMode } from '@/app/lib/android-settings-channel'
 
 type Modes = AndroidSettingsArgs['saveSetupModes']
 type Type = keyof Modes
 type Step = 'welcome' | Type | 'notes' | 'using'
 type Progress = { step: number; custom: boolean; modes: Modes }
 
-const recommended: Modes = { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' }
+// Tasks too: on a phone without a task app, Android stores them as webOnly.
+const recommended: Modes = { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'androidOnly' }
 const icons: Record<Exclude<Step, 'welcome'>, LucideIcon> = {
   contacts: Users, calendar: CalendarDays, tasks: CheckSquare, notes: StickyNote, using: Smartphone,
 }
@@ -25,7 +26,6 @@ function stepsFor(custom: boolean, modes: Modes): Step[] {
 
 export function AndroidSyncSetup() {
   const t = useTranslations('SyncSetup')
-  const settings = useTranslations('AndroidSettings')
   const [{ step: index, custom, modes }, setProgress] = useState<Progress>({ step: 0, custom: false, modes: recommended })
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -75,16 +75,14 @@ export function AndroidSyncSetup() {
     setProgress({ ...setup, step: index + 1 })
   }
 
-  const option = (name: string, value: string, checked: boolean, choose: () => void, label: string, detail: string, badge?: string, warn = false) => (
+  const option = (name: string, value: string, checked: boolean, choose: () => void, label: string, detail: string, badge?: string) => (
     <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 focus-within:ring-2 focus-within:ring-[rgb(var(--primary-text))] ${checked
       ? 'border-[rgb(var(--primary-strong))] bg-[rgb(var(--primary)/0.06)]'
       : 'border-[rgb(var(--border))]'}`}>
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{label}</span>
-          {badge && <span id={`${value}-badge`} className={`rounded-full px-2 py-0.5 text-xs font-medium ${warn
-            ? 'border border-[rgb(var(--border))] text-[rgb(var(--muted))]'
-            : 'bg-[rgb(var(--primary)/0.12)] text-[rgb(var(--primary-text))]'}`}>{badge}</span>}
+          {badge && <span id={`${value}-badge`} className="rounded-full bg-[rgb(var(--primary)/0.12)] px-2 py-0.5 text-xs font-medium text-[rgb(var(--primary-text))]">{badge}</span>}
         </span>
         <span id={`${value}-detail`} className="block text-sm leading-5 text-[rgb(var(--muted))]">{detail}</span>
       </span>
@@ -97,8 +95,7 @@ export function AndroidSyncSetup() {
     () => setProgress({ step: index, custom, modes: { ...modes, [type]: mode } }),
     mode === 'webOnly' ? t('webOnly') : t(`${type}App`),
     mode === 'webOnly' ? t('webOnlyDetail') : t(`${type}AppDetail`),
-    recommended[type] === mode ? t('recommended') : type === 'tasks' ? settings('notRecommended') : undefined,
-    recommended[type] !== mode)
+    recommended[type] === mode ? t('recommended') : undefined)
 
   const Icon = step === 'welcome' ? null : icons[step]
   const isType = step === 'contacts' || step === 'calendar' || step === 'tasks'
@@ -143,7 +140,7 @@ export function AndroidSyncSetup() {
       {asks && (
         <fieldset disabled={saving} className="min-w-0 space-y-3">
           <legend className="sr-only">{t(step)}</legend>
-          {(step === 'tasks' ? ['webOnly', 'androidOnly'] as const : ['androidOnly', 'webOnly'] as const).map(mode => typeOption(step, mode))}
+          {setupModes.map(mode => typeOption(step, mode))}
         </fieldset>
       )}
 

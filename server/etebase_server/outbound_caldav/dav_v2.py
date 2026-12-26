@@ -137,7 +137,11 @@ def confirm(grant, scope, work_id, payload, now):
 def refresh_source(source, now, *, complete_poll=False):
     """Only carry an approved projection forward while native inputs are unchanged."""
     for grant in Grant.objects.filter(grantsource__hosted_source=source, active=True, contract_version=2):
-        if not grant.published_at or not grant.published_token or Journal.objects.filter(grant=grant).exists():
+        if not grant.published_at or not grant.published_token:
+            continue
+        # A scheduler's waiting bookings are already busy time and leave the encrypted calendars unchanged.
+        # Only an owner app can save them, so waiting for it here would close the share while no app is open.
+        if grant.mode != "scheduler" and Journal.objects.filter(grant=grant).exists():
             continue
         # A single operation's read-back cannot restore suspended membership.
         if grant.valid_until is None and not complete_poll:

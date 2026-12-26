@@ -34,14 +34,6 @@ vi.mock('@silentsuite/ui', () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }))
 
-vi.mock('lucide-react', () => ({
-  ArrowLeft: () => <svg />,
-  Crown: () => <svg />,
-  ExternalLink: () => <svg />,
-  Lock: () => <svg />,
-  Zap: () => <svg />,
-}))
-
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.example.test' }))
 
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark' }) }))
@@ -184,7 +176,8 @@ describe('payment lifecycle never cancels an authority implicitly', () => {
       checkoutUrl: 'https://btcpay.test/i/abc123', invoiceId: 'invoice-1', invoiceLookupToken: 'B'.repeat(43),
     }))
     const view = render(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={vi.fn()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /pay .* with bitcoin, lightning and monero for/i }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Bitcoin, Lightning or Monero' }))
+    fireEvent.click(screen.getByRole('button', { name: /continue to crypto payment/i }))
     await screen.findByRole('heading', { name: /pay .* annual with bitcoin/i })
 
     await act(async () => { window.dispatchEvent(new Event('pagehide')) })

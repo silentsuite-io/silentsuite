@@ -13,12 +13,6 @@ vi.mock('@silentsuite/ui', () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }))
 
-vi.mock('lucide-react', () => ({
-  Crown: () => <svg />,
-  Lock: () => <svg />,
-  Zap: () => <svg />,
-}))
-
 vi.mock('@/app/lib/config', () => ({
   BILLING_API_URL: 'https://billing.example.test',
   ETEBASE_SERVER_URL: 'https://server.example.test',
@@ -150,7 +144,7 @@ describe('PaymentChoicePanel initial offer failures', () => {
     expect(screen.queryByText(LOADING)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Retry current annual offer' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Continue to card payment/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Bitcoin/ })).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByRole('button', { name: /^Cancel/ })).toHaveProperty('disabled', false)
     expect(calls()).toBe(1)

@@ -10,7 +10,7 @@ interface EtebaseAuthResult {
 }
 
 /** Mint immediately before a Billing request. The proof is never persisted. */
-export async function issueBillingLinkProof(savedSession: string, serverUrl?: string): Promise<string> {
+export async function issueBillingLinkProof(savedSession: string, serverUrl?: string, signal?: AbortSignal): Promise<string> {
   const { restoreSession } = await import('@silentsuite/core')
   const account = await restoreSession(serverUrl || ETEBASE_SERVER_URL, savedSession)
   const authToken = (account as any).authToken as string
@@ -19,10 +19,10 @@ export async function issueBillingLinkProof(savedSession: string, serverUrl?: st
     let response: Response
     try {
       response = await fetch(endpoint, {
-        method: 'POST', headers: { Authorization: 'Token ' + authToken },
+        method: 'POST', headers: { Authorization: 'Token ' + authToken }, signal,
       })
     } catch {
-      if (attempt === 0) {
+      if (attempt === 0 && !signal?.aborted) {
         await new Promise((resolve) => setTimeout(resolve, 1_000))
         continue
       }

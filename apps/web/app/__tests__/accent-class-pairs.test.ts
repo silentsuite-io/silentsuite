@@ -28,10 +28,9 @@ const CROSS_FILE_PAIRS: { where: string; text: string; bg: string }[] = []
 
 /**
  * Pairs that are not body text, keyed "file: text-class on bg-class". Icons and other
- * graphics need 3:1 (WCAG 1.4.11); decoration and logotypes have no minimum (1.4.3).
+ * graphics need 3:1 (WCAG 1.4.11); decoration has no minimum (1.4.3).
  */
 const NOT_TEXT: Record<string, { minimum: number; reason: string }> = {
-  'app/providers/auth-provider.tsx: text-[rgb(var(--primary))] on bg-[rgb(var(--background))]': { minimum: 1, reason: 'the "app." part of the app.silentsuite.io wordmark on the loading screen (logotype)' },
   'app/components/empty-state.tsx: text-[rgb(var(--primary-text))]/60 on bg-[rgb(var(--primary))]/10': { minimum: 1, reason: 'large decorative illustration icon above the empty-state heading and text' },
   'app/(app)/tasks/page.tsx: text-white on bg-[rgb(var(--accent-solid))]': { minimum: 3, reason: 'check mark icon in the completed-task circle' },
   'app/components/OnboardingChecklist.tsx: text-success-500 on bg-success-500/20': { minimum: 3, reason: 'check mark icon of a completed onboarding step' },

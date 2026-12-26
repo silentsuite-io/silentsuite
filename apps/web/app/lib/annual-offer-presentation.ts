@@ -20,6 +20,11 @@ function formatMinorAmount(amountMinor: number, currency: string): string {
   }).format(amountMinor / 100)
 }
 
+/** Whole-euro amounts drop the ".00" where a plan is advertised; cents still show when present. */
+export function wholeEuros(amountMinor: number, currency: string) {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
+}
+
 export function annualOfferClassLabel(offer: AnnualOffer): string {
   return offer.customerClass === 'early' ? 'Early Adopter' : 'Standard'
 }

@@ -437,8 +437,10 @@ def process_revisions_for_item(
             if content is not None:
                 chunk_obj = models.CollectionItemChunk(uid=uid, collection=item.collection)
                 chunk_obj.byte_size = len(content)
-                if files is None:
+                if files is None or isinstance(files, list):
                     chunk_obj.chunkFile.save("IGNORED", ContentFile(content), save=False)
+                    if files is not None:
+                        files.append(chunk_obj.chunkFile.name)
                 elif uid in files:
                     chunk_obj.chunkFile = files[uid]
                 else:

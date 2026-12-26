@@ -12,6 +12,15 @@ export interface SignUpOptions {
 const REGISTRATION_TOKEN_PATTERN = /^[\x21-\x7E]{1,512}$/;
 
 /**
+ * A self-hosted server's first sign-up can carry `?bootstrap_token=…` in its URL. The token is
+ * for that request only, so the account keeps the plain server URL.
+ */
+function dropUrlQuery(account: Etebase.Account): Etebase.Account {
+  account.serverUrl = account.serverUrl.replace(/[?#].*$/, '');
+  return account;
+}
+
+/**
  * Create a new Etebase account (sign up).
  */
 export async function signUp(
@@ -33,7 +42,7 @@ export async function signUp(
     serverUrl,
     registrationToken === undefined ? undefined : { registrationToken },
   );
-  return account;
+  return dropUrlQuery(account);
 }
 
 /** A second factor for a signed request or a sign-in. */
@@ -81,7 +90,8 @@ export async function restoreSession(
 ): Promise<Etebase.Account> {
   // The server URL is embedded in the saved session data.
   const account = await Etebase.Account.restore(savedSession);
-  return account;
+  // Sessions saved before signUp dropped the query still have it.
+  return dropUrlQuery(account);
 }
 
 /**

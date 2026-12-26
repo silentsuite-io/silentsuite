@@ -7,7 +7,6 @@ import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/clie
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { formatDaysLeft, useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
-import { appPageHref, isAndroidAppPage, isAndroidBundle } from '@/app/lib/android-bundle'
 import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
@@ -27,12 +26,13 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
   const connected = useHostedEnabled(useHostedSession())
+  const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   const settingsGroups: SettingsGroup[] = [
     {
       id: 'account',
       label: android('account'),
       links: [
-        { label: android('account'), href: '/settings/account', hint: isAndroidBundle || isDesktopBundle ? t('accountHint') : t('accountHintWithLanguage') },
+        { label: android('account'), href: '/settings/account', hint: isDesktopBundle ? t('accountHint') : t('accountHintWithLanguage') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
         { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
         { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
@@ -78,18 +78,10 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       ...group, links: group.links.filter(link => isIOSPage(link.href)),
     })).filter(group => group.links.length > 0)
   }
-  if (isAndroidBundle) {
-    return [{ id: 'android', label: android('thisDevice'), links: [
-      { label: android('title'), href: '/settings/android', hint: android('description') },
-    ] }, ...settingsGroups].map(group => ({
-      ...group,
-      links: group.links.filter(link => isAndroidAppPage(link.href)),
-    })).filter(group => group.links.length > 0)
-  }
   const groups = withAdmin ? [...settingsGroups, adminGroup] : settingsGroups
   return groups.map((group) => ({
     ...group,
-    links: group.links.filter((link) => (!link.hostedOnly || !isSelfHosted) && (!link.desktopOnly || isDesktopBundle)),
+    links: group.links.filter((link) => (!link.hostedOnly || !ownServer) && (!link.desktopOnly || isDesktopBundle)),
   }))
 }
 
@@ -106,8 +98,8 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
   const isOverview = variant === 'overview'
   const countdown = useAccountTrialCountdown()
   const trialDays = countdown ? formatDaysLeft(countdown.daysLeft) : null
-  // Same rule as the sidebar: every self-hosted user administers their own server.
-  const isAdmin = useAuthStore((s) => s.user?.isAdmin) || isSelfHosted
+  // Same rule as the sidebar.
+  const isAdmin = useAuthStore((s) => s.user?.isAdmin && s.user.id !== 'self-hosted') || isSelfHosted
 
   const t = useTranslations('Navigation')
   const groups = useVisibleGroups(isOverview && isAdmin)
@@ -138,7 +130,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                   <li key={link.href}>
                     {isOverview ? (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href) + (link.anchor ?? '')}
+                        href={link.href + (link.anchor ?? '')}
                         className={`flex min-h-11 items-center gap-3 px-4 py-3 transition-colors hover:bg-[rgb(var(--primary))]/5 ${focusRing} focus-visible:ring-inset`}
                       >
                         <span className="min-w-0 flex-1">
@@ -151,7 +143,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                       </DesktopBrowserLink>
                     ) : (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href) + (link.anchor ?? '')}
+                        href={link.href + (link.anchor ?? '')}
                         aria-current={isActive ? 'page' : undefined}
                         className={`flex min-h-11 items-center rounded-md border-l-2 px-3 text-sm transition-colors ${focusRing} ${
                           isActive

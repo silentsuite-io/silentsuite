@@ -217,6 +217,23 @@ describe('PendingSyncBanner when a row action does not finish', () => {
     expect(unhandled).not.toHaveBeenCalled()
   })
 
+  it('scrolls the rows back to the top at every action that does not finish, so the alert there is seen', async () => {
+    await heldContactRecord()
+    const { container } = renderWithIntl(<PendingSyncBanner />)
+    await screen.findByText(text.heldBaseChanged)
+    const stack = container.firstElementChild!
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      stack.scrollTop = 40
+      expect(stack.scrollTop).toBe(40)
+      failure = failCommits('QuotaExceededError', { storeName: 'mutations', count: 1 })
+      fireEvent.click(screen.getByRole('button', { name: text.discard }))
+      await waitFor(() => expect(stack.scrollTop).toBe(0))
+      expect(await screen.findByRole('alert')).toHaveTextContent(text.queueActionFailed)
+      failure.restore()
+    }
+  })
+
   it('says a Retry of failed changes did not finish when the queue write does not commit on a full disk', async () => {
     await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'cal-1', tempId: 'temp-1' }, guard())
     for (let attempt = 0; attempt < 3; attempt++) await replay(async () => { throw new Error('server said no') }, guard())

@@ -29,6 +29,7 @@ vi.mock('@/app/components/stripe-payment-form', () => ({ default: () => null }))
 function fakeAccount() {
   return {
     authToken: 'synthetic-auth-token',
+    serverUrl: 'https://server.example.test',
     save: vi.fn(async () => 'synthetic-saved-session'),
     getInvitationManager: () => ({ pubkey: new Uint8Array(32) }),
   }
@@ -107,6 +108,19 @@ describe('signup saves the server selection only after the account is created', 
     await submit(TYPED)
 
     await waitFor(() => expect(localStorage.getItem(KEY)).toBe(TYPED))
+  })
+
+  it('uses a one-time bootstrap token for the sign-up request only', async () => {
+    await renderSelfHostedSignup()
+
+    await submit(`${TYPED}/?bootstrap_token=one-time`)
+
+    await waitFor(() => expect(localStorage.getItem(KEY)).toBe(`${TYPED}/`))
+    expect(sdk.signup.mock.calls[0][2]).toBe(`${TYPED}/?bootstrap_token=one-time`)
+    // No administrator claim: every account on the server passes through here.
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: /self-hosting/ })).toBeNull())
+    expect(screen.queryByText(/admin/i)).toBeNull()
   })
 
   it('a created account with a blank server field drops a stale saved server', async () => {

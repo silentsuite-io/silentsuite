@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, ExternalLink, Globe, RefreshCw, Server, Shield, Users } from 'lucide-react'
+import { Activity, ExternalLink, RefreshCw, Shield, Users } from 'lucide-react'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 
 const PRIVATE_ADMIN_URL = 'https://silentsuite.io/admin'
+const ADMIN_GUIDE_URL = 'https://docs.silentsuite.io/self-hosting/admin-dashboard'
 
 export default function AdminPage() {
   if (!isSelfHosted) return <PrivateAdminRedirect />
@@ -54,7 +55,6 @@ function SelfHostedAdmin() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-lg font-semibold text-[rgb(var(--foreground))]">Self-Hosted Admin</h1>
-        <p className="mt-1 text-sm text-[rgb(var(--muted))]">Manage your self-hosted Etebase server from its Django admin panel. The liveness check only confirms the server URL responds; it is not a full health check.</p>
       </div>
 
       <div className="flex flex-col gap-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -84,12 +84,11 @@ function SelfHostedAdmin() {
           </div>
           <div>
             <p className="text-sm font-medium text-[rgb(var(--foreground))]">User Management</p>
-            <p className="text-xs text-[rgb(var(--muted))]">Handled by the Etebase admin panel for self-hosted installs</p>
           </div>
         </div>
 
         <p className="text-sm leading-relaxed text-[rgb(var(--foreground))]">
-          Manage users, reset passwords, and inspect collections through the Etebase administration panel. The hosted SaaS billing dashboard is not part of the public self-hosted app.
+          View, create and delete users in the server&rsquo;s admin panel. It is off by default; the setup guide shows how to turn it on.
         </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -99,22 +98,12 @@ function SelfHostedAdmin() {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[rgb(var(--primary-strong-hover))]"
           >
-            <ExternalLink className="h-4 w-4" /> Open Etebase Admin Panel
+            <ExternalLink className="h-4 w-4" /> Open admin panel
+          </a>
+          <a href={ADMIN_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-[rgb(var(--primary-text))] hover:underline">
+            Setup guide
           </a>
         </div>
-
-        <div className="mt-4 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3">
-          <p className="text-xs text-[rgb(var(--muted))]"><span className="font-medium text-[rgb(var(--foreground))]">Admin URL:</span> <span className="font-mono">{etebaseAdminUrl}</span></p>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <a href={etebaseAdminUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 transition-colors hover:border-[rgb(var(--primary))]">
-          <div className="flex items-center gap-3"><Server className="h-5 w-5 text-[rgb(var(--primary-text))]" /><div><p className="text-sm font-medium text-[rgb(var(--foreground))]">Etebase Admin</p><p className="text-xs text-[rgb(var(--muted))]">Users, collections, server settings</p></div></div><ExternalLink className="h-4 w-4 text-[rgb(var(--muted))]" />
-        </a>
-        <a href="https://github.com/silentsuite-io/silentsuite" target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 transition-colors hover:border-[rgb(var(--primary))]">
-          <div className="flex items-center gap-3"><Globe className="h-5 w-5 text-[rgb(var(--primary-text))]" /><div><p className="text-sm font-medium text-[rgb(var(--foreground))]">Documentation</p><p className="text-xs text-[rgb(var(--muted))]">Setup guides and troubleshooting</p></div></div><ExternalLink className="h-4 w-4 text-[rgb(var(--muted))]" />
-        </a>
       </div>
     </div>
   )

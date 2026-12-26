@@ -1,5 +1,6 @@
 package io.silentsuite.sync.syncadapter
 
+import io.silentsuite.sync.resource.LocalTaskList
 import io.silentsuite.sync.resource.TaskListListing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,24 +10,40 @@ import org.junit.Test
 class TasksReplayTest {
 
     @Test fun `outside a listing from the start every item is applied`() {
-        assertFalse(replayKeepsStoredRevision(false, false, "a", "a"))
-        assertFalse(replayKeepsStoredRevision(false, true, "a", "a"))
+        assertFalse(replayKeepsStoredRevision(false, true, false, "a", "a"))
+        assertFalse(replayKeepsStoredRevision(false, true, true, "a", "a"))
     }
 
     @Test fun `a listing from the start adds a task the list is missing`() {
-        assertFalse(replayKeepsStoredRevision(true, false, null, "a"))
+        assertFalse(replayKeepsStoredRevision(true, true, false, null, "a"))
     }
 
     @Test fun `a listing from the start rewrites a task holding another revision`() {
-        assertFalse(replayKeepsStoredRevision(true, false, "a", "b"))
+        assertFalse(replayKeepsStoredRevision(true, true, false, "a", "b"))
     }
 
     @Test fun `a listing from the start leaves a task holding the listed revision alone`() {
-        assertTrue(replayKeepsStoredRevision(true, false, "a", "a"))
+        assertTrue(replayKeepsStoredRevision(true, true, false, "a", "a"))
     }
 
     @Test fun `a listing from the start still applies a server deletion`() {
-        assertFalse(replayKeepsStoredRevision(true, true, "a", "a"))
+        assertFalse(replayKeepsStoredRevision(true, true, true, "a", "a"))
+    }
+
+    @Test fun `a list last filled with the old zone rules is stored again once`() {
+        val old = TaskListListing.stored("silentsuite.tasks.populated.v1", "2")
+        assertTrue(old.needsReplay("2"))
+        assertFalse(replayKeepsStoredRevision(true, old.populated, false, "a", "a"))
+
+        // An interrupted listing leaves the old marker, so the next run stores every task again.
+        var marker = "silentsuite.tasks.populated.v1"
+        completeAppliedListing(false, "2") { marker = LocalTaskList.POPULATED }
+        assertTrue(TaskListListing.stored(marker, "2").needsReplay("2"))
+
+        completeAppliedListing(true, "2") { marker = LocalTaskList.POPULATED }
+        val current = TaskListListing.stored(marker, "2")
+        assertFalse(current.needsReplay("2"))
+        assertTrue(replayKeepsStoredRevision(true, current.populated, false, "a", "a"))
     }
 
     @Test fun `returning destination replays what the other task list applied including a deletion`() {

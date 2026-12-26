@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useLocale, useTranslations } from 'next-intl'
-import { useConnectedCalendars, resolveConnectedConflict, toggleConnectedVisibility, type Proposal } from '@/app/stores/connected-calendars'
+import { useConnectedCalendars, resolveConnectedConflict, dismissUnrestoredConnectedDraft, toggleConnectedVisibility, type Proposal, type UnrestoredDraft } from '@/app/stores/connected-calendars'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import type { TemporalValue } from '@silentsuite/core'
@@ -21,6 +21,26 @@ const states = {
   queued: 'queued', conflict: 'conflict', denied: 'denied',
   unsupported: 'unsupported', 'needs-confirmation': 'needsConfirmation', applied: 'applied', discarded: 'discarded',
 } as const
+
+function UnrestoredDraftNotice({ draft }: { draft: UnrestoredDraft }) {
+  const t = useTranslations('CalendarViewsConnected')
+  const close = useTranslations('ReleaseNotes')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  async function dismiss() {
+    const epoch = getAccountEpoch()
+    setBusy(true)
+    setError(false)
+    try { await dismissUnrestoredConnectedDraft(draft) } catch {
+      if (isCurrentAccountEpoch(epoch)) setError(true)
+    } finally { if (isCurrentAccountEpoch(epoch)) setBusy(false) }
+  }
+  return <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+    <span>{t('unrestoredDraft')}</span>
+    <button type="button" className="underline" disabled={busy} onClick={() => void dismiss()}>{close('close')}</button>
+    {error && <p role="alert" className="basis-full">{t('dismissError')}</p>}
+  </div>
+}
 
 function PendingChange({ proposal, title, paused }: { proposal: Proposal; title: string; paused: boolean }) {
   const t = useTranslations('CalendarViewsConnected')
@@ -61,7 +81,7 @@ export function ConnectedCalendarStatus() {
   const t = useTranslations('CalendarViewsConnected')
   const locale = useLocale()
   const hour12 = usePreferencesStore((s) => s.timeFormat) !== '24h'
-  const { calendars, proposals, events, unavailable } = useConnectedCalendars()
+  const { calendars, proposals, events, unrestoredDrafts, unavailable } = useConnectedCalendars()
   if (!calendars.length && !unavailable) return null
   return <section aria-label={t('label')} className="space-y-1 px-1 text-sm">
     {unavailable && <p role="status">{t('unavailable')}</p>}
@@ -72,6 +92,8 @@ export function ConnectedCalendarStatus() {
         <span className="ml-2 text-[rgb(var(--muted))]">{calendar.control.state === 'active'
           ? calendar.control.lastConfirmedExchange ? t('lastConfirmed', { date: new Date(calendar.control.lastConfirmedExchange).toLocaleString(formatLocale(locale), { hour12 }) }) : t('awaitingFirst')
           : t(`controlStates.${calendar.control.state}`)}</span>
+        {unrestoredDrafts.filter(draft => draft.calendarId === calendar.id).map(draft =>
+          <UnrestoredDraftNotice key={draft.id} draft={draft} />)}
         {changes.length > 0 && <ul>{changes.map(p => <PendingChange key={p.uid} proposal={p}
           title={events.find(e => e.id === calendar.id + ':' + p.body.eventUid)?.title || p.body.componentKey.uid}
           paused={p.body.epoch !== calendar.control.epoch || calendar.control.state !== 'active'} />)}</ul>}

@@ -2156,7 +2156,7 @@ describe('useEtebaseStore sharing key confirmation', () => {
     const views = await useEtebaseStore.getState().listIncomingInvitations()
 
     expect(views).toHaveLength(2)
-    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'senderFingerprint', 'senderName', 'supported', 'uid'])
+    expect(Object.keys(views[0]).sort()).toEqual(['accessLevel', 'hasSenderKey', 'senderFingerprint', 'senderName', 'supported', 'uid'])
     expect(views.every((view) => Object.isFrozen(view))).toBe(true)
     expect(views[0]).toMatchObject({
       uid: 'invite-1', senderName: 'friend@example.com', accessLevel: 2, senderFingerprint: hex(sharingKey(70)), supported: true,
@@ -2187,7 +2187,7 @@ describe('useEtebaseStore sharing key confirmation', () => {
     coreMock.invitationCollectionType.mockImplementationOnce(() => { throw new Error('cannot open') })
     const [view] = await useEtebaseStore.getState().listIncomingInvitations()
 
-    expect(view).toMatchObject({ uid: 'invite-1', senderFingerprint: null, supported: true })
+    expect(view).toMatchObject({ uid: 'invite-1', senderFingerprint: null, hasSenderKey: true, supported: true })
     await expect(useEtebaseStore.getState().acceptInvitation(view, hex(sharingKey(70)))).resolves.toBe(false)
     expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
     await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)
@@ -2245,7 +2245,7 @@ describe('useEtebaseStore sharing key confirmation', () => {
     coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation({ fromPubkey: new Uint8Array(5) })])
     const [view] = await useEtebaseStore.getState().listIncomingInvitations()
 
-    expect(view.senderFingerprint).toBeNull()
+    expect(view).toMatchObject({ senderFingerprint: null, hasSenderKey: false })
     await expect(useEtebaseStore.getState().acceptInvitation(view, '')).resolves.toBe(false)
     expect(coreMock.acceptInvitation).not.toHaveBeenCalled()
     await expect(useEtebaseStore.getState().rejectInvitation(view)).resolves.toBe(true)

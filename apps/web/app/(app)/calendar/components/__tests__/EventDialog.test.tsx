@@ -1226,6 +1226,29 @@ describe('EventDialog edits a later occurrence at its own date (WEB-01)', () => 
     expect(patch.endDate).toEqual(new Date('2026-06-01T10:30:00Z'))
   })
 
+  it('a date dragged in the grid opens with its new times and saves them for all events', async () => {
+    renderWithIntl(<EventDialog mode="edit" event={weekly()} instanceDate={occurrence}
+      startDate={new Date('2026-06-16T11:00:00Z')} endDate={new Date('2026-06-16T11:30:00Z')} onClose={mocks.onClose} />)
+    expect(screen.getByLabelText('Start date')).toHaveValue('2026-06-16')
+    expect(screen.getByLabelText('End time')).toHaveValue('11:30')
+
+    const [, patch, , instance] = await saveWithScope(/All events/)
+
+    expect(instance).toEqual(occurrence)
+    expect(patch.startDate).toEqual(new Date('2026-06-02T11:00:00Z'))
+    expect(patch.endDate).toEqual(new Date('2026-06-02T11:30:00Z'))
+  })
+
+  it('a date resized in the grid opens with its own start and the new end', async () => {
+    renderWithIntl(<EventDialog mode="edit" event={weekly()} instanceDate={occurrence}
+      endDate={new Date('2026-06-15T10:30:00Z')} onClose={mocks.onClose} />)
+
+    const [, patch] = await saveWithScope(/This event/)
+
+    expect(patch.endDate).toEqual(new Date('2026-06-15T10:30:00Z'))
+    expect(patch.startDate ?? occurrence).toEqual(occurrence)
+  })
+
   it('a date change saved for all events shifts the series start by the same days', async () => {
     renderWithIntl(<EventDialog mode="edit" event={weekly()} instanceDate={occurrence} onClose={mocks.onClose} />)
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-06-16' } })
@@ -1235,6 +1258,19 @@ describe('EventDialog edits a later occurrence at its own date (WEB-01)', () => 
 
     expect(patch.startDate).toEqual(new Date('2026-06-02T09:00:00Z'))
     expect(patch.endDate).toEqual(new Date('2026-06-02T09:30:00Z'))
+  })
+
+  it('moving the Wednesday of a Monday, Wednesday, Friday series for all events names that Wednesday', async () => {
+    const wednesday = new Date('2026-06-17T09:00:00Z')
+    const event = { ...weekly(), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=9' }
+    renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={wednesday} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-06-18' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-06-18' } })
+
+    const [, patch, scope, instance] = await saveWithScope(/All events/)
+
+    expect([scope, instance]).toEqual(['all', wednesday])
+    expect(patch).toEqual({ startDate: new Date('2026-06-02T09:00:00Z'), endDate: new Date('2026-06-02T09:30:00Z') })
   })
 
   it.each([

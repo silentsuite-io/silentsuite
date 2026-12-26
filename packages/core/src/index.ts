@@ -188,6 +188,7 @@ export type { DateRange, Priority, SortOrder } from './models/types.js';
 // Synced preferences model
 export {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceValues,
   getSyncedPreferenceTimestamps,
@@ -239,7 +240,7 @@ export type { VCard, VCardName, VCardPhone, VCardEmail, VCardAddress } from './u
 
 // Todoist CSV parser
 export { parseTodoistCsv, parseTodoistDate } from './utils/csv-parser.js';
-export { isKnownTimeZone, resolveTimeZone, decodeTimeZone } from './utils/zoned-time.js';
+export { isKnownTimeZone, resolveTimeZone, decodeTimeZone, zoneOffsetMs } from './utils/zoned-time.js';
 export { parseICalDurationSeconds } from './utils/ical-duration.js';
 
 // Recurrence expansion
@@ -253,6 +254,8 @@ export {
   validStartWallClock,
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
+  movedSeriesTimes,
+  recurrenceMovedWith,
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesBefore,

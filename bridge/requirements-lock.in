@@ -15,7 +15,7 @@ cffi>=2.0.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
 # pyproject.toml, so a change there fails until the lock is regenerated with the
 # command in requirements-lock.txt and this list is updated to match.
 #
-# compiled-from project: etebase==0.32.0
+# compiled-from project: etebase==0.32.1
 # compiled-from project: radicale==3.9.2
 # compiled-from project: peewee>=3.14.0,<5
 # compiled-from project: msgpack>=1.0.0

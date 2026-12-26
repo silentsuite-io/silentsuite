@@ -32,11 +32,11 @@ function ExperimentalSettings() {
   const t = useTranslations('SettingsNavigation')
   return (
     <section className="space-y-4">
-      <div>
+      {!isAndroidBundle && <div>
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{t('experimental')}</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
-      </div>
-      {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      </div>}
+      {isAndroidBundle ? <AndroidSettingsControls topic="experimental" /> : <BrowserExperiments />}
       {isAndroidBundle && <SearchAllSetting />}
       {isAndroidBundle && <OfflineCopySetting />}
       {isIOSStore && <AppLockSetting />}

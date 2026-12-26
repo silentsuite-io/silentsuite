@@ -4,20 +4,16 @@ import type { AnnualOfferAnalyticsDimensions } from './annual-offer-presentation
 import {
   buildCheckoutReturnedPayload,
   buildInPageCheckoutReturnedPayload,
+  buildSignupPageviewPayload,
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
-  CAMPAIGN_NAMES,
-  CAMPAIGN_SOURCES,
-  CANONICAL_REFERRERS,
   type CheckoutOutcome,
   type CommercialEventPayload,
   type PaymentMethod,
-  SIGNUP_ANALYTICS_PATHS,
   SIGNUP_PAYMENT_RETURN_PATHS,
   SIGNUP_PAYMENT_RETURN_STEPS,
   SIGNUP_STEPS,
   type SignupPageviewPayload,
-  taggedSignupUrl,
 } from './public-analytics'
 import { buildWebVitalPayload, WEB_VITAL_METRICS, WEB_VITAL_RATINGS, WEB_VITALS_PAGES, type WebVitalPayload } from './web-vitals'
 
@@ -26,8 +22,9 @@ import { buildWebVitalPayload, WEB_VITAL_METRICS, WEB_VITAL_RATINGS, WEB_VITALS_
  *
  * The browser posts to its own origin, so no CORS is involved and a blocklist
  * rule aimed at the analytics host does not drop the request. Nothing the
- * client sends is forwarded verbatim: the request body must equal one of the
- * finite payloads below, and the payload forwarded is the server's own copy.
+ * client sends is forwarded verbatim: a pageview must equal what the builder
+ * makes of it, any other body must equal one of the finite payloads below, and
+ * the payload forwarded is the server's own copy.
  * Only the User-Agent and one client address travel upstream; cookies,
  * authorization and every other request header stay here. Nothing is logged
  * or stored.
@@ -115,30 +112,21 @@ type InventoryEntry = { payload: RelayedPayload; kind: EntryKind }
 
 function buildInventory(): ReadonlyMap<string, InventoryEntry> {
   const inventory = new Map<string, InventoryEntry>()
-  const add = (payload: RelayedPayload, custom: boolean) => inventory.set(canonicalJson(payload), { payload, kind: custom ? 'custom' : 'pageview' })
-  const pageUrls = SIGNUP_ANALYTICS_PATHS.map(path => `https://${APP_HOST}${path}`)
-  // Every published label pair is listed, so a tagged address is accepted only when it equals one of them.
-  for (const source of [undefined, ...CAMPAIGN_SOURCES]) {
-    for (const campaign of [undefined, ...CAMPAIGN_NAMES]) add({ domain: APP_HOST, name: 'pageview', url: taggedSignupUrl(source, campaign) }, false)
-  }
-  for (const url of pageUrls) {
-    add({ domain: APP_HOST, name: 'pageview', url }, false)
-    for (const referrer of CANONICAL_REFERRERS) add({ domain: APP_HOST, name: 'pageview', url, referrer }, false)
-  }
+  const add = (payload: RelayedPayload) => inventory.set(canonicalJson(payload), { payload, kind: 'custom' })
   for (const props of OFFER_DIMENSIONS) {
-    add({ domain: APP_HOST, name: 'Plan Selected', url: 'https://app.silentsuite.io/signup', props }, true)
+    add({ domain: APP_HOST, name: 'Plan Selected', url: 'https://app.silentsuite.io/signup', props })
     for (const payment_method of ['stripe', 'btcpay'] as const) {
-      add({ domain: APP_HOST, name: 'Checkout Initiated', url: 'https://app.silentsuite.io/signup', props: { ...props, payment_method } }, true)
+      add({ domain: APP_HOST, name: 'Checkout Initiated', url: 'https://app.silentsuite.io/signup', props: { ...props, payment_method } })
     }
   }
   for (const outcome of CHECKOUT_OUTCOMES) {
-    for (const method of RETURN_METHODS) add(buildCheckoutReturnedPayload(outcome, method), true)
+    for (const method of RETURN_METHODS) add(buildCheckoutReturnedPayload(outcome, method))
   }
-  for (const method of ['stripe', 'btcpay'] as const) add(buildInPageCheckoutReturnedPayload(method), true)
-  add(buildSubscriptionManagementEntryPayload(), true)
-  for (const step of SIGNUP_STEPS) add(buildSignupStepPayload(step), true)
+  for (const method of ['stripe', 'btcpay'] as const) add(buildInPageCheckoutReturnedPayload(method))
+  add(buildSubscriptionManagementEntryPayload())
+  for (const step of SIGNUP_STEPS) add(buildSignupStepPayload(step))
   for (const path of SIGNUP_PAYMENT_RETURN_PATHS) {
-    for (const step of SIGNUP_PAYMENT_RETURN_STEPS) add(buildSignupStepPayload(step, path), true)
+    for (const step of SIGNUP_PAYMENT_RETURN_STEPS) add(buildSignupStepPayload(step, path))
   }
   for (const page of WEB_VITALS_PAGES) {
     for (const metric of WEB_VITAL_METRICS) {
@@ -152,6 +140,19 @@ function buildInventory(): ReadonlyMap<string, InventoryEntry> {
 }
 
 const INVENTORY = buildInventory()
+
+// Any site or campaign label may be reported, so pageviews cannot be listed. One that the
+// builder would write differently carries something it drops, and is refused.
+function pageviewEntry(parsed: unknown): InventoryEntry | undefined {
+  const { url, referrer = '' } = (parsed ?? {}) as Record<string, unknown>
+  if (typeof url !== 'string' || typeof referrer !== 'string') return undefined
+  try {
+    const payload = buildSignupPageviewPayload(url, referrer)
+    return canonicalJson(payload) === canonicalJson(parsed) ? { payload, kind: 'pageview' } : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export function hostedBuild(): boolean {
   return process.env.NEXT_PUBLIC_SELF_HOSTED !== 'true'
@@ -223,7 +224,7 @@ export async function relayAnalyticsEvent(request: Request, fetcher: typeof fetc
     return respond(204)
   }
 
-  const entry = INVENTORY.get(canonicalJson(parsed))
+  const entry = INVENTORY.get(canonicalJson(parsed)) ?? pageviewEntry(parsed)
   if (!entry) return respond(204)
   if (entry.kind === 'custom' && !customEventsEnabled()) return respond(204)
   if (entry.kind === 'vital' && !webVitalsForwardEnabled()) return respond(204)

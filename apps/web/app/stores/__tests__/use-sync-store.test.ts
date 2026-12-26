@@ -942,6 +942,40 @@ describe('a replay owed by a note save that failed while the browser was online'
     expect(replay).toHaveBeenCalledOnce()
   })
 
+  it('a reconnect during a full refresh lists collections once more after it', async () => {
+    const running = engine()
+    etebaseMock.state.syncEngine = running
+    waiting(1)
+    replaySends()
+    let finish!: () => void
+    etebaseMock.state.reconcileCollections.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    useSyncStore.getState().simulateSyncCycle()
+    await vi.waitFor(() => expect(etebaseMock.state.reconcileCollections).toHaveBeenCalledOnce(), { timeout: 5000 })
+
+    // The running refresh has listed the collections already when the connection returns.
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledOnce(), { timeout: 5000 })
+    await flushPromises()
+    expect(etebaseMock.state.reconcileCollections).toHaveBeenCalledOnce()
+    finish()
+    await vi.waitFor(() => expect(running.syncNow).toHaveBeenCalledTimes(2), { timeout: 5000 })
+    await synced()
+    await flushPromises()
+    expect(etebaseMock.state.reconcileCollections).toHaveBeenCalledTimes(2)
+    expect(replay).toHaveBeenCalledOnce()
+  })
+
+  it('a second Sync now during a full refresh still shares it', async () => {
+    const running = engine()
+    etebaseMock.state.syncEngine = running
+    expect(useSyncStore.getState().simulateSyncCycle()).toBe(true)
+    expect(useSyncStore.getState().simulateSyncCycle()).toBe(false)
+    await synced()
+    await flushPromises()
+    expect(etebaseMock.state.reconcileCollections).toHaveBeenCalledOnce()
+  })
+
   it('forgets the owed replay once no note edit waits, while other apps\' changes still wait', async () => {
     noteSaveFailsOnline()
     waiting(1, 1)

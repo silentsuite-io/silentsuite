@@ -9,6 +9,7 @@ import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
+import { busyDot, useSystemSyncProgress } from './android-sync-status'
 import { ReportFailureLink } from './report-failure-link'
 import { RefreshCw } from 'lucide-react'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -68,6 +69,8 @@ export function SyncIndicator() {
   const heldQueueCount = useSyncStore((s) => s.heldQueueCount)
   const partialLoad = useSyncStore((s) => s.partialLoad)
   const preferenceIntegrity = usePreferencesSyncStore((s) => s.integrity)
+  const systemProgress = useSystemSyncProgress()
+  const system = useTranslations('SystemSync')
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipText, setTooltipText] = useState('')
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -81,6 +84,9 @@ export function SyncIndicator() {
   const isError = syncStatus === 'error'
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
+  // Android shows sync in progress here and nowhere else: this dot pulses, in the app or on the device.
+  // The app's own problem stays visible meanwhile.
+  const pulsing = isAndroidBundle && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
   const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
     simulateSyncCycle()
@@ -168,10 +174,13 @@ export function SyncIndicator() {
       {/* Status dot with smooth transition */}
       <div className="relative">
         <div
-          className={`h-2 w-2 rounded-full transition-all duration-300 ${syncedWarning ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.45)]' : dotStyles[syncStatus]}`}
-          role="status"
-          aria-label={needsAttention ? t('statusNeedsAttention') : syncedWarning ? t('statusSyncedWarning') : t(ariaLabels[syncStatus])}
+          className={`h-2 w-2 rounded-full transition-all duration-300 ${pulsing ? busyDot : syncedWarning ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.45)]' : dotStyles[syncStatus]}`}
+          role={isAndroidBundle ? 'img' : 'status'}
+          aria-label={pulsing ? t('statusSyncing') : needsAttention ? t('statusNeedsAttention') : syncedWarning ? t('statusSyncedWarning') : t(ariaLabels[syncStatus])}
         />
+        {isAndroidBundle && <span role="status" className="sr-only">
+          {isError || isOffline ? t(ariaLabels[syncStatus]) : systemProgress && system(`status.${systemProgress}`)}
+        </span>}
         {pendingQueueCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold leading-none text-white">
             {pendingQueueCount > 9 ? '9+' : pendingQueueCount}
@@ -220,7 +229,7 @@ export function SyncIndicator() {
         aria-label={t('syncNow')}
         title={t('syncNow')}
       >
-        <RefreshCw className={`h-3.5 w-3.5 transition-transform duration-300 ${isSyncing ? 'animate-spin' : ''}`} />
+        <RefreshCw className={`h-3.5 w-3.5 transition-transform duration-300 ${isSyncing && !isAndroidBundle ? 'animate-spin' : ''}`} />
       </button>
 
       {showTooltip && (

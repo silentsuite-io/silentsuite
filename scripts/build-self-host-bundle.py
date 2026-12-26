@@ -7,8 +7,9 @@ Emits three artefacts into --output-dir:
   silentsuite-self-host-<tag>.tar.gz.sha256   strict one-record checksum sidecar
   server-image.json                           immutable image identity manifest
 
-The image digest is release data, never source data: nothing here is written
-back into the tree. Running this twice with the same inputs produces
+The image digests are release data, never source data: nothing here is written
+back into the tree. The web app's digest replaces one marked line in the bundled
+docker-compose.yml. Running this twice with the same inputs produces
 byte-identical output (fixed member order, ownership, modes, and timestamps),
 so a reviewer can reproduce the published checksum from the tagged tree.
 """
@@ -35,6 +36,7 @@ from selfhost_release_contract import (  # noqa: E402
     bundle_basename,
     bundle_prefix,
     render_manifest,
+    render_web_pin,
     sha256_file,
 )
 
@@ -45,7 +47,7 @@ FIXED_MTIME = 0
 SEPARATE_PACKAGE_DIRS = frozenset({"casaos", "dokploy", "startos", "truenas", "umbrel", "yunohost"})
 
 
-def build_archive(self_host_dir: Path, tag: str, manifest_bytes: bytes) -> bytes:
+def build_archive(self_host_dir: Path, tag: str, manifest_bytes: bytes, web_index_digest: str) -> bytes:
     prefix = bundle_prefix(tag)
     # self-host/<platform> trees are separately packaged app-store packages, not
     # part of the flat release bundle. Only real, non-symlink directories with
@@ -75,7 +77,11 @@ def build_archive(self_host_dir: Path, tag: str, manifest_bytes: bytes) -> bytes
         root.uname = root.gname = ""
         archive.addfile(root)
 
-        members = [(name, (self_host_dir / name).read_bytes()) for name in expected]
+        payloads = {name: (self_host_dir / name).read_bytes() for name in expected}
+        payloads["docker-compose.yml"] = render_web_pin(
+            payloads["docker-compose.yml"].decode("utf-8"), web_index_digest
+        ).encode("utf-8")
+        members = list(payloads.items())
         members.append((MANIFEST_NAME, manifest_bytes))
         for name, payload in sorted(members):
             info = tarfile.TarInfo(f"{prefix}/{name}")
@@ -99,6 +105,7 @@ def main() -> int:
     parser.add_argument("--index-digest", required=True)
     parser.add_argument("--amd64-digest", required=True)
     parser.add_argument("--arm64-digest", required=True)
+    parser.add_argument("--web-index-digest", required=True)
     parser.add_argument("--self-host-dir", default="self-host")
     parser.add_argument("--output-dir", required=True)
     arguments = parser.parse_args()
@@ -108,6 +115,7 @@ def main() -> int:
         ("--index-digest", arguments.index_digest, DIGEST_PATTERN),
         ("--amd64-digest", arguments.amd64_digest, DIGEST_PATTERN),
         ("--arm64-digest", arguments.arm64_digest, DIGEST_PATTERN),
+        ("--web-index-digest", arguments.web_index_digest, DIGEST_PATTERN),
     ):
         if not pattern.fullmatch(value):
             raise ContractError(f"{label} value {value!r} is not immutable")
@@ -129,7 +137,9 @@ def main() -> int:
     output_dir = Path(arguments.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    archive_bytes = build_archive(Path(arguments.self_host_dir), arguments.tag, manifest_bytes)
+    archive_bytes = build_archive(
+        Path(arguments.self_host_dir), arguments.tag, manifest_bytes, arguments.web_index_digest
+    )
     basename = bundle_basename(arguments.tag)
     archive_path = output_dir / basename
     archive_path.write_bytes(archive_bytes)

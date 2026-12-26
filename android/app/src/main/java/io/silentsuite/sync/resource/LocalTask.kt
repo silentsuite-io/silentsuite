@@ -9,6 +9,7 @@
 package io.silentsuite.sync.resource
 
 import android.content.ContentProviderOperation
+import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
 import android.text.TextUtils
@@ -28,6 +29,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
     }
 
     private var saveAsDirty = false // When true, the resource will be saved as dirty
+    private var pending = false // Whether the row had a change to upload when it was read
 
     override var fileName: String? = null
     var eTag: String? = null
@@ -59,6 +61,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         id = values.getAsLong(TaskContract.Tasks._ID)
         fileName = values.getAsString(TaskContract.Tasks._SYNC_ID)
         eTag = values.getAsString(COLUMN_ETAG)
+        pending = isPendingUpload((values.getAsInteger(Tasks._DIRTY) ?: 0) != 0, values.getAsString(COLUMN_UPLOAD))
     }
 
 
@@ -104,10 +107,22 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         this.fileName = fileName
     }
 
+    /**
+     * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
+     * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
+     */
     override fun resetDeleted() {
-        val values = ContentValues(1)
-        values.put(TaskContract.Tasks._DELETED, 0)
-        taskList.provider.client.update(taskSyncURI(), values, null, null)
+        requireNotNull(task)
+        saveAsDirty = pending
+        val batch = BatchOperation(taskList.provider.client, atomic = true)
+        val copy = BatchOperation.CpoBuilder.newInsert(taskList.tasksSyncUri())
+        buildTask(copy, false)
+        val index = batch.nextBackrefIdx()
+        batch.enqueue(copy)
+        insertProperties(batch, index)
+        batch.enqueue(BatchOperation.CpoBuilder.newDelete(taskSyncURI()))
+        batch.commit()
+        id = ContentUris.parseId(requireNotNull(batch.getResult(index)?.uri))
     }
 
     override fun captureUpload(itemUid: String): UploadSnapshot? {

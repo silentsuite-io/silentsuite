@@ -2,7 +2,7 @@
 // WebCrypto key, on fake-indexeddb with the real secure-storage module. All data
 // is synthetic.
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { secureClear, secureGet, secureGetSessionWithIdentity, secureRemove, secureRemoveIfEqual, secureSet } from '../secure-storage'
 import { TAB_SESSION_KEY, getSessionScope, setSessionScope } from '../session-scope'
 import { LOGOUT_GENERATION_KEY } from '../account-epoch'
@@ -385,6 +385,25 @@ describe('plain copies from older versions', () => {
     expect(typeof stored).not.toBe('string')
     expect(await rawGet(OWNER_KEY)).toBe('user-1')
     expect(await secureGet(KEY)).toBe('SYNTHETIC-LEGACY')
+  })
+
+  it('is deleted, not returned, where the browser has no WebCrypto', async () => {
+    setSessionScope('device', 'user-1')
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    expect(await secureGet(KEY)).toBeNull()
+    expect(await rawGet(KEY)).toBeUndefined()
+    expect(await rawGet(OWNER_KEY)).toBeUndefined()
+  })
+
+  it('stays, and is wrapped by the next read, when wrapping it failed once', async () => {
+    setSessionScope('device', 'user-1')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis.crypto.subtle, 'encrypt').mockRejectedValueOnce(new Error('synthetic encrypt failure'))
+    expect(await secureGet(KEY)).toBe('SYNTHETIC-LEGACY')
+    expect(await rawGet(KEY)).toBe('SYNTHETIC-LEGACY')
+    expect(await secureGet(KEY)).toBe('SYNTHETIC-LEGACY')
+    expect(typeof await rawGet(KEY)).not.toBe('string')
   })
 
   it('is refused and left alone for another owner', async () => {

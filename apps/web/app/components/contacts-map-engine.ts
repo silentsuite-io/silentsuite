@@ -140,7 +140,8 @@ export function createContactsMap(
   let pins: readonly MapPin[] = []
   let fitted = false
   let markers = new Map<string, Marker>()
-  const popup = new Popup({ closeButton: true, maxWidth: '280px', offset: 22 })
+  // White in every theme, so its close button needs dark text too.
+  const popup = new Popup({ closeButton: true, maxWidth: '280px', offset: 22, className: 'text-slate-900' })
 
   const showPopup = (at: LngLatLike, items: readonly MapPin[]) => {
     const body = element('div', 'max-h-64 space-y-2 overflow-y-auto pr-4 text-sm text-slate-900')

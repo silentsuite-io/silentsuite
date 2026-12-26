@@ -80,6 +80,8 @@ let storedOnlyStore: Record<string, string> = {}
 // Mock secure storage (IndexedDB wrapper)
 vi.mock('@/app/lib/secure-storage', () => ({
   secureGet: vi.fn(async (key: string, options?: { storedOnly?: boolean }) => (options?.storedOnly ? storedOnlyStore : secureStore)[key] ?? null),
+  // The copies here name no owner, so none is anyone's (see spent-refresh-recovery.test.ts for the real one).
+  secureGetSessionOf: vi.fn(async () => null),
   secureSet: vi.fn(async (key: string, value: string, options?: { persist?: boolean; owner?: string }) => {
     secureStore[key] = value
     if (!desktopBuild.enabled || key !== 'etebase_session') return
@@ -4063,6 +4065,25 @@ describe('desktop account admission', () => {
     vi.mocked(fetch).mockImplementation(online)
     expect(await auth().checkDesktopAccount()).toBe(true)
     expect(auth().desktopAuthIssue).toBeNull()
+  })
+
+  it('stays signed out when the server answers a check only after Log out', async () => {
+    storeAdmission()
+    const online = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
+    await auth().restoreSession()
+    let answer!: () => void
+    const answered = new Promise<void>(resolve => { answer = resolve })
+    vi.mocked(fetch).mockImplementation(async (...args) => { await answered; return online(...args) })
+    const sent = vi.mocked(fetch).mock.calls.length
+    const check = auth().checkDesktopAccount()
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(sent + 1))
+    await auth().logout()
+    answer()
+    expect(await check).toBe(false)
+    expectNoAdmission()
+    expect(auth().desktopAuthIssue).toBeNull()
+    expect(readDesktopAdmission()).toBeNull()
   })
 
   it('refuses another whoami id or embedded server before attaching anything', async () => {

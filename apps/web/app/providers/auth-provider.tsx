@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { BrandName } from '@/app/components/brand-name'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore, watchSignedOutElsewhere } from '@/app/stores/use-auth-store'
@@ -15,7 +16,7 @@ function LoadingSpinner() {
       </div>
       <div className="flex flex-col items-center gap-2">
         <span className="text-sm font-semibold tracking-[-0.04em]">
-          <span className="text-[rgb(var(--primary))]">app.</span><span className="text-[rgb(var(--foreground))]">silentsuite</span><span className="text-[rgb(var(--primary))]">.io</span>
+          <BrandName accent="text-[rgb(var(--primary))]" name="text-[rgb(var(--foreground))]" />
         </span>
         <div className="flex items-center gap-2">
           <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-[rgb(var(--primary))]" />

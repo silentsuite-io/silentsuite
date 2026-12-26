@@ -1695,6 +1695,42 @@ def test_windows_helper_parses_cleanly_without_execution(tmp_path):
     )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
+@pytest.mark.parametrize("session, refused", [("$own + 1", False), ("$own", True), ("0", True)])
+def test_windows_helper_only_passes_over_another_users_bridge(tmp_path, session, refused):
+    """The fake Bridge hides its path and refuses a wait, as Windows does."""
+    import subprocess
+
+    from silentsuite_bridge.update.fs import _WINDOWS_HELPER_SCRIPT as helper
+
+    function = helper[helper.index("function Stop-InstalledBridge"):helper.index("function Start-InstalledBridge")]
+    script = tmp_path / "check.ps1"
+    script.write_text(
+        r"""
+$ErrorActionPreference = 'Stop'
+$Target = 'C:\Bridge\silentsuite-bridge.exe'
+$own = (Microsoft.PowerShell.Management\Get-Process -Id $PID).SessionId
+function Get-Process {
+    [CmdletBinding()]
+    param($Name, $Id)
+    if ($Id) { return [pscustomobject]@{ SessionId = $own } }
+    [pscustomobject]@{ Path = $null; SessionId = (SESSION) } |
+        Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { throw 'Access is denied' } -PassThru
+}
+FUNCTION
+try { Stop-InstalledBridge } catch { exit 3 }
+exit 0
+""".replace("SESSION)", session + ")").replace("FUNCTION", function),
+        encoding="utf-8",
+    )
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert completed.returncode == (3 if refused else 0), completed.stdout + completed.stderr
+
+
 # ---------------------------------------------------------------------------
 # Restart
 # ---------------------------------------------------------------------------

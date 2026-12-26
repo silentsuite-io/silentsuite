@@ -189,6 +189,48 @@ describe('email-link seven-day no-card continuation', () => {
     expect(JSON.parse(send.mock.calls[1][1].body)).not.toHaveProperty('referralCode')
   })
 
+  it.each([['?via=abcdefgh', 'abcdefgh'], ['?via=BAD', undefined]])('passes the affiliate link code of /signup%s to Billing as %s, with no visible or stored trace', async (search, affiliateCode) => {
+    const send = vi.fn<typeof fetch>(async () => new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    const email = async () => {
+      fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'linked@example.test' } })
+      await waitFor(() => expect(screen.getByRole('button', { name: /^continue$/i })).toBeEnabled())
+    }
+    const plain = render(<SignupPage />)
+    await email()
+    const plainMarkup = plain.container.innerHTML
+    plain.unmount()
+
+    window.history.replaceState({}, '', `/signup${search}`)
+    const linked = render(<SignupPage />)
+    await email()
+    expect(linked.container.innerHTML).toBe(plainMarkup)
+    fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
+    await screen.findByText(/Check your email and open/)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({
+      contractVersion: 2, email: 'linked@example.test', requestId: expect.any(String), ...(affiliateCode && { affiliateCode }),
+    })
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.history.state, document.cookie])).not.toMatch(/abcdefgh|BAD/)
+  })
+
+  it('sends nothing to Billing when an affiliate link is used with a custom server', async () => {
+    const send = vi.fn<typeof fetch>(async () => new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    window.history.replaceState({}, '', '/signup?via=abcdefgh')
+    render(<SignupPage />)
+    fireEvent.change(screen.getByPlaceholderText('https://sync.example.com'), { target: { value: 'https://sync.example.test' } })
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    fireEvent.change(screen.getByLabelText(/^confirm password$/i), { target: { value: 'ValidPass1' } })
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'owner@example.test' } })
+    fireEvent.change(screen.getByLabelText(/^confirm email$/i), { target: { value: 'owner@example.test' } })
+    const next = screen.getByRole('button', { name: /^continue$/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await waitFor(() => expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(1))
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('shows a single email field and retires sent-link context on Back', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })))
     render(<SignupPage />)

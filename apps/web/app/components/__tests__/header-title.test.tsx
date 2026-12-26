@@ -39,25 +39,24 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
-  it('offers Upgrade to Premium only to Free accounts outside the store apps', () => {
+  it('offers Premium only to Free accounts outside the store apps', () => {
     nav.plan = 'free'
     const free = renderHeader('en')
-    const link = screen.getByRole('link', { name: 'Upgrade to Premium' })
-    expect(link).toHaveAttribute('href', '/settings/subscription')
-    expect(screen.getByText('Upgrade')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
+    expect(screen.getByRole('button', { name: 'Get more with Premium' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('Premium')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
     free.unmount()
 
     for (const plan of ['premium', null] as const) {
       nav.plan = plan
       const view = renderHeader('en')
       expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+      expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
       view.unmount()
     }
     nav.plan = 'free'
     nav.android = true
     renderHeader('en')
-    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /premium/i })).toBeNull()
   })
 
   it.each([
@@ -99,7 +98,7 @@ describe('Header route title', () => {
   it('opens the native overview only in the Android header', async () => {
     const browser = renderHeader('en')
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-    expect(screen.queryByRole('menuitem', { name: en.AndroidSettings.openSyncOverview })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: en.Navigation.syncOverview })).toBeNull()
     browser.unmount()
 
     nav.android = true
@@ -117,10 +116,14 @@ describe('Header route title', () => {
       port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify({ version: 1, id: read.id, ok: true, result }),
       }))
-      expect(await screen.findByText('External app · Synced')).toBeVisible()
-      expect(screen.getByRole('link', { name: 'Contacts' })).toHaveAccessibleDescription('External app · Synced')
-      expect(screen.getByRole('link', { name: 'Tasks' })).toHaveTextContent('External app · Permission required')
-      fireEvent.click(screen.getByRole('button', { name: en.AndroidSettings.openSyncOverview }))
+      const contacts = screen.getByRole('link', { name: 'Contacts' })
+      await waitFor(() => expect(contacts).toHaveAccessibleDescription('External app · Synced'))
+      expect(contacts.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'synced')
+      const tasks = screen.getByRole('link', { name: 'Tasks' })
+      expect(tasks).toHaveAccessibleDescription('In app · Not synced yet, External app · Permission required')
+      expect(tasks.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'attention')
+      expect(screen.getByText('External app · Synced')).toHaveClass('sr-only')
+      fireEvent.click(screen.getByRole('button', { name: en.Navigation.syncOverview }))
       const request = JSON.parse(port.postMessage.mock.calls[1]![0])
       expect(request).toMatchObject({ operation: 'openSyncOverview', args: {} })
       port.dispatchEvent(new MessageEvent('message', {
