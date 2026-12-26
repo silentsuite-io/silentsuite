@@ -40,7 +40,7 @@ final class AppModel {
 
     @ObservationIgnored let client: CoreClient
     @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
-    @ObservationIgnored private var latestRequest = 0
+    private(set) var latestRequest = 0
     @ObservationIgnored private var taskSearch = ""
     @ObservationIgnored private var contactSearch = ""
 

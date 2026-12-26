@@ -53,6 +53,39 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(drawn.frame.height, 72, accuracy: 2)
     }
 
+    func testCalendarSearch() {
+        let app = launchDemo()
+        app.typeKey("2", modifierFlags: .command)
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        let before = pageTitle(app)
+        let search = app.textFields["search"]
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("muller")
+        let results = app.buttons.matching(NSPredicate(format: "identifier == 'event-result'"))
+        let match = results.firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(match.label.contains("Zahnarzt Müller"))
+        app.checkBoxes["Personal"].click()
+        XCTAssertTrue(text("No results", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(match.exists)
+        app.checkBoxes["Personal"].click()
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        match.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Zahnarzt Müller")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertNotEqual(pageTitle(app), before)
+        XCTAssertEqual(search.value as? String, "muller")
+        type("Room 2", into: search)
+        let planning = results.matching(NSPredicate(format: "label CONTAINS 'Planning'")).firstMatch
+        XCTAssertTrue(planning.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(results.count, 1)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(match.waitForNonExistence(timeout: 5))
+    }
+
     func testMonth() {
         let app = launchDemo()
         let title = pageTitle(app)

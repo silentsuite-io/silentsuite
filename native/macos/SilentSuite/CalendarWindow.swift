@@ -164,8 +164,25 @@ private struct PageTools: View {
                 }
                 if state.area != .calendar {
                     SearchField(text: $state.search, requests: state.searchRequests)
-                } else if width < 720 {
-                    HStack(spacing: 8) { dateLabel; Spacer(minLength: 0) }
+                } else {
+                    if width < 720 {
+                        HStack(spacing: 8) {
+                            dateLabel
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")
+                            .disabled(model.isLocked)
+                        let query = state.search.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !query.isEmpty && !model.isLocked && !model.failed {
+                            EventResults(model: model, state: state, query: query)
+                                .id(query)
+                        }
+                    }
+                    .frame(maxWidth: 448, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
@@ -257,5 +274,94 @@ private struct AccessBar: View {
 
     private func bar(_ icon: Lucide = .triangleAlert, @ViewBuilder _ content: () -> some View) -> some View {
         Banner(icon: icon, content: content)
+    }
+}
+
+/// A search covers all dates. Only the core chooses the occurrence of a series to open.
+private struct EventResults: View {
+    let model: AppModel
+    let state: WindowState
+    let query: String
+    @State private var found: [Occurrence]?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let found {
+                let shown = found.filter { !state.hidden.contains($0.calendarId) }
+                if shown.isEmpty {
+                    Text("No results").line(.xs).foregroundStyle(Look.muted)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(shown, id: \.id) { occurrence in
+                                EventResult(occurrence: occurrence, state: state,
+                                            calendar: model.calendars.first { $0.id == occurrence.calendarId })
+                            }
+                        }
+                    }
+                    .frame(height: CGFloat(min(shown.count, 5) * 56 - 4))
+                }
+            } else if failed {
+                Text("Could not search events.").line(.xs).foregroundStyle(Look.dangerText)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        // A different query replaces this view. A save or sync also invalidates off-screen matches.
+        .task(id: model.latestRequest) {
+            found = nil
+            failed = false
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+                let matches = try await model.client.searchEvents(
+                    search: query, today: CivilDate(Clock.now), displayZone: deviceZone())
+                if !Task.isCancelled { found = matches }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
+
+private struct EventResult: View {
+    let occurrence: Occurrence
+    let state: WindowState
+    let calendar: Calendar?
+    @State private var hovered = false
+
+    var body: some View {
+        let first: CivilDate = switch occurrence.span {
+        case .allDay(let day, _): day
+        case .timed(let start, _, _): start.date
+        }
+        let event = DayEvent(occurrence: occurrence, calendar: calendar, day: first)
+        let day = SystemCalendar.gmt.dateComponents([.year, .month, .day], from: first.gmtDate())
+        let date = SystemCalendar(identifier: .gregorian).date(from: day) ?? state.date
+        let when = [date.formatted(date: .abbreviated, time: .omitted), event.startText]
+            .compactMap { $0 }.joined(separator: ", ")
+        let detail = [calendar?.name, when].compactMap { $0 }.joined(separator: " · ")
+        Button {
+            state.date = date
+            state.editor = .existing(occurrenceID: occurrence.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Circle().fill(event.color).frame(width: 10, height: 10)
+                    Text(event.title).line(.sm, .medium).foregroundStyle(Look.foreground)
+                }
+                Text(detail).line(.xs).foregroundStyle(Look.muted).padding(.leading, 16)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovered ? Look.surface : .clear, in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
+            .focusMark(color: Look.focusRing)
+        }
+        .buttonStyle(Bare())
+        .onHover { hovered = $0 }
+        .accessibilityLabel(event.title + ", " + detail)
+        .accessibilityIdentifier("event-result")
     }
 }

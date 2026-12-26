@@ -192,14 +192,15 @@ struct SearchField: View {
     @Binding var text: String
     /// Goes up when the user asks for the field.
     let requests: Int
+    var prompt: LocalizedStringResource = "Search"
     @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Icon(.search, 16).foregroundStyle(Look.muted)
-            TextField("Search", text: $text, prompt: Text("Search").foregroundStyle(Look.muted))
+            TextField("Search", text: $text, prompt: Text(prompt).foregroundStyle(Look.muted))
                 .focused($isFocused)
-                .accessibilityLabel("Search")
+                .accessibilityLabel(Text(prompt))
                 .accessibilityIdentifier("search")
         }
         .field(isFocused: isFocused)

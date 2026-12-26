@@ -123,7 +123,7 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(app.sheets.buttons["Sign In"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         signInAgain(as: username, server: server, in: app)
         waitForProblem(containing: "Use the same account and server", in: app)
-        if username != nil { screenshot(app, "editor-sign-in") }
+        screenshot(app, username != nil ? "editor-sign-in" : "editor-" + name.filter(\.isLetter))
         app.buttons["cancel-sign-in"].click()
         XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Save"].isEnabled)
