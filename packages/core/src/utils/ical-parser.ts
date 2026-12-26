@@ -1040,15 +1040,16 @@ export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolea
         const event = parseVEvent(main.join('\r\n'));
         if (vtimezones.length) event.vtimezones = vtimezones;
         if (overrides.length) event.overrides = overrides;
-        const missingUid = options?.keepMissingUid && !topLevelProperty(main, 'UID')?.value;
+        const sourceUid = topLevelProperty(main, 'UID')?.value;
         const normalized = normalizeImportTimeZones(event);
         // Normalization drops a RECURRENCE-ID incompatible with DTSTART. Such a
         // standalone date must never claim the master UID, even on repeat import.
         if (!masters.length && itemKey(normalized) === normalized.uid) {
-          normalized.detachedSource = itemKey({ ...event, uid: topLevelProperty(main, 'UID')?.value ?? '' });
+          if (sourceUid) normalized.detachedSource = itemKey(event);
           normalized.uid = options?.keepMissingUid ? '' : crypto.randomUUID();
         }
-        events.push({ ...normalized, ...(missingUid ? { uid: '' } : {}) });
+        if (!sourceUid && options?.keepMissingUid) normalized.uid = '';
+        events.push(normalized);
       } catch {
         events.push({ uid: topLevelProperty(main, 'UID')?.value ?? '', dtstart: topLevelProperty(main, 'DTSTART')?.value ?? '', summary: topLevelProperty(main, 'SUMMARY')?.value, importError: 'This event has an invalid or undefined time zone, or invalid calendar data.' });
       }

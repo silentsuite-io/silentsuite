@@ -236,7 +236,11 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           return
         }
         const text = await readImportText(file)
-        const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({ item: event, text: JSON.stringify(event) })))
+        const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({
+          item: event,
+          // A fresh export can change DTSTAMP without changing the original series and slot.
+          text: event.detachedSource ?? JSON.stringify(event),
+        })))
         const todoMatches = text.match(/BEGIN:VTODO/gi)
         if (todoMatches) todoCount += todoMatches.length
         if (parsed.length === 0) continue

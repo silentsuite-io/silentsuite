@@ -24,6 +24,8 @@ describe('file recurrence units', () => {
     const events = parseVCalendar(file, { keepMissingUid: true });
     expect(events.map(event => event.uid)).toEqual(['', '']);
     expect(events.map(event => event.detachedSource)).toEqual(['series\n20261118T100000Z', 'series\n20261119T100000Z']);
+    const [withoutUid] = parseVCalendar(calendar([moved[0]!, moved[2]!, ...day]), { keepMissingUid: true });
+    expect(withoutUid?.detachedSource).toBeUndefined();
     expect(parseVCalendar(file).every(event => event.uid && event.uid !== 'series')).toBe(true);
   });
   it('rejects an entire unit with an undefined zone only in its override', () => {

@@ -220,18 +220,18 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:weekly', ...lines,
       'END:VEVENT', 'END:VCALENDAR',
     ].join('\r\n')], 'weekly.ics', { type: 'text/calendar' })
-    const detached = event('SUMMARY:Moved', 'RECURRENCE-ID:20260608T090000Z',
+    const detached = (stamp: string) => event('DTSTAMP:' + stamp, 'SUMMARY:Moved', 'RECURRENCE-ID:20260608T090000Z',
       'DTSTART;VALUE=DATE:20260608', 'DTEND;VALUE=DATE:20260609')
     const master = event('SUMMARY:Weekly', 'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z',
       'RRULE:FREQ=WEEKLY;COUNT=3')
-    const { container } = await dropFiles([detached])
+    const { container } = await dropFiles([detached('20260601T100000Z')])
     fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
     await screen.findByText('1 events imported')
     const again = async (file: File) => {
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
       fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
     }
-    await again(detached)
+    await again(detached('20260602T100000Z'))
     await screen.findByText('1 already imported event was skipped.')
     await again(master)
     await screen.findByText('1 events imported')
