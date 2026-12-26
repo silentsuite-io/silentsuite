@@ -765,7 +765,12 @@ fn device_choices_are_sealed_survive_restart_and_go_at_sign_out() {
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     let key = "default.event";
     let value = "a-private-calendar-id";
-    let file = account.opened().unwrap().copy.file().with_extension("device");
+    let file = account
+        .opened()
+        .unwrap()
+        .copy
+        .file()
+        .with_extension("device");
     account
         .set_device_value(key.into(), Some(value.into()))
         .unwrap();

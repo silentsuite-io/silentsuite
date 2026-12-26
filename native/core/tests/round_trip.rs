@@ -483,6 +483,12 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the complete list", || phase(&client) == SyncPhase::Idle);
     drop(client);
     let client = open(&folder, &secrets);
+    // The opening view is idle too. Wait for the worker to load.
+    wait_until("the stored session", || {
+        block_on(client.session_state()) != Ok(SessionState::Opening)
+    });
+    assert_eq!(remembered(&client), Some(true));
+    block_on(client.sync_now()).unwrap();
     wait_until("the restored account", || phase(&client) == SyncPhase::Idle);
     let last = block_on(client.list_controls(lists[0].id.clone())).unwrap();
     assert_eq!(last.delete_block, Some(ListBlock::LastOne));
