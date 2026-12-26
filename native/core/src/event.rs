@@ -89,6 +89,7 @@ pub(crate) struct Event {
     title: Option<String>,
     location: Option<String>,
     labels: Vec<String>,
+    has_guests: bool,
     description: Option<String>,
     cancelled: bool,
     all_day: bool,
@@ -141,6 +142,7 @@ impl Event {
             title: None,
             location: None,
             labels: Vec::new(),
+            has_guests: false,
             description: None,
             cancelled: false,
             all_day: false,
@@ -162,6 +164,7 @@ impl Event {
         for property in component.properties() {
             let value = property.value;
             match property.name.as_str() {
+                "ATTENDEE" => event.has_guests = true,
                 "SUMMARY" => event.title = Some(property.text()),
                 "LOCATION" => event.location = Some(property.text()),
                 "CATEGORIES" => event.labels.extend(property.texts()),
@@ -517,6 +520,34 @@ impl Shown<'_> {
             .as_deref()
             .or(self.series.location.as_deref())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn can_move(&self) -> bool {
+        !self.series.has_hidden_dates()
+            && !self.series.has_guests
+            && !self.series.overrides.iter().any(|one| one.has_guests)
+    }
+
+    pub(crate) fn notes_start(&self) -> String {
+        self.event
+            .description
+            .as_ref()
+            .or(self.series.description.as_ref())
+            .map(|text| text.chars().take(200).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn labels(&self) -> Vec<String> {
+        if self.event.labels.is_empty() {
+            self.series.labels.clone()
+        } else {
+            self.event.labels.clone()
+        }
+    }
+
+    pub(crate) fn own_zone(&self) -> Option<String> {
+        let zone = known_zone(self.event.repeat_zone()?);
+        Some(zone_name(&zone, self.event.zone()))
     }
 
     /// Seen in `host`, which is called `name`.
