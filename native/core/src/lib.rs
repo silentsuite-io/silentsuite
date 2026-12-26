@@ -379,6 +379,14 @@ impl CoreClient {
         .await
     }
 
+    pub async fn check_server(&self) -> Result<bool> {
+        self.save(|account| match account {
+            Account::Real(account) => account.check_server(),
+            Account::Fake(account) => account.check_server(),
+        })
+        .await
+    }
+
     pub async fn account_details(&self) -> Result<DesktopAccount> {
         self.save(|account| match account {
             Account::Real(account) => account.account_details(),
