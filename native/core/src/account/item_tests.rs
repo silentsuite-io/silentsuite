@@ -764,3 +764,76 @@ fn an_offline_delete_after_a_rename_survives_a_lost_confirmation() {
     assert_eq!(account.retry_change(&waiting), SAVED);
     assert!(lists.device.other.contents(&lists.list).is_empty());
 }
+
+fn markdown(book: &str) -> NoteDraft {
+    NoteDraft {
+        notebook_id: book.to_owned(),
+        title: "Coffee".to_owned(),
+        text: "# Café\n\nThree cups.\n".to_owned(),
+    }
+}
+
+#[test]
+fn offline_note_creation_and_title_edit_survive_restart_as_one_change() {
+    let device = Device::new(false);
+    let book = device.other.add_collection(Kind::Note, "Ideas");
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Everything);
+    let mut draft = markdown(&book);
+    let made = account.create_note(draft.clone(), None).unwrap();
+    let first = waits(Ok(made.result));
+    let opened = made.current.unwrap();
+    let id = opened.note_id;
+    draft.title = "Morning".to_owned();
+    let save = account.update_note(&id, &opened.revision, draft.clone(), None);
+    assert_eq!(waits(Ok(save.unwrap().result)), first);
+    drop(account);
+    let account = device.start_offline();
+    let current = lock(&account.view).note_details(&id).unwrap();
+    assert_eq!(current.draft, draft);
+    assert_eq!(entries(&account).len(), 1);
+    drop(account);
+    let mut account = started(&device);
+    assert!(entries(&account).is_empty());
+    let saved = lock(&account.view).note_details(&id).unwrap();
+    assert_eq!(saved.draft, draft);
+    let contents = device.other.contents(&book);
+    assert_eq!(contents.len(), 1);
+    assert_eq!(contents.values().next(), Some(&draft.text));
+    assert_eq!(account.delete_note(&id, &saved.revision, None), SAVED);
+    assert!(device.other.contents(&book).is_empty());
+}
+
+#[test]
+fn another_title_is_a_conflict_even_with_the_same_markdown() {
+    let device = Device::new(false);
+    let book = device.other.add_collection(Kind::Note, "Ideas");
+    let mut account = started(&device);
+    let mut draft = markdown(&book);
+    let made = account.create_note(draft.clone(), None).unwrap();
+    assert_eq!(made.result, SaveResult::Saved);
+    let opened = made.current.unwrap();
+    let id = opened.note_id;
+    let (_, uid) = id.split_once('/').unwrap();
+    device.other.change(&book, uid, |item| {
+        let mut meta = item.meta().unwrap();
+        meta.set_name(Some("Theirs"));
+        item.set_meta(&meta).unwrap();
+    });
+    draft.title = "Mine".to_owned();
+    let save = account.update_note(&id, &opened.revision, draft, None);
+    assert_eq!(save.unwrap(), NoteSave::conflict());
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let latest = lock(&account.view).note_details(&id).unwrap();
+    assert_eq!(latest.draft.title, "Theirs");
+    assert_eq!(account.delete_note(&id, &opened.revision, None), CONFLICT);
+}
+
+#[test]
+fn hosted_notes_stay_read_only_until_selection_is_known() {
+    let device = Device::new(true);
+    let book = device.other.add_collection(Kind::Note, "Ideas");
+    let mut account = started(&device);
+    let save = account.create_note(markdown(&book), None);
+    assert_eq!(save, Err(CoreError::ReadOnly));
+}

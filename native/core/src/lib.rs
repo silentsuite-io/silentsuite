@@ -389,6 +389,51 @@ impl CoreClient {
         .await
     }
 
+    pub async fn create_note(
+        &self,
+        draft: NoteDraft,
+        replaces: Option<String>,
+    ) -> Result<NoteSave> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.create_note(draft, replaces.as_deref()),
+            Account::Real(account) => account.create_note(draft, replaces.as_deref()),
+        })
+        .await
+    }
+
+    pub async fn update_note(
+        &self,
+        note_id: String,
+        revision: String,
+        draft: NoteDraft,
+        replaces: Option<String>,
+    ) -> Result<NoteSave> {
+        let id = note_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => {
+                account.update_note(&id, &revision, draft, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_note(&id, &revision, draft, replaces.as_deref())
+            }
+        })
+        .await
+    }
+
+    pub async fn delete_note(
+        &self,
+        note_id: String,
+        revision: String,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        let id = note_id;
+        self.save(move |account| match account {
+            Account::Fake(account) => account.delete_note(&id, &revision, replaces.as_deref()),
+            Account::Real(account) => account.delete_note(&id, &revision, replaces.as_deref()),
+        })
+        .await
+    }
+
     /// By name.
     pub async fn task_lists(&self) -> Result<Vec<ItemList>> {
         self.read(
@@ -815,10 +860,10 @@ impl CoreClient {
         answer.await.map_err(|_| stopped())?
     }
 
-    async fn save(
+    async fn save<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut Account) -> Result<SaveResult> + Send + 'static,
-    ) -> Result<SaveResult> {
+        change: impl FnOnce(&mut Account) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         self.run(move |worker| {
             let result = change(&mut worker.account);
             worker.tell_fake_changes();

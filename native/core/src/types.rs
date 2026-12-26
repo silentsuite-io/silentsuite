@@ -332,6 +332,12 @@ pub enum WaitingContent {
         photo: PhotoEdit,
         photo_lost: bool,
     },
+    /// The original typed draft, never merged over a newer note.
+    ForNote {
+        note_id: Option<String>,
+        revision: Option<String>,
+        draft: Option<NoteDraft>,
+    },
     /// It cannot be read, or `OfflineCopy` is `Locked`.
     Unknown,
 }
@@ -715,4 +721,31 @@ pub struct NoteDetails {
     pub revision: String,
     pub can_write: bool,
     pub draft: NoteDraft,
+}
+
+/// Captured on the worker before another edit or sync can change the revision.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteSave {
+    pub result: SaveResult,
+    pub current: Option<NoteDetails>,
+}
+
+impl NoteSave {
+    pub(crate) fn new(
+        result: SaveResult,
+        read: impl FnOnce() -> crate::Result<NoteDetails>,
+    ) -> Self {
+        let current = match result {
+            SaveResult::Saved | SaveResult::Waiting { .. } => read().ok(),
+            _ => None,
+        };
+        Self { result, current }
+    }
+
+    pub(crate) fn conflict() -> Self {
+        Self {
+            result: SaveResult::Conflict,
+            current: None,
+        }
+    }
 }

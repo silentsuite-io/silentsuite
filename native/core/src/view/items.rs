@@ -272,7 +272,7 @@ impl View {
                 title: note.title.clone(),
                 excerpt: text.trim().chars().take(200).collect(),
                 edited_ms: note.edited_ms,
-                can_write: false,
+                can_write: self.can_change(one.collection, one.item),
                 waiting: one.is_waiting,
             });
         }
@@ -283,19 +283,30 @@ impl View {
     pub(crate) fn note_details(&self, note_id: &str) -> Result<NoteDetails> {
         self.require_shown()?;
         let (book, uid) = read_item_id(note_id).ok_or(CoreError::NotFound)?;
-        let (_, item) = self.item(book, uid)?;
+        let (collection, item) = self.item(book, uid)?;
         let Parsed::Note(note) = &item.parsed else {
             return Err(CoreError::NotFound);
         };
         Ok(NoteDetails {
             note_id: note_id.to_owned(),
             revision: item.revision.clone(),
-            can_write: false,
+            can_write: self.can_change(collection, item),
             draft: NoteDraft {
                 notebook_id: book.to_owned(),
                 title: note.title.clone(),
                 text: item.content.clone(),
             },
         })
+    }
+
+    pub(super) fn kept_note(&self, change: &Change) -> WaitingContent {
+        let draft = change.left().and_then(crate::note::Pending::read);
+        let note_id = change.opened.clone();
+        let now = note_id.as_deref().and_then(|id| self.note_details(id).ok());
+        WaitingContent::ForNote {
+            note_id,
+            revision: now.filter(|note| note.can_write).map(|note| note.revision),
+            draft: draft.map(|note| note.draft(&change.calendar)),
+        }
     }
 }

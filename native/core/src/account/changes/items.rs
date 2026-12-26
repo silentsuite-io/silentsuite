@@ -253,3 +253,59 @@ impl RealAccount {
         })
     }
 }
+
+impl RealAccount {
+    pub(crate) fn create_note(
+        &mut self,
+        draft: NoteDraft,
+        change_id: Option<&str>,
+    ) -> Result<NoteSave> {
+        let book = &draft.notebook_id;
+        lock(&self.view).require_writable(Kind::Note, book)?;
+        let replaces = self.replaced(change_id)?;
+        if !self.may_create(replaces)? {
+            return Ok(NoteSave::conflict());
+        }
+        let mut item = self.opened()?.new_item(book, String::new())?;
+        item.text = Some(crate::note::Pending::encode(&draft, now())?);
+        let id = crate::view::items::item_id(book, &item.uid);
+        let result = self.save(Change {
+            kind: Kind::Note,
+            calendar: book.clone(),
+            title: draft.title,
+            items: vec![item],
+            replaces,
+            ..new_change()
+        })?;
+        Ok(NoteSave::new(result, || lock(&self.view).note_details(&id)))
+    }
+
+    pub(crate) fn update_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        draft: NoteDraft,
+        change_id: Option<&str>,
+    ) -> Result<NoteSave> {
+        let Some(target) = self.target(Kind::Note, id, revision, change_id)? else {
+            return Ok(NoteSave::conflict());
+        };
+        self.require_same(&target, &draft.notebook_id)?;
+        let text = crate::note::Pending::encode(&draft, now())?;
+        let result = self.save_changed(target, &draft.title, Some(text), Origins::default())?;
+        Ok(NoteSave::new(result, || lock(&self.view).note_details(id)))
+    }
+
+    pub(crate) fn delete_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        change_id: Option<&str>,
+    ) -> Result<SaveResult> {
+        let Some(target) = self.target(Kind::Note, id, revision, change_id)? else {
+            return Ok(self.conflict());
+        };
+        let note = crate::note::Pending::read(&target.opened.text).ok_or(CoreError::NotFound)?;
+        self.delete(target, &note.title, true)
+    }
+}

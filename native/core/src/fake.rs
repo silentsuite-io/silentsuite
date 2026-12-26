@@ -327,7 +327,11 @@ impl FakeAccount {
     /// Whether changes in the calendar or list are possible at all.
     fn is_writable(&self, list_id: &str) -> Result<bool> {
         let calendars = self.calendars.iter();
-        let lists = self.task_lists.iter().chain(&self.address_books);
+        let lists = self
+            .task_lists
+            .iter()
+            .chain(&self.address_books)
+            .chain(&self.notebooks);
         calendars
             .map(|calendar| (&calendar.id, calendar.can_write))
             .chain(lists.map(|list| (&list.id, list.can_write)))

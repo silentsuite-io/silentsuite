@@ -537,7 +537,7 @@ impl Other {
         manager.transaction(new.iter(), None).unwrap();
     }
 
-    fn change(&self, calendar: &str, uid: &str, change: impl FnOnce(&mut Item)) {
+    pub(crate) fn change(&self, calendar: &str, uid: &str, change: impl FnOnce(&mut Item)) {
         let items = self.items(calendar);
         let mut item = items.fetch(uid, None).unwrap();
         change(&mut item);
