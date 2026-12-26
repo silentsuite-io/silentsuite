@@ -502,9 +502,7 @@ impl Shown<'_> {
     pub(crate) fn draft(&self, calendar_id: &str, host: &TimeZone) -> EventDraft {
         let zone = self.event.repeat_zone().map(known_zone);
         let own = zone.as_ref().unwrap_or(host);
-        let span = self.span_from(own, || {
-            Some(zone_name(zone.as_ref()?, self.event.zone()))
-        });
+        let span = self.span_from(own, || Some(zone_name(zone.as_ref()?, self.event.zone())));
         let text = |own: &Option<String>, series: &Option<String>| {
             own.as_ref()
                 .or(series.as_ref())
