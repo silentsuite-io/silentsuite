@@ -594,11 +594,14 @@ function TaskDialog({
   const linked = useTaskStore((s) => task !== undefined && hasTaskRelation(task, s.tasks))
   // `task` is what the dialog opened with; this one follows changes synced meanwhile.
   const current = useTaskStore((s) => s.tasks.find((t) => t.id === task?.id)) ?? task
-  const alarmsChanged = JSON.stringify(taskAlarmBlocks(current)) !== JSON.stringify(taskAlarmBlocks(task))
+  const currentAlarms = taskAlarmBlocks(current)
+  const alarmsChanged = JSON.stringify(currentAlarms) !== JSON.stringify(taskAlarmBlocks(task))
   const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
   const timedStart = startPresent && requiresTimedDue(current)
   const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
-  const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !!dueTime)))
+  // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
+  const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
+  const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
   // After a copy whose upload was not answered, another try could add a second one.
   const [copyUnknown, setCopyUnknown] = useState(false)
   const keepsList = mode === 'edit' && (linked || copyUnknown)
@@ -867,7 +870,7 @@ function TaskDialog({
             {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null || alarmsChanged ? (
               <div className="flex items-center gap-3 text-sm text-[rgb(var(--muted))]">
                 <Bell className="h-4 w-4 shrink-0" />
-                {tp('reminderKept')}
+                {currentAlarms.length ? tp('reminderKept') : tp('noReminder')}
               </div>
             ) : (
               <>
@@ -1431,8 +1434,9 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         <div className="border-t border-[rgb(var(--border))] px-3 py-3 space-y-3">
           <div className="flex items-center gap-4 flex-wrap">
             {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
-              <button type="button" className="text-xs underline" disabled={!canWrite} onClick={() => onEdit(task)}>
-                {tp('taskDueDate')}
+              <button type="button" className="text-xs underline" disabled={!canWrite}
+                title={canWrite ? undefined : readOnlyTitle} onClick={() => onEdit(task)}>
+                {task.due_date ? formatDate(task.due_date, 'system', { dateStyle: 'medium' }) : tp('taskDueDate')}
               </button>
             ) : (
               <DateInput

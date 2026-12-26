@@ -404,6 +404,30 @@ describe('Task due time and reminder', () => {
   const alarm = (...lines: string[]) => ['BEGIN:VALARM', 'ACTION:DISPLAY', ...lines, 'END:VALARM']
   const type = (dialog: HTMLElement, value: string) =>
     fireEvent.change(within(dialog).getByLabelText('Due time'), { target: { value } })
+  it.each([false, true])('saves a title without requiring edits to untouched dates (sync: %s)', async (sync) => {
+    const due = 'DUE;VALUE=DATE:20260601'
+    const task = seedTask([sync ? 'DTSTART;VALUE=DATE:20260530' : START_LINE, due])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    if (sync) {
+      const current = deserializeTask(vcalendar([START_LINE, DUE_LINE]))
+      act(() => useTaskStore.getState().syncFromRemote([{ ...current, listId: task.listId }]))
+    }
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+    const { lines } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain('SUMMARY:New title')
+    expect(lines).toContain(START_LINE)
+    expect(lines).toContain(sync ? DUE_LINE : due)
+  })
+
+  it('does not claim a reminder still exists after another device removes it', () => {
+    const task = seedTask([DUE_LINE, ...alarm('TRIGGER;RELATED=END:-PT15M')])
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    act(() => useTaskStore.getState().syncFromRemote([{ ...task, unknownComponents: [] }]))
+    expect(within(dialog).queryByText('Reminder set in another app')).toBeNull()
+  })
 
   it('keeps a synced alarm even if only its description changed', async () => {
     const trigger = 'TRIGGER;RELATED=END:-PT15M'
@@ -482,7 +506,6 @@ describe('Task due time and reminder', () => {
     expect(lines).toContain(START_LINE)
     expect(lines.some(line => line.startsWith('DUE;TZID=Europe/Berlin:20260605T'))).toBe(true)
   })
-
 
   it('adds a time with a reminder, and gives the start date the same form', async () => {
     seedTask(['DTSTART;VALUE=DATE:20260530', 'DUE;VALUE=DATE:20260601'])
