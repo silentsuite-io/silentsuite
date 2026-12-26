@@ -86,6 +86,10 @@ foreach ($theme in 'light', 'dark') {
         Take 'calendar-month'
         Send '^2'
         Take 'calendar-week'
+        Point-At 'Sync now' -Hover
+        Take 'shell-sync' -KeepsPointer
+        Point-At 'Contacts' $types::RadioButton -Hover
+        Take 'shell-hover-navigation' -KeepsPointer
         foreach ($menu in ('calendar-menu-default', 'Personal'), ('calendar-menu', 'Work'), ('calendar-menu-shared', 'Team holidays')) {
             Click-On "Open $($menu[1]) actions"
             Wait-Name 'Change color' | Out-Null
@@ -102,10 +106,6 @@ foreach ($theme in 'light', 'dark') {
             Take $menu[0]
             Close-Menu $menu[2]
         }
-        Point-At 'Sync now' -Hover
-        Take 'shell-sync' -KeepsPointer
-        Point-At 'Contacts' $types::RadioButton -Hover
-        Take 'shell-hover-navigation' -KeepsPointer
         (Wait-Name 'Notes' $types::RadioButton).SetFocus()
         Send '{TAB}'
         Take 'shell-focus-navigation'
