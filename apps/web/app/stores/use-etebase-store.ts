@@ -4330,6 +4330,7 @@ interface EtebaseActions {
       /** #744 §9: delete only at `expectedRevision`; a conflict or an unknown revision refuses. */
       conditional?: boolean
       expectedRevision?: string | null
+      shownTask?: import('@silentsuite/core').Task
       /** Synchronous check repeated inside the offline admission transaction. */
       admit?: () => boolean
       /** False when the delete may never be admitted offline (an obligated note). */
@@ -7534,6 +7535,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       // A conflict can refresh the cache before the list, or the list refresh can fail.
       if (options?.expectedRevision && options.expectedRevision !== revision) return refuseChanged()
+      if (options?.shownTask) {
+        const matches = await holdsTaskBase(core, item, core.serializeTask(options.shownTask)).catch(() => false)
+        assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        if (!matches) return refuseChanged()
+      }
       if (revision) {
         const result = await core.deleteItemIfUnchanged(account, collection, item, {
           etagOverride: revision,

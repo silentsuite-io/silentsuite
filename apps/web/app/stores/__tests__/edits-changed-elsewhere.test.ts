@@ -356,3 +356,16 @@ it('keeps an open event for its editor when a sync removes it', async () => {
 
   expect(useCalendarStore.getState().openEventDeleted).toMatchObject({ id: event.id, title: 'Base' })
 })
+
+it('refuses a second task delete if the changed version could not be displayed', async () => {
+  const item = await bothDevicesShow('task')
+  await item.other.save('Changed on A')
+  vi.spyOn(useEtebaseStore.getState(), 'refreshCollection').mockRejectedValueOnce(new Error('Unavailable'))
+  expect(await item.remove()).toBe(false)
+  expect(item.shown()[0]?.title).toBe('Base')
+  expect(await item.remove()).toBe(false)
+  expect(await item.read()).toEqual({ title: 'Changed on A', description: 'Base text' })
+  expect(item.shown()[0]?.title).toBe('Changed on A')
+  await item.remove()
+  expect(await item.read()).toBeNull()
+})

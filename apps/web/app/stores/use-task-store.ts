@@ -424,7 +424,10 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           if (itemInCache) {
             try {
               let changed = false
-              const deleted = await etebase.deleteItem('tasks', targetId, { onRefused: (reason) => { changed = reason === 'changed' } })
+              const deleted = await etebase.deleteItem('tasks', targetId, {
+                shownTask: taskToDelete,
+                onRefused: (reason) => { changed = reason === 'changed' },
+              })
               // Neither sent nor queued (a full disk, a server error; deleteItem has said why): the
               // task is shown again, unless another account took over meanwhile.
               if (deleted === false && isCurrentAccountEpoch(accountEpoch) && useEtebaseStore.getState().account === etebase.account && taskToDelete) {
