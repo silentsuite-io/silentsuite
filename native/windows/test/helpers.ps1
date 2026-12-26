@@ -104,6 +104,16 @@ function Start-App([string] $Words) {
     Add-Content $ProcessList $script:process.Id
 }
 
+# Windows can still restore the initial size during startup. A short month has no room for event rows.
+function Maximize-Window {
+    $maximized = [Windows.Automation.WindowVisualState]::Maximized
+    Wait-For 'a maximized window' {
+        $frame = Get-Frame
+        if ($frame.Current.WindowVisualState -eq $maximized) { return $true }
+        $frame.SetWindowVisualState($maximized)
+    } | Out-Null
+}
+
 function Check([string] $Name, [scriptblock] $Test) {
     Start-App "$script:arguments"
     $script:window = $null
@@ -115,7 +125,7 @@ function Check([string] $Name, [scriptblock] $Test) {
         if ($script:process.HasExited) { throw "The app exited with code $($script:process.ExitCode)" }
         $script:window = $auto::FromHandle($script:process.MainWindowHandle)
         $script:handle = $script:process.MainWindowHandle
-        (Get-Frame).SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
+        Maximize-Window
         & $script:ready
         & $Test
         if (-not $script:process.HasExited) { (Get-Frame).Close() }

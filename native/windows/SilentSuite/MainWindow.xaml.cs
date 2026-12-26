@@ -133,12 +133,8 @@ public sealed partial class MainWindow : Window
         var isBlocked = reminders.IsOn && await reminders.FindOutIfBlocked();
         if (isClosed || main is null || isBlocked == isBlockTold) return false;
         isBlockTold = isBlocked;
-        if (!isBlocked)
-        {
-            main.TakeBack(Messages.NoNotifications);
-            return false;
-        }
-        main.Tell(Messages.NoNotifications);
+        main.ShowNotificationWarning(isBlocked);
+        if (!isBlocked) return false;
         ShowIfHidden();
         return true;
     }
@@ -169,6 +165,7 @@ public sealed partial class MainWindow : Window
         if (main is null || now != account)
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
+            isBlockTold = false;
             main = new MainPage(core, reminders, choices, SignInAgain);
             main.Renamed += ShowTitle;
             main.Locked += ShowIfHidden;

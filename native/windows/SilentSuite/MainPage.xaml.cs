@@ -269,9 +269,11 @@ public sealed partial class MainPage : UserControl
         Problem.IsOpen = true;
     }
 
-    internal void TakeBack(string problem)
+    // Unlike a page error this warning still applies after leaving Settings or opening an editor.
+    internal void ShowNotificationWarning(bool blocked)
     {
-        if (Problem.Message == problem) Problem.IsOpen = false;
+        NotificationWarning.Message = Messages.NoNotifications;
+        NotificationWarning.IsOpen = blocked;
     }
 
     internal void OnTimeChanged()

@@ -9,7 +9,11 @@ param(
 )
 . "$PSScriptRoot/helpers.ps1"
 $arguments = '--demo'
-$ready = { Wait-Event 'Stand-up' | Out-Null }
+$ready = {
+    Wait-Id 'PreviousButton' | Out-Null
+    Maximize-Window
+    Wait-Event 'Stand-up' | Out-Null
+}
 $asUser = $true
 $id = 'SilentSuite.Desktop.Test.Demo'
 
@@ -150,6 +154,7 @@ Check 'a start with Windows shows no window, and turning reminders off removes e
     Send-IconClick
     Wait-Shown
     $script:window = $auto::FromHandle($handle)
+    Maximize-Window
     Wait-Event 'Stand-up' | Out-Null
 
     Open-Settings
