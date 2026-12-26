@@ -2098,6 +2098,38 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(lastScoped().copyContent).toContain('SUMMARY:Moved')
     })
 
+    it.each(['edit', 'delete'] as const)('rejects a split onto another changed date before either write, then allows a single %s', async (action) => {
+      const original = item('Europe/Berlin')
+        .replace('SUMMARY:Weekly', 'RDATE;TZID=Europe/Berlin:20270316T100000\r\nSUMMARY:Weekly')
+        .replace('END:VCALENDAR', [
+          'BEGIN:VEVENT', 'UID:changed-dates', 'RECURRENCE-ID;TZID=Europe/Berlin:20270316T100000',
+          'DTSTART;TZID=Europe/Berlin:20270318T120000', 'DTEND;TZID=Europe/Berlin:20270318T130000',
+          'SUMMARY:Added', 'END:VEVENT', 'END:VCALENDAR',
+        ].join('\r\n'))
+      const event = seedRemote(original)
+      const before = serializeCalendarEvent(event)
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate: new Date('2027-03-09T09:00:00Z'), endDate: new Date('2027-03-09T10:00:00Z'),
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      expect(result).toBe('failed')
+      expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
+      expect(etebaseMock.state.updateItem).not.toHaveBeenCalled()
+      expect(etebaseMock.state.createItem).not.toHaveBeenCalled()
+      expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
+
+      const moved = shown(before).find((date) => date.title === 'Moved')!
+      if (action === 'edit') {
+        await useCalendarStore.getState().updateRecurringEvent(event.id, { title: 'Edited' }, 'this', moved.instanceDate)
+        expect(lastScoped().copyContent).toContain('SUMMARY:Edited')
+      } else {
+        await useCalendarStore.getState().deleteRecurringEvent(event.id, 'this', moved.instanceDate)
+      }
+      const saved = action === 'edit' ? lastScoped().masterContent : lastUpdated()
+      expect(shown(saved).map((date) => date.title)).toContain('Added')
+      expect(saved).not.toContain('SUMMARY:Moved')
+    })
+
     it('a shorter series keeps a moved date whose retimed slot is still in the rule', async () => {
       const event = seedRemote(item('Europe/Berlin'))
       await useCalendarStore.getState().updateRecurringEvent(event.id, {
