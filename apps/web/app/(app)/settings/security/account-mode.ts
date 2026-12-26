@@ -24,7 +24,8 @@ export function classifyAccountMode(user: User | null | undefined): AccountMode 
   if (user.id === 'self-hosted') return 'local'
   const stored = readStoredServerUrl()
   if (stored === undefined) return 'unresolved'
-  return isCustomServer(stored ?? undefined) ? 'local' : 'hosted'
+  // Another tab can change this preference without signing out this account.
+  return isCustomServer(stored ?? undefined) ? 'unresolved' : 'hosted'
 }
 
 /** The account an action started for: the signed-in user object and its epoch. */

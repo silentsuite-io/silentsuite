@@ -11,6 +11,8 @@ import { Input } from '@silentsuite/ui'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { serverBase } from '@/app/lib/sync-session-identity'
+import { normalizeServerUrl } from '@/app/lib/server-url'
 import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -33,15 +35,13 @@ import {
  * The Etebase server for this session's account, or null when it cannot be
  * confirmed. Never falls back to the hosted server for a self-hosted account.
  */
-function resolveAccountServerUrl(mode: AccountMode): string | null {
-  if (mode === 'hosted') return ETEBASE_SERVER_URL
-  if (mode !== 'local') return null
+function resolveAccountServerUrl(mode: AccountMode, liveUrl: unknown): string | null {
+  if (mode === 'unresolved' || typeof liveUrl !== 'string' || !liveUrl.trim()) return null
+  // Shared storage can invalidate the session choice, never supply the destination.
   const stored = readStoredServerUrl()
-  // Unreadable storage leaves the chosen server unknown; only an absent value
-  // means the build's own server.
-  if (stored === undefined) return null
-  if (isSelfHosted) return stored || ETEBASE_SERVER_URL
-  return stored && isCustomServer(stored) ? stored : null
+  if (stored === undefined || serverBase(normalizeServerUrl(stored ?? '')) !== serverBase(liveUrl)) return null
+  if (mode === 'hosted') return serverBase(liveUrl) === serverBase(ETEBASE_SERVER_URL) ? liveUrl : null
+  return isSelfHosted || isCustomServer(liveUrl) ? liveUrl : null
 }
 
 /**
@@ -246,13 +246,14 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       const { user } = useAuthStore.getState()
       // Re-authenticate with the login name of this session (what the server
       // knows), never the Billing contact email, which can differ after a login change.
-      const liveUsername = (useEtebaseStore.getState().account as { user?: { username?: unknown } } | null)?.user?.username
+      const liveAccount = useEtebaseStore.getState().account
+      const liveUsername = liveAccount?.user?.username
       const email = user && typeof liveUsername === 'string' && liveUsername ? liveUsername : null
       if (!email) {
         throw new Error('Unable to determine your account email. Please sign in again.')
       }
       const mode = classifyAccountMode(user)
-      const serverUrl = resolveAccountServerUrl(mode)
+      const serverUrl = resolveAccountServerUrl(mode, liveAccount?.serverUrl)
       if (!serverUrl) {
         throw new Error("We couldn't confirm which server this account uses. Please sign in again.")
       }
@@ -262,6 +263,10 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       const accountChanged = () => new Error('Your account changed during the password update. Please sign in again.')
 
       const core = await import('@silentsuite/core')
+
+      const stillCurrent = () => isAccountOwner(owner) && useEtebaseStore.getState().account === liveAccount
+        && resolveAccountServerUrl(mode, liveAccount.serverUrl) === serverUrl
+      if (!stillCurrent()) throw accountChanged()
 
       // 1. Verify the current password by attempting a login
       let testAccount: Awaited<ReturnType<typeof core.logIn>> | null = null
@@ -292,11 +297,8 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       }
 
       // 2. Change the Etebase password using the live account
-      if (!isAccountOwner(owner)) throw accountChanged()
-      const { account } = useEtebaseStore.getState()
-      if (!account) {
-        throw new Error('Etebase session not available. Please sign in again.')
-      }
+      if (!stillCurrent()) throw accountChanged()
+      const account = liveAccount
 
       try {
         await core.changePassword(account, data.newPassword, factor)

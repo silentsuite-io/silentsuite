@@ -663,6 +663,7 @@ export function parseVCard(vcardStr: string, options: { strictTextEncoding?: boo
   const lines = unfolded.split(/\r?\n/).filter((l) => l.length > 0);
 
   const vcard: VCard = { uid: '', fn: '' };
+  const seenCategories = new Set<string>();
   const tels: VCardPhone[] = [];
   const emails: VCardEmail[] = [];
   const adrs: VCardAddress[] = [];
@@ -760,12 +761,11 @@ export function parseVCard(vcardStr: string, options: { strictTextEncoding?: boo
         // de-duplicating case-insensitively and keeping first-seen order/casing
         // (same policy as the web label editor).
         const merged = vcard.categories ?? [];
-        const seen = new Set(merged.map((c) => c.toLowerCase()));
         for (const raw of splitCommaValues(prop.value)) {
           const label = text(raw).trim();
           const key = label.toLowerCase();
-          if (!label || seen.has(key)) continue;
-          seen.add(key);
+          if (!label || seenCategories.has(key)) continue;
+          seenCategories.add(key);
           merged.push(label);
         }
         vcard.categories = merged;

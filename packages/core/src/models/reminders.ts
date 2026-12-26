@@ -6,6 +6,8 @@ import { parseICalDurationSeconds } from '../utils/ical-duration.js'
 import { resolveTimeZone } from '../utils/zoned-time.js'
 
 const CLOCK_CHANGE_MARGIN_MS = 2 * 86_400_000
+// Each alarm can require its own recurrence window. Keep all alarms for serialization.
+const MAX_SCHEDULED_ALARMS = 16
 
 type AlarmOccurrence = { start: Date; end: Date; instance: Date; title: string }
 
@@ -66,6 +68,7 @@ function makeReminder(itemId: string, alarmIndex: number, timing: NonNullable<Re
 
 /** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
 export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent | Task): ReminderOccurrence | null {
+  if (previous.alarmIndex >= MAX_SCHEDULED_ALARMS) return null
   const task = 'completed' in item ? item : undefined
   const event = 'completed' in item ? taskEvent(item) : item
   if (!event || event.status?.toUpperCase() === 'CANCELLED') return null
@@ -101,7 +104,7 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
   const event = 'completed' in item ? taskEvent(item) : item
   if (!event || event.status?.toUpperCase() === 'CANCELLED') return []
   const result: ReminderOccurrence[] = []
-  for (let index = 0; index < (event.alarms?.length ?? 0); index++) {
+  for (let index = 0; index < Math.min(event.alarms?.length ?? 0, MAX_SCHEDULED_ALARMS); index++) {
     const timing = alarmTiming(event.alarms[index], event, task)
     if (!timing) continue
     if (task && !taskAnchored(task, event, timing)) continue

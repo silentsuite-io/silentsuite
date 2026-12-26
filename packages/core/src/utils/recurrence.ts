@@ -42,6 +42,15 @@ function parseRRule(rrule: string): RRuleParts {
     }
   }
 
+  // Selectors are revisited for every period. Use the unsupported-rule fallback
+  // instead of expanding a partial list and inventing dates.
+  for (const key of ['BYDAY', 'BYMONTH', 'BYMONTHDAY', 'BYSETPOS']) {
+    const list = parts[key];
+    if (list && (list.length > 1024 || list.split(',', 129).length > 128)) {
+      return { freq: 'UNSUPPORTED', interval: 1 };
+    }
+  }
+
   const result: RRuleParts = {
     freq: parts['FREQ'] ?? 'DAILY',
     interval: parts['INTERVAL'] ? parseInt(parts['INTERVAL'], 10) : 1,
