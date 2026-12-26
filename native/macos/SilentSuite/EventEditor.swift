@@ -49,7 +49,14 @@ struct EventEditor: View {
             }
             Button("All Events") { save(.allOccurrences) }
         } message: {
-            Text("Events changed on their own stay as they are.")
+            // Removing the rule or changing between timed and all-day events drops overrides.
+            if let form, form.repeats == .never {
+                Text("Stopping repeats deletes the other dates, including any you edited separately.")
+            } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
+                Text("Choosing All Events removes changes you made to individual dates.")
+            } else {
+                Text("Events changed on their own stay as they are.")
+            }
         }
         .task {
             calendars = editor.model.calendars.filter(\.canWrite)
@@ -217,6 +224,7 @@ private struct EventFields: View {
                     Text("Date and repeat were reset. Check them before you save.")
                 }
                 Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { form.setAllDay($0) }))
+                    .accessibilityIdentifier("eventAllDay")
                 DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
                            displayedComponents: components)
                 DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
