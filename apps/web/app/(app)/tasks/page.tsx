@@ -732,8 +732,13 @@ function TaskDialog({
       if (Object.keys(patch).length > 0) {
         const live = () => useTaskStore.getState().tasks.find((entry) => entry.id === task.id)
         const current = live()
-        // A sync changed a field typed here while the dialog was open: said before it is replaced.
-        if (current && changedSinceOpened(seen.current ?? task, current, patch)) {
+        // Adding or clearing a due time also converts the synced start between a
+        // date and midnight. Ignore that format change only if the start stays put.
+        const edited = { ...patch }
+        if (startDate === was.start && current?.start_date && patch.start_date?.getTime() === current.start_date.getTime()) {
+          delete edited.start_ical
+        }
+        if (current && changedSinceOpened(seen.current ?? task, current, edited)) {
           seen.current = current
           setSaveError(tp('changedElsewhere'))
           return
