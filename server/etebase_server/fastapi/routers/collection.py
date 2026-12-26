@@ -60,6 +60,12 @@ class ListMulti(BaseModel):
 ChunkType = t.Tuple[str, t.Optional[bytes]]
 
 
+class InlineLimitReached(HttpError):
+    # Nonpaged reads must fail explicitly instead of returning partial content.
+    def __init__(self):
+        super().__init__("response_too_large", "Request fewer items or use medium prefetch.", status_code=413)
+
+
 class CollectionItemRevisionInOut(BaseModel):
     uid: str
     meta: bytes
@@ -74,6 +80,12 @@ class CollectionItemRevisionInOut(BaseModel):
         cls: t.Type["CollectionItemRevisionInOut"], obj: models.CollectionItemRevision, context: Context
     ) -> "CollectionItemRevisionInOut":
         chunks: t.List[ChunkType] = []
+        # A self-hosted server can accept a single item larger than the normal
+        # page budget. Give it a page of its own, still bounded by the write limit.
+        remaining = context.inline_chunk_bytes_left
+        if context.first_revision:
+            remaining = max(remaining, settings.ETEBASE_MAX_REQUEST_BYTES)
+            context.first_revision = False
         for chunk_relation in obj.chunks_relation.all():
             chunk_obj = chunk_relation.chunk
             content = None
@@ -87,16 +99,17 @@ class CollectionItemRevisionInOut(BaseModel):
                 elif uncharged:
                     context.prefetched_chunks[chunk_obj.pk] = (obj.pk, True)
 
-                remaining = context.inline_chunk_bytes_left
-                if not uncharged:
-                    remaining = min(remaining, context.repeated_chunk_bytes_left)
-                if remaining > 0:
+                if uncharged or context.repeated_chunk_bytes_left > 0:
                     try:
                         with open(chunk_obj.chunkFile.path, "rb") as f:
                             size = os.fstat(f.fileno()).st_size
-                            if size <= remaining:
+                            if size > remaining:
+                                raise InlineLimitReached()
+                            if uncharged or size <= context.repeated_chunk_bytes_left:
                                 content = f.read(size + 1)
                                 if len(content) > remaining:
+                                    raise InlineLimitReached()
+                                if not uncharged and len(content) > context.repeated_chunk_bytes_left:
                                     content = None
                     except FileNotFoundError:
                         # A restored database can be older than its files. A deletion must not block the
@@ -106,12 +119,15 @@ class CollectionItemRevisionInOut(BaseModel):
                             and models.CollectionItemRevision.objects.filter(pk=obj.pk, current=True).exists()
                         ):
                             raise
+                        chunks.append((chunk_obj.uid, None))
+                        continue
                 if content is None:
                     context.chunk_budget_omitted = True
                     if not uncharged:
                         context.repeated_chunk_bytes_left = 0
                 else:
-                    context.inline_chunk_bytes_left -= len(content)
+                    remaining -= len(content)
+                    context.inline_chunk_bytes_left = max(0, context.inline_chunk_bytes_left - len(content))
                     if not uncharged:
                         context.repeated_chunk_bytes_left -= len(content)
             chunks.append((chunk_obj.uid, content))
@@ -288,6 +304,20 @@ async def report_items_changed(col_uid: str, stoken: str, items: t.List[Collecti
     await redis.publish(f"col.{col_uid}", content)
 
 
+def _complete_page(rows, page_token, done, serialize):
+    data = []
+    for row in rows:
+        try:
+            data.append(serialize(row))
+        except InlineLimitReached:
+            if not data:
+                raise
+            # The annotated token follows the reader's memberships. A collection's
+            # own token can include changes visible only to another member.
+            return data, get_queryset_stoken(rows[: len(data)]), False
+    return data, page_token, done
+
+
 def collection_list_common(
     queryset: CollectionQuerySet,
     user: UserType,
@@ -301,7 +331,6 @@ def collection_list_common(
         queryset.filter(items__revisions__current=True),
         models.Collection.stoken_annotation,
     )
-    new_stoken = new_stoken_obj and new_stoken_obj.uid
     context = Context(user, prefetch)
     prefetch_related_objects(
         result,
@@ -312,7 +341,11 @@ def collection_list_common(
         ),
         current_revision_prefetch("main_item__revisions"),
     )
-    data = [CollectionOut.from_orm_context(item, context, item.request_memberships[0]) for item in result]
+    data, new_stoken_obj, done = _complete_page(
+        result, new_stoken_obj, done,
+        lambda item: CollectionOut.from_orm_context(item, context, item.request_memberships[0]),
+    )
+    new_stoken = new_stoken_obj and new_stoken_obj.uid
 
     ret = CollectionListResponse(data=data, stoken=new_stoken, done=done)
 
@@ -606,9 +639,11 @@ def item_list_common(
         queryset.filter(revisions__current=True),
         models.CollectionItem.stoken_annotation,
     )
-    new_stoken = new_stoken_obj and new_stoken_obj.uid
     context = Context(user, prefetch)
-    data: t.List[CollectionItemOut] = [CollectionItemOut.from_orm_context(item, context) for item in result]
+    data, new_stoken_obj, done = _complete_page(
+        result, new_stoken_obj, done, lambda item: CollectionItemOut.from_orm_context(item, context)
+    )
+    new_stoken = new_stoken_obj and new_stoken_obj.uid
     return CollectionItemListResponse(data=data, stoken=new_stoken, done=done)
 
 
@@ -721,7 +756,13 @@ def item_revisions(
     context = Context(user, prefetch)
     ret_data = []
     for revision in result:
-        candidate = CollectionItemRevisionInOut.from_orm_context(revision, context)
+        try:
+            candidate = CollectionItemRevisionInOut.from_orm_context(revision, context)
+        except InlineLimitReached:
+            if not ret_data:
+                raise
+            done = False
+            break
         if context.chunk_budget_omitted:
             # Keep normal history bodies complete, retrying this candidate on
             # the next page. One anomalous revision must still make progress.

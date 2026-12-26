@@ -275,7 +275,7 @@ def test_catch_up_frame_shares_budget(stored):
     assert None in actual
 
 
-def test_distinct_files_share_inline_budget(client, stored, monkeypatch):
+def test_first_item_can_exceed_page_budget(client, stored, monkeypatch):
     from etebase_server.fastapi import utils
 
     monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", len(BODY), raising=False)
@@ -288,5 +288,125 @@ def test_distinct_files_share_inline_budget(client, stored, monkeypatch):
     reply = client.get(path, headers=headers(stored))
     assert reply.status_code == 200
     chunks = msgpack_decode(reply.content)["content"]["chunks"]
-    assert [tuple(entry) for entry in chunks] == [(stored.chunk.uid, BODY), (other.uid, None)]
+    assert [tuple(entry) for entry in chunks] == [(stored.chunk.uid, BODY), (other.uid, BODY)]
     assert client.get(path + f"chunk/{other.uid}/download/", headers=headers(stored)).content == BODY
+    history = msgpack_decode(client.get(path + "revision/", headers=headers(stored)).content)
+    assert bodies(history["data"][0]) == [BODY, BODY]
+
+
+def distinct_pair(stored, monkeypatch, *, collections=False):
+    from etebase_server.fastapi import utils
+
+    monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", len(BODY))
+    models.RevisionChunkRelation.objects.filter(revision=stored.rev).delete()
+    models.RevisionChunkRelation.objects.create(chunk=stored.chunk, revision=stored.rev)
+    if collections:
+        col, other = collection(stored.user)
+    else:
+        col = stored.col
+        other = models.CollectionItem.objects.create(uid=uid(), collection=col, version=1)
+    chunk = models.CollectionItemChunk(uid=uid(), collection=col)
+    chunk.chunkFile.save("IGNORED", ContentFile(BODY))
+    revision(other, chunk)
+    return other
+
+
+@pytest.mark.parametrize("collections", [False, True])
+def test_distinct_files_resume_after_last_complete_entry(client, stored, monkeypatch, collections):
+    other = distinct_pair(stored, monkeypatch, collections=collections)
+    path = API + "/" if collections else f"{API}/{stored.col.uid}/item/?withCollection=true"
+    first = msgpack_decode(client.get(path, headers=headers(stored)).content)
+    assert not first["done"]
+    assert first["stoken"] == stored.rev.stoken.uid
+    second = msgpack_decode(client.get(path, params={"stoken": first["stoken"], "withCollection": True},
+                                       headers=headers(stored)).content)
+    assert second["done"]
+    for page, expected in [(first, stored.item), (second, other)]:
+        [entry] = page["data"]
+        item = entry["item"] if collections else entry
+        assert item["uid"] == expected.uid
+        assert bodies(item["content"]) == [BODY]
+
+
+def test_fetch_updates_rejects_partial_answer(client, stored, monkeypatch):
+    other = distinct_pair(stored, monkeypatch)
+    path = f"{API}/{stored.col.uid}/item/fetch_updates/"
+    reply = client.post(path, headers={**headers(stored), "Content-Type": "application/msgpack"},
+                        content=routes.msgpack_encode([{"uid": stored.item.uid}, {"uid": other.uid}]))
+    assert reply.status_code == 413
+    assert msgpack_decode(reply.content)["code"] == "response_too_large"
+
+
+def test_missing_deleted_file_does_not_consume_budget(stored):
+    from pathlib import Path
+
+    stored.rev.deleted = True
+    stored.rev.save(update_fields=["deleted"])
+    Path(stored.chunk.chunkFile.path).unlink()
+    context = Context(stored.user, "auto")
+    result = routes.CollectionItemRevisionInOut.from_orm_context(stored.rev, context)
+    assert all(content is None for _, content in result.chunks)
+    assert not context.chunk_budget_omitted
+    assert context.repeated_chunk_bytes_left == len(BODY)
+
+
+def test_websocket_catch_up_continues_after_byte_cut(stored, monkeypatch):
+    from etebase_server.fastapi.routers.websocket import TicketInner, TicketRequest, send_item_updates
+
+    other = distinct_pair(stored, monkeypatch)
+    frames = []
+
+    class Socket:
+        path_params = {}
+
+        async def send_bytes(self, data):
+            frames.append(msgpack_decode(data))
+
+    ticket = TicketInner(user=stored.user.pk, req=TicketRequest(collection=stored.col.uid), token_id=stored.token.pk)
+    asyncio.run(send_item_updates(Socket(), stored.col, stored.user, None, ticket))
+    assert [frame["done"] for frame in frames] == [False, True]
+    items = [item for frame in frames for item in frame["data"]]
+    assert [item["uid"] for item in items] == [stored.item.uid, other.uid]
+    assert [bodies(item["content"]) for item in items] == [[BODY], [BODY]]
+
+
+def test_collection_byte_cut_defers_later_removals(client, stored, monkeypatch):
+    start = stored.col.members.get().stoken.uid
+    removed = models.Collection.objects.create(uid=uid(), owner=stored.user)
+    models.CollectionMemberRemoved.objects.create(
+        collection=removed, user=stored.user, stoken=models.Stoken.objects.create()
+    )
+    distinct_pair(stored, monkeypatch, collections=True)
+
+    def page(cursor):
+        return msgpack_decode(client.get(API + "/", params={"stoken": cursor}, headers=headers(stored)).content)
+
+    first = page(start)
+    assert not first["done"]
+    assert not first.get("removedMemberships")
+    second = page(first["stoken"])
+    assert second["done"]
+    assert second["removedMemberships"] == [{"uid": removed.uid}]
+
+
+def test_oversized_single_answer_fails_without_a_cursor(client, stored, monkeypatch, settings):
+    from etebase_server.fastapi import utils
+    from etebase_server.fastapi.routers.websocket import TicketInner, TicketRequest, send_item_updates
+
+    monkeypatch.setattr(utils, "MAX_INLINE_CHUNK_BYTES", len(BODY) - 1)
+    settings.ETEBASE_MAX_REQUEST_BYTES = len(BODY) - 1
+    path = f"{API}/{stored.col.uid}/item/{stored.item.uid}/"
+    reply = client.get(path, headers=headers(stored))
+    assert reply.status_code == 413
+    assert msgpack_decode(reply.content)["code"] == "response_too_large"
+
+    class Socket:
+        path_params = {}
+
+        async def close(self, code):
+            self.code = code
+
+    socket = Socket()
+    ticket = TicketInner(user=stored.user.pk, req=TicketRequest(collection=stored.col.uid), token_id=stored.token.pk)
+    assert not asyncio.run(send_item_updates(socket, stored.col, stored.user, None, ticket))
+    assert socket.code == 1009
