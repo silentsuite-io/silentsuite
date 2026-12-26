@@ -152,6 +152,9 @@ impl FakeAccount {
             Some(WaitingContent::ForTask {
                 task_id: Some(id), ..
             }) => self.task_details(&id).map(|now| now.can_write),
+            Some(WaitingContent::ForNote {
+                note_id: Some(id), ..
+            }) => self.note_details(&id).map(|now| now.can_write),
             Some(WaitingContent::ForContact {
                 contact_id: Some(id),
                 ..
@@ -511,6 +514,14 @@ impl FakeAccount {
         let now = self.current(change.item).map(|(item, _)| item);
         match typed {
             WaitingContent::ForEvent { .. } => self.fit_event(change, typed)?,
+            WaitingContent::ForNote {
+                note_id: Some(id),
+                revision,
+                ..
+            } => {
+                let current = self.note_details(id).ok().filter(|note| note.can_write);
+                *revision = current.map(|note| note.revision);
+            }
             WaitingContent::ForTask {
                 task_id: Some(_),
                 revision,
@@ -582,6 +593,7 @@ fn changes_of(content: &WaitingContent) -> &'static [CoreChange] {
         WaitingContent::ForEvent { .. } => crate::EVENT_CHANGES,
         WaitingContent::ForTask { .. } => &[CoreChange::Tasks, CoreChange::Sync],
         WaitingContent::ForContact { .. } => &[CoreChange::Contacts, CoreChange::Sync],
+        WaitingContent::ForNote { .. } => &[CoreChange::Notes, CoreChange::Sync],
         WaitingContent::Unknown => &[CoreChange::Sync],
     }
 }
@@ -591,6 +603,7 @@ fn is_deletion(content: &WaitingContent) -> bool {
         WaitingContent::ForEvent { draft, .. } => draft.is_none(),
         WaitingContent::ForTask { draft, .. } => draft.is_none(),
         WaitingContent::ForContact { draft, .. } => draft.is_none(),
+        WaitingContent::ForNote { draft, .. } => draft.is_none(),
         WaitingContent::Unknown => false,
     }
 }
@@ -638,6 +651,13 @@ fn folded(
                 ..
             },
         ) if id == same_id && scope == same_scope => Some(newer.clone()),
+        (WaitingContent::ForNote { note_id, .. }, WaitingContent::ForNote { draft, .. }) => {
+            Some(WaitingContent::ForNote {
+                note_id: note_id.clone(),
+                revision: None,
+                draft: draft.clone(),
+            })
+        }
         (WaitingContent::ForTask { task_id, .. }, WaitingContent::ForTask { draft, .. }) => {
             Some(WaitingContent::ForTask {
                 task_id: task_id.clone(),

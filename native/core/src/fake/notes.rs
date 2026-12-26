@@ -1,5 +1,6 @@
 //! Notebooks in the demo account.
 
+use super::waiting::Edit;
 use super::{Content, FakeAccount};
 use crate::types::*;
 use crate::Result;
@@ -27,7 +28,7 @@ impl FakeAccount {
                 title: draft.title.clone(),
                 excerpt: draft.text.trim().chars().take(200).collect(),
                 edited_ms: *edited_ms,
-                can_write: false,
+                can_write: self.can_write(&draft.notebook_id),
                 waiting,
             });
         }
@@ -44,8 +45,96 @@ impl FakeAccount {
         Ok(NoteDetails {
             note_id: note_id.to_owned(),
             revision: item.revision.to_string(),
-            can_write: false,
+            can_write: self.can_write(&draft.notebook_id),
             draft: draft.clone(),
         })
+    }
+}
+
+impl FakeAccount {
+    pub(crate) fn create_note(
+        &mut self,
+        draft: NoteDraft,
+        replaces: Option<&str>,
+    ) -> Result<NoteSave> {
+        if !self.notebooks.iter().any(|book| book.id == draft.notebook_id) {
+            return Err(CoreError::NotFound);
+        }
+        self.require_writable(&draft.notebook_id)?;
+        let replaces = self.replaced(replaces)?;
+        if self.is_still_there(replaces.as_deref())? {
+            return Ok(NoteSave::conflict());
+        }
+        let item = self.number();
+        self.save_note(item, None, draft, replaces)
+    }
+
+    pub(crate) fn update_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        draft: NoteDraft,
+        replaces: Option<&str>,
+    ) -> Result<NoteSave> {
+        let current = self.note_details(id)?;
+        self.require_writable(&current.draft.notebook_id)?;
+        if current.draft.notebook_id != draft.notebook_id {
+            return Err(CoreError::Unsupported {
+                detail: "this cannot move to another list yet".to_owned(),
+            });
+        }
+        if current.revision != revision {
+            return Ok(NoteSave::conflict());
+        }
+        let item = id.parse().map_err(|_| CoreError::NotFound)?;
+        let replaces = self.replaced(replaces)?;
+        self.save_note(item, Some(id.to_owned()), draft, replaces)
+    }
+
+    fn save_note(
+        &mut self,
+        item: u32,
+        note_id: Option<String>,
+        draft: NoteDraft,
+        replaces: Option<String>,
+    ) -> Result<NoteSave> {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let edit = Edit {
+            item,
+            title: draft.title.clone(),
+            after: Some(Content::Note(draft.clone(), now)),
+            content: WaitingContent::ForNote {
+                note_id,
+                revision: None,
+                draft: Some(draft),
+            },
+        };
+        let result = self.write(edit, replaces)?;
+        Ok(NoteSave::new(result, || self.note_details(&item.to_string())))
+    }
+
+    pub(crate) fn delete_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        replaces: Option<&str>,
+    ) -> Result<SaveResult> {
+        let current = self.note_details(id)?;
+        self.require_writable(&current.draft.notebook_id)?;
+        if current.revision != revision {
+            return Ok(SaveResult::Conflict);
+        }
+        let replaces = self.replaced(replaces)?;
+        let edit = Edit {
+            item: id.parse().map_err(|_| CoreError::NotFound)?,
+            title: current.draft.title,
+            after: None,
+            content: WaitingContent::ForNote {
+                note_id: Some(id.to_owned()),
+                revision: None,
+                draft: None,
+            },
+        };
+        self.write(edit, replaces)
     }
 }

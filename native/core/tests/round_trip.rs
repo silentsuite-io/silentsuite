@@ -395,6 +395,20 @@ fn tasks_and_contacts_go_both_ways() {
     let note = block_on(client.note_details(visible[0].id.clone())).unwrap();
     assert_eq!(note.draft.text, body);
     assert_eq!(note.revision, visible[0].revision);
+    let mut renamed = note.draft;
+    renamed.title = "A new title".to_owned();
+    let result = block_on(client.update_note(note.note_id, note.revision, renamed, None));
+    assert_eq!(result.unwrap().result, SaveResult::Saved);
+    let stored = other_client(LISTER, &["notes", "show"], "");
+    let stored: Vec<Value> = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored.len(), 2);
+    let saved = stored.iter().find(|item| item["content"] == body).unwrap();
+    assert_eq!(saved["meta"]["name"], "A new title");
+    assert_eq!(saved["meta"]["other"]["kept"], true);
+    let foreign = stored.iter().find(|item| item["meta"]["type"] == "attachment");
+    let uid = foreign.unwrap()["uid"].as_str().unwrap();
+    let id = format!("{}/{}", visible[0].notebook_id, uid);
+    assert_eq!(block_on(client.note_details(id)), Err(CoreError::NotFound));
     // The calendar is still there, and only that.
     assert_eq!(block_on(client.calendars()).unwrap().len(), 1);
     let shown = tasks().remove(0);
