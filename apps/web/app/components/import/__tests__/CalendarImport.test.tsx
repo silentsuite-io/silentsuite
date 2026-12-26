@@ -102,7 +102,7 @@ function installCalendarAccount(options: {
   if (useBirthdayMarkerStore.getState().snapshot === null) {
     useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: [] } })
   }
-  return { created, batchCalls, server }
+  return { created, batchCalls, server, stored }
 }
 
 async function dropFiles(files: File[]) {
@@ -250,6 +250,23 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       'BEGIN:VEVENT', 'SUMMARY:No UID', 'DTSTART:20260801T090000Z', 'DTEND:20260801T100000Z', 'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n')], 'same.ics', { type: 'text/calendar' })
+
+    it('saves the moved date with each copy of a series exported under the same UID', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const series = (label: string) => [
+        'BEGIN:VEVENT', 'UID:series', 'SUMMARY:' + label, 'DTSTART:20260601T090000Z', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:series', 'RECURRENCE-ID:20260602T090000Z', 'SUMMARY:Moved ' + label, 'DTSTART:20260602T120000Z', 'END:VEVENT',
+      ]
+      const text = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...series('A'), ...series('B'), 'END:VCALENDAR'].join('\r\n')
+      await dropFiles([new File([text], 'copies.ics')])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      const contents = account.stored.get('cal-work')!.map(item => item.content)
+      expect(contents[0]).toContain('SUMMARY:Moved A')
+      expect(contents[1]).toContain('SUMMARY:Moved B')
+      expect(contents[1]).not.toContain('SUMMARY:Moved A')
+      expect(contents[1]!.match(/^UID:import-/gm)).toHaveLength(2)
+    })
 
     it('skips the events the calendar already has, a series counting once', async () => {
       const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })

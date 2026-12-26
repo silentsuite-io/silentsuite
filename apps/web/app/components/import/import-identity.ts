@@ -1,12 +1,20 @@
 import { itemKey } from '@silentsuite/core/utils/ical-parser'
 
-type Identified = Parameters<typeof itemKey>[0]
+type Identified = Parameters<typeof itemKey>[0] & { overrides?: string[][] }
 
 const UNSAFE_UID = /[\u0000-\u001f\u007f]/
 
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// Provider reads assign fresh UIDs. The serializer drops changed dates whose
+// UID no longer matches the master, so always change them together.
+export function withSeriesUid<T extends Identified>(event: T, uid: string): T {
+  if (event.uid === uid) return { ...event }
+  return { ...event, uid, overrides: event.overrides?.map(block =>
+    block.map(line => /^UID[;:]/i.test(line) ? 'UID:' + uid : line)) }
 }
 
 /**
@@ -30,7 +38,7 @@ export async function assignImportUids<T extends Identified>(items: { item: T; t
       assigned.add(uid)
     }
     assigned.add(itemKey({ ...item, uid }))
-    result.push({ ...item, uid })
+    result.push(withSeriesUid(item, uid))
   }
   return result
 }

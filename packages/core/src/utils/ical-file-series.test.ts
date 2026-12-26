@@ -73,8 +73,32 @@ describe('file recurrence units', () => {
       expect(event?.importError).toBeTruthy();
     }
   });
-  it('reports each ambiguous duplicate master as a failed unit', () => {
-    const events = parseVCalendar(calendar(master, master, moved));
+  it.each([
+    'RECURRENCE-ID;TZID=W. Europe Standard Time:20261118T110000',
+    'RECURRENCE-ID;TZID="Europe/Berlin":20261118T110000',
+    'RECURRENCE-ID;VALUE=DATE-TIME;TZID=Europe/Berlin:20261118T110000',
+    'RECURRENCE-ID:20261118T100000Z',
+    'RECURRENCE-ID;TZID=Europe/Berlin:20261118T110000 ',
+    'RECURRENCE-ID:20261118T110000',
+  ])('refuses two changes for one slot even when written as %s', id => {
+    const zoned = master.map(line => line.replace('DTSTART:20261117T100000Z', 'DTSTART;TZID=Europe/Berlin:20261117T110000'));
+    const change = (slot: string) => moved.map(line => line.startsWith('RECURRENCE-ID') ? slot : line);
+    const events = parseVCalendar(calendar(zoned, zoned, change('RECURRENCE-ID;TZID=Europe/Berlin:20261118T110000'), change(id)));
+    expect(events).toHaveLength(2);
+    expect(events.every(event => event.importError)).toBe(true);
+  });
+  it('keeps every copy of a series the file holds more than once, each with the overrides after it', () => {
+    const events = parseVCalendar(calendar(master, moved, master, master, moved, cancelled));
+    expect(events.map(event => [event.importError, event.overrides])).toEqual([
+      [undefined, [moved]], [undefined, undefined], [undefined, [moved, cancelled]],
+    ]);
+  });
+  it.each([
+    ['an override comes before them', [moved, master, master]],
+    ['the overrides of all copies follow the last one', [master, master, moved, moved]],
+    ['the overrides of all copies follow the first one', [master, moved, moved, master]],
+  ])('reports duplicate masters as failed units when %s', (_, blocks) => {
+    const events = parseVCalendar(calendar(...blocks));
     expect(events).toHaveLength(2);
     expect(events.every(event => event.importError)).toBe(true);
   });
