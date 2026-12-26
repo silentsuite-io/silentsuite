@@ -226,7 +226,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         }
         // Launch acknowledgements precede Android's onResume snapshot.
         if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
-          command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions') return
+          command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions' ||
+          command.operation === 'openExactAlarms' || command.operation === 'openNotificationSettings') return
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()

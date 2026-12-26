@@ -674,6 +674,37 @@ describe('Android Settings', () => {
   })
 })
 
+it.each([
+  ['Alarms & reminders', 'openExactAlarms'],
+  ['Notifications', 'openNotificationSettings'],
+])('waits for Android to return from %s before reading settings again', async (label, operation) => {
+  let away = false
+  let granted = false
+  const bridge = new FakeBridge(command => {
+    if (away) {
+      bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+      return
+    }
+    if (command.operation === operation) away = true
+    const result = command.operation === 'readReminders'
+      ? { enabled: true, calendar: '', tasks: 'current', permitted: granted, exact: granted, limited: false, retrying: false }
+      : command.operation === 'readDeviceSettings' ? device
+      : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+      : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+    bridge.reply({ version: 1, id: command.id, ok: true, result })
+  })
+  install(bridge)
+  renderSettings('experimental')
+  const button = await screen.findByRole('button', { name: label })
+  await act(async () => { fireEvent.click(button) })
+  expect(bridge.commands.at(-1)?.operation).toBe(operation)
+  expect(screen.queryByText('This control is unavailable in this Android build.')).toBeNull()
+  away = false
+  granted = true
+  fireEvent(window, new Event('focus'))
+  await waitFor(() => expect(screen.queryByRole('button', { name: label })).toBeNull())
+})
+
 it('offers local reminders only on opt-in and explains retained copies and inexact alarms', async () => {
   let enabled = false
   let retrying = false
