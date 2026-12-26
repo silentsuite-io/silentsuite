@@ -570,6 +570,7 @@ describe('EventDialog edit calendar selection', () => {
       fireEvent.change(screen.getByLabelText('Reminder 2'), { target: { value: '7' } })
       await done()
       expect(trigger()).toEqual(['-PT6H', '-PT159H'])
+      expect(mocks.updateEvent.mock.calls[0]![1].alarms[0].triggerParams).toEqual({ 'X-SILENTSUITE-LOCAL': 'TRUE' })
     })
 
     it('turns minutes before into 09:00 on the day when All day is switched on, and back', async () => {

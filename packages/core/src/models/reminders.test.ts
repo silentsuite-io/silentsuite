@@ -1,6 +1,6 @@
 import { afterAll, expect, it } from 'vitest'
 import vectors from '../../fixtures/reminders.json'
-import { fromVEvent } from './calendar-event.js'
+import { deserializeCalendarEvent, fromVEvent, serializeCalendarEvent } from './calendar-event.js'
 import { fromVTodo, serializeTask } from './task.js'
 import { cancelledReminderIds, checkOverdue, reminderOccurrences, taskAlarms } from './reminders.js'
 
@@ -44,4 +44,36 @@ it('a pending task reminder is overdue only while the task still has it', () => 
   expect(checkOverdue(pending!, { ...task, status: 'completed', completed: true })).toBeNull()
   expect(checkOverdue(pending!, { ...task, due_date: null, due_ical: undefined })).toBeNull()
   expect(checkOverdue(pending!, { ...task, due_date: new Date('2026-03-07T12:00:00Z') })).toBeNull()
+})
+
+it.each([
+  ['20260308', 'PT9H', '2026-03-08T13:00:00Z'],
+  ['20261101', 'PT9H', '2026-11-01T14:00:00Z'],
+  ['20260311', '-PT159H', '2026-03-04T14:00:00Z'],
+  ['20261104', '-PT159H', '2026-10-28T13:00:00Z'],
+])('keeps 09:00 local for %s with %s, including a narrow recurrence window', (day, trigger, expected) => {
+  const at = Date.parse(expected)
+  for (const repeat of [[], ['RRULE:FREQ=DAILY;COUNT=3']]) {
+    const event = fromVEvent(['BEGIN:VEVENT', 'UID:day', `DTSTART;VALUE=DATE:${day}`, ...repeat,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER;X-SILENTSUITE-LOCAL=TRUE:${trigger}`, 'END:VALARM', 'END:VEVENT'].join('\r\n'))
+    const pending = reminderOccurrences(event, at - 1000, at + 1000)
+    expect(pending.map(r => r.triggerAt)).toEqual([at])
+    expect(checkOverdue(pending[0]!, event)?.triggerAt).toBe(at)
+  }
+})
+
+it('keeps the elapsed duration of an imported alarm across a clock change', () => {
+  const event = fromVEvent(['BEGIN:VEVENT', 'UID:import', 'DTSTART;VALUE=DATE:20260308',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT'].join('\r\n'))
+  expect(reminderOccurrences(event, now, until).map(r => r.triggerAt)).toEqual([Date.parse('2026-03-08T14:00:00Z')])
+})
+
+it('resolves each local reminder after a calendar round trip', () => {
+  const event = fromVEvent(['BEGIN:VEVENT', 'UID:daily', 'DTSTART;VALUE=DATE:20260307',
+    'DTEND;VALUE=DATE:20260308', 'RRULE:FREQ=DAILY;COUNT=3', 'BEGIN:VALARM', 'ACTION:DISPLAY',
+    'TRIGGER;X-SILENTSUITE-LOCAL=TRUE:PT9H', 'END:VALARM', 'END:VEVENT'].join('\r\n'))
+  const saved = deserializeCalendarEvent(serializeCalendarEvent(event))
+  expect(reminderOccurrences(saved, now, until).map(r => new Date(r.triggerAt).toISOString())).toEqual([
+    '2026-03-07T14:00:00.000Z', '2026-03-08T13:00:00.000Z', '2026-03-09T13:00:00.000Z',
+  ])
 })

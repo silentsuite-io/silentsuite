@@ -178,6 +178,8 @@ function alarmToVAlarm(minutes: string, title: string, allDay: boolean): VAlarm 
   return {
     action: 'DISPLAY' as const,
     trigger: buildAlarmTrigger(Number(normalized)),
+    // Other clients still get a standard duration. Distinguish a chosen clock time from an imported interval.
+    ...(allDay ? { triggerParams: { 'X-SILENTSUITE-LOCAL': 'TRUE' } } : {}),
     description: title.trim(),
   }
 }
