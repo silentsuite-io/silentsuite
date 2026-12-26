@@ -1,3 +1,4 @@
+import notes from '../../fixtures/item-format/notes.json';
 import { describe, expect, it } from 'vitest';
 import {
   deserializeNote,
@@ -123,5 +124,17 @@ describe('noteToItemMeta', () => {
       name: 'Shopping list',
       mtime: 1_700_000_100_000,
     });
+  });
+});
+
+describe('shared Markdown note examples', () => {
+  it.each(notes)('reads $meta', ({ meta, title, edited }) => {
+    expect(isMarkdownNoteItem(meta)).toBe(title !== null);
+    if (title === null) return;
+    const before = Date.now();
+    const note = noteFromEtebaseItem('one', '# Text', meta as Parameters<typeof noteFromEtebaseItem>[2]);
+    expect(note.title).toBe(title);
+    if (edited === null) expect(note.updated_at.getTime()).toBeGreaterThanOrEqual(before);
+    else expect(note.updated_at.getTime()).toBe(edited);
   });
 });

@@ -571,6 +571,13 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
     let app = App::new("locked", true);
     let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
     assert_eq!(copy(), OfflineCopy::Locked);
+    assert_eq!(block_on(app.0.notebooks()), Ok(Vec::new()));
+    let notes = app.0.notes(String::new(), vec!["personal-notes".to_owned()]);
+    assert_eq!(block_on(notes), Ok(Vec::new()));
+    assert!(matches!(
+        block_on(app.0.note_details("1".to_owned())),
+        Err(CoreError::ServerUnreachable { .. })
+    ));
     assert_eq!(block_on(app.0.calendars()), Ok(Vec::new()));
     assert_eq!(block_on(app.0.task_lists()), Ok(Vec::new()));
     assert!(app.contacts("").is_empty() && app.tasks().is_empty());
@@ -887,4 +894,24 @@ fn a_rule_can_have_its_next_day_many_years_later() {
     let deleted = app.0.delete_event(first.id, first.revision, ONE, None);
     assert_eq!(block_on(deleted), SAVED);
     assert!(app.days_of("Weekly").is_empty());
+}
+
+#[test]
+fn notes_are_scoped_sorted_and_searchable_in_their_original_text() {
+    let app = App::new("ada", true);
+    let books = block_on(app.0.notebooks()).unwrap();
+    let ids: Vec<_> = books.into_iter().map(|one| one.id).collect();
+    assert_eq!(ids.len(), 2);
+    let notes = |text: &str, ids| block_on(app.0.notes(text.to_owned(), ids)).unwrap();
+    assert!(notes("", Vec::new()).is_empty());
+    let all = notes("", ids.clone());
+    assert_eq!(all.len(), 6);
+    assert_eq!(all[0].title, "Lisbon in December");
+    assert_eq!(all[1].title, "Planning");
+    assert_eq!(notes("  zoe  ", ids.clone()), [all[0].clone()]);
+    assert_eq!(notes("griess", ids), [all[2].clone()]);
+    assert!(notes("Lisbon", vec![all[1].notebook_id.clone()]).is_empty());
+    let opened = block_on(app.0.note_details(all[0].id.clone())).unwrap();
+    assert!(opened.draft.text.contains("Zoë"));
+    assert_eq!(opened.revision, all[0].revision);
 }

@@ -1,4 +1,4 @@
-//! The three kinds of things the core reads and changes. Each is in collections of its own type.
+//! The kinds of things the core reads and changes. Each is in collections of its own type.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,16 +13,18 @@ pub(crate) enum Kind {
     Event,
     Task,
     Contact,
+    Note,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 3] = [Self::Event, Self::Task, Self::Contact];
+    pub(crate) const ALL: [Self; 4] = [Self::Event, Self::Task, Self::Contact, Self::Note];
 
     pub(crate) fn collection_type(self) -> &'static str {
         match self {
             Self::Event => "etebase.vevent",
             Self::Task => "etebase.vtodo",
             Self::Contact => "etebase.vcard",
+            Self::Note => "etebase.md.note",
         }
     }
 
@@ -38,6 +40,7 @@ impl Kind {
             Self::Event => crate::EVENT_CHANGES,
             Self::Task => &[CoreChange::Tasks, CoreChange::Sync],
             Self::Contact => &[CoreChange::Contacts, CoreChange::Sync],
+            Self::Note => &[CoreChange::Notes, CoreChange::Sync],
         }
     }
 }
@@ -47,6 +50,7 @@ pub(crate) enum Parsed {
     Event(Box<Event>),
     Task(Box<Task>),
     Contact(Box<Contact>),
+    Note(crate::note::Metadata),
 }
 
 impl Parsed {
@@ -56,6 +60,7 @@ impl Parsed {
             Kind::Event => Self::Event(Box::new(Event::read(content)?)),
             Kind::Task => Self::Task(Box::new(Task::read(content)?)),
             Kind::Contact => Self::Contact(Box::new(Contact::read(content)?)),
+            Kind::Note => return None, // A note also needs the item metadata.
         })
     }
 }

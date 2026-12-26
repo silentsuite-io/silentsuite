@@ -3,6 +3,7 @@
 
 mod contacts;
 mod events;
+mod notes;
 mod reminders;
 mod samples;
 mod tasks;
@@ -43,6 +44,7 @@ pub(crate) struct FakeAccount {
     calendars: Vec<Calendar>,
     task_lists: Vec<ItemList>,
     address_books: Vec<ItemList>,
+    notebooks: Vec<ItemList>,
     /// What is on the made-up server.
     items: BTreeMap<u32, Item>,
     /// Oldest first.
@@ -79,6 +81,7 @@ enum Content {
     Event(FakeEvent),
     Task(FakeTask),
     Contact(FakeContact),
+    Note(NoteDraft, i64),
 }
 
 impl FakeAccount {
@@ -95,6 +98,7 @@ impl FakeAccount {
             calendars: Vec::new(),
             task_lists: Vec::new(),
             address_books: Vec::new(),
+            notebooks: Vec::new(),
             items: BTreeMap::new(),
             changes: Vec::new(),
             later: Vec::new(),
@@ -169,6 +173,7 @@ impl FakeAccount {
         self.calendars.clear();
         self.task_lists.clear();
         self.address_books.clear();
+        self.notebooks.clear();
         self.items.clear();
         self.changes.clear();
         self.later.clear();
@@ -478,6 +483,7 @@ impl Content {
             Self::Event(event) => &event.draft.title,
             Self::Task(task) => &task.draft.title,
             Self::Contact(contact) => &contact.draft.shown_name,
+            Self::Note(note, _) => &note.title,
         }
     }
 
@@ -495,6 +501,10 @@ impl Content {
             Self::Task(task) => {
                 task.draft.place = ELSEWHERE.to_owned();
                 &[CoreChange::Tasks]
+            }
+            Self::Note(note, _) => {
+                note.title = ELSEWHERE.to_owned();
+                &[CoreChange::Notes]
             }
             Self::Contact(contact) => {
                 contact.draft.company = ELSEWHERE.to_owned();

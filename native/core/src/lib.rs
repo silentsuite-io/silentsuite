@@ -14,6 +14,7 @@ mod files;
 mod ical;
 mod kind;
 mod lists;
+mod note;
 mod pins;
 mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
@@ -62,6 +63,7 @@ const ACCOUNT_CHANGES: &[CoreChange] = &[
     CoreChange::Events,
     CoreChange::Tasks,
     CoreChange::Contacts,
+    CoreChange::Notes,
     CoreChange::Sync,
 ];
 const EVENT_CHANGES: &[CoreChange] = &[CoreChange::Events, CoreChange::Sync];
@@ -355,6 +357,35 @@ impl CoreClient {
                 account.delete_event(&id, &revision, scope, replaces.as_deref())
             }
         })
+        .await
+    }
+
+    pub async fn notebooks(&self) -> Result<Vec<ItemList>> {
+        self.read(
+            |fake| fake.notebooks(),
+            |view| view.lists(Kind::Note, "Notes"),
+        )
+        .await
+    }
+
+    /// Most recently edited first. Pass the visible notebook IDs, or none for an empty list.
+    pub async fn notes(&self, search: String, notebook_ids: Vec<String>) -> Result<Vec<NoteEntry>> {
+        let query = lists::folded(search.trim());
+        let ids = notebook_ids.clone();
+        let text = query.clone();
+        self.read(
+            move |fake| fake.notes(&text, &ids),
+            move |view| view.notes(&query, &notebook_ids),
+        )
+        .await
+    }
+
+    pub async fn note_details(&self, note_id: String) -> Result<NoteDetails> {
+        let id = note_id.clone();
+        self.read(
+            move |fake| fake.note_details(&id),
+            move |view| view.note_details(&note_id),
+        )
         .await
     }
 

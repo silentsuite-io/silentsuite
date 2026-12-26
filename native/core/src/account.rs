@@ -631,6 +631,7 @@ impl RealAccount {
                             CoreChange::Events,
                             CoreChange::Tasks,
                             CoreChange::Contacts,
+                            CoreChange::Notes,
                         ]);
                     }
                     // A look for changes that finds none is not worth showing.
@@ -1185,7 +1186,14 @@ fn take_in(item: &Item, synced: &mut Synced, shown: &mut CollectionView) -> bool
     synced.items.insert(uid.to_owned(), item.clone());
     let content = String::from_utf8_lossy(&content);
     let is_damaged = matches!(content, Cow::Owned(_));
-    let stored = StoredItem::read(shown.kind, item.etag().to_owned(), content.into_owned());
+    let revision = item.etag().to_owned();
+    let stored = if shown.kind == Kind::Note {
+        contained(|| item.meta_raw().ok())
+            .flatten()
+            .and_then(|meta| StoredItem::note(revision, content.into_owned(), &meta))
+    } else {
+        StoredItem::read(shown.kind, revision, content.into_owned())
+    };
     let Some(mut stored) = stored else {
         return shown.items.remove(uid).is_some();
     };
