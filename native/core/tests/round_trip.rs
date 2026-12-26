@@ -405,7 +405,9 @@ fn tasks_and_contacts_go_both_ways() {
     let saved = stored.iter().find(|item| item["content"] == body).unwrap();
     assert_eq!(saved["meta"]["name"], "A new title");
     assert_eq!(saved["meta"]["other"]["kept"], true);
-    let foreign = stored.iter().find(|item| item["meta"]["type"] == "attachment");
+    let foreign = stored
+        .iter()
+        .find(|item| item["meta"]["type"] == "attachment");
     let uid = foreign.unwrap()["uid"].as_str().unwrap();
     let id = format!("{}/{}", visible[0].notebook_id, uid);
     assert_eq!(block_on(client.note_details(id)), Err(CoreError::NotFound));

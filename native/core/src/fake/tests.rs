@@ -930,7 +930,9 @@ fn saving_a_note_returns_the_revision_for_the_next_edit() {
     let first = first.current.unwrap();
     let id = first.note_id;
     draft.title = "Morning".to_owned();
-    let edit = app.0.update_note(id.clone(), first.revision.clone(), draft, None);
+    let edit = app
+        .0
+        .update_note(id.clone(), first.revision.clone(), draft, None);
     let saved = block_on(edit).unwrap().current.unwrap();
     assert_eq!(saved.draft.title, "Morning");
     assert_ne!(saved.revision, first.revision);

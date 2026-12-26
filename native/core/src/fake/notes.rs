@@ -57,7 +57,11 @@ impl FakeAccount {
         draft: NoteDraft,
         replaces: Option<&str>,
     ) -> Result<NoteSave> {
-        if !self.notebooks.iter().any(|book| book.id == draft.notebook_id) {
+        if !self
+            .notebooks
+            .iter()
+            .any(|book| book.id == draft.notebook_id)
+        {
             return Err(CoreError::NotFound);
         }
         self.require_writable(&draft.notebook_id)?;
@@ -115,7 +119,9 @@ impl FakeAccount {
             },
         };
         let result = self.write(edit, replaces)?;
-        Ok(NoteSave::new(result, || self.note_details(&item.to_string())))
+        Ok(NoteSave::new(result, || {
+            self.note_details(&item.to_string())
+        }))
     }
 
     pub(crate) fn delete_note(
