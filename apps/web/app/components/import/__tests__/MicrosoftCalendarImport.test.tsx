@@ -198,7 +198,9 @@ describe('Microsoft calendar import: projection, interrupt, retry, re-import', (
     expect(keys).toContain('microsoft/tenant.sub-1/cal-team/uid-standup')
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
-    expect(await screen.findByText(/Nothing new to import from Microsoft\. 3 already imported entries were skipped\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /^Import (into|3)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('Everything listed was already imported.')
     expect(written).toHaveLength(3)
     expect(written.copiesOnServer()).toHaveLength(3)
   })
@@ -216,8 +218,8 @@ describe('Microsoft calendar import: projection, interrupt, retry, re-import', (
 
     failContinuation = false
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
-    expect(await screen.findByText(/2 already imported entries were skipped/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Import (1 events|into \d+ calendars)$/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Import (1 events|into \d+ calendars)$/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(written.copiesOnServer()).toContain('microsoft/tenant.sub-1/cal-team/uid-standup'))
     expect(written.copiesOnServer()).toHaveLength(3)
   })
@@ -230,6 +232,7 @@ describe('Microsoft calendar import: projection, interrupt, retry, re-import', (
     fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
     expect(await screen.findByText(/weren't confirmed as saved/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written).toHaveLength(1)
     expect(written.copiesOnServer()).toHaveLength(1)

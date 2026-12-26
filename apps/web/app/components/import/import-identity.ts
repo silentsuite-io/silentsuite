@@ -1,6 +1,4 @@
 import { itemKey } from '@silentsuite/core/utils/ical-parser'
-import type { ImportFacts } from '@/app/lib/import-report'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 type Identified = Parameters<typeof itemKey>[0]
 
@@ -35,33 +33,4 @@ export async function assignImportUids<T extends Identified>(items: { item: T; t
     result.push({ ...item, uid })
   }
   return result
-}
-
-/**
- * Leaves out the items the target collection already has on the server, and repeats within the
- * selection; what is saved is never overwritten. Items without a key always stay. Null when the
- * collection could not be read: then nothing may be written.
- */
-export async function withoutStored<T>(
-  type: 'calendar' | 'tasks',
-  collectionId: string,
-  items: T[],
-  keyOf: (item: T) => string | undefined,
-  facts: ImportFacts,
-): Promise<{ fresh: T[]; skipped: number } | null> {
-  const etebase = useEtebaseStore.getState()
-  const collectionUid = etebase.resolveCollectionUid(type, collectionId)
-  // Without a target nothing can be stored yet; the import itself then reports what was not saved.
-  if (!collectionUid || items.every((item) => keyOf(item) === undefined)) return { fresh: items, skipped: 0 }
-  const stored = await etebase.readCollectionUids(type, collectionUid, facts)
-  if (!stored) return null
-  const known = new Set(stored)
-  const fresh = items.filter((item) => {
-    const key = keyOf(item)
-    if (key === undefined) return true
-    if (known.has(key)) return false
-    known.add(key)
-    return true
-  })
-  return { fresh, skipped: items.length - fresh.length }
 }

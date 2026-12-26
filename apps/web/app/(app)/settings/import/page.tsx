@@ -2,12 +2,14 @@
 
 import { useState, useCallback } from 'react'
 import { PageToast } from '@/app/components/Toast'
-import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
+import { Calendar, CheckSquare, NotebookPen, Trash2, Users } from 'lucide-react'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { recordImport } from '@/app/lib/onboarding-import'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
 import ContactImport from '@/app/components/import/ContactImport'
+import NoteImport from '@/app/components/import/NoteImport'
+import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -191,6 +193,7 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
 
 export default function ImportPage() {
   const epoch = getAccountEpoch()
+  const notesEnabled = useNotesEnabled()
   const [toasts, setToasts] = useState<Toast[]>([])
 
   const showToast = useCallback((message: string) => {
@@ -206,8 +209,8 @@ export default function ImportPage() {
       <div>
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Import Data</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-          Import your existing calendar events, tasks, and contacts from other apps.
-          All parsing happens locally in your browser — no data leaves your device.
+          Import {notesEnabled ? 'calendar events, tasks, contacts, and Markdown notes' : 'calendar events, tasks, and contacts'} from other apps.
+          Files are parsed locally in your browser.
         </p>
       </div>
 
@@ -258,6 +261,17 @@ export default function ImportPage() {
           }}
         />
       </section>
+
+      {notesEnabled && <>
+        <hr className="border-[rgb(var(--border))]" />
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <NotebookPen className="h-5 w-5 text-emerald-400" />
+            <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Notes</h3>
+          </div>
+          <NoteImport key={epoch} />
+        </section>
+      </>}
 
       {/* Toast notifications */}
       {toasts.length > 0 && <PageToast>

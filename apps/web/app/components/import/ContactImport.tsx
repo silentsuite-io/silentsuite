@@ -13,8 +13,8 @@ import { readImportText } from './read-import-text'
 import { assignImportUids } from './import-identity'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
-import { importSourceKeys } from '@/app/lib/google-import/source-key'
-import { RECONCILE_FAILED_MESSAGE, serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
+import { useImportChoice } from './use-import-choice'
+import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -33,21 +33,6 @@ const sourceKeyOf = (contact: VCard) => (contact as VCard & { sourceKey?: string
 
 function hasProviderContacts(contacts: VCard[]): boolean {
   return contacts.some((contact) => sourceKeyOf(contact) !== undefined)
-}
-
-/**
- * Contacts read from a provider whose source is in `existing` are left out, so a re-import never
- * adds one twice. File contacts pass through unchanged. People are never matched by name,
- * phone or email.
- */
-function withoutImported(contacts: VCard[], existing: ReadonlySet<string>): { contacts: VCard[]; skipped: number } {
-  const keyOf = sourceKeyOf
-  if (!hasProviderContacts(contacts)) return { contacts, skipped: 0 }
-  const kept = contacts.filter((contact) => {
-    const key = keyOf(contact)
-    return key === undefined || !existing.has(key)
-  })
-  return { contacts: kept, skipped: contacts.length - kept.length }
 }
 
 function isImportIncomplete(err: unknown): err is ImportIncompleteError {
@@ -110,6 +95,7 @@ const PLATFORM_INSTRUCTIONS = [
 ]
 
 export default function ContactImport({ onImportComplete, heading }: ContactImportProps) {
+  const { ask, dialog } = useImportChoice('contacts')
   const [contacts, setContacts] = useState<VCard[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -214,43 +200,21 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
     setError(null)
     setUnreadableNotice(null)
     setImportedCount(null)
-    // A first look against what this device shows; the write re-checks against the server.
-    const { contacts: pending, skipped } = withoutImported(loaded, importSourceKeys(useContactStore.getState().contacts))
-    const notes: string[] = []
-    if (pending.length === 0) notes.push(`Nothing new to import from ${provider}.`)
-    if (skipped > 0) notes.push(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`)
-    setProviderNotice(notes.length > 0 ? notes.join(' ') : null)
-    setContacts(pending)
+    setProviderNotice(loaded.length ? null : `Nothing new to import from ${provider}.`)
+    // Keep an identity for each provider create across retries, including explicit copies.
+    setContacts(loaded.map(contact => ({ ...contact, uid: crypto.randomUUID() })))
   }, [])
 
   const handleImport = useCallback(async () => {
     setIsImporting(true)
     setError(null)
-    let toImport = contacts
-    const fromFile = !hasProviderContacts(contacts)
+    setProviderNotice(null)
     const report = startImportReport('contacts')
-    if (!fromFile) {
-      // Read the server first: a save whose acknowledgement was lost is there, though not shown here.
-      const onServer = await serverImportSourceKeys('contacts')
-      if (!onServer) {
-        report.finish('not_saved')
-        failSave(RECONCILE_FAILED_MESSAGE)
-        setIsImporting(false)
-        return
-      }
-      const known = new Set([...importSourceKeys(useContactStore.getState().contacts), ...onServer])
-      toImport = withoutImported(contacts, known).contacts
-    }
-    if (toImport.length === 0) {
-      report.finish('saved')
-      setContacts([])
-      setProviderNotice('Everything listed was already imported.')
-      setIsImporting(false)
-      return
-    }
+    const copies = new Map<number, string>()
     try {
-      const newContacts = toImport.map((contact) => ({
-        ...(fromFile ? { uid: contact.uid } : {}),
+      const newContacts = contacts.map((contact) => ({
+        uid: contact.uid,
+        sourceKey: sourceKeyOf(contact),
         displayName: contact.fn || 'Unnamed Contact',
         name: contact.n
           ? {
@@ -287,17 +251,17 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
         unknownProperties: contact.unknownProperties,
         listId: selectedListId,
       }))
-      const count = fromFile
-        ? await importContacts(newContacts, {
-            fileImport: {
-              onSkipped: (skipped) => setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`),
-            },
-            report: report.facts,
-          })
-        : await importContacts(newContacts, { report: report.facts })
-      // Includes a file whose cards were all on the server already: the import finished.
+      const count = await importContacts(newContacts, {
+        fileImport: {
+          ask,
+          onCopy: (position, uid) => copies.set(position, uid),
+          onSkipped: (skipped) => setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`),
+          onUnavailable: (count) => setProviderNotice(`${count} ${count === 1 ? 'contact could' : 'contacts could'} not be updated. Check for duplicate matches, sync changes and select the list containing the original contacts.`),
+        },
+        report: report.facts,
+      })
       report.finish('saved')
-      if (fromFile && count === 0) {
+      if (count === 0) {
         // Everything was already on the server; the skipped notice says so.
         setContacts([])
       } else {
@@ -305,16 +269,21 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
         onImportComplete(count)
       }
     } catch (err) {
+      if (err instanceof Error && err.name === 'ContactImportCancelledError') return
       if (isImportIncomplete(err)) {
         // Keep only the original contacts that were not acknowledged, so a retry never resends saved
         // ones. Positions are original preview positions; skipped cards are never listed again.
         report.finish(importOutcome(err.saved, err.unsaved.length, err.uncertain))
         const unsaved = new Set(err.unsaved)
-        setContacts(toImport.filter((_, position) => unsaved.has(position)))
-        failSave(fromFile && err.outcomes ? fileIncompleteMessage(err.outcomes) : incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
-      } else if (fromFile && isAlreadyRunning(err)) {
+        setContacts(contacts.flatMap((contact, position) => {
+          if (!unsaved.has(position)) return []
+          const uid = copies.get(position)
+          return [uid ? { ...contact, uid } : contact]
+        }))
+        failSave(err.outcomes ? fileIncompleteMessage(err.outcomes) : incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
+      } else if (isAlreadyRunning(err)) {
         setError('An import into this contact list is already running. Wait for it to finish, then try again.')
-      } else if (fromFile && isReconcileFailed(err)) {
+      } else if (isReconcileFailed(err)) {
         report.finish('not_saved')
         failSave(RECONCILE_FAILED_MESSAGE)
       } else {
@@ -324,7 +293,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
     } finally {
       setIsImporting(false)
     }
-  }, [contacts, importContacts, onImportComplete, selectedListId, failSave])
+  }, [ask, contacts, importContacts, onImportComplete, selectedListId, failSave])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('contacts', name, color)
@@ -342,6 +311,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
 
   return (
     <div className="space-y-4">
+      {dialog}
       {heading && (
         <h2 className="text-lg font-semibold leading-tight text-[rgb(var(--foreground))]">
           {heading}

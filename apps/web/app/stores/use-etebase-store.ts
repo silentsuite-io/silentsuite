@@ -4201,7 +4201,7 @@ interface EtebaseActions {
    * Null on any error, timeout, unreadable item, or a changed account.
    */
   /** `report.error` receives the read failure, for the import's problem-report cause only. */
-  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => Promise<Set<string> | null>
+  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void) => Promise<Set<string> | null>
 
   /**
    * Update an existing item by UID.
@@ -6607,7 +6607,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) =>
     resolveCollection(get().collections, type, collectionUid)?.uid ?? null,
 
-  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts) => {
+  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections } = get()
     const collection = (collections[type] ?? []).find((candidate: any) => candidate.uid === collectionUid)
@@ -6640,13 +6640,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           if (type !== 'contacts') {
             const key = storedItemKey(text, type === 'tasks' ? 'VTODO' : 'VEVENT')
-            if (key) uids.add(key)
+            if (key) {
+              uids.add(key)
+              onMatch?.(key, item.uid, item.etag)
+            }
             continue
           }
           const { cards, incomplete } = splitVCardFile(text)
           if (cards.length !== 1 || incomplete !== 0) continue
           const uid = parseVCard(cards[0]!, { keepMissingUid: true }).uid
-          if (uid) uids.add(uid)
+          if (uid) {
+            uids.add(uid)
+            onMatch?.(uid, item.uid, item.etag)
+          }
         }
         done = page.done
         if (!done) stoken = nextStoken(page)
