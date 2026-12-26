@@ -219,6 +219,12 @@ impl Event {
     /// clock when the clocks change; an end that is written as a time gives a fixed length.
     fn end_from(&self, start: i64, host: &TimeZone) -> i64 {
         if let Some(end) = &self.end {
+            // DATE ends are exclusive calendar boundaries, even across a clock change.
+            if self.all_day && end.is_date() {
+                let first = self.start.civil().expect("checked when it was read");
+                let days = (end.civil().unwrap_or(first) - first) / DAY_MS;
+                return Duration { days, ms: 0 }.after(start, host);
+            }
             let first = self.start_at(host);
             let end = end.instant(self.zone(), host);
             return start + end.map_or(0, |end| end - first);
@@ -829,6 +835,25 @@ mod tests {
         }
         let dates = event("DTSTART;VALUE=DATE:20260601\nRDATE;VALUE=DATE:20260603");
         assert_eq!(dates.repeat_rule(&berlin()), RepeatRule::Custom);
+    }
+
+    #[test]
+    fn a_repeated_date_ends_at_the_next_local_midnight() {
+        let host = berlin();
+        for (first, end, month, day) in [
+            ("20260322", "20260323", 3, 29),
+            ("20261025", "20261026", 11, 1),
+        ] {
+            let event = event(&format!(
+                "DTSTART;VALUE=DATE:{first}\nDTEND;VALUE=DATE:{end}\nRRULE:FREQ=WEEKLY"
+            ));
+            let date = civil_at(2026, month - 1, day).unwrap();
+            let start = wall_time_to_instant(&host, date);
+            let end = wall_time_to_instant(&host, date + DAY_MS);
+            let shown = event.shown_in(&(start..end), &host);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].end, end);
+        }
     }
 
     #[test]
