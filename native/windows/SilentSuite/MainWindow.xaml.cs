@@ -215,6 +215,12 @@ public sealed partial class MainWindow : Window
     {
         if (isClosing) return;
         isClosing = true;
+        if (main is { } page && !await page.FlushNote())
+        {
+            isClosing = false;
+            BringForward();
+            return;
+        }
         var (wasSaving, before) = (main?.IsSaving == true, Reasons);
         while (main?.IsSaving == true) await Task.Delay(100);
         // An editor that is still open says what went wrong, and that must be seen.
@@ -233,6 +239,11 @@ public sealed partial class MainWindow : Window
     private async void Quit()
     {
         if (isClosed) return;
+        if (main is { } page && !await page.FlushNote())
+        {
+            BringForward();
+            return;
+        }
         if (main?.WhatIsLost() is { } lost)
         {
             BringForward();

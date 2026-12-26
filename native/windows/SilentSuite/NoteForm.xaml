@@ -6,6 +6,7 @@
   <StackPanel MaxWidth="800" Margin="0,0,12,12" Spacing="12">
     <TextBox x:Name="TitleBox" Header="Title" PlaceholderText="Untitled" />
     <local:CollectionField x:Name="Notebook" />
+    <TextBlock x:Name="StatusText" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" />
     <TextBox x:Name="BodyBox" Header="Markdown" MinHeight="320" MaxHeight="560"
         AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
   </StackPanel>

@@ -147,6 +147,16 @@ foreach ($theme in 'light', 'dark') {
             Click-On $page $types::RadioButton
             if ($page -eq 'Notes') { Wait-Line 'Lisbon in December' | Out-Null }
             Take "$($page.ToLower())-list"
+            if ($page -eq 'Notes') {
+                Open-Line 'Lisbon in December' 'NoteBody'
+                Take 'notes-preview'
+                Invoke-Element (Wait-Name 'Edit note' $types::Button)
+                Wait-Id 'BodyBox' | Out-Null
+                Take 'notes-editor'
+                Send '{ESC}'
+                Wait-Closed
+                Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+            }
         }
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'

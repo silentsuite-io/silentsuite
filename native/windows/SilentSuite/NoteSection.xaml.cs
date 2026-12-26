@@ -59,22 +59,19 @@ public sealed partial class NoteSection : Section
     internal override async Task<EditorForm?> FormFor(WaitingChange change)
     {
         if (!Page.CanEditNotes || change.Content is not WaitingContent.ForNote kept) return null;
+        if (kept.Draft is not { } draft) return null;
         NoteDetails? details = null;
         try
         {
             if (kept.NoteId is { } id) details = await Core.NoteDetails(id);
         }
-        catch (CoreException.NotFound) when (kept.Draft is not null)
+        catch (CoreException.NotFound)
         {
             // Recover a deleted note as a new one.
         }
         if (!Page.CanEditNotes) return null;
-        if (kept.Draft is not null && details is not null)
-        {
-            details = MustMove(details.Draft.NotebookId, details.CanWrite)
-                ? null : details with { Revision = kept.Revision ?? "" };
-        }
-        return new NoteForm(Core, Collections, details, kept.Draft ?? details!.Draft);
+        // No revision of a newer note may be used for a kept edit.
+        return new NoteForm(Core, Collections, details, draft, conflict: true);
     }
 
     internal override void ShowItems() => Page.Try(LoadItems);

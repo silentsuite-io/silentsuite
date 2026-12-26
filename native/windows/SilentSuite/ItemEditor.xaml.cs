@@ -40,7 +40,12 @@ public sealed partial class ItemEditor : UserControl
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
         // Nothing to say about a deletion: its editor shows what is stored.
-        if (!form.IsNew && form.HasChanges(isKept: false))
+        if (form is NoteForm note)
+        {
+            note.SaveDue += () => AutoSave(note);
+            if (note.NeedsCopy) OfferCopy(note);
+        }
+        else if (!form.IsNew && form.HasChanges(isKept: false))
         {
             Tell(InfoBarSeverity.Warning, "Your changes are not saved.", "Discard and reload", () => Reload(afterConflict: false));
         }
@@ -55,10 +60,15 @@ public sealed partial class ItemEditor : UserControl
 
     internal bool HasUnsavedText => form.CanWrite && form.HasChanges(isKept: replaces is not null);
 
-    private void OnSave(object sender, RoutedEventArgs e)
+    private async void OnSave(object sender, RoutedEventArgs e)
     {
         if (SaveButton.Visibility != Visibility.Visible || !SaveButton.IsEnabled) return;
         if (form.Mistake is { } mistake) Tell(InfoBarSeverity.Error, mistake);
+        else if (form is NoteForm note)
+        {
+            if (!note.NeedsCopy && !note.IsNew && !HasUnsavedText) Closed?.Invoke();
+            else if (await SaveNote(note, automatic: false) && !HasUnsavedText) Closed?.Invoke();
+        }
         else form.Save(SaveButton, Submit);
     }
 
@@ -75,6 +85,9 @@ public sealed partial class ItemEditor : UserControl
                 case SaveResult.Saved or SaveResult.Waiting:
                     Closed?.Invoke();
                     return;
+                case SaveResult.Conflict when form is NoteForm note:
+                    OfferCopy(note);
+                    break;
                 case SaveResult.Conflict when !form.IsNew:
                     TellConflict("This was changed elsewhere. Your changes are not saved.");
                     break;
@@ -113,6 +126,16 @@ public sealed partial class ItemEditor : UserControl
     // Nothing is left to do for an entry that is gone. Text typed since then stays.
     internal void OnWaiting(IEnumerable<WaitingChange> waiting)
     {
+        if (form is NoteForm note)
+        {
+            if (!isBusy && !note.NeedsCopy && note.QueuedId is { } id
+                && waiting.Any(w => w.ChangeId == id && w.State is (WaitingState.Conflict or WaitingState.Refused)))
+            {
+                replaces = id;
+                OfferCopy(note);
+            }
+            return;
+        }
         if (isBusy || replaces is null || waiting.Any(change => change.ChangeId == replaces)) return;
         if (!HasUnsavedText)
         {
@@ -237,6 +260,11 @@ public sealed partial class ItemEditor : UserControl
 
     private async void Close()
     {
+        if (form is NoteForm note && !note.NeedsCopy && !note.MissingRevision && !Result.IsOpen)
+        {
+            if (await FlushNote()) Closed?.Invoke();
+            return;
+        }
         if (isBusy) return;
         if (!HasUnsavedText || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing"))
         {

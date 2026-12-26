@@ -754,6 +754,38 @@ Check 'create, edit and delete a Markdown note' {
     Wait-NoLine 'Return tickets'
 }
 
+Check 'autosave keeps editing the same note and Escape flushes the last change' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Train timetable'
+    Set-Text 'BodyBox' 'First'
+    Wait-Name 'Saved' | Out-Null
+    Set-Text 'BodyBox' 'Last train'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-Line 'Train timetable' | Out-Null
+    Assert (@(Get-Lines 'Train timetable').Count -eq 1) 'one note across saves'
+    Open-Line 'Train timetable' 'NoteBody'
+    Assert ((Wait-Id 'NoteBody').Current.Name -eq 'Last train') 'final typing flushed before leaving'
+}
+
+Check 'a conflicting autosave can only create an explicit copy' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Set-Text 'TitleBox' 'conflict'
+    Set-Text 'BodyBox' 'Keep these words'
+    Wait-Name 'Save as a copy' $types::Button | Out-Null
+    Assert (-not (Find-Id 'DeleteButton')) 'no deletion against another revision'
+    Set-Text 'TitleBox' 'Planning (conflicted copy)'
+    Start-Sleep -Milliseconds 1800
+    Invoke-Element (Wait-Name 'Save as a copy' $types::Button)
+    Wait-Closed
+    Wait-Line 'Changed elsewhere' | Out-Null
+    Assert ((Wait-Line 'Planning (conflicted copy)').Current.Name.Contains('Keep these words')) 'suffix added only once'
+}
+
 Check 'recover a queued note and protect newer typing' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
@@ -770,9 +802,9 @@ Check 'recover a queued note and protect newer typing' {
     Invoke-Element (Wait-Name 'Keep editing' $types::Button)
     Assert ((Get-Text 'BodyBox') -eq 'Later draft') 'the new text is protected'
     Set-Text 'TitleBox' 'Recovered'
-    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Save as a copy' $types::Button)
     Wait-Closed
-    Assert ((Wait-Line 'Recovered').Current.Name.Contains('Later draft')) 'the replacement saves the latest text'
+    Assert ((Wait-Line 'Recovered (conflicted copy)').Current.Name.Contains('Later draft')) 'the replacement saves the latest text'
 }
 
 Check 'the contact list' {

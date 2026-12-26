@@ -53,6 +53,11 @@ public sealed partial class WaitingNotes : UserControl
 
         var button = new Button();
         AutomationProperties.SetAutomationId(button, "WaitingButton");
+        if (change.Content is WaitingContent.ForNote { Draft: null } && change.State is not WaitingState.Waiting)
+        {
+            // Only dismiss the rejected deletion. Never retry on a newer note.
+            return note;
+        }
         if (change.State is WaitingState.Conflict || (change.State is WaitingState.Refused && !IsDeletion(change)))
         {
             button.Content = "Open";

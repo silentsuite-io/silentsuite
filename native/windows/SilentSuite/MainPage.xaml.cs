@@ -112,6 +112,7 @@ public sealed partial class MainPage : UserControl
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
     internal bool IsSaving => Editor?.IsSaving == true;
+    internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
 
     internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
 
