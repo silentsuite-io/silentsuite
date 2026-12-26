@@ -2,6 +2,24 @@
 import XCTest
 
 final class SettingsPageTests: AppTestCase {
+    func testAdminUsesOwnServerAndDoesNotOpenAutomatically() {
+        let app = launchDemo()
+        app.buttons["Admin"].click()
+        XCTAssertTrue(text("Server responded", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.state, .runningForeground)
+        app.buttons["Calendar"].click()
+        changeAccount(to: "offline", server: "https://sync.example.com/Team/", in: app)
+        app.buttons["Admin"].click()
+        XCTAssertTrue(text("Server unreachable", in: app).waitForExistence(timeout: 5))
+        app.buttons["Re-check"].click()
+        XCTAssertTrue(text("Server unreachable", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["Open admin panel"].value as? String, "https://sync.example.com/Team/admin/")
+        XCTAssertEqual(app.state, .runningForeground)
+        app.buttons["Calendar"].click()
+        changeAccount(to: "hosted", in: app)
+        XCTAssertFalse(app.buttons["Admin"].exists)
+    }
+
     func testAccountNavigationAndShortcuts() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)

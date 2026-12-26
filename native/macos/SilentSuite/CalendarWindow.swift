@@ -105,10 +105,9 @@ struct CalendarWindow: View {
                 NotesView(model: model, state: state).id(model.notesGeneration)
             }
         case .admin:
-            EmptyPage(state.area.icon, "Not available yet", "Use the web app for this.")
-                .focusable()
-                .focused($contentFocused)
-                .focusMark(focused: contentFocused, gap: -4)
+            if let account = model.account, !account.hosted, !model.isLocked, !model.hasEnded {
+                AdminPage(model: model, account: account, contentFocused: $contentFocused).id(model.session)
+            }
         case .settings:
             if !model.isLocked {
                 SettingsPage(model: model, state: state, contentFocused: $contentFocused)

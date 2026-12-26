@@ -134,6 +134,9 @@ final class PictureTests: AppTestCase {
                 app.typeKey(.escape, modifierFlags: [])
             }
         }
+        app.buttons["Admin"].click()
+        XCTAssertTrue(text("Server responded", in: app).waitForExistence(timeout: 5))
+        take("admin-page")
         app.buttons["Settings"].firstMatch.click()
         XCTAssertTrue(text("Profile", in: app).waitForExistence(timeout: 5))
         take("app-settings")
