@@ -52,7 +52,10 @@ impl RealAccount {
             return Ok(());
         }
         let content = serde_json::to_vec(&choices).map_err(|_| unavailable())?;
-        let manager = open.account.collection_manager().map_err(|_| unavailable())?;
+        let manager = open
+            .account
+            .collection_manager()
+            .map_err(|_| unavailable())?;
         let record = manager
             .create_raw(DEVICE, &[], &content)
             .and_then(|sealed| manager.cache_save_with_content(&sealed))
