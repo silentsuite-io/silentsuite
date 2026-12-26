@@ -14,6 +14,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const event = (uid: string, title: string) => [
   'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', 'BEGIN:VEVENT', `UID:${uid}`, 'DTSTAMP:20261201T080000Z',
+  'CREATED:20261201T080000Z', 'LAST-MODIFIED:20261201T080000Z',
   'DTSTART:20261224T170000Z', 'DTEND:20261224T180000Z', `SUMMARY:${title}`, 'X-KEEP-ME:yes', 'END:VEVENT', 'END:VCALENDAR',
 ].join('\r\n')
 const TASK = [
