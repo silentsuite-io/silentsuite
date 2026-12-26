@@ -1,0 +1,3 @@
+Your calendar follows your phone’s time zone unless you choose another one.
+
+You can set a due time for a task without losing its reminders. Contacts sync again with address books created before version 0.5. After an import, SilentSuite starts syncing right away.

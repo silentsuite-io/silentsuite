@@ -1,39 +1,27 @@
 {
-  "version": "0.6.0-beta",
+  "version": "0.6.1-beta",
   "en": {
     "changes": [
-      "Notes is no longer experimental. Open it from the menu and write encrypted notes in Markdown.",
-      "Set up two-factor authentication under Settings › Security, if your server offers it.",
-      "If you cancelled and your plan is still running, you can keep it under Settings › Subscription.",
-      "If “Keep me signed in” is off, the app asks before you close a tab with changes that have not synced.",
-      "When you are offline, Calendar, Tasks and Contacts tell you whether changes sync later or need a connection."
+      "Your calendar follows your device’s time zone unless you choose another one.",
+      "You can set a due time for a task without losing its reminders.",
+      "You can now discard a recovered draft in Notes."
     ],
-    "experimental": [
-      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" }
-    ]
+    "experimental": []
   },
   "it": {
     "changes": [
-      "Note non è più sperimentale. Aprila dal menu e scrivi note cifrate in Markdown.",
-      "Attiva l’autenticazione a due fattori in Impostazioni › Sicurezza, se il tuo server la offre.",
-      "Se hai annullato ma il piano è ancora attivo, puoi mantenerlo in Impostazioni › Subscription.",
-      "Se “Resta connesso su questo dispositivo” non è attivo, l’app chiede conferma prima di chiudere una scheda con modifiche non ancora sincronizzate.",
-      "Quando sei offline, Calendario, Attività e Contatti indicano se le modifiche si sincronizzano più tardi o richiedono una connessione."
+      "Il calendario usa il fuso orario del dispositivo, a meno che tu non ne scelga un altro.",
+      "Puoi impostare l’ora di scadenza di un’attività senza perdere i promemoria.",
+      "In Note ora puoi eliminare una bozza recuperata."
     ],
-    "experimental": [
-      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" }
-    ]
+    "experimental": []
   },
   "de": {
     "changes": [
-      "Notizen sind nicht mehr experimentell. Öffne sie über das Menü und schreibe verschlüsselte Notizen in Markdown.",
-      "Richte die Zwei-Faktor-Authentifizierung unter Einstellungen › Sicherheit ein, wenn dein Server sie anbietet.",
-      "Wenn du gekündigt hast und dein Tarif noch läuft, kannst du ihn unter Einstellungen › Subscription behalten.",
-      "Wenn „Auf diesem Gerät angemeldet bleiben“ aus ist, fragt die App nach, bevor du einen Tab mit nicht synchronisierten Änderungen schließt.",
-      "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, ob Änderungen später synchronisiert werden oder eine Verbindung brauchen."
+      "Dein Kalender verwendet die Zeitzone deines Geräts, solange du keine andere auswählst.",
+      "Wenn du für eine Aufgabe eine Fälligkeitszeit festlegst, bleiben ihre Erinnerungen erhalten.",
+      "In Notizen kannst du einen wiederhergestellten Entwurf jetzt verwerfen."
     ],
-    "experimental": [
-      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" }
-    ]
+    "experimental": []
   }
 }
