@@ -70,7 +70,7 @@ function installCalendarAccount(options: {
         created.push({ uid: target.uid, name: target.getMeta().name })
       },
       getItemManager: (target: { uid: string }) => ({
-        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content }),
+        create: async (_meta: unknown, content: string) => ({ uid: `event-item-${++itemSequence}`, content, etag: 'v1', encryptedItem: { lastEtag: 'v1' } }),
         list: async () => {
           if (!server.readable) throw new TypeError('Failed to fetch')
           return { data: (stored.get(target.uid) ?? []).map((item) => ({ ...item, getContent: async () => item.content })), stoken: null, done: true }
@@ -259,15 +259,58 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file(), ics('New', ['New event'])] } })
       fireEvent.click(await screen.findByRole('button', { name: /Import all into one calendar/ }))
       fireEvent.click(importButton())
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
       await screen.findByText('1 events imported')
       expect(screen.getByText('4 already imported events were skipped.')).toBeInTheDocument()
       expect(account.batchCalls.map(({ summaries }) => summaries.length)).toEqual([4, 1])
 
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('New', ['New event'])] } })
       fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
       await screen.findByText('1 already imported event was skipped.')
       expect(account.batchCalls).toHaveLength(2)
       expect(useCalendarStore.getState().events).toHaveLength(5)
+    })
+
+    it('cancels without writing, defaults to Skip again and can add an independent copy', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const { container } = await dropFiles([ics('Work', ['Original'])])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      await screen.findByText('1 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('Work', ['Copy'])] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      fireEvent.click(await screen.findByText('Update'))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(account.batchCalls).toHaveLength(1)
+      fireEvent.click(importButton())
+      expect(await screen.findByRole('radio', { name: /^Skip/ })).toBeChecked()
+      fireEvent.click(screen.getByText('Add copies'))
+      fireEvent.click(screen.getByText('Continue'))
+      await screen.findByText('1 events imported')
+      const events = useCalendarStore.getState().events
+      expect(events.map(event => event.title)).toEqual(['Original', 'Copy'])
+      expect(events[1]!.uid).not.toBe(events[0]!.uid)
+    })
+
+    it('updates the displayed revision in place without creating a second event', async () => {
+      useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const { container } = await dropFiles([ics('Work', ['Original'])])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      await screen.findByText('1 events imported')
+      const original = useCalendarStore.getState().events[0]!
+      const updateItem = vi.fn().mockResolvedValue('remote')
+      useEtebaseStore.setState({ updateItem })
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [ics('Work', ['Edited'])] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+      fireEvent.click(await screen.findByText('Update'))
+      fireEvent.click(screen.getByText('Update and import'))
+      await screen.findByText('1 events imported')
+      expect(updateItem).toHaveBeenCalledWith('calendar', original.id, expect.stringContaining('SUMMARY:Edited'),
+        expect.objectContaining({ expectedRevision: 'v1' }))
+      expect(account.batchCalls).toHaveLength(1)
+      expect(useCalendarStore.getState().events).toMatchObject([{ id: original.id, title: 'Edited' }])
     })
 
     it('writes nothing when the calendar cannot be read first, and keeps the events for a retry', async () => {

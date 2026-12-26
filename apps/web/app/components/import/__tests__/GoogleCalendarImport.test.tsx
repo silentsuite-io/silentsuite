@@ -166,7 +166,9 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
 
     // Re-import: nothing new, nothing written.
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(await screen.findByText(/Nothing new to import from Google\. 3 already imported entries were skipped\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /^Import (into|3)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('Everything listed was already imported.')
     expect(screen.queryByRole('button', { name: /^Import (into|\d)/ })).toBeNull()
     expect(written).toHaveLength(3)
     expect(useCalendarStore.getState().events).toHaveLength(3)
@@ -186,6 +188,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     expect(written.copiesOnServer()).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written).toHaveLength(1)
     expect(written.copiesOnServer()).toHaveLength(1)
@@ -194,6 +197,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     const retry = screen.queryByRole('button', { name: 'Import 1 events' })
     if (retry) fireEvent.click(retry)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written.copiesOnServer()).toHaveLength(1)
   })
@@ -241,6 +245,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     useCalendarStore.setState({ events: [{ ...deserializeCalendarEvent('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260603T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR'), unknownProperties: [`X-SILENTSUITE-IMPORT-SOURCE:${dentistKey}`] }] })
 
     fireEvent.click(screen.getByRole('button', { name: /^Import (into \d+ calendars|\d+ events)$/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(written.length).toBeGreaterThan(1))
     const resent = written.slice(1).flatMap((w) => w.contents.map((content) => deserializeCalendarEvent(content).title))
     expect(resent).not.toContain('Dentist')

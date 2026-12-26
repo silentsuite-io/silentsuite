@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import TaskImport from '../TaskImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { serializeTask, taskICalDateFromProperty } from '@silentsuite/core'
@@ -11,7 +11,9 @@ import { ImportIncompleteError } from '@/app/lib/import-outcome'
 const mocks = vi.hoisted(() => ({
   importTasks: vi.fn(),
   createCollection: vi.fn(),
-  readCollectionUids: vi.fn(async (): Promise<Set<string> | null> => new Set()),
+  readCollectionUids: vi.fn(async (
+    _type: string, _listId: string, _facts: unknown, _match: (key: string, id: string, etag: string) => void,
+  ): Promise<Set<string> | null> => new Set()),
   onImportComplete: vi.fn(),
 }))
 
@@ -444,6 +446,59 @@ describe('TaskImport importing the same file again', () => {
   }
   const sent = () => mocks.importTasks.mock.calls.at(-1)![0] as (NewTask & { uid: string })[]
 
+  async function skipMatches(count: number) {
+    const dialog = within(await screen.findByRole('dialog', { name: `${count} tasks already exist` }))
+    expect(dialog.getByRole('radio', { name: /^Skip/ })).toBeChecked()
+    fireEvent.click(dialog.getByRole('button', { name: 'Continue' }))
+  }
+
+  const mixed = () => new File(['BEGIN:VTODO\nUID:a\nSUMMARY:One\nEND:VTODO\nBEGIN:VTODO\nUID:b\nSUMMARY:Two\nEND:VTODO'], 'tasks.ics')
+
+  it('cancels the whole import, asks again with Skip selected and gives only copies new UIDs', async () => {
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(['a'])).mockResolvedValueOnce(new Set(['a']))
+    await importFile(mixed(), 2)
+    const dialog = within(await screen.findByRole('dialog', { name: '1 task already exists' }))
+    fireEvent.click(dialog.getByRole('radio', { name: /^Update/ }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
+    expect(await screen.findByRole('radio', { name: /^Skip/ })).toBeChecked()
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('radio', { name: /^Add copies/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    expect(sent()[0]!.uid).toBeTruthy()
+    expect(sent()[0]!.uid).not.toBe('a')
+    expect(sent()[1]!.uid).toBe('b')
+  })
+
+  it('binds Update to the matched position and server revision, keeping only failed tasks for retry', async () => {
+    mocks.readCollectionUids.mockImplementationOnce(async (_, __, ___, match) => {
+      match('b', 'server-id', 'rev')
+      return new Set(['b'])
+    })
+    mocks.importTasks.mockRejectedValueOnce(new ImportIncompleteError(1, [1], false))
+    await importFile(mixed(), 2)
+    fireEvent.click(await screen.findByRole('radio', { name: /^Update/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Update and import' }))
+    await screen.findByRole('button', { name: 'Import 1 tasks' })
+    expect(mocks.importTasks.mock.calls[0]![2]).toEqual(new Map([[1, { id: 'server-id', etag: 'rev' }]]))
+    expect(screen.getByText('Two')).toBeInTheDocument()
+    expect(screen.queryByText('One')).not.toBeInTheDocument()
+  })
+
+  it('refuses ambiguous replacements before writing even the new tasks', async () => {
+    mocks.readCollectionUids.mockImplementationOnce(async (_, __, ___, match) => {
+      match('b', 'first', 'rev1')
+      match('b', 'second', 'rev2')
+      return new Set(['b'])
+    })
+    await importFile(mixed(), 2)
+    fireEvent.click(await screen.findByRole('radio', { name: /^Update/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Update and import' }))
+    await screen.findByText(/Couldn't check what is already saved/)
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+  })
+
   it('skips tasks whose UID the list has and keeps both of two different tasks sharing one', async () => {
     const file = () => new File(['BEGIN:VTODO\nUID:a\nSUMMARY:One\nEND:VTODO\nBEGIN:VTODO\nUID:a\nSUMMARY:Two\nEND:VTODO\nBEGIN:VTODO\nSUMMARY:No UID\nEND:VTODO'], 'tasks.ics')
     const unmount = await importFile(file(), 3)
@@ -455,6 +510,7 @@ describe('TaskImport importing the same file again', () => {
 
     mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids.slice(0, 2)))
     const unmountSecond = await importFile(file(), 3)
+    await skipMatches(2)
     await screen.findByText('2 already imported tasks were skipped.')
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
     expect(sent().map((task) => task.title)).toEqual(['No UID'])
@@ -462,6 +518,7 @@ describe('TaskImport importing the same file again', () => {
 
     mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
     await importFile(file(), 3)
+    await skipMatches(3)
     await screen.findByText('3 already imported tasks were skipped.')
     expect(mocks.importTasks).toHaveBeenCalledTimes(2)
   })
@@ -478,6 +535,7 @@ describe('TaskImport importing the same file again', () => {
 
     mocks.readCollectionUids.mockResolvedValueOnce(keys)
     const unmountSecond = await importFile(changes(), 4)
+    await skipMatches(4)
     await screen.findByText('4 already imported tasks were skipped.')
     expect(mocks.importTasks).toHaveBeenCalledTimes(1)
     unmountSecond()
@@ -497,6 +555,7 @@ describe('TaskImport importing the same file again', () => {
     unmount()
     mocks.readCollectionUids.mockResolvedValueOnce(new Set(uids))
     await importFile(csv(), 3)
+    await skipMatches(3)
     await screen.findByText('3 already imported tasks were skipped.')
   })
 

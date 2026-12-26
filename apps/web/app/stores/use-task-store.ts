@@ -1,6 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
+import { itemKey, storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import type { Task, TaskICalDate, TaskStatus, Priority, SyncStatus } from '@silentsuite/core'
 import { useEtebaseStore, type MoveUnconfirmed } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -40,6 +41,11 @@ interface NewTask {
 
 /** A task read from a file: any other task field it carries is stored with it. */
 export type ImportedTask = NewTask & Partial<Omit<Task, 'id'>>
+
+export interface TaskImportMatch {
+  id: string
+  etag: string
+}
 
 export type TaskSyncOutcome = 'remote' | 'queued' | false
 
@@ -87,7 +93,7 @@ interface TaskActions {
   toggleComplete: (id: string) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
-  importTasks: (newTasks: ImportedTask[], report?: ImportFacts) => Promise<number>
+  importTasks: (newTasks: ImportedTask[], report?: ImportFacts, updates?: ReadonlyMap<number, TaskImportMatch>) => Promise<number>
   syncFromRemote: (tasks: Task[]) => void
 }
 
@@ -255,6 +261,50 @@ async function syncTaskEdit(
   }
   showErrorToast('Failed to save task. Please try again.')
   return false
+}
+
+// Import replaces a specific server revision. An ordinary edit can be queued or
+// rebased, so use the conditional transaction directly and never queue a replacement.
+async function replaceImportedTask(
+  core: typeof import('@silentsuite/core'),
+  task: Task,
+  { id, etag }: TaskImportMatch,
+  onDispatch: () => void,
+): Promise<boolean> {
+  const etebase = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard(etebase)
+  const collection = etebase.collections.tasks.find(list => list.uid === task.listId)
+  const item = etebase.itemCache.get(id)
+  const shown = useTaskStore.getState().tasks.find(t => t.id === id)
+  if (!guard || !collection || !item || !shown || !etag || shown.listId !== task.listId) return false
+  const current = () => {
+    const live = useEtebaseStore.getState()
+    assertOfflineQueueAccountGuard(guard, live)
+    const auth = useAuthStore.getState()
+    return live.account === etebase.account && live.collections.tasks.includes(collection)
+      && auth.canWrite() && listTakesMoves({ id: collection.uid, accessLevel: collection.accessLevel }, auth.hostedPlan)
+      && live.itemCollectionMap.get(id) === collection.uid && live.itemCache.get(id) === item
+      && !item.isDeleted && core.savedRevisionOf(item) === etag
+      && useTaskStore.getState().tasks.includes(shown) && !savingTaskEdits.has(shown)
+  }
+  if (!current()) return false
+  const raw = await item.getContent()
+  const source = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+  if (storedItemKey(source, 'VTODO') !== itemKey(task) || !showsSavedTask(core, shown, source)) return false
+  const result = await core.updateItemIfUnchanged(etebase.account, collection, item, core.serializeTask(task), undefined, {
+    etagOverride: etag,
+    beforeDispatch: async () => {
+      const queued = await readOutstanding({ collectionType: 'tasks', itemUid: id }, guard)
+      if (queued.length || !current()) throw new Error('Task changed before import')
+      onDispatch()
+    },
+  })
+  if (result.kind !== 'saved') return false
+  if (current()) {
+    useEtebaseStore.setState(state => ({ itemCache: new Map(state.itemCache).set(id, result.item) }))
+    useTaskStore.setState(state => ({ tasks: state.tasks.map(t => t === shown ? { ...task, id } : t) }))
+  }
+  return true
 }
 
 export const useTaskStore = create<TaskState & TaskActions>()(
@@ -546,7 +596,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         await get().updateTask(id, completion)
       },
 
-      importTasks: async (newTasks: ImportedTask[], facts?: ImportFacts) => {
+      importTasks: async (newTasks, facts, updates) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         if (newTasks.length === 0) return 0
         const importEpoch = getAccountEpoch()
@@ -576,28 +626,44 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           }
         })
 
-        // Optimistic local update — add all at once
-        set((state) => ({ tasks: [...state.tasks, ...tasks] }))
+        // Replacements leave the original visible until the server confirms the transaction.
+        const creates = tasks.filter((_, position) => !updates?.has(position))
+        if (creates.length) set((state) => ({ tasks: [...state.tasks, ...creates] }))
 
         // Batch sync to Etebase. Input positions the server acknowledged; the rest are rolled back.
         const acknowledged = new Set<number>()
-        let sent = false
+        let uncertain = false
         const etebase = useEtebaseStore.getState()
         if (etebase.account) {
           try {
-            const { serializeTask } = await import('@silentsuite/core')
+            const core = await import('@silentsuite/core')
+            for (const [position, match] of updates ?? []) {
+              assertCurrentAccountEpoch(importEpoch)
+              let dispatched = false
+              try {
+                if (await replaceImportedTask(core, tasks[position]!, match, () => { dispatched = true })) {
+                  acknowledged.add(position)
+                }
+              } catch (error) {
+                if (facts) facts.error = error
+                uncertain = dispatched
+                break
+              }
+            }
             const groups = new Map<string | undefined, number[]>()
             tasks.forEach((task, position) => {
+              if (updates?.has(position)) return
               groups.set(task.listId, [...(groups.get(task.listId) ?? []), position])
             })
 
             for (const [targetCollectionUid, positions] of groups) {
               if (!isCurrentAccountEpoch(importEpoch)) break
               const contents = positions.map((position) => ({
-                content: serializeTask(tasks[position]!),
+                content: core.serializeTask(tasks[position]!),
                 tempId: tasks[position]!.id,
               }))
-              sent = true
+              const alreadyUncertain: boolean = uncertain
+              uncertain = true
               const uids = await etebase.createItemsBatch('tasks', contents, targetCollectionUid, undefined, { report: facts })
               if (!isCurrentAccountEpoch(importEpoch)) break
               // Each acknowledged task takes its item id and keeps its own VTODO UID.
@@ -608,6 +674,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
                 itemIds.set(tasks[position]!.id, itemUid)
                 acknowledged.add(position)
               })
+              uncertain = alreadyUncertain || itemIds.size !== positions.length
               if (itemIds.size === 0) continue
               set((state) => ({
                 tasks: state.tasks.map((t) => {
@@ -630,7 +697,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           const remaining = state.tasks.filter((t) => !tempIds.has(t.id))
           return remaining.length === state.tasks.length ? state : { tasks: remaining }
         })
-        throw new ImportIncompleteError(acknowledged.size, unsaved, sent)
+        throw new ImportIncompleteError(acknowledged.size, unsaved, uncertain)
       },
 
       syncFromRemote: (remoteTasks: Task[]) => {

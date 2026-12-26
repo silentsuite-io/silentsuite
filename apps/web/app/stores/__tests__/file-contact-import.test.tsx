@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { deserializeContact } from '@silentsuite/core'
 import { useContactStore, resetContactLifecycle, _resetUncertainFileImportsForTests, ImportAlreadyRunningError } from '../use-contact-store'
 import { useEtebaseStore, FILE_IMPORT_TIMEOUT_MS } from '../use-etebase-store'
 import { useContactListStore } from '../use-contact-list-store'
@@ -81,6 +82,7 @@ class FakeServer {
         const start = stoken ? Number(stoken) : 0
         const page = all.slice(start, start + 50).map(([uid, entry]) => ({
           uid,
+          etag: entry.rev,
           isDeleted: false,
           getContent: async () => {
             if (entry.unreadable) throw new Error('unreadable')
@@ -428,6 +430,90 @@ describe('file contact import: progress and leave guard (real stores)', () => {
     { type: 'text/vcard' },
   )
 
+  it('holds the list while choosing, cancels without writing, then adds a copy with a fresh UID', async () => {
+    server.seed('col-1', 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:p0\r\nFN:Original\r\nEND:VCARD')
+    const view = renderWithIntl(<ContactImport onImportComplete={vi.fn()} />)
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [vcf(2)] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('radio', { name: /Skip/ })).toBeChecked()
+    await expect(importFile([card('Other', 'other')])).rejects.toBeInstanceOf(ImportAlreadyRunningError)
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(useContactStore.getState().fileImport).toBeNull())
+    expect(server.attempts).toHaveLength(0)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /Add copies/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('2 contacts imported')).toBeInTheDocument()
+    const ids = server.items('col-1').map(vcardUid)
+    expect(ids).toEqual(['p0', expect.any(String), 'p1'])
+    expect(new Set(ids).size).toBe(3)
+  })
+
+  it.each(['file', 'provider'] as const)('updates a unique fresh %s match through the guarded contact save', async kind => {
+    const sourceKey = kind === 'provider' ? 'google/a/b/c' : undefined
+    const unknownProperties = ['X-SILENTSUITE-IMPORT-SOURCE:google/a/b/c']
+    const content = ['BEGIN:VCARD', 'VERSION:3.0', 'UID:p0', 'FN:Original', ...unknownProperties, 'END:VCARD'].join('\r\n')
+    server.seed('col-1', content)
+    useContactStore.setState({ contacts: [{ ...deserializeContact(content), id: 'seed-0', revision: 'seed', listId: 'col-1', [contactSource]: content }] })
+    const state = useEtebaseStore.getState()
+    if (sourceKey) {
+      useEtebaseStore.setState({ domainLoadState: { ...state.domainLoadState, contacts: 'loaded' } })
+      vi.spyOn(useEtebaseStore.getState(), 'refreshCollection').mockResolvedValue([{ content, uid: 'seed-0', revision: 'seed', collectionUid: 'col-1' }])
+    }
+    const update = vi.spyOn(useEtebaseStore.getState(), 'updateItem').mockImplementation(async (_, _id, _text, options) => {
+      options?.onSaved?.('next')
+      return 'remote'
+    })
+    await expect(useContactStore.getState().importContacts([{ ...card('Replacement', sourceKey ? 'new' : 'p0'), sourceKey, unknownProperties: sourceKey ? unknownProperties : undefined }], {
+      fileImport: { ask: async () => 'update' },
+    })).resolves.toBe(1)
+    expect(update).toHaveBeenCalledWith('contacts', 'seed-0', expect.stringContaining('UID:p0'), expect.objectContaining({
+      contactBase: { revision: 'seed', witness: content }, collectionUid: 'col-1',
+    }))
+    expect(useContactStore.getState().contacts[0]).toMatchObject({ displayName: 'Replacement', uid: 'p0', revision: 'next', unknownProperties })
+    expect(server.attempts).toHaveLength(0)
+  })
+
+  it('rolls back a refused update and retains only unconfirmed positions for retry', async () => {
+    const content = 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:p0\r\nFN:Original\r\nEND:VCARD'
+    server.seed('col-1', content)
+    const original = { ...deserializeContact(content), id: 'seed-0', revision: 'seed', listId: 'col-1' }
+    useContactStore.setState({ contacts: [original] })
+    vi.spyOn(useEtebaseStore.getState(), 'updateItem').mockImplementation(async (_, _id, _text, options) => {
+      options?.onRefused?.()
+      return false
+    })
+    const err = await outcomeOf(useContactStore.getState().importContacts([card('Replacement', 'p0'), card('New', 'p1')], {
+      fileImport: { ask: async () => 'update' },
+    }))
+    expect(err.outcomes).toEqual(['uncertain', 'notSent'])
+    expect(useContactStore.getState().contacts).toEqual([original])
+    expect(server.attempts).toHaveLength(0)
+  })
+
+  it.each(['duplicate', 'stale', 'other list'])('keeps an unavailable update for retry (%s) and still imports new cards', async reason => {
+    const sourceKey = 'google/a/b/c'
+    const content = 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:p0\r\nFN:Original\r\nX-SILENTSUITE-IMPORT-SOURCE:google/a/b/c\r\nEND:VCARD'
+    const item = { content, uid: 'seed-0', revision: 'seed', collectionUid: reason === 'other list' ? 'col-2' : 'col-1' }
+    useContactStore.setState({ contacts: [{ ...deserializeContact(content), id: item.uid, revision: item.revision, listId: item.collectionUid }] })
+    useEtebaseStore.setState({ domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'loaded' } })
+    const state = useEtebaseStore.getState()
+    vi.spyOn(state, 'refreshCollection').mockResolvedValue(reason === 'duplicate' ? [item, { ...item, uid: 'second' }] : [item])
+    const update = vi.spyOn(useContactStore.getState(), 'updateContact')
+    const onUnavailable = vi.fn()
+    const err = await outcomeOf(useContactStore.getState().importContacts([
+      { ...card('Replacement', 'p0'), sourceKey }, { ...card('New', 'p1'), sourceKey: 'google/a/b/d' },
+    ], { fileImport: { onUnavailable, ask: async () => {
+      if (reason === 'stale') useContactStore.setState(state => ({ contacts: state.contacts.map(c => ({ ...c, revision: 'changed' })) }))
+      return 'update'
+    } } }))
+    expect(update).not.toHaveBeenCalled()
+    expect(onUnavailable).toHaveBeenCalledWith(1)
+    expect(err.outcomes).toEqual(['notSent', 'saved'])
+    expect(err.unsaved).toEqual([0])
+  })
+
   it('records one report row per click, ending saved when the retry finds every card on the server', async () => {
     importReports.mockClear()
     server.plan = [{ status: 413 }]
@@ -439,6 +525,7 @@ describe('file contact import: progress and leave guard (real stores)', () => {
     server.seed('col-1', 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:p0\r\nFN:Person 0\r\nEND:VCARD')
     const attempts = server.attempts.length
     fireEvent.click(await screen.findByRole('button', { name: /^Import 1 contact/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('1 already imported contact was skipped.')).toBeInTheDocument()
     expect(server.attempts).toHaveLength(attempts)
     expect(importReports.mock.calls.map(([, service, outcome, retried, , error]) =>
