@@ -101,7 +101,7 @@ function Disclosure({ selection }: { selection: Selection }) {
   </div>
 }
 
-export function CalendarShareForm({ session, onBusy }: { session: Session; onBusy: (busy: boolean) => void }) {
+export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean; session: Session; onBusy: (busy: boolean) => void }) {
   const hosted = useHostedEnabled(session)
   const [calendars, setCalendars] = useState<Calendar[]>()
   const [level, setLevel] = useState('availability')
@@ -115,7 +115,9 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
   const [credentials, setCredentials] = useState<CredentialsV2>()
   const pending = useRef<Scope | null>(null)
   useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
+  const waitingForConnection = paused && !calendars
   useEffect(() => {
+    if (waitingForConnection) return
     const scope = openOwnerScope(session, 'write')
     setCalendars(undefined)
     setBusy(false)
@@ -127,7 +129,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
       if (!scope.signal.aborted) setCalendars(list)
     }).catch(() => { if (!scope.signal.aborted) setError('Could not load calendars.') })
     return () => { scope.close(); pending.current?.close(); pending.current = null }
-  }, [session, hosted])
+  }, [session, hosted, waitingForConnection])
   const scheduler = level === 'scheduler'
   const chosen = (calendars ?? []).filter(({ source }) => picked.includes(sourceKey(source)))
   const target = scheduler ? chosen.find((c) => c.bookings && sourceKey(c.source) === destination) : undefined
@@ -137,7 +139,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
     accessLevel: scheduler || level === 'full' ? 'read_write' : 'read_only',
     sources: ordered.map((c) => c.source), destination: target ? { origin: target.source.origin, uid: target.source.uid } : null,
   }
-  const ready = selection.label && selection.zone && chosen.length && (!scheduler || target)
+  const ready = !paused && selection.label && selection.zone && chosen.length && (!scheduler || target)
   async function create() {
     if (!ready || !consent || pending.current || credentials) return
     const scope = openOwnerScope(session, 'write')
@@ -170,7 +172,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
     <button type="button" className={primary} onClick={() => setCredentials(undefined)}>Done</button>
   </ShareNotice>
   return <div className={card}>
-    <fieldset disabled={busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
+    <fieldset disabled={paused || busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
       <label className="block">Access<select className={field} value={level}
         onChange={(e) => { setLevel(e.target.value); setPicked([]); setDestination('') }}>
         <option value="availability">Availability only</option><option value="scheduler">Availability + bookings</option>

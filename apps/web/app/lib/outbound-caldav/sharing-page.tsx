@@ -151,14 +151,12 @@ function SessionShares({ session, enabled, canShare, status }: {
   const pairing = !!form?.agentPairing && !!form.kinds
   return <div className="space-y-4">
     {enabled && form && <Suspense>
-      <fieldset className="min-w-0 space-y-4" disabled={!ready}>
-        <ShareForms key={String(pairing)}
-          session={session} kinds={form.kinds} agentPairing={pairing} calendars={!!form.grantsV2}
-          availabilityOnly={!!form.availabilityOnly && !!form.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
-            if (result) onCreated(result.grantId)
-            setRefresh({ approved: result ?? undefined })
-          }} />
-      </fieldset>
+      <ShareForms paused={!ready} key={String(pairing)}
+        session={session} kinds={form.kinds} agentPairing={pairing} calendars={!!form.grantsV2}
+        availabilityOnly={!!form.availabilityOnly && !!form.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
+          if (result) onCreated(result.grantId)
+          setRefresh({ approved: result ?? undefined })
+        }} />
     </Suspense>}
     <ManageShares manageCalendars={!!status?.manageGrantsV2} calendarGrants={status?.calendarGrants} calendars={!!status?.grantsV2} session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
       live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
@@ -167,8 +165,8 @@ function SessionShares({ session, enabled, canShare, status }: {
 
 type PairingOutcome = { grantId: string; finished: boolean; expiresAt: string } | null
 
-function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly, onCreated, onPairing }: {
-  session: Session; kinds?: readonly SourceKind[]; agentPairing: boolean; calendars: boolean; availabilityOnly: boolean
+function ShareForms({ paused, session, kinds, agentPairing, calendars, availabilityOnly, onCreated, onPairing }: {
+  paused: boolean; session: Session; kinds?: readonly SourceKind[]; agentPairing: boolean; calendars: boolean; availabilityOnly: boolean
   onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
 }) {
   const account = useAuthStore((s) => s.user?.email || session.userId)
@@ -207,7 +205,7 @@ function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly,
   }, [review, code])
 
   const decide = async () => {
-    if (active.current || creating) return
+    if (paused || active.current || creating) return
     const scope = openOwnerScope(session, 'write')
     active.current = scope
     setBusy(true)
@@ -239,7 +237,7 @@ function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly,
     {agentPairing && <div role="group" aria-label="Share with" className="grid grid-cols-2 gap-2">
       {(['dav', 'agent'] as const).map((choice) => {
         const selected = manual === (choice === 'dav')
-        return <button key={choice} type="button" aria-pressed={selected} disabled={busy || creating}
+        return <button key={choice} type="button" aria-pressed={selected} disabled={paused || busy || creating}
           className={selected ? PRIMARY : OUTLINE} onClick={() => {
             if (selected) return
             reset()
@@ -265,25 +263,25 @@ function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly,
           <dt>Expires</dt><dd>{new Date(review.expiresAt).toLocaleString()}</dd>
         </dl>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={OUTLINE} disabled={busy || creating} onClick={() => void decide()}>Deny</button>
-          <button type="button" className={OUTLINE} disabled={busy || creating} onClick={() => { reset(); setMessage('') }}>Enter another code</button>
+          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => void decide()}>Deny</button>
+          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => { reset(); setMessage('') }}>Enter another code</button>
         </div>
       </> : <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-0 flex-1 space-y-1 text-sm">Agent code
-          <input type="text" className={FIELD} value={code} disabled={busy} autoComplete="off" autoCorrect="off" spellCheck={false}
+          <input type="text" className={FIELD} value={code} disabled={paused || busy} autoComplete="off" autoCorrect="off" spellCheck={false}
             maxLength={32} placeholder="XXXXX-XXXXX" onChange={(e) => { setCode(e.target.value); setMessage('') }} />
         </label>
-        <button type="button" className={PRIMARY} disabled={!pairingCode(code) || busy || creating}
+        <button type="button" className={PRIMARY} disabled={paused || !pairingCode(code) || busy || creating}
           onClick={() => void decide()}>Review request</button>
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
     </div>}
-    {manual && calendars && <button type="button" disabled={creating || busy} className={OUTLINE}
+    {manual && calendars && <button type="button" disabled={paused || creating || busy} className={OUTLINE}
       onClick={() => setDurable(!durable)}>{durable ? 'Back to standard shares' : 'Share connected or always-on calendars'}</button>}
-    {manual && calendars && durable ? <CalendarShareForm session={session} onBusy={setCreating} />
+    {manual && calendars && durable ? <CalendarShareForm paused={paused} session={session} onBusy={setCreating} />
       : (manual || review) && <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} availabilityOnly={availabilityOnly} onCreated={onCreated}
-      review={review} disabled={busy} onBusy={setCreating} onPairing={(result) => {
+      review={review} paused={paused} disabled={busy || paused} onBusy={setCreating} onPairing={(result) => {
         reset()
         setMessage(result?.finished ? 'Agent approved. Your agent can now collect access.' : 'Could not confirm the approval. Check existing shares before trying again.')
         onPairing(result)
@@ -291,8 +289,8 @@ function ShareForms({ session, kinds, agentPairing, calendars, availabilityOnly,
   </>
 }
 
-function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
-  notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
+function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
+  paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
   session: Session; kinds?: readonly SourceKind[]; onCreated: (grantId: string) => void
 }) {
   const calendarsInStore = useEtebaseStore((s) => s.collections.calendar)
@@ -329,7 +327,10 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
     return () => { scopeRef.current?.close(); scopeRef.current = null }
   }, [session])
 
+  // Only retry an interrupted load. A completed draft keeps its selections and consent.
+  const waitingForConnection = paused && collections === null
   useEffect(() => {
+    if (waitingForConnection) return
     const scope = openOwnerScope(session, 'write')
     if (review) {
       setConsent(false)
@@ -365,7 +366,7 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
       if (!scope.signal.aborted) setError('Could not load your collections. Reload the page to try again.')
     })
     return () => scope.close()
-  }, [session, kinds, review, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled])
+  }, [waitingForConnection, session, kinds, review, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled])
 
   const availability = access === 'availability'
   const busyUids = availability ? availabilityUids : ticked ?? []

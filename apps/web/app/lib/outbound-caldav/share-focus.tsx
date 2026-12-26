@@ -15,7 +15,8 @@ export function ShareNotice({ children, className, password = false }: {
     const leaving = (event: MouseEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
       const link = event.target instanceof Element && event.target.closest('a[href]')
-      if (link instanceof HTMLAnchorElement && link.target !== '_blank' && !link.hasAttribute('download')
+      if (!(link instanceof HTMLAnchorElement) || link.getAttribute('href')?.startsWith('#')) return
+      if (link.target !== '_blank' && !link.hasAttribute('download')
         && !window.confirm('Leave without saving the password? You won’t be able to see it again.')) {
         event.preventDefault()
         event.stopPropagation()
