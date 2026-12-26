@@ -10,7 +10,7 @@
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
-// With `tasks` or `contacts` before it, `make` creates such a list, and add, show, edit and delete are
+// With `tasks`, `contacts` or `notes` before it, `make` creates such a list, and add, show, edit and delete are
 // about what is in it.
 import { createHmac } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -25,7 +25,11 @@ const Etebase = require('etebase')
 const { decode, encode } = require('@msgpack/msgpack')
 const CALENDAR = 'etebase.vevent'
 const { SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
-const LISTS = { tasks: ['etebase.vtodo', 'Fixture tasks'], contacts: ['etebase.vcard', 'Fixture contacts'] }
+const LISTS = {
+  tasks: ['etebase.vtodo', 'Fixture tasks'],
+  contacts: ['etebase.vcard', 'Fixture contacts'],
+  notes: ['etebase.md.note', 'Fixture notes'],
+}
 const words = process.argv.slice(2)
 const [type, listName] = words[0] in LISTS ? LISTS[words.shift()] : [CALENDAR, 'Fixture calendar']
 const [command, uid] = words
@@ -139,6 +143,7 @@ if (command === 'signup') {
     } else {
       // The app does not know the last entry and must keep it.
       const meta = { name: 'fixture', mtime: Date.now(), other: { kept: true } }
+      if (command === 'add' && uid === 'attachment') meta.type = 'attachment'
       const item = command === 'add' ? await items.create(meta, readFileSync(0, 'utf8')) : await items.fetch(uid)
       if (command === 'edit') await item.setContent(readFileSync(0, 'utf8'))
       if (command === 'delete') item.delete()

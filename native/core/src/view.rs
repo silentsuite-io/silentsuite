@@ -340,7 +340,7 @@ impl View {
             let (alarms, event, task) = match &one.item.parsed {
                 Parsed::Event(event) => (&event.alarms, Some(&**event), None),
                 Parsed::Task(task) => (&task.alarms, task.as_event.as_deref(), Some(task)),
-                Parsed::Contact(_) => continue,
+                Parsed::Contact(_) | Parsed::Note(_) => continue,
             };
             for ring in rings(alarms, event, after, now, host) {
                 let shown = ring.shown.as_ref();
@@ -498,6 +498,7 @@ impl View {
             Kind::Event => self.kept_event(change, host),
             Kind::Task => self.kept_task(change),
             Kind::Contact => self.kept_contact(change),
+            Kind::Note => WaitingContent::Unknown,
         }
     }
 

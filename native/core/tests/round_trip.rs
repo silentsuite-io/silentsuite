@@ -365,12 +365,15 @@ fn tasks_and_contacts_go_both_ways() {
         day: 2,
     };
     other_client(LISTER, &["signup"], "");
-    for list in ["tasks", "contacts"] {
+    for list in ["tasks", "contacts", "notes"] {
         other_client(LISTER, &[list, "make"], "");
     }
     let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:one\r\nSUMMARY:Milk\r\n\
                 X-OTHER;X-A=1:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
     let task = other_client(LISTER, &["tasks", "add"], task);
+    let body = "# Café\n\n- [ ] Milk\n";
+    other_client(LISTER, &["notes", "add"], body);
+    other_client(LISTER, &["notes", "add", "attachment"], "Not a note");
     let client = open(&data_folder(LISTER), &Arc::default());
     let password = setting("SS_FIXTURE_PASSWORD");
     assert_eq!(sign_in(&client, LISTER, password), Ok(SignInStep::Done));
@@ -379,6 +382,19 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the task", || tasks().iter().any(|one| one.title == "Milk"));
     let lists = block_on(client.task_lists()).unwrap();
     assert_eq!((lists.len(), lists[0].name.as_str()), (1, "Fixture tasks"));
+    let notes = |query: &str| {
+        let books = block_on(client.notebooks()).unwrap();
+        let ids = books.into_iter().map(|one| one.id).collect();
+        block_on(client.notes(query.to_owned(), ids)).unwrap()
+    };
+    wait_until("the notebook", || !notes("").is_empty());
+    let visible = notes("");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].title, "fixture");
+    assert_eq!(notes("CAFE"), visible);
+    let note = block_on(client.note_details(visible[0].id.clone())).unwrap();
+    assert_eq!(note.draft.text, body);
+    assert_eq!(note.revision, visible[0].revision);
     // The calendar is still there, and only that.
     assert_eq!(block_on(client.calendars()).unwrap().len(), 1);
     let shown = tasks().remove(0);

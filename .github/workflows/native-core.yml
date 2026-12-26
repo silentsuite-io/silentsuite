@@ -18,7 +18,7 @@ on:
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
   push:
-    branches: [main, feature/native-parity-core-safety]
+    branches: [main, feature/native-parity-notes]
     paths:
       - native/core/**
       - desktop/test/fixtures/**
@@ -149,6 +149,9 @@ jobs:
         run: cargo test --locked --test round_trip --no-run
       - name: Install the other client
         run: pnpm --filter @silentsuite/core install --frozen-lockfile
+      - name: Check the Markdown examples in the web library
+        if: runner.os == 'Linux'
+        run: pnpm --filter @silentsuite/core exec vitest run src/models/note.test.ts
       # The same local server and certificates as in desktop.yml.
       - name: Prepare the server
         run: |
