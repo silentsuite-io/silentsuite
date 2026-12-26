@@ -1,4 +1,4 @@
-import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
+import { parseICalDateValue, parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
 import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
@@ -114,36 +114,7 @@ function formatICalDateTime(date: Date): string {
   return `${y}${mo}${d}T${h}${mi}${s}Z`;
 }
 
-export function parseICalDateValue(value: string, tzid?: string): { date: Date; allDay: boolean } {
-  const clean = value.replace(/[^0-9TZ]/g, '');
-  const year = parseInt(clean.slice(0, 4), 10);
-  const month = parseInt(clean.slice(4, 6), 10) - 1;
-  const day = parseInt(clean.slice(6, 8), 10);
-
-  if (clean.length <= 8) {
-    return { date: new Date(year, month, day), allDay: true };
-  }
-
-  const hour = parseInt(clean.slice(9, 11), 10);
-  const minute = parseInt(clean.slice(11, 13), 10);
-  const second = parseInt(clean.slice(13, 15), 10);
-
-  if (clean.endsWith('Z')) {
-    return { date: new Date(Date.UTC(year, month, day, hour, minute, second)), allDay: false };
-  }
-
-  // If a TZID is specified, resolve the wall clock in that zone (host-independent).
-  // DST gaps use the pre-gap offset and overlaps the first occurrence (RFC 5545 §3.3.5),
-  // the same conversion recurrence expansion uses, so parsed EXDATEs match expanded
-  // occurrences.
-  if (tzid) {
-    const instant = wallTimeToInstant(resolveTimeZone(tzid) ?? 'UTC', Date.UTC(year, month, day, hour, minute, second));
-    if (instant !== null) return { date: new Date(instant), allDay: false };
-    // Unknown labels use an explicit UTC approximation, never the host zone.
-  }
-
-  return { date: new Date(year, month, day, hour, minute, second), allDay: false };
-}
+export { parseICalDateValue };
 
 /**
  * True for an RFC 5545 floating DATE-TIME: a timed value with neither a TZID parameter nor a

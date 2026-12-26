@@ -1,4 +1,4 @@
-import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone } from './zoned-time.js';
+import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone, wallTimeToInstant } from './zoned-time.js';
 /**
  * Lightweight iCalendar (RFC 5545) parser/generator.
  * Supports VEVENT components with common properties.
@@ -941,6 +941,47 @@ export function generateVTodo(todo: VTodo): string {
   return lines.join('\r\n');
 }
 
+export function parseICalDateValue(value: string, tzid?: string): { date: Date; allDay: boolean } {
+  const clean = value.replace(/[^0-9TZ]/g, '');
+  const year = parseInt(clean.slice(0, 4), 10);
+  const month = parseInt(clean.slice(4, 6), 10) - 1;
+  const day = parseInt(clean.slice(6, 8), 10);
+
+  if (clean.length <= 8) {
+    return { date: new Date(year, month, day), allDay: true };
+  }
+
+  const hour = parseInt(clean.slice(9, 11), 10);
+  const minute = parseInt(clean.slice(11, 13), 10);
+  const second = parseInt(clean.slice(13, 15), 10);
+
+  if (clean.endsWith('Z')) {
+    return { date: new Date(Date.UTC(year, month, day, hour, minute, second)), allDay: false };
+  }
+
+  // If a TZID is specified, resolve the wall clock in that zone (host-independent).
+  // DST gaps use the pre-gap offset and overlaps the first occurrence (RFC 5545 §3.3.5),
+  // the same conversion recurrence expansion uses, so parsed EXDATEs match expanded
+  // occurrences.
+  if (tzid) {
+    const instant = wallTimeToInstant(resolveTimeZone(tzid) ?? 'UTC', Date.UTC(year, month, day, hour, minute, second));
+    if (instant !== null) return { date: new Date(instant), allDay: false };
+    // Unknown labels use an explicit UTC approximation, never the host zone.
+  }
+
+  return { date: new Date(year, month, day, hour, minute, second), allDay: false };
+}
+
+// Match the occurrence the event reader will display, even if the file mixes zone labels.
+function recurrenceSlot(block: string[], masterZone?: string): string | number {
+  const { value, params } = topLevelProperty(block, 'RECURRENCE-ID')!;
+  const slot = value.trim();
+  if (/^\d{8}$/.test(slot)) return slot;
+  const zone = slot.endsWith('Z') ? undefined : params['TZID'] ?? masterZone;
+  if (zone && !resolveTimeZone(zone)) return JSON.stringify([decodeTimeZone(zone), slot]);
+  return parseICalDateValue(slot, zone).date.getTime();
+}
+
 /**
  * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
  * A calendar can hold several events with one UID (the same file imported twice), and its export
@@ -975,10 +1016,12 @@ export function parseVCalendar(ical: string): VEvent[] {
     const units = starts.length === 0 ? blocks.map(block => [block])
       : starts.length === 1 ? [[only!, ...blocks.filter(block => block !== only)]]
         : starts.map((start, index) => blocks.slice(start, starts[index + 1]));
-    // With several masters only the order says which override is whose. One before the first master, or
-    // two for one date after the same master, shows a file ordered otherwise: refuse it, never guess.
-    const misordered = starts.length > 1 && (starts[0]! > 0 || units.some(([, ...rest]) => {
-      const dates = rest.map(block => JSON.stringify(topLevelProperty(block, 'RECURRENCE-ID')));
+    // Exports put each copy before its changes. Reject detectable conflicts in that order.
+    // Changes for distinct dates alone cannot tell us whether another writer reordered the file.
+    const misordered = starts.length > 1 && (starts[0]! > 0 || units.some(([main, ...rest]) => {
+      if (rest.length < 2) return false;
+      const zone = topLevelProperty(main!, 'DTSTART')?.params['TZID'];
+      const dates = rest.map(block => recurrenceSlot(block, zone));
       return new Set(dates).size < dates.length;
     }));
     for (const [main, ...rest] of units as [string[], ...string[][]][]) {
