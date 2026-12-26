@@ -102,6 +102,10 @@ OURS = "remote.php/webdav/SilentSuite-Backups/"
     ("/index.php/s/AbC123/", "/public.php/dav/files/AbC123/", True, False),
     ("/cloud/index.php/s/AbC123", "/cloud/public.php/dav/files/AbC123/", True, False),
     ("/remote.php/dav/files/me/My%20Backups", "/remote.php/dav/files/me/My%20Backups/", False, False),
+    ("/remote.php/dav/files/me/s/Archive/", "/remote.php/dav/files/me/s/Archive/", False, False),
+    ("/remote.php/dav/files/s/Archive", "/remote.php/dav/files/s/Archive/", False, False),
+    ("/remote.php/webdav/s/Archive", "/remote.php/webdav/s/Archive/", False, False),
+    ("/public.php/dav/files/token/s/Archive", "/public.php/dav/files/token/s/Archive/", False, False),
     ("/cloud/remote.php/webdav", "/cloud/remote.php/webdav/", False, False),
     ("/public.php/dav/files/AbC123/sub", "/public.php/dav/files/AbC123/sub/", False, False),
     ("", "/" + OURS, False, True), ("/", "/" + OURS, False, True), ("/index.php", "/" + OURS, False, True),
@@ -123,13 +127,15 @@ def test_nextcloud_page_that_is_not_a_folder(typed):
 
 def test_target_digest():
     digest = w.target_digest(w.parse_address(FOLDER), "ana")
-    assert digest == hashlib.sha256(b"webdav\ndav.example.org:443/private-folder/\nana").hexdigest()
+    assert digest == hashlib.sha256(b"webdav\nhttps://dav.example.org:443/private-folder/\nana").hexdigest()
     assert digest == w.target_digest(w.parse_address("https://DAV.example.org:443/private-folder"), "ana")
     assert digest != w.target_digest(w.parse_address(FOLDER), "ben")
     for other in (f"https://{HOST}/", f"https://x.{HOST}/private-folder/"):
         assert digest != w.target_digest(w.parse_address(other), "ana")
     local_address = w.parse_address(f"https://{HOST}:8443/private-folder/", allow_private=True)
     assert digest != w.target_digest(local_address, "ana")
+    plain = w.parse_address(f"http://{HOST}:8443/private-folder/", allow_private=True)
+    assert w.target_digest(plain, "ana") != w.target_digest(local_address, "ana")
 
 
 REFUSED_ALWAYS = [
@@ -420,6 +426,15 @@ def test_request_leaves_redirects_and_bodies_to_the_caller(cloud):
         assert (response.status, response.getheader("Range"), response.read(100)) == (308, "bytes=0-9", b"rest")
     [(_, path, headers)] = cloud.requests
     assert path == "/session" and headers["X-Extra"] == "1" and "Authorization" not in headers
+
+
+@pytest.mark.parametrize("nextcloud", [True, False])
+def test_explicit_dav_folder_keeps_the_login(cloud, nextcloud):
+    folder = "/remote.php/dav/files/me/s/Archive/"
+    client(f"https://{HOST}{folder}", nextcloud=nextcloud).put(CHECK, io.BytesIO(DATA))
+    [(_, path, headers)] = cloud.requests
+    assert path == folder + CHECK
+    assert headers["Authorization"] == LOGIN
 
 
 def test_folder_link_needs_no_user_name(cloud):
