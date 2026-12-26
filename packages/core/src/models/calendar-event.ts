@@ -492,7 +492,11 @@ export function occurrenceEnd(
     if (end.getTime() !== dayStart(end).getTime()) {
       due.setHours(end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
     }
-    return new Date(due.getTime() + (start.getTime() - dayStart(start).getTime()));
+    // Expansion repeats the first day's clock even when that day began at 01:00.
+    // Only a different start time represents a moved occurrence.
+    const first = event.startDate;
+    const usual = dayStart(start).setHours(first.getHours(), first.getMinutes(), first.getSeconds(), first.getMilliseconds());
+    return start.getTime() === usual ? due : new Date(due.getTime() + (start.getTime() - dayStart(start).getTime()));
   }
   const duration = currentDuration(event);
   const nominal = duration !== undefined

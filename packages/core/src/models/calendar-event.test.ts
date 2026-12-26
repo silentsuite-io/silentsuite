@@ -8,6 +8,7 @@ import {
   parseAlarmTriggerMinutes,
   parseICalDateValue,
   occurrenceEnd,
+  expandEventRecurrence,
 } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 import { expandRecurrence } from '../utils/recurrence.js';
@@ -729,6 +730,11 @@ it('does not carry a skipped midnight into later all-day occurrences', () => {
     ].join('\r\n'));
     expect(event.endDate.getHours()).toBe(1);
     expect(occurrenceEnd(event, new Date(2026, 8, 12))).toEqual(new Date(2026, 8, 13));
+
+    const series = { ...event, startDate: event.endDate, endDate: new Date(2026, 8, 7) };
+    const [later] = expandEventRecurrence(series, { start: new Date(2026, 8, 13), end: new Date(2026, 8, 14) });
+    expect(occurrenceEnd(series, later!)).toEqual(new Date(2026, 8, 14));
+    expect(occurrenceEnd({ ...series, endDate: new Date(2026, 8, 6, 17) }, later!)).toEqual(new Date(2026, 8, 13, 17));
   } finally {
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
