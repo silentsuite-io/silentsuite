@@ -312,7 +312,7 @@ pub(crate) fn read_for_write(content: &str) -> Result<Event> {
     let event = Event::read(content).ok_or_else(damaged)?;
     // Without an RRULE only DTSTART is shown, with no key. Even a request for the
     // whole series can come from an editor that showed just this one date.
-    if !event.more_dates.is_empty() && event.rule.is_none() {
+    if event.has_hidden_dates() {
         return Err(unsupported("some dates of this event are hidden"));
     }
     Ok(event)

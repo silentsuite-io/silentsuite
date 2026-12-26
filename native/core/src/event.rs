@@ -88,6 +88,7 @@ fn known_zone(name: &str) -> TimeZone {
 pub(crate) struct Event {
     title: Option<String>,
     location: Option<String>,
+    labels: Vec<String>,
     description: Option<String>,
     cancelled: bool,
     all_day: bool,
@@ -139,6 +140,7 @@ impl Event {
         let mut event = Self {
             title: None,
             location: None,
+            labels: Vec::new(),
             description: None,
             cancelled: false,
             all_day: false,
@@ -162,6 +164,7 @@ impl Event {
             match property.name.as_str() {
                 "SUMMARY" => event.title = Some(property.text()),
                 "LOCATION" => event.location = Some(property.text()),
+                "CATEGORIES" => event.labels.extend(property.texts()),
                 "DESCRIPTION" => event.description = Some(property.text()),
                 "STATUS" => event.cancelled = value.eq_ignore_ascii_case("CANCELLED"),
                 "DTSTART" => {
@@ -198,6 +201,10 @@ impl Event {
 
     pub(crate) fn repeats(&self) -> bool {
         self.rule.is_some()
+    }
+
+    pub(crate) fn has_hidden_dates(&self) -> bool {
+        !self.more_dates.is_empty() && self.rule.is_none()
     }
 
     fn is_floating(&self) -> bool {
@@ -333,6 +340,44 @@ impl Event {
         } else {
             instance
         }
+    }
+
+    pub(crate) fn search_result(
+        &self,
+        query: &str,
+        today: i64,
+        host: &TimeZone,
+    ) -> Option<Shown<'_>> {
+        let categories = self.labels.join(" ");
+        let text = [&self.title, &self.description, &self.location];
+        let mut fields = text.into_iter().flatten().chain([&categories]);
+        if !fields.any(|part| crate::lists::folded(part).contains(query)) {
+            return None;
+        }
+        if self.rule.is_none() {
+            if self.cancelled && self.replaces.is_some() {
+                return None;
+            }
+            return self.occurrence(None, host);
+        }
+        // Like the web calendar, look further only for a sparse or finished series.
+        for days in [366, 36_600] {
+            let range = today..today + days * DAY_MS;
+            let next = self
+                .shown_in(&range, host)
+                .into_iter()
+                .min_by_key(|one| one.start);
+            if let Some(one) = next {
+                return Some(one);
+            }
+        }
+        let first = self.start_at(host);
+        if first >= today {
+            return None;
+        }
+        self.shown_in(&(first..today), host)
+            .into_iter()
+            .max_by_key(|one| one.start)
     }
 
     /// Everything that touches `range`, which are instants.

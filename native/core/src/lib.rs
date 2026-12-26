@@ -254,6 +254,23 @@ impl CoreClient {
         .await
     }
 
+    /// One result per matching event in start order. Filter by the calendars shown on this device.
+    pub async fn search_events(
+        &self,
+        search: String,
+        today: CivilDate,
+        display_zone: String,
+    ) -> Result<Vec<Occurrence>> {
+        self.read(
+            {
+                let (search, display_zone) = (search.clone(), display_zone.clone());
+                move |fake| fake.search_events(&search, today, &display_zone)
+            },
+            move |view| view.search_events(&search, today, &display_zone),
+        )
+        .await
+    }
+
     /// For the editor. The draft has the dates of this occurrence, not of the first one.
     pub async fn event_details(&self, occurrence_id: String) -> Result<EventDetails> {
         let id = occurrence_id.clone();
