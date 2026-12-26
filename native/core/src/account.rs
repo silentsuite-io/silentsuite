@@ -43,6 +43,7 @@ mod changes;
 mod device;
 mod list_edit;
 mod reminders;
+mod settings;
 
 use changes::unseal;
 
