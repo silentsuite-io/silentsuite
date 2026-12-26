@@ -167,13 +167,15 @@ class LocalContact : AndroidContact, LocalAddress {
             val data = dataSyncURI()
             val name = "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?"
             val nameArgs = arrayOf(row, StructuredName.CONTENT_ITEM_TYPE)
-            val rename = provider.query(data, arrayOf(StructuredName.DISPLAY_NAME, StructuredName.GIVEN_NAME),
-                name, nameArgs, null)?.use {
-                if (it.moveToFirst()) {
-                    // Supplying a structured field keeps ContactsProvider from splitting FN again.
-                    ContentProviderOperation.newUpdate(data).withSelection(name, nameArgs).withExpectedCount(1)
-                        .withValue(StructuredName.GIVEN_NAME, it.getString(1))
-                        .withValue(StructuredName.DISPLAY_NAME, it.getString(0).orEmpty() + " (conflict copy)")
+            val parts = arrayOf(StructuredName.PREFIX, StructuredName.GIVEN_NAME, StructuredName.MIDDLE_NAME,
+                StructuredName.FAMILY_NAME, StructuredName.SUFFIX)
+            val rename = provider.query(data, parts + StructuredName.DISPLAY_NAME, name, nameArgs, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    // ContactsProvider splits FN again unless the update includes a non-empty name part.
+                    // Preserve every stored part, including names with no given name.
+                    val update = ContentProviderOperation.newUpdate(data).withSelection(name, nameArgs).withExpectedCount(1)
+                    parts.forEachIndexed { index, column -> update.withValue(column, cursor.getString(index)) }
+                    update.withValue(StructuredName.DISPLAY_NAME, cursor.getString(parts.size).orEmpty() + " (conflict copy)")
                 } else {
                     ContentProviderOperation.newInsert(data)
                         .withValue(Data.RAW_CONTACT_ID, row)
