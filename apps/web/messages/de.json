@@ -1717,6 +1717,7 @@
     "weekly": "Wöchentlich",
     "monthly": "Monatlich",
     "keep": "Behalten",
+    "weekRetention": "7 Tage",
     "copies": "{count, plural, one {# Kopie} other {# Kopien}}",
     "cannotDelete": "Alte Kopien können in diesem Ordner nicht gelöscht werden.",
     "accessFolder": "Unser Server behält Zugriff auf diesen Ordner, um deine verschlüsselten Backups hochzuladen. Um ihn zu entfernen, schalte dies aus und lösche den Link in deiner Cloud.",

@@ -107,6 +107,7 @@ describe('whether the card shows', () => {
 describe('connecting', () => {
   it('signs exactly the target it posts and keeps the login out of browser storage', async () => {
     await openForm()
+    expect(screen.getByRole('option', { name: '7 days', selected: true })).toBeVisible()
     expect(screen.getByText(/keeps access to your cloud account.*delete the app password/)).toBeVisible()
     type('Server address or folder link', ' https://cloud.example.test ')
     type('User name', 'alice')
@@ -116,7 +117,7 @@ describe('connecting', () => {
 
     const target = { kind: 'webdav', url: 'https://cloud.example.test', username: 'alice', password: SECRET, nextcloud: true } as const
     expect(sent).toEqual([{ method: 'PUT', path: '', body: {
-      response: Uint8Array.of(1), signature: Uint8Array.of(2), target, intervalDays: 1, keep: 14,
+      response: Uint8Array.of(1), signature: Uint8Array.of(2), target, intervalDays: 1, keep: 7,
     } }])
     expect(env.sign).toHaveBeenCalledWith(expect.anything(), await cloudBackupTargetDigest(target), undefined)
     expect(localStorage.getItem(MARKER)).toBe('')
