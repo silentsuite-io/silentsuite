@@ -6,7 +6,7 @@ struct MonthView: View {
     let state: WindowState
 
     var body: some View {
-        let days = state.days
+        let days = state.days(for: .month)
         let weeks = stride(from: 0, to: days.count, by: 7).map { offset in
             let dates = Array(days[offset..<(offset + 7)])
             let events = dates.map { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
@@ -21,7 +21,7 @@ struct MonthView: View {
                             ForEach(week.days.indices, id: \.self) { index in
                                 MonthCell(state: state, day: week.days[index], first: week.first,
                                           hidden: week.hidden[index])
-                                    .containerRelativeFrame(.horizontal, count: 7, spacing: 0)
+                                    .frame(width: max(0, proxy.size.width / 7))
                             }
                         }
                         .frame(height: max(week.height, share))

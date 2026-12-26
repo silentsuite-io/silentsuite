@@ -47,6 +47,7 @@ final class PictureTests: AppTestCase {
         app.buttons["Today"].click()
         app.buttons["Month"].click()
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
+        assertFullMonthRow(app)
         take("calendar-month")
         app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")

@@ -27,6 +27,16 @@ class AppTestCase: XCTestCase {
         return app
     }
 
+    func assertFullMonthRow(_ app: XCUIApplication) {
+        let dates = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@", ["month-day", "month-today"])).allElementsBoundByIndex
+        let window = app.windows.firstMatch.frame
+        let frames = dates.prefix(7).map { $0.frame }
+        XCTAssertEqual(frames.count, 7)
+        XCTAssertTrue(frames.allSatisfy { !$0.isEmpty && window.contains($0) }, "\(frames) in \(window)")
+        XCTAssertEqual(Set(frames.map { $0.midX.rounded() }).count, 7)
+    }
+
     /// A button, or a row of the agenda. A text has its name as the value.
     func event(_ title: String, in app: XCUIApplication) -> XCUIElement {
         let text = XCUIElement.ElementType.staticText.rawValue
