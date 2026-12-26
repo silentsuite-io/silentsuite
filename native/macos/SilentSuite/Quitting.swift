@@ -89,7 +89,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func quit() {
         guard let model, let state, hasChanges else { return quitNow() }
-        if !state.isAskingToQuit {
+        if let note = state.activeNote, note.changed || note.busy {
+            guard !state.isAskingToQuit else { return }
+            state.isAskingToQuit = true
+            Task {
+                await note.flush()
+                state.isAskingToQuit = false
+                // Leave the editor open for recovery on failure or further typing.
+                guard state.activeNote === note, !note.busy, !note.changed else { return }
+                quit()
+            }
+        } else if !state.isAskingToQuit {
             Task { await askToQuit(waiting: model.lostByQuitting, state) }
         }
     }
@@ -101,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasChanges: Bool {
+        state?.activeNote?.changed == true || state?.activeNote?.busy == true ||
         state?.editorHasChanges == true || state?.changing.isEmpty == false || (model?.lostByQuitting ?? 0) > 0
     }
 

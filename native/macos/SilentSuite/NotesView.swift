@@ -14,7 +14,13 @@ struct NotesView: View {
                 Text("Notes").line(.lg, .semibold).foregroundStyle(Look.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("Read-only").line(.xs).foregroundStyle(Look.muted)
+                if model.allowsNoteWrites {
+                    Button("New note") { state.createNew() }
+                        .buttonStyle(WebButton(kind: .main, isSmall: true))
+                        .disabled(!state.canCreateNew(model))
+                } else {
+                    Text("Read-only").line(.xs).foregroundStyle(Look.muted)
+                }
             }
             .frame(height: 40)
 
@@ -29,7 +35,7 @@ struct NotesView: View {
                 if model.notebooks.isEmpty {
                     EmptyPage(.stickyNote, "No notes yet")
                 } else {
-                    NoteBrowser(client: model.client, state: state, books: books)
+                    NoteBrowser(model: model, state: state, books: books)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -49,7 +55,7 @@ struct NotesView: View {
 }
 
 private struct NoteBrowser: View {
-    let client: CoreClient
+    let model: AppModel
     @Bindable var state: WindowState
     let books: [ItemList]
     @State private var shown: [NoteEntry] = []
@@ -99,7 +105,7 @@ private struct NoteBrowser: View {
                     .focusSection()
                 }
                 if let current {
-                    NotePreview(client: client, note: current, wide: wide) {
+                    NotePreview(model: model, note: current, wide: wide, edit: { state.editor = .note($0) }) {
                         opened = nil
                         listFocused = true
                     }
@@ -123,7 +129,7 @@ private struct NoteBrowser: View {
             shown = []
             failed = false
             do {
-                let entries = try await client.notes(search: request.search, notebookIds: request.ids)
+                let entries = try await model.client.notes(search: request.search, notebookIds: request.ids)
                 guard !Task.isCancelled, request == query else { return }
                 shown = entries
                 loaded = request
@@ -234,11 +240,12 @@ private struct NoteRow: View {
 }
 
 private struct NotePreview: View {
-    let client: CoreClient
+    let model: AppModel
     let note: NoteEntry
     let wide: Bool
+    let edit: (NoteDetails) -> Void
     let back: () -> Void
-    @State private var text: String?
+    @State private var details: NoteDetails?
     @State private var failed = false
 
     var body: some View {
@@ -246,8 +253,12 @@ private struct NotePreview: View {
             HStack {
                 if !wide { IconButton(icon: .arrowLeft, name: "Back to notes", kind: .quiet, size: 20, action: back) }
                 Text(verbatim: note.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
+                Spacer()
+                if let details, details.canWrite, model.allowsNoteWrites {
+                    Button("Edit") { edit(details) }.buttonStyle(WebButton())
+                }
             }
-            if let text {
+            if let text = details?.draft.text {
                 ScrollView {
                     // Show the stored source without resolving Markdown links or fetching remote images.
                     Text(verbatim: text.isEmpty ? String(localized: "Empty note") : text)
@@ -267,14 +278,14 @@ private struct NotePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: note.revision) {
             do {
-                let details = try await client.noteDetails(noteId: note.id)
+                let details = try await model.client.noteDetails(noteId: note.id)
                 guard !Task.isCancelled else { return }
                 guard details.noteId == note.id, details.revision == note.revision,
                       details.draft.notebookId == note.notebookId else {
                     failed = true
                     return
                 }
-                text = details.draft.text
+                self.details = details
             } catch {
                 if !Task.isCancelled { failed = true }
             }

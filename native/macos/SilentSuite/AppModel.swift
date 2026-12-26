@@ -87,6 +87,24 @@ final class AppModel {
         }
     }
 
+    struct Account: Equatable {
+        let username: String
+        let server: String
+        let hosted: Bool
+    }
+
+    var account: Account? {
+        switch session {
+        case .signedIn(let name, let server, let hosted, _, _), .ended(let name, let server, let hosted):
+            Account(username: name, server: server, hosted: hosted)
+        default: nil
+        }
+    }
+
+    var allowsNoteWrites: Bool {
+        account != nil && !isLocked && (!isHosted || CommandLine.arguments.contains("--demo"))
+    }
+
     var hasEnded: Bool {
         if case .ended = session { true } else { false }
     }

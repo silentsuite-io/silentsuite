@@ -66,6 +66,16 @@ private struct RootView: View {
                 CalendarWindow(model: model, state: state)
             }
         }
+        .onChange(of: model.account) { previous, _ in
+            guard previous != nil else { return }
+            state.activeNote?.invalidate()
+            state.activeNote = nil
+            state.editor = nil
+            state.editorHasChanges = false
+            state.search = ""
+            state.notebook = nil
+            state.hiddenNotebooks = []
+        }
         .onAppear {
             // Install the monitor before the first Tab, even when no button has focus yet.
             _ = KeyUse.shared
@@ -130,7 +140,7 @@ private struct MenuCommands: Commands {
                 .keyboardShortcut("q")
         }
         CommandGroup(replacing: .newItem) {
-            Button { state.createNew() } label: { Text(state.area.newTitle ?? "New Event") }
+            Button { state.createNew() } label: { Text(state.area.newTitle ?? (state.area == .notes ? "New Note" : "New Event")) }
                 .keyboardShortcut("n")
                 .disabled(isOff || !state.canCreateNew(model))
         }

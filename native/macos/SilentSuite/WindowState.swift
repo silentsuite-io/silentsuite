@@ -64,6 +64,8 @@ enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
     case reschedule(id: String, revision: String, start: Date, end: Date)
+    case newNote
+    case note(NoteDetails)
     case newTask
     case task(id: String)
     case newContact
@@ -102,6 +104,14 @@ final class WindowState {
     var editor: EditorTarget?
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
+    var activeNote: NoteSession?
+
+    func writableNotebooks(_ model: AppModel) -> [ItemList] {
+        guard model.allowsNoteWrites else { return [] }
+        return model.notebooks.filter {
+            $0.canWrite && !hiddenNotebooks.contains($0.id) && (notebook == nil || notebook == $0.id)
+        }
+    }
     var isAskingToQuit = false
     var isSigningInAgain = false
     /// Goes up when the user asks for the search field.
@@ -208,7 +218,8 @@ final class WindowState {
         case .calendar: editor = .new(dayForNewEvent, minutes: nil)
         case .tasks: editor = .newTask
         case .contacts: editor = .newContact
-        case .notes, .admin, .settings: break
+        case .notes: editor = .newNote
+        case .admin, .settings: break
         }
     }
 
@@ -217,7 +228,8 @@ final class WindowState {
         case .calendar: model.canCreate
         case .tasks: model.taskLists.contains(where: \.canWrite)
         case .contacts: model.addressBooks.contains(where: \.canWrite)
-        case .notes, .admin, .settings: false
+        case .notes: !writableNotebooks(model).isEmpty
+        case .admin, .settings: false
         }
     }
 
@@ -295,13 +307,16 @@ final class WindowState {
         let alert = NSAlert()
         var canEdit = false
         switch change.content {
-        case .forEvent(_, _, _, nil, _), .forTask(_, _, nil), .forContact(_, _, nil, _, _):
+        case .forNote(_, _, nil), .forEvent(_, _, _, nil, _), .forTask(_, _, nil), .forContact(_, _, nil, _, _):
             alert.messageText = String(localized: "“\(change.title)” was not deleted")
         case .unknown:
             alert.messageText = String(localized: "Changes on this Mac could not be read")
         case .forEvent:
             alert.messageText = String(localized: "“\(change.title)” was not saved")
             canEdit = model.canCreate
+        case .forNote:
+            alert.messageText = String(localized: "“\(change.title)” was not saved")
+            canEdit = model.allowsNoteWrites
         case .forTask:
             alert.messageText = String(localized: "“\(change.title)” was not saved")
             canEdit = model.taskLists.contains(where: \.canWrite)
