@@ -17,6 +17,7 @@ export interface ReminderOccurrence {
   offset: number
   relatedEnd: boolean
   absoluteAt?: number
+  localClock?: boolean
 }
 
 function alarmTiming(alarm: VAlarm | undefined, event: CalendarEvent, task?: Task) {
@@ -60,7 +61,7 @@ function makeReminder(itemId: string, alarmIndex: number, timing: NonNullable<Re
   const id = absoluteAt !== undefined
     ? `${itemId}_absolute_${alarmIndex}_${trigger}`
     : `${itemId}_${instance.getTime()}_${trigger}${relatedEnd ? `_end_${alarmIndex}` : alarmIndex ? `_${alarmIndex}` : ''}`
-  return { id, alarmIndex, occurrence, triggerAt, offset, relatedEnd, absoluteAt }
+  return { id, alarmIndex, occurrence, triggerAt, offset, relatedEnd, absoluteAt, localClock: timing.local }
 }
 
 /** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
