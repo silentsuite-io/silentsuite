@@ -54,6 +54,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -221,6 +222,13 @@ class WebAppActivity : BaseActivity() {
         if (isHome) BackgroundRefresh.schedule(applicationContext)
         closeUnlessStillBound()
         if (isFinishing) return
+        // Calendar's permission button returns here without opening the native overview.
+        val row = boundRow
+        if (row != null && !isSetup) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                SystemSyncPolicy(applicationContext).resumeCalendarActivation(Account(row.name, row.type), row.creationId)
+            }
+        }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
         settingsChannel?.resume()
         homeStatus?.refresh()

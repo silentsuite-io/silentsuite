@@ -910,6 +910,7 @@
     <string name="notes_held_copied">Copied</string>
     <string name="notes_copy_note">Copy note</string>
     <string name="notes_copy_too_large">This text is too large to copy.</string>
+    <string name="notes_copy_failed">This text could not be copied.</string>
     <string name="notes_held_clip_label">Note text</string>
     <string name="notes_held_notebook">In %1$s.</string>
     <string name="notes_held_reason_read_only">Its notebook is read-only for you.</string>

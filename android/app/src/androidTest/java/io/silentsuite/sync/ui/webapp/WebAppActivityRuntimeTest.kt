@@ -953,6 +953,26 @@ class WebAppActivityRuntimeTest {
                 awaitSettings(scenario)
                 assertFalse(repairs().getBoolean("taskReminder"))
                 assertEquals("unavailable", settings().getJSONObject("integrations").getJSONObject("tasks").getString("availability"))
+
+                // A permission grant can return directly to the web screen, with no sync settings event.
+                val policy = SystemSyncPolicy(context)
+                val calendar = SystemSyncPolicy.Type.CALENDAR
+                pauseHomeType(account, calendar)
+                await("Calendar to finish pausing") {
+                    policy.reconcile(account, row.creationId, calendar).takeIf { it == SystemSyncPolicy.Result.APPLIED }
+                }
+                SystemSyncPolicy.permissionGrantedForTesting = { false }
+                assertEquals(SystemSyncPolicy.Result.WAITING,
+                    policy.setMode(account, row.creationId, calendar, SystemSyncPolicy.Mode.ANDROID_ONLY))
+                fun availability() = settings().getJSONObject("integrations").getJSONObject("calendar").getString("availability")
+                assertEquals("waiting", availability())
+                scenario.moveToState(Lifecycle.State.STARTED)
+                assertEquals(0, ContentResolver.getIsSyncable(account, authority))
+                SystemSyncPolicy.permissionGrantedForTesting = { true }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                await("Calendar to become ready after the grant") { availability().takeIf { it == "ready" } }
+                assertEquals(1, ContentResolver.getIsSyncable(account, authority))
             }
             launch(account).use { fresh ->
                 awaitPage(fresh, START_TITLE)
