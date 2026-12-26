@@ -79,16 +79,9 @@ public sealed partial class ListRow : UserControl
         var reason = !list.CanWrite ? $"Only an admin of this shared {place.List} can delete it."
             : isOnly ? $"Create another {place.List} before deleting." : null;
         if (reason is not null) menu.Items.Add(new MenuFlyoutItem { Style = StyleFor("MenuHint"), Text = reason });
-        menu.Opened += (_, _) =>
-        {
-            Open.Visibility = Visibility.Visible;
-            menu.Items[0].Focus(FocusState.Programmatic);
-        };
-        menu.Closed += (_, _) =>
-        {
-            Open.Visibility = Visibility.Collapsed;
-            MenuButton.Focus(FocusState.Programmatic);
-        };
+        MenuItem.EnableNavigation(menu, MenuButton);
+        menu.Opened += (_, _) => Open.Visibility = Visibility.Visible;
+        menu.Closed += (_, _) => Open.Visibility = Visibility.Collapsed;
         menu.ShowAt(Line, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
     }
 

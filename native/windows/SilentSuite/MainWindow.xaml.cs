@@ -245,9 +245,16 @@ public sealed partial class MainWindow : Window
     // What WinUI does not tell the app. When Windows shuts down, `Closing` is not raised.
     private nint OnMessage(nint window, uint message, nint w, nint l)
     {
-        const uint queryEnd = 0x11, end = 0x16, timeChange = 0x1E;
+        const uint getMinMaxInfo = 0x24, queryEnd = 0x11, end = 0x16, timeChange = 0x1E;
         switch (message)
         {
+            case getMinMaxInfo:
+                // Windows measures the minimum tracking size in physical pixels. Keep its height.
+                var result = CallWindowProcW(nextProcedure, window, message, w, l);
+                const int minWidthOffset = 3 * 2 * sizeof(int); // MINMAXINFO.ptMinTrackSize.x
+                var width = (int)Math.Ceiling(768 * GetDpiForWindow(window) / 96.0);
+                Marshal.WriteInt32(l, minWidthOffset, Math.Max(width, Marshal.ReadInt32(l, minWidthOffset)));
+                return result;
             case queryEnd when main?.WhatIsLost() is { } lost:
                 // Windows shows this and lets the user decide.
                 ShutdownBlockReasonCreate(handle, lost);
@@ -267,6 +274,9 @@ public sealed partial class MainWindow : Window
         }
         return icon.OnMessage(message, w, l) ? 0 : CallWindowProcW(nextProcedure, window, message, w, l);
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
 
     private delegate nint WindowProcedure(nint window, uint message, nint w, nint l);
 

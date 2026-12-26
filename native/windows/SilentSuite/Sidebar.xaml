@@ -28,7 +28,7 @@
         </StackPanel>
       </StackPanel>
 
-      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <ScrollViewer Grid.Row="1" IsTabStop="False" VerticalScrollBarVisibility="Auto">
         <StackPanel>
           <Border x:Name="Block" BorderBrush="{ThemeResource border}" BorderThickness="0,1">
             <StackPanel>

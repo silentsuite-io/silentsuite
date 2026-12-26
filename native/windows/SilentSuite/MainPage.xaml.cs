@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -80,6 +81,16 @@ public sealed partial class MainPage : UserControl
         Side.Month.Stepped += calendar.GoToMonth;
         calendar.Shown += () => Side.Month.Show(calendar.FirstDay, calendar.Day, calendar.BrushesOf);
         Side.Choose(Place.Calendar);
+    }
+
+    private void OnSkipFocus(object sender, RoutedEventArgs e)
+    {
+        SkipOffset.Y = Skip.FocusState == FocusState.Unfocused ? -80 : 0;
+    }
+
+    private void OnSkip(object sender, RoutedEventArgs e)
+    {
+        if (FocusManager.FindFirstFocusableElement(ListArea) is UIElement first) first.Focus(FocusState.Keyboard);
     }
 
     // The page on screen has another name.
@@ -214,7 +225,7 @@ public sealed partial class MainPage : UserControl
 
     // The editor has the whole window. Signing out from the top would lose what it holds.
     private void ShowPane(bool show) =>
-        ListArea.Visibility = Side.Visibility = Top.Visibility = VisibleIf(show);
+        ListArea.Visibility = Skip.Visibility = Side.Visibility = Top.Visibility = VisibleIf(show);
 
     private void SignOut() => Try(async () =>
     {

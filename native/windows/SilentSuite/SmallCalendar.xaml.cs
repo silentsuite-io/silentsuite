@@ -88,8 +88,13 @@ public sealed partial class SmallCalendar : UserControl
     private void LeaveOneStop(int stop)
     {
         var hasFocus = days.Any(day => day.Button.FocusState != FocusState.Unfocused);
-        for (var i = 0; i < DayCount; i++) days[i].Button.IsTabStop = i == stop;
+        // Move before retiring the old stop so WinUI cannot send focus out of the grid.
+        days[stop].Button.IsTabStop = true;
         if (hasFocus) days[stop].Button.Focus(FocusState.Keyboard);
+        for (var i = 0; i < DayCount; i++)
+        {
+            if (i != stop) days[i].Button.IsTabStop = false;
+        }
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)

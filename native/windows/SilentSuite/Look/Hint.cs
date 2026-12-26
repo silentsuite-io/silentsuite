@@ -32,6 +32,8 @@ internal sealed class Hint
         target.PointerExited += (_, _) => hint.Show(false);
         target.GotFocus += (_, _) => hint.Show(target is Control { FocusState: FocusState.Keyboard });
         target.LostFocus += (_, _) => hint.Show(false);
+        tip.Closed += (_, _) => hint.second.Stop();
+        target.Unloaded += (_, _) => hint.Show(false);
         // Windows opens it as well, after a while.
         tip.Opened += (_, _) =>
         {

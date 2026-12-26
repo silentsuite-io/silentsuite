@@ -895,10 +895,39 @@ Check 'hosted accounts that may not do everything' {
     Wait-Closed
 }
 
+Check 'keyboard navigation in the header and sidebar' {
+    (Wait-Name 'Previous month').SetFocus()
+    Send '+{TAB}'
+    Assert ($auto::FocusedElement.Current.Name -eq 'Skip to content') 'skip link before the sidebar'
+    Send '{ENTER}'
+    Wait-For 'focus on the calendar toolbar' { $auto::FocusedElement.Current.AutomationId -eq 'PreviousButton' } | Out-Null
+    (Wait-Id 'ThemeButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Light' $types::MenuItem | Out-Null
+    foreach ($step in ('{UP}', 'System'), ('{DOWN}', 'Light'), ('{END}', 'System'), ('{HOME}', 'Light')) {
+        Send $step[0]
+        Assert ($auto::FocusedElement.Current.Name -eq $step[1]) "focus on $($step[1])"
+    }
+    Send '{ESC}'
+    Wait-For 'focus back on the theme button' { $auto::FocusedElement.Current.AutomationId -eq 'ThemeButton' } | Out-Null
+    Send ' '
+    Wait-Name 'Light' $types::MenuItem | Out-Null
+    Send '{TAB}'
+    Wait-For 'Tab to the account button' { $auto::FocusedElement.Current.AutomationId -eq 'AccountButton' } | Out-Null
+    (Wait-Name 'Open Personal actions').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Rename' $types::MenuItem | Out-Null
+    Send '{DOWN}'
+    Assert ($auto::FocusedElement.Current.Name -eq 'Change color') 'skip the disabled default item'
+    Send '{ESC}'
+    Wait-For 'focus on the row actions' { $auto::FocusedElement.Current.Name -eq 'Open Personal actions' } | Out-Null
+}
+
 Check 'the keyboard reaches everything, and everything has a name' {
     $script:gaps = @()
     (Wait-Id 'NewButton').SetFocus()
-    Test-View 'Month' 'CalendarItem', 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
+    Test-View 'Month' 'Skip to content', 'CalendarItem', 'TasksItem', 'NotesItem', 'ContactsItem', 'SettingsItem', 'CollapseButton', 'ThemeButton',
+        'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('t')) | Out-Null

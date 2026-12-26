@@ -28,6 +28,8 @@ public sealed partial class TopBar : UserControl
             item.Click += (_, _) => ThemeChosen?.Invoke(theme);
             ThemeMenu.Items.Add(item);
         }
+        MenuItem.EnableNavigation(ThemeMenu, ThemeButton);
+        MenuItem.EnableNavigation(AccountMenu, AccountButton);
         Hint.Add(SyncButton, PlacementMode.Bottom, 4, "SyncHint", StatusText);
     }
 
@@ -43,7 +45,8 @@ public sealed partial class TopBar : UserControl
 
     internal void SetAccount(string name)
     {
-        AccountButton.Tag = AccountName.Text = name;
+        AccountName.Text = name;
+        FitHeader();
         AutomationProperties.SetHelpText(AccountButton, name);
     }
 
@@ -79,7 +82,7 @@ public sealed partial class TopBar : UserControl
         var hasFailed = now.Phase == SyncPhase.Failed;
         Words.Text = hasFailed ? "Sync error" : waiting > 0 ? $"{waiting} pending" : "";
         Words.Foreground = BrushFor(hasFailed ? "rose-400" : "amber-400");
-        Words.Visibility = Words.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+        FitHeader();
         // It stays on, so that it does not lose the focus and one can always try.
         SyncButton.Opacity = now.Phase is SyncPhase.Syncing or SyncPhase.Offline ? 0.4 : 1;
         var turning = (Storyboard)SyncButton.Resources["Turning"];
@@ -127,8 +130,15 @@ public sealed partial class TopBar : UserControl
         return brush;
     }
 
-    private void OnMenuOpened(object? sender, object e) =>
-        ((MenuFlyout)sender!).Items.First(item => item.IsEnabled).Focus(FocusState.Programmatic);
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => FitHeader();
+
+    // The available space changes with the sidebar, even when the window stays the same size.
+    private void FitHeader()
+    {
+        EncryptionBadge.Visibility = ActualWidth >= 640 ? Visibility.Visible : Visibility.Collapsed;
+        AccountButton.Tag = ActualWidth >= 640 ? AccountName.Text : "";
+        Words.Visibility = ActualWidth >= 768 && Words.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void OnSync(object sender, RoutedEventArgs e) => SyncRequested?.Invoke();
 

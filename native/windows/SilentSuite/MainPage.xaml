@@ -13,6 +13,22 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
+    <Button
+        x:Name="Skip"
+        Grid.ColumnSpan="2"
+        HorizontalAlignment="Left"
+        Margin="8"
+        VerticalAlignment="Top"
+        Canvas.ZIndex="1"
+        Click="OnSkip"
+        Content="Skip to content"
+        GotFocus="OnSkipFocus"
+        LostFocus="OnSkipFocus"
+        Style="{StaticResource MainButton}">
+      <Button.RenderTransform>
+        <TranslateTransform x:Name="SkipOffset" Y="-80" />
+      </Button.RenderTransform>
+    </Button>
     <local:Sidebar x:Name="Side" Grid.RowSpan="2" />
     <local:TopBar x:Name="Top" Grid.Column="1" />
 
@@ -21,7 +37,7 @@
         Grid.Row="1"
         Grid.Column="1"
         Padding="16,12,16,16">
-      <Grid x:Name="ListArea">
+      <Grid x:Name="ListArea" AutomationProperties.LandmarkType="Main" AutomationProperties.Name="Content">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
