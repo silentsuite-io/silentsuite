@@ -333,14 +333,20 @@ def _delete_leftovers(job, failures=FAILED_DELETES):
 
 def _prune(job, damaged):
     """Delete the oldest copies above the user's limit. A run with missing data deletes no complete copy."""
-    keep = BackupConfig.objects.values_list("keep", flat=True).filter(pk=job.ticket.user_id).first()
-    if keep is None:
+    schedule = BackupConfig.objects.values_list("interval_days", "keep").filter(pk=job.ticket.user_id).first()
+    if schedule is None:
         raise Fenced
+    interval, keep = schedule
     files = list(job.config.files.filter(state="verified").order_by("pk"))
     incomplete = [file for file in files if file.damaged]
     complete = [file for file in files if not file.damaged]
     candidates = incomplete if damaged else incomplete + complete
-    _clean_up(job, candidates[:max(0, len(candidates) - keep)])
+    remove = candidates[:max(0, len(candidates) - keep)]
+    # Unchanged days produce no new file. Keep the latest verified copy even after a quiet week.
+    if (interval, keep) == (1, 7):
+        cutoff = timezone.now() - timedelta(days=7)
+        remove.extend(file for file in candidates[len(remove):-1] if file.created_at <= cutoff)
+    _clean_up(job, remove)
 
 
 def sweep():

@@ -188,6 +188,17 @@ def test_unchanged_data_is_not_uploaded_again(connected):
     assert len(connected.files) == 2
 
 
+def test_daily_week_expires_old_versions_but_keeps_the_latest(connected):
+    assert connected.account.send("PATCH", body={"keep": 7}).status_code == 204
+    connected.step()
+    connected.backup()
+    latest = connected.row.files.latest("pk")
+    connected.row.files.update(created_at=timezone.now() - timedelta(days=8))
+    assert connected.step() == ["HEAD", "DELETE"]
+    assert connected.row.files.get() == latest
+    assert connected.step() == ["HEAD"]
+
+
 @pytest.mark.parametrize("change", ["deleted", "shorter", "405", "410"])
 def test_newest_file_is_gone(connected, change):
     connected.step()
