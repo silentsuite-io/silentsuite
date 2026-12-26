@@ -4,7 +4,8 @@
     "changes": [
       "Your calendar follows your device’s time zone unless you choose another one.",
       "You can set a due time for a task without losing its reminders.",
-      "You can now discard a recovered draft in Notes."
+      "You can now discard a recovered draft in Notes.",
+      "If a task changed on another device, you’ll see the change before you can delete it."
     ],
     "experimental": []
   },
@@ -12,7 +13,8 @@
     "changes": [
       "Il calendario usa il fuso orario del dispositivo, a meno che tu non ne scelga un altro.",
       "Puoi impostare l’ora di scadenza di un’attività senza perdere i promemoria.",
-      "In Note ora puoi eliminare una bozza recuperata."
+      "In Note ora puoi eliminare una bozza recuperata.",
+      "Se un’attività è cambiata su un altro dispositivo, vedrai la modifica prima di poterla eliminare."
     ],
     "experimental": []
   },
@@ -20,7 +22,8 @@
     "changes": [
       "Dein Kalender verwendet die Zeitzone deines Geräts, solange du keine andere auswählst.",
       "Wenn du für eine Aufgabe eine Fälligkeitszeit festlegst, bleiben ihre Erinnerungen erhalten.",
-      "In Notizen kannst du einen wiederhergestellten Entwurf jetzt verwerfen."
+      "In Notizen kannst du einen wiederhergestellten Entwurf jetzt verwerfen.",
+      "Wurde eine Aufgabe auf einem anderen Gerät geändert, siehst du die Änderung, bevor du die Aufgabe löschen kannst."
     ],
     "experimental": []
   }
