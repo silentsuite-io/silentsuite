@@ -287,6 +287,15 @@ class DemoTests(AppTestCase):
         self.wait(lambda: not self.nodes('Lisbon,') or self.count('Stand-up') <= 3, 'no week')
         self.screenshot('week-light')
 
+        # Month still has a button for this occurrence behind Week.
+        button = self.wait(lambda: self.controls('Stand-up,'), 'no weekly stand-up')[0]
+        self.focus(lambda: [button], 'the weekly stand-up')
+        key('Return')
+        self.wait(lambda: self.field('Title'), 'the editor does not open')
+        key('Escape')
+        self.editor_closes()
+        self.wait(lambda: has(button, Atspi.StateType.FOCUSED), 'focus did not return to Week')
+
         # The next month: the list of this one starts at today.
         key('ctrl+3', 'alt+Right')
         self.wait(lambda: self.count('Stand-up') > 3, 'no agenda')

@@ -584,10 +584,15 @@ impl MainWindow {
         }
         self.views.set_visible_child_name(mode.name());
         // The event that had the focus was drawn anew.
-        if let Some(event) = focused.and_then(|name| find(&self.views, &name)) {
+        if let Some(event) = focused.and_then(|name| self.visible_event(&name)) {
             event.grab_focus();
         }
         self.calendars.replace(calendars);
+    }
+
+    fn visible_event(&self, name: &str) -> Option<gtk::Widget> {
+        // Hidden pages keep widgets with the same event names.
+        find(&self.views.visible_child()?, name)
     }
 
     fn draw_sidebar(self: &Rc<Self>, calendars: &[Calendar]) {
@@ -692,7 +697,7 @@ impl MainWindow {
             move |_| {
                 main.editor.take();
                 let event = id.as_ref().map(|id| format!("{id} "));
-                if let Some(event) = event.and_then(|event| find(&main.views, &event)) {
+                if let Some(event) = event.and_then(|event| main.visible_event(&event)) {
                     event.grab_focus();
                 }
             }

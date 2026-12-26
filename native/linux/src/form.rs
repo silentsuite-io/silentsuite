@@ -239,6 +239,16 @@ fn midnight(day: CivilDate) -> i64 {
     utc(day).to_unix()
 }
 
+pub fn series_note(before: &EventDraft, after: &EventDraft) -> &'static str {
+    if after.repeat == RepeatRule::Never {
+        "Ending the series deletes all repeats, including events changed individually."
+    } else if std::mem::discriminant(&before.span) != std::mem::discriminant(&after.span) {
+        "Choosing All Events resets individual changes to match the series."
+    } else {
+        "Events changed on their own stay as they are."
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use silentsuite_core::CivilDateTime;
@@ -283,6 +293,26 @@ mod tests {
             weekdays: vec![Weekday::Monday, Weekday::Thursday],
             ends,
         }
+    }
+
+    #[test]
+    fn series_note_warns_when_individual_changes_are_lost() {
+        let timed = draft(timed(None), weekly(RepeatEnd::Forever));
+        let mut changed = timed.clone();
+        changed.title = "Renamed".to_owned();
+        assert!(series_note(&timed, &changed).contains("stay as they are"));
+
+        changed.span = EventSpan::AllDay {
+            first_day: DAY_ONE,
+            last_day: DAY_ONE,
+        };
+        assert!(series_note(&timed, &changed).contains("resets"));
+        assert!(series_note(&changed, &timed).contains("resets"));
+
+        changed.repeat = RepeatRule::Never;
+        assert!(series_note(&timed, &changed).contains("deletes"));
+        changed.span = timed.span.clone();
+        assert!(series_note(&timed, &changed).contains("deletes"));
     }
 
     #[test]

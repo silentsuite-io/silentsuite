@@ -15,7 +15,7 @@ use silentsuite_core::{
 };
 
 use crate::dates::{add_days, first_weekday, text, today, weekday};
-use crate::form::{Ending, EventForm, Repeat, WEEKDAYS};
+use crate::form::{series_note, Ending, EventForm, Repeat, WEEKDAYS};
 use crate::model::message;
 use crate::moment_row::MomentRow;
 use crate::sign_in::name_entry;
@@ -777,7 +777,8 @@ impl Editor {
             } else {
                 &ONE_OR_ALL[1..]
             };
-            let Some(chosen) = self.ask("Change this event?", choices, false).await else {
+            let note = series_note(&details.draft, &draft);
+            let Some(chosen) = self.ask(choices, Some(note)).await else {
                 return;
             };
             scope = chosen;
@@ -799,7 +800,7 @@ impl Editor {
         } else {
             &[("Delete Event", EditScope::AllOccurrences)]
         };
-        let Some(scope) = self.ask("Delete this event?", choices, true).await else {
+        let Some(scope) = self.ask(choices, None).await else {
             return;
         };
         let client = self.client.clone();
@@ -843,19 +844,15 @@ impl Editor {
 
     async fn ask(
         &self,
-        question: &str,
         choices: &[(&str, EditScope)],
-        is_destructive: bool,
+        series_note: Option<&str>,
     ) -> Option<EditScope> {
-        // Only a series has a question before it is changed.
-        let note = (!is_destructive).then_some("Events changed on their own stay as they are.");
-        let alert = adw::AlertDialog::new(Some(question), note);
-        alert.add_response("cancel", "Cancel");
-        let appearance = if is_destructive {
-            adw::ResponseAppearance::Destructive
-        } else {
-            adw::ResponseAppearance::Default
+        let (question, appearance) = match series_note {
+            Some(_) => ("Change this event?", adw::ResponseAppearance::Default),
+            None => ("Delete this event?", adw::ResponseAppearance::Destructive),
         };
+        let alert = adw::AlertDialog::new(Some(question), series_note);
+        alert.add_response("cancel", "Cancel");
         for (label, _) in choices {
             alert.add_response(label, label);
             alert.set_response_appearance(label, appearance);
