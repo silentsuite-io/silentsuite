@@ -8,7 +8,8 @@ const POLL_INTERVAL_MS = 1_500
 const RENEW_AFTER_MS = 45_000
 const SCHEDULER_RENEW_BEFORE_MS = 30 * 86_400_000
 const REFRESH_RETRY_MS = 15_000
-const MAX_INSPECTIONS = 2
+const START_INTERVAL_MS = 250
+const STARTS_PER_BATCH = 2
 const MAX_SNAPSHOT_READS = 2
 // A passive session wakes after calendar writes and settles within this time even if a share cannot be renewed.
 const PASSIVE_WAKE_MS = 60_000
@@ -102,11 +103,14 @@ export function startPolling(
     return due && !refreshing.has(g.id) && now - (latestAttempt.get(g.id) ?? -Infinity) >= REFRESH_RETRY_MS
   }
 
-  function drain() {
+  // Stagger starts only. A slow read or commit must never occupy a slot needed
+  // by another share. Keep each probe's place even if its previous read is busy.
+  function startBatch() {
+    let remaining = passive ? queued.size : STARTS_PER_BATCH
     for (const [id, grant] of queued) {
-      if (stopped || signal.aborted || inspecting.size >= MAX_INSPECTIONS) return
+      if (stopped || signal.aborted || remaining-- === 0) return
       queued.delete(id)
-      void inspect(grant)
+      if (!inspecting.has(id)) void inspect(grant)
     }
   }
 
@@ -158,7 +162,6 @@ export function startPolling(
       // A revoked grant, stale generation or interrupted request is reconciled by the next list.
     } finally {
       inspecting.delete(g.id)
-      drain()
     }
   }
 
@@ -203,12 +206,11 @@ export function startPolling(
         const live = grant.mode === 'full' && grant.accessLevel === 'read_write'
         const probe = live && writable++ % 2 === group
         if (!grant.sourceToken) { queued.delete(grant.id); continue }
-        if (inspecting.has(grant.id)) continue
         if (probe || queued.has(grant.id) || needsSnapshot(grant, Date.now())
           || (!live && (grant.pendingCopies || checked.get(grant.id) !== approvalKey(grant)))) queued.set(grant.id, grant)
       }
       group = 1 - group
-      drain()
+      startBatch()
     } catch (error) {
       if (signal.aborted || stopped) return
       if (error instanceof ControlError && error.status === 404) {
@@ -240,7 +242,17 @@ export function startPolling(
     void tick()
   }
 
-  const stopTimer = startTimer(() => { void tick() }, passive)
+  // A delayed worker message may span several intervals. Poll once on resume.
+  let nextPoll = performance.now() + POLL_INTERVAL_MS
+  const stopTimer = startTimer(() => {
+    const now = performance.now()
+    if (passive || now >= nextPoll) {
+      nextPoll = now + POLL_INTERVAL_MS
+      void tick()
+    } else {
+      startBatch()
+    }
+  }, passive)
   void tick()
   return { stop, wake }
 }
@@ -249,19 +261,20 @@ export function startPolling(
 // worker for active publishers. All account access and network requests stay on the page.
 function startTimer(tick: () => void, passive: boolean) {
   let worker: Worker | undefined
-  let timer = setInterval(tick, POLL_INTERVAL_MS)
+  const interval = passive ? POLL_INTERVAL_MS : START_INTERVAL_MS
+  let timer = setInterval(tick, interval)
   function fallback() {
     worker?.terminate()
     worker = undefined
     clearInterval(timer)
-    timer = setInterval(tick, POLL_INTERVAL_MS)
+    timer = setInterval(tick, interval)
   }
   if (!passive && typeof Worker !== 'undefined') {
     try {
       worker = new Worker(new URL('./poll.worker.ts', import.meta.url))
       worker.onmessage = tick
       worker.onerror = fallback
-      worker.postMessage(POLL_INTERVAL_MS)
+      worker.postMessage(interval)
       clearInterval(timer)
     } catch { fallback() }
   }

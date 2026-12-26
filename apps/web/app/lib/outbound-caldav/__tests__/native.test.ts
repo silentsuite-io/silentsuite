@@ -1184,12 +1184,22 @@ it('confirms native v2 proposals only with an exact encrypted base and preserves
   expect(send.mock.calls.every(([url]) => path(url).startsWith('/grants-v2/') && !path(url).endsWith('/publish'))).toBe(true)
 })
 
-it.each([1, 10])('bounds publisher requests over 30 seconds with %i fresh writable shares', async (count) => {
+it.each([
+  { count: 1, latency: 'fast' },
+  { count: 10, latency: 'fast' },
+  { count: 10, latency: 'mixed' },
+  { count: 10, latency: 'slow' },
+])('staggered checks keep $count writable shares responsive over 30 seconds ($latency)', async ({ count, latency }) => {
   vi.useFakeTimers({ now: now() })
   try {
     const { account, collection } = native
     const grants = Array.from({ length: count }, (_, i) => ({ ...view(collection.uid, 'full').grant, id: 'grant-' + i }))
     for (const grant of grants) await native.approve(grant)
+    const delay = (grant: Grant) => {
+      if (latency === 'slow') return 2_100
+      if (latency === 'mixed' && [0, 2, 4, 6].includes(grants.indexOf(grant))) return 5_500
+      return 20
+    }
     const reads = new Map<string, number[]>()
     let active = 0
     let peak = 0
@@ -1200,7 +1210,7 @@ it.each([1, 10])('bounds publisher requests over 30 seconds with %i fresh writab
       const grant = grants.find((g) => endpoint === '/grants/' + g.id + '/state')!
       reads.set(grant.id, [...(reads.get(grant.id) ?? []), Date.now()])
       peak = Math.max(peak, ++active)
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await new Promise((resolve) => setTimeout(resolve, delay(grant)))
       active--
       return Response.json(legacyState({ grant, full: [], busy: [], work: [] }))
     })
@@ -1210,12 +1220,16 @@ it.each([1, 10])('bounds publisher requests over 30 seconds with %i fresh writab
     const poller = startPolling(context, signal, release)
     await vi.advanceTimersByTimeAsync(29_999)
     poller.stop()
-    expect(send.mock.calls.length).toBe(21 + count * 10)
-    expect(peak).toBeLessThanOrEqual(2)
-    expect(reads.size).toBe(count)
-    for (const times of reads.values()) {
-      const samples = [now(), ...times, Date.now()]
-      expect(samples.slice(1).every((time, i) => time - samples[i]! <= 4_500)).toBe(true)
+    for (const grant of grants) {
+      // Include startup and the last partial interval. Even the slowest share
+      // should only miss its own next probe while a state read is in flight.
+      const samples = [now(), ...(reads.get(grant.id) ?? []), Date.now()]
+      const gaps = samples.slice(1).map((time, i) => time - samples[i]!)
+      expect(Math.max(...gaps), grant.id).toBeLessThanOrEqual(delay(grant) > 3_000 ? 6_000 : 3_000)
+    }
+    if (latency === 'fast') {
+      expect(send.mock.calls.length).toBe(21 + count * 10)
+      expect(peak).toBeLessThanOrEqual(2)
     }
   } finally {
     vi.useRealTimers()
@@ -1247,10 +1261,16 @@ it('handles a recipient write and republishes on worker ticks while page timers 
     await vi.advanceTimersByTimeAsync(0)
     state.work = [offered('create', newICS)]
     send.mockClear()
+    // A delayed callback must trigger a list immediately, without waiting for
+    // missed timer messages. Only the worker fires, page timers stay paused.
+    const clock = vi.spyOn(performance, 'now')
+    clock.mockReturnValue(5_000)
     worker.onmessage()
     await vi.advanceTimersByTimeAsync(0)
+    clock.mockReturnValue(6_500)
     worker.onmessage()
     await vi.advanceTimersByTimeAsync(0)
+    clock.mockRestore()
     expect(send.mock.calls.map(([url]) => path(url).split('/').at(-1))).toEqual([
       'grants', 'grants', 'state', 'commit', 'state', 'state', 'publish',
     ])
