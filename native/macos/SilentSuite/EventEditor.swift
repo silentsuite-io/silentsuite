@@ -53,7 +53,7 @@ struct EventEditor: View {
         }
         .frame(width: 460, height: 540)
         .sheet(isPresented: $isSigningIn) {
-            SignInView(client: model.client, session: model.session) { isSigningIn = false }
+            SignInView(client: model.client, session: model.session, editing: true) { isSigningIn = false }
         }
         .onChange(of: hasChanges, initial: true) { _, hasChanges in state.editorHasChanges = hasChanges }
         .onDisappear { state.editorHasChanges = false }

@@ -15,6 +15,7 @@ type Done = Box<dyn FnOnce(bool)>;
 pub struct SignIn {
     pub root: adw::Clamp,
     client: Arc<CoreClient>,
+    editor_session: Option<SessionState>,
     steps: gtk::Stack,
     own_server: adw::SwitchRow,
     server: adw::EntryRow,
@@ -37,6 +38,7 @@ impl SignIn {
     pub fn new(
         client: Arc<CoreClient>,
         session: Option<&SessionState>,
+        editor_open: bool,
         done: impl FnOnce(bool) + 'static,
     ) -> Rc<Self> {
         let content = gtk::Box::builder()
@@ -54,6 +56,7 @@ impl SignIn {
                 .child(&content)
                 .build(),
             client,
+            editor_session: session.filter(|_| editor_open).cloned(),
             steps: gtk::Stack::builder().vhomogeneous(false).build(),
             own_server: adw::SwitchRow::builder().title("Own Server").build(),
             server: adw::EntryRow::builder()
@@ -202,6 +205,23 @@ impl SignIn {
     }
 
     async fn submit(self: Rc<Self>) {
+        // The open editor still holds this account's draft and calendar choices.
+        if let Some(SessionState::Ended {
+            username,
+            server_url,
+            hosted,
+        }) = &self.editor_session
+        {
+            if self.username.text().as_str() != username.as_str()
+                || self.own_server.is_active() == *hosted
+                || (!*hosted && self.server.text().as_str() != server_url.as_str())
+            {
+                self.show_problem(Some(
+                    "Use the same account and server to continue editing. Sign out first to switch accounts.",
+                ));
+                return;
+            }
+        }
         self.busy.set(true);
         self.show_problem(None);
         self.update();

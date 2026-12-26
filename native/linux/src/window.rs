@@ -498,7 +498,7 @@ impl MainWindow {
             self,
             move |not_stored: bool| main.signed_in(not_stored)
         );
-        let sign_in = SignIn::new(self.model.client.clone(), None, done);
+        let sign_in = SignIn::new(self.model.client.clone(), None, false, done);
         let page = self.pages.child_by_name("sign-in");
         if let Some(page) = page.and_downcast::<adw::Bin>() {
             page.set_child(Some(&with_header(&sign_in.root)));
@@ -541,7 +541,12 @@ impl MainWindow {
             }
         );
         let session = self.model.session();
-        let sign_in = SignIn::new(self.model.client.clone(), session.as_ref(), close);
+        let sign_in = SignIn::new(
+            self.model.client.clone(),
+            session.as_ref(),
+            self.editor.borrow().is_some(),
+            close,
+        );
         dialog.set_child(Some(&with_header(&sign_in.root)));
         dialog.present(Some(&self.window));
         sign_in.focus();

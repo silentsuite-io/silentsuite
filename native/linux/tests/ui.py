@@ -553,6 +553,13 @@ class DemoTests(AppTestCase):
     def test_sign_in_from_the_editor(self):
         self.launch_demo()
         self.end_session()
+        owner = self.value('Email or Username')
+        self.type('someone else', 'Email or Username')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('Use the same account')
+        self.screenshot('editor-sign-in')
+        self.type(owner, 'Email or Username')
         self.type('made-up', 'Password')
         key('Return')
         self.wait(lambda: self.field('Password') is None, 'not signed in')
@@ -562,6 +569,14 @@ class DemoTests(AppTestCase):
         self.press('Save')
         self.editor_closes()
         self.see('Rescued,')
+
+    def test_other_server_from_the_editor(self):
+        self.launch_demo()
+        self.end_session()
+        self.type('https://sync.example.com/other', 'Address (https://)')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('Use the same account')
 
     def test_other_account_while_changes_wait(self):
         self.launch_demo()

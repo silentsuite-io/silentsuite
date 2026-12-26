@@ -333,6 +333,11 @@ final class CalendarTests: AppTestCase {
         endSession(whileEditing: "Zahnarzt Müller", in: app)
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         screenshot(app, "ended-in-editor")
+        signInAgain(as: "someone else", in: app)
+        waitForProblem(containing: "Use the same account", in: app)
+        screenshot(app, "editor-sign-in")
+        app.buttons["cancel-sign-in"].click()
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5))
         signInAgain(in: app)
         XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "ended")
@@ -340,6 +345,17 @@ final class CalendarTests: AppTestCase {
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testOtherServerFromTheEditor() {
+        let app = launchDemo()
+        endSession(whileEditing: "Zahnarzt Müller", in: app)
+        app.sheets.buttons["Sign In"].firstMatch.click()
+        XCTAssertTrue(app.textFields["server"].waitForExistence(timeout: 5))
+        type("https://sync.example.com/other", into: app.textFields["server"])
+        type("made-up", into: app.secureTextFields["password"])
+        app.buttons["submit"].click()
+        waitForProblem(containing: "Use the same account", in: app)
     }
 
     func testOtherAccountWhileChangesWait() {
