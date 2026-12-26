@@ -1717,6 +1717,7 @@
     "weekly": "Ogni settimana",
     "monthly": "Ogni mese",
     "keep": "Conserva",
+    "weekRetention": "7 giorni",
     "copies": "{count, plural, one {# copia} other {# copie}}",
     "cannotDelete": "In questa cartella non è possibile eliminare le vecchie copie.",
     "accessFolder": "Il nostro server mantiene l’accesso a questa cartella per caricare i tuoi backup cifrati. Per rimuoverlo, disattiva questa opzione ed elimina il link nel tuo cloud.",
