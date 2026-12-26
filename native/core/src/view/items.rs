@@ -302,10 +302,11 @@ impl View {
     pub(super) fn kept_note(&self, change: &Change) -> WaitingContent {
         let draft = change.left().and_then(crate::note::Pending::read);
         let note_id = change.opened.clone();
-        let now = note_id.as_deref().and_then(|id| self.note_details(id).ok());
+        // Never pair an older draft with the revision of somebody else's edit.
+        let revision = change.is_waiting().then(|| change.revision());
         WaitingContent::ForNote {
             note_id,
-            revision: now.filter(|note| note.can_write).map(|note| note.revision),
+            revision,
             draft: draft.map(|note| note.draft(&change.calendar)),
         }
     }

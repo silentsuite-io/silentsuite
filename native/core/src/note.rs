@@ -1,7 +1,5 @@
 //! Markdown lives in the item body. Title and edit time live in the Etebase metadata.
 
-use std::collections::BTreeMap;
-
 use crate::lists::folded;
 use crate::types::NoteEntry;
 
@@ -12,19 +10,27 @@ pub(crate) struct Metadata {
 
 impl Metadata {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let map: BTreeMap<String, serde_json::Value> = rmp_serde::from_slice(bytes).ok()?;
-        if let Some(kind) = map.get("type") {
-            if !kind.is_null() && kind.as_str() != Some("") {
-                return None; // Attachments and other future item types.
-            }
+        #[derive(serde::Deserialize)]
+        struct Fields {
+            #[serde(rename = "type")]
+            kind: Option<String>,
+            name: Option<serde_json::Value>,
+            mtime: Option<serde_json::Value>,
         }
-        let title = map
-            .get("name")
+        // Ignore unknown values here. They need not be representable as JSON.
+        rmp::decode::read_map_len(&mut std::io::Cursor::new(bytes)).ok()?;
+        let fields: Fields = rmp_serde::from_slice(bytes).ok()?;
+        if fields.kind.is_some_and(|kind| !kind.is_empty()) {
+            return None; // Attachments and other future item types.
+        }
+        let title = fields
+            .name
+            .as_ref()
             .and_then(|value| value.as_str())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or("Untitled");
-        let edited_ms = map
-            .get("mtime")
+        let edited_ms = fields
+            .mtime
             .and_then(|value| value.as_f64())
             .filter(|value| value.abs() <= 8_640_000_000_000_000.0)
             .map(|value| value as i64)
@@ -148,4 +154,27 @@ fn replacing_title_and_time_keeps_other_metadata() {
     assert_eq!(read["name"], "b");
     assert_eq!(read["mtime"], 2);
     assert!(replace_fields(&[0x90], "b", 2).is_none());
+}
+
+impl crate::NoteDraft {
+    pub(crate) fn with_title(mut self, copy: bool) -> Self {
+        const COPY: &str = " (conflicted copy)";
+        if self.title.trim().is_empty() {
+            self.title = "Untitled".to_owned();
+        }
+        if copy && !self.title.ends_with(COPY) {
+            self.title.push_str(COPY);
+        }
+        self
+    }
+}
+
+#[test]
+fn unfamiliar_binary_metadata_survives_a_rename() {
+    // A map containing one opaque field, with bytes that are not UTF-8.
+    let before = [0x81, 0xa1, b'x', 0xc4, 2, 0xfe, 0xff];
+    assert!(Metadata::read(&before).is_some());
+    let after = replace_fields(&before, "New", 3).unwrap();
+    assert_eq!(&after[1..before.len()], &before[1..]);
+    assert_eq!(Metadata::read(&after).unwrap().title, "New");
 }
