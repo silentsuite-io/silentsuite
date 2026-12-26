@@ -145,7 +145,15 @@ class TasksSyncManager(
         if (!item.isDeleted) {
             val inputReader = StringReader(String(item.content))
 
-            val task = decodeRemoteItem { Task.tasksFromReader(inputReader) }
+            val task = try {
+                decodeRemoteItem { Task.tasksFromReader(inputReader) }
+            } catch (e: InvalidRemoteItem) {
+                // An upgrade can replay a revision already on the phone. Marking it failed would block later edits.
+                if (local?.eTag == null || local.eTag != item.etag)
+                    throw e
+                Logger.log.warning("Keeping the stored task because its server copy can't be read")
+                return
+            }
             processTask(item, task, local)
         } else {
             if (local != null) {

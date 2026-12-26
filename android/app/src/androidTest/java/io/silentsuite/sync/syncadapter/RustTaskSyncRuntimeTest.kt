@@ -114,6 +114,27 @@ class RustTaskSyncRuntimeTest {
         assertEquals(listOf("Later", "Repaired"), complete.rows.map { title(it.text) }.sorted())
     }
 
+    @Test fun anUnreadableStoredRevisionSurvivesRebuildAndCanStillBeEdited() {
+        val (kotlin, rust) = pair("unreadable")
+        val sibling = todo("Sibling")
+        for (side in listOf(kotlin, rust)) {
+            side.seedStoredRevision()
+            side.forgetListing()
+            fixture.add(side.remote, sibling)
+        }
+
+        val replay = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, replay.outcome)
+        assertTrue(replay.completed)
+        assertEquals(0, replay.failed)
+        assertEquals(listOf("Sibling", "Stored"), replay.rows.map { title(it.text) }.sorted())
+
+        val edited = both(kotlin, rust) { it.edit("Stored") { summary = "Edited" } }
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, edited.outcome)
+        assertEquals(listOf(1), edited.sent)
+        assertEquals(listOf("Edited", "Sibling"), edited.titles)
+    }
+
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
         val (kotlin, rust) = pair()
         for (reached in listOf(true, false)) {
@@ -301,6 +322,12 @@ class RustTaskSyncRuntimeTest {
         fun edit(title: String, change: Task.() -> Unit) {
             val row = find(title)
             row.updateAsDirty(checkNotNull(row.task).apply(change))
+        }
+
+        fun seedStoredRevision() {
+            val item = fixture.items(remote).fetch(fake.itemUids(remote.uid).single())
+            val task = Task().apply { uid = "stored@example.invalid"; summary = "Stored" }
+            LocalTask(list, task, item.uid, item.etag).add()
         }
 
         fun insert(title: String) {
