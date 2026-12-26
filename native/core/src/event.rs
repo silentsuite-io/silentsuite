@@ -211,7 +211,8 @@ impl Event {
         let zone = self.repeat_zone().map(known_zone);
         let start = self.start.civil().expect("checked when it was read");
         if let Some(end) = self.end.as_ref().filter(|e| self.all_day && e.is_date()) {
-            return (start, end.civil().expect("checked when it was read").max(start));
+            let end = end.civil().expect("checked when it was read");
+            return (start, end.max(start));
         }
         let end = self.end_from(self.start_at(host), host);
         let end = wall_time_in_zone(zone.as_ref().unwrap_or(host), end);
