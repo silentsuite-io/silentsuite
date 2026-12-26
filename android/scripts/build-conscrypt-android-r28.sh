@@ -95,6 +95,32 @@ clone_exact_commit() {
 clone_exact_commit "$CONSCRYPT_REPOSITORY" "$CONSCRYPT_COMMIT" "$conscrypt_source"
 clone_exact_commit "$BORINGSSL_REPOSITORY" "$BORINGSSL_COMMIT" "$boringssl_source"
 
+# Shared runners can hit Maven Central's rate limit even through the Gradle
+# Plugin Portal. The included build resolves plugins before its own repositories
+# are available, independently of both the root build and the Android app.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  python3 - "$conscrypt_source" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+logic = root / "build-logic"
+if any(logic.glob("settings.gradle*")):
+    raise SystemExit("error: review upstream build-logic plugin repositories")
+(logic / "settings.gradle").write_text(
+    "pluginManagement {\n    repositories {\n"
+    f"        {mirror}\n"
+    "        gradlePluginPortal()\n    }\n}\n", encoding="utf-8"
+)
+for path, count in ((root / "settings.gradle", 2), (logic / "build.gradle.kts", 1)):
+    text = path.read_text(encoding="utf-8")
+    if text.count("mavenCentral()") != count:
+        raise SystemExit(f"error: review upstream Maven repositories in {path.name}")
+    path.write_text(text.replace("mavenCentral()", f"{mirror}; mavenCentral()"), encoding="utf-8")
+PY
+fi
+
 python3 - "$conscrypt_source" "$CONSCRYPT_VERSION" "$ANDROID_NDK_VERSION" "${prefix_maps[@]}" <<'PY'
 from pathlib import Path
 import sys
