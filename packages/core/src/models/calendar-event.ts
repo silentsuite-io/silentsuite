@@ -486,10 +486,13 @@ export function occurrenceEnd(
     // A synced task can start on a date but still have a due hour. Keep that local
     // hour across clock changes, plus any time shift from a changed occurrence.
     const end = event.endDate;
-    const due = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days,
-      end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
-    const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-    return new Date(due.getTime() + (start.getTime() - midnight.getTime()));
+    const dayStart = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const due = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days);
+    // Midnight can be skipped. The first instant of a date is still a day boundary.
+    if (end.getTime() !== dayStart(end).getTime()) {
+      due.setHours(end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
+    }
+    return new Date(due.getTime() + (start.getTime() - dayStart(start).getTime()));
   }
   const duration = currentDuration(event);
   const nominal = duration !== undefined
