@@ -314,6 +314,14 @@ internal class SystemSyncPolicy(
             targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
     }
 
+    internal fun resumeCalendarActivation(account: Account, creationId: String) {
+        mutate(account, creationId) { row ->
+            val record = load(row) ?: return@mutate Result.APPLIED
+            if (record.settings.getValue(Type.CALENDAR).change != Change.ENABLE) return@mutate Result.APPLIED
+            apply(row, record, setOf(Type.CALENDAR))
+        }
+    }
+
     /** Reconcile one integration when requested. An account-wide result waits for every type. */
     fun reconcile(account: Account, creationId: String, type: Type? = null): Result = mutate(account, creationId) { row ->
         val record = load(row) ?: return@mutate Result.APPLIED

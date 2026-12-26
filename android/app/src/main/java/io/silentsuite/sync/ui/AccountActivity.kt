@@ -74,6 +74,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.account.*
 import io.silentsuite.sync.externalcaldav.ReplicaMembership
@@ -543,6 +544,10 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     override fun onResume() {
         super.onResume()
         if (signOutOnly) return
+        // A runtime grant resumes the overview without necessarily firing a sync settings event.
+        lifecycleScope.launch(Dispatchers.IO) {
+            SystemSyncPolicy(applicationContext).resumeCalendarActivation(account, accountCreationId)
+        }
         onStatusChanged(SYNC_OBSERVER_TYPE_SETTINGS)
         syncStatusObserver = ContentResolver.addStatusChangeListener(SYNC_OBSERVER_TYPE_SETTINGS, this)
         // Drive the pull-to-refresh spinner from active sync state so it clears

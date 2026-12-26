@@ -53,7 +53,50 @@ class SystemSyncPolicyRuntimeTest {
     private val policy = SystemSyncPolicy(context)
     private val generation = "system-sync-generation"
 
-    @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() = withAccount { account ->
+    @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() {
+        mixedSetupModes()
+        calendarEnabledAfterAppOnlySetup()
+    }
+
+    private fun calendarEnabledAfterAppOnlySetup() = withAccount { account ->
+        val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
+        val previousDispatch = requestSyncDispatchOverride
+        val dispatched = mutableListOf<String>()
+        try {
+            SystemSyncPolicy.permissionGrantedForTesting = { false }
+            requestSyncDispatchOverride = { _, authority, _ -> dispatched.add(authority) }
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+            assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, Type.entries.associateWith { Mode.WEB_ONLY }))
+            assertEquals(true, policy.configureSetup(account))
+            awaitReconciled(account, Type.CALENDAR, "App-only Calendar")
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+            assertEquals(Result.WAITING, policy.setMode(account, generation, Type.CALENDAR, Mode.ANDROID_ONLY))
+            policy.resumeCalendarActivation(account, generation)
+            assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
+
+            // Keep the process-wide settings observer from completing activation on our behalf.
+            policy.whileScheduling {
+                SystemSyncPolicy.permissionGrantedForTesting = {
+                    it == Manifest.permission.READ_CALENDAR || it == Manifest.permission.WRITE_CALENDAR
+                }
+                policy.resumeCalendarActivation(account, "stale")
+                assertFalse(policy.allowsRequest(account, CalendarContract.AUTHORITY, true))
+                policy.resumeCalendarActivation(account, generation)
+                val types = requireNotNull(policy.read(account, generation)).types
+                assertTrue(types.getValue(Type.CALENDAR).manual)
+                assertFalse(types.getValue(Type.CALENDAR).waiting)
+                assertEquals(Mode.WEB_ONLY, types.getValue(Type.CONTACTS).mode)
+                assertEquals(Mode.WEB_ONLY, types.getValue(Type.TASKS).mode)
+                requestSync(context, account)
+                assertEquals(listOf(CalendarContract.AUTHORITY), dispatched)
+            }
+        } finally {
+            requestSyncDispatchOverride = previousDispatch
+            SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+        }
+    }
+
+    private fun mixedSetupModes() = withAccount { account ->
         assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
         assertFalse("a fresh row cannot sync before its setup choice",
             policy.begin(account, CalendarContract.AUTHORITY, Bundle()))
