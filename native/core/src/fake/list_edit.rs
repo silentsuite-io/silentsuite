@@ -18,7 +18,8 @@ impl FakeAccount {
         if self.is_locked() {
             return Err(CoreError::AccessUnconfirmed);
         }
-        let (name, color, size) = if let Some(row) = self.calendars.iter().find(|row| row.id == id) {
+        let (name, color, size) = if let Some(row) = self.calendars.iter().find(|row| row.id == id)
+        {
             (&row.name, &row.color, self.calendars.len())
         } else {
             [&self.task_lists, &self.address_books, &self.notebooks]
@@ -115,7 +116,8 @@ impl FakeAccount {
                 rows.retain_mut(|row| row.id != id || update(&mut row.name, &mut row.color));
             }
             if deleting {
-                self.items.retain(|_, item| item.content.parent_list() != id);
+                self.items
+                    .retain(|_, item| item.content.parent_list() != id);
             }
             self.changed = crate::ACCOUNT_CHANGES;
             ListStatus::Done
