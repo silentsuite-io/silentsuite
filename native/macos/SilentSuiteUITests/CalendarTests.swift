@@ -85,6 +85,22 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Picnic", in: app).waitForNonExistence(timeout: 5))
     }
 
+    func testSeriesWarningsBeforeSaving() {
+        let app = launchDemo()
+        event("Stand-up", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        app.descendants(matching: .any)["eventAllDay"].firstMatch.click()
+        app.buttons["Save"].click()
+        XCTAssertTrue(app.staticTexts["Choosing All Events removes changes you made to individual dates."].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "series-all-day-warning")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.windows.buttons["All Events"].firstMatch.waitForNonExistence(timeout: 5))
+        pick("Never", from: "repeat", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(app.staticTexts["Stopping repeats deletes the other dates, including any you edited separately."].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "series-stop-warning")
+    }
+
     func testRepeatingEvent() {
         let app = launchDemo()
         let count = buttons("Stand-up", in: app).count
