@@ -194,16 +194,23 @@ def incoming_choice(user_id):
     return set(incoming).intersection(chosen)
 
 
-def accessible(queryset, user_id):
+def incoming_owners(queryset, user_id):
+    return set(queryset.exclude(owner_id=user_id).values_list("owner_id", flat=True))
+
+
+def accessible(queryset, user_id, *, plans=None):
     if not enabled():
         return queryset
     # Pausing a share must never create a removal tombstone. Owners keep export access.
-    incoming = queryset.exclude(owner_id=user_id)
-    owners = set(incoming.values_list("owner_id", flat=True))
+    owners = incoming_owners(queryset, user_id)
     if not owners:
         return queryset.filter(owner_id=user_id)
-    allowed = Q(owner_id__in=[pk for pk in owners if plan(pk) != "free"])
-    if plan(user_id) == "free":
+    # A backup cannot fetch another plan inside its database snapshot. Retry if a new owner appeared.
+    if plans is not None and not (owners | {user_id}).issubset(plans):
+        raise unavailable()
+    lookup = plan if plans is None else plans.__getitem__
+    allowed = Q(owner_id__in=[pk for pk in owners if lookup(pk) != "free"])
+    if lookup(user_id) == "free":
         allowed &= Q(uid__in=incoming_choice(user_id))
     return queryset.filter(Q(owner_id=user_id) | allowed)
 
