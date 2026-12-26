@@ -43,8 +43,6 @@ concurrency:
 
 jobs:
   app:
-    # Off while the look is made. The pictures need only a part of the time.
-    if: false
     runs-on: macos-15
     timeout-minutes: 45
     steps:
