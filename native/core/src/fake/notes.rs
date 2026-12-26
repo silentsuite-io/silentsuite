@@ -70,7 +70,10 @@ impl FakeAccount {
             let kept = self.waiting_changes()?;
             let entry = kept.iter().find(|one| one.change_id == *id);
             let content = entry.map(|one| &one.content);
-            if !matches!(content, Some(WaitingContent::ForNote { draft: Some(_), .. })) {
+            if !matches!(
+                content,
+                Some(WaitingContent::ForNote { draft: Some(_), .. })
+            ) {
                 return Err(crate::days::invalid("only a kept note can be copied"));
             }
         }
