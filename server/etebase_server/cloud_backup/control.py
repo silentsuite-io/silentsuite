@@ -19,7 +19,7 @@ from .webdav import target_digest
 
 INTERVALS = (1, 7, 30)
 DEFAULT_INTERVAL_DAYS = 1
-DEFAULT_KEEP = 14
+DEFAULT_KEEP = 7
 MAX_KEEP = 60
 CONNECTS = 10
 CONNECT_WINDOW = timedelta(hours=24)
@@ -27,11 +27,13 @@ RUN_PAUSE = timedelta(minutes=10)
 
 
 def allowed(user):
-    """Which accounts may use backups. On the hosted service: Premium and the existing beta accounts.
+    """Which accounts may use backups. On the hosted service: Premium only.
 
     This is the only place that decides it. A self-hosted server has no plans, so there it is everyone.
     """
-    return hosted.plan(user.pk) != "free"
+    if hosted.enabled():
+        return hosted.plan(user.pk) == "premium"
+    return settings.ETEBASE_SIGNUP_MODE != "hosted-pass"
 
 
 def enabled():

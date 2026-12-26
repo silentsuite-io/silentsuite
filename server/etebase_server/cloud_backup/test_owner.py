@@ -220,7 +220,7 @@ def test_connect_stores_a_login_that_only_the_worker_can_open(account, enabled):
     assert answer == {
         "allowed": True, "allowPrivate": True, "kinds": ["webdav"], "google": None,
         "config": {
-            "kind": "webdav", "host": "cloud.example.org", "intervalDays": 1, "keep": 14, "state": "checking",
+            "kind": "webdav", "host": "cloud.example.org", "intervalDays": 1, "keep": 7, "state": "checking",
             "error": "", "damaged": 0, "canDelete": True, "lastSuccessAt": None, "lastAttemptAt": None,
             "lastSize": None, "fileCount": 0,
         },
@@ -360,7 +360,8 @@ def test_who_may_connect_on_the_hosted_service(account, enabled, monkeypatch):
     assert account.view()["config"] and account.send("DELETE").status_code == 204
     marker.legacy = True
     marker.save()
-    assert account.view()["allowed"]
+    assert not account.view()["allowed"]
+    refused(account.connect(), 403, "plan")
 
     def no_answer(_):
         raise hosted.unavailable()

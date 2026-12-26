@@ -421,14 +421,23 @@ def _delete_leftovers(job, failures=FAILED_DELETES):
 
 def _prune(job, damaged):
     """Delete the oldest copies above the user's limit. A run with missing data deletes no complete copy."""
-    keep = BackupConfig.objects.values_list("keep", flat=True).filter(pk=job.ticket.user_id).first()
-    if keep is None:
+    schedule = BackupConfig.objects.values_list("interval_days", "keep").filter(pk=job.ticket.user_id).first()
+    if schedule is None:
         raise Fenced
+    interval, keep = schedule
     files = list(job.config.files.filter(state="verified").order_by("pk"))
     incomplete = [file for file in files if file.damaged]
     complete = [file for file in files if not file.damaged]
     candidates = incomplete if damaged else incomplete + complete
-    _clean_up(job, candidates[:max(0, len(candidates) - keep)])
+    remove = candidates[:max(0, len(candidates) - keep)]
+    # An old upload can still be yesterday’s state. Age it from the next version, not its upload.
+    if (interval, keep) == (1, 7):
+        cutoff = timezone.now() - timedelta(days=7)
+        remaining = candidates[len(remove):]
+        for file, newer in zip(remaining, remaining[1:]):
+            if newer.created_at <= cutoff and file.created_at <= cutoff:
+                remove.append(file)
+    _clean_up(job, remove)
 
 
 def revoke_next():
