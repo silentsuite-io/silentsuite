@@ -171,7 +171,9 @@ impl Event {
                 "LOCATION" => event.location = Some(property.text()),
                 "CATEGORIES" => {
                     let labels = property.texts().map(|label| label.trim().to_owned());
-                    event.labels.extend(labels.filter(|label| !label.is_empty()));
+                    event
+                        .labels
+                        .extend(labels.filter(|label| !label.is_empty()));
                 }
                 "X-SILENTSUITE-TZID" => {
                     let zone = value.to_ascii_uppercase();
