@@ -1235,7 +1235,6 @@
   "SharedChrome": {
     "cancel": "Cancel",
     "delete": "Delete",
-    "e2eEncrypted": "E2E Encrypted",
     "userMenu": "User menu",
     "themeLight": "Light",
     "themeDark": "Dark",

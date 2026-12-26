@@ -10,7 +10,7 @@ import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { LogOut, Menu, Settings, Lock } from 'lucide-react'
+import { LogOut, Menu, Settings } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -150,10 +150,6 @@ export function Header() {
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
-        <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
-          <Lock className="h-3 w-3 text-success-500" />
-          <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
-        </div>
         {!isAndroidBundle && <ThemeToggle />}
 
         {/* User menu */}
