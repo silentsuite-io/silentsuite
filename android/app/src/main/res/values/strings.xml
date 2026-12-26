@@ -406,6 +406,10 @@
 
     <!-- ImportFragment -->
     <string name="import_dialog_title">Import</string>
+    <string name="import_duplicates">How should SilentSuite handle duplicates?</string>
+    <string name="import_skip">Skip</string>
+    <string name="import_copies">Add copies</string>
+    <string name="import_update">Update unique matches only</string>
     <string name="import_dialog_failed_title">Import failed</string>
     <string name="import_dialog_failed_body">Reason: %s\nReport to developers?</string>
     <string name="import_dialog_failed_generic">The import could not be completed. Please try again or report the problem.</string>
@@ -422,7 +426,7 @@
     <string name="import_device_permission_settings">Android won\'t ask again. Allow the permission in SilentSuite\'s app settings, then come back.</string>
     <string name="import_device_permission_open_settings">Open settings</string>
     <string name="import_device_access_missing">SilentSuite no longer has access. Go back and choose this option again to allow it.</string>
-    <string name="import_device_access_removed">Access was removed during the import. Entries copied before that are kept and will sync. Import again to copy the rest; nothing is copied twice.</string>
+    <string name="import_device_access_removed">Access was removed during the import. Entries copied before that are kept and will sync. Import again to copy the rest. Choose Skip to avoid duplicates.</string>
     <string name="import_device_destination_missing">This collection isn\'t on this phone yet. Wait for SilentSuite to finish syncing, then try again.</string>
     <plurals name="import_device_phone_only_contacts">
         <item quantity="one">%d contact is saved only on this phone, not in an account, so it can\'t be copied here. Export it as a .vcf file from your contacts app and use Import from file.</item>

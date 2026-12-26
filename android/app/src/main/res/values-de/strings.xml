@@ -357,6 +357,10 @@
     <string name="change_encryption_password_success_title">Passwort geändert</string>
     <string name="change_encryption_password_success_body">Verwende dein neues Passwort, wenn du dich das nächste Mal auf einem Gerät anmeldest.</string>
     <string name="import_dialog_title">Importieren</string>
+    <string name="import_duplicates">Wie soll SilentSuite mit Duplikaten umgehen?</string>
+    <string name="import_skip">Überspringen</string>
+    <string name="import_copies">Kopien hinzufügen</string>
+    <string name="import_update">Nur eindeutige Treffer aktualisieren</string>
     <string name="import_dialog_failed_title">Import fehlgeschlagen</string>
     <string name="import_dialog_failed_body">Grund: %s\nAn die Entwickler melden?</string>
     <string name="import_dialog_failed_generic">Der Import konnte nicht abgeschlossen werden. Versuche es erneut oder melde das Problem.</string>
@@ -373,7 +377,7 @@
     <string name="import_device_permission_settings">Android fragt nicht noch einmal. Erlaube die Berechtigung in den App-Einstellungen von SilentSuite und kehre dann zurück.</string>
     <string name="import_device_permission_open_settings">Einstellungen öffnen</string>
     <string name="import_device_access_missing">SilentSuite hat keinen Zugriff mehr. Geh zurück und wähle diese Option erneut, um den Zugriff zu erlauben.</string>
-    <string name="import_device_access_removed">Der Zugriff wurde während des Imports entzogen. Bereits kopierte Einträge bleiben erhalten und werden synchronisiert. Importiere erneut, um den Rest zu kopieren; nichts wird doppelt kopiert.</string>
+    <string name="import_device_access_removed">Der Zugriff wurde während des Imports entzogen. Bereits kopierte Einträge bleiben erhalten und werden synchronisiert. Importiere erneut, um den Rest zu kopieren. Wähle „Überspringen“, um Duplikate zu vermeiden.</string>
     <string name="import_device_destination_missing">Diese Sammlung ist noch nicht auf diesem Smartphone. Warte, bis SilentSuite die Synchronisierung abgeschlossen hat, und versuche es dann erneut.</string>
     <plurals name="import_device_phone_only_contacts">
         <item quantity="one">%d Kontakt ist nur auf diesem Smartphone gespeichert, nicht in einem Konto, und kann daher nicht hierher kopiert werden. Exportiere ihn in deiner Kontakte-App als .vcf-Datei und nutze dann beim Import „Aus Datei“.</item>

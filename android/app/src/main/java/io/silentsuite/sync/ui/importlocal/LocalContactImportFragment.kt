@@ -156,30 +156,25 @@ class LocalContactImportFragment : Fragment() {
         val applicationContext = requireContext().applicationContext
         val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
                     doImportContacts(localAddressBook, progressDialog, identity, applicationContext, profile)
                         .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
                 }
+            } catch (_: ImportCancelled) {
+                return@launch
             } finally {
+                progressDialog.dismiss()
                 importInProgress = false
             }
 
-            val currentActivity = activity
-            if (currentActivity == null) {
-                Logger.log.warning("Activity is null on import.")
-                return@launch
-            }
-
-            if (progressDialog.isShowing && !currentActivity.isDestroyed && !currentActivity.isFinishing) {
-                progressDialog.dismiss()
-            }
+            if (!isAdded || activity?.isFinishing != false) return@launch
             onImportResult(result)
         }
     }
 
-    private fun doImportContacts(
+    private suspend fun doImportContacts(
         localAddressBook: LocalAddressBook,
         progressDialog: Dialog,
         identity: CollectionLifecycleIdentity,
@@ -200,10 +195,19 @@ class LocalContactImportFragment : Fragment() {
                         failureMessage = DeviceImportAccess.destinationProblem(destination)?.let { applicationContext.getString(it) }
                     }
                 }
+                val generation = addressBook.importGeneration(applicationContext)
                 val source = LocalAddressBook(applicationContext, localAddressBook.account, provider)
                 val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 val result = DeviceImporter.copyContacts(source, addressBook,
                     stillCurrent = current,
+                    choose = {
+                        val choice = chooseDuplicates()
+                        val checked = DeviceImporter.destinationAddressBook(applicationContext, account, provider, uid)
+                        if (checked !is DeviceImporter.Destination.Ready || checked.collection.account != addressBook.account ||
+                            checked.collection.importGeneration(applicationContext) != generation)
+                            throw DeviceImporter.StaleRoute()
+                        choice
+                    },
                     progress = { done, total ->
                         activity?.runOnUiThread {
                             progressBar.max = total
@@ -215,6 +219,10 @@ class LocalContactImportFragment : Fragment() {
             } finally {
                 provider.release()
             }
+        } catch (e: ImportCancelled) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: DeviceImporter.StaleRoute) {
             return staleImportResult()
         } catch (e: SecurityException) {

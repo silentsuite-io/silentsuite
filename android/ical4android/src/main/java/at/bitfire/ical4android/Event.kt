@@ -81,17 +81,23 @@ class Event: ICalendar() {
          * @throws InvalidCalendarException on parsing exceptions
          */
         @UsesThreadContextClassLoader
-        fun eventsFromReader(reader: Reader, properties: MutableMap<String, String>? = null): List<Event> {
+        fun eventsFromReader(reader: Reader, properties: MutableMap<String, String>? = null,
+                             missingUid: ((String) -> String)? = null): List<Event> {
             val ical = fromReader(reader, properties)
 
             // process VEVENTs
             val vEvents = ical.getComponents<VEvent>(Component.VEVENT)
 
-            // make sure every event has an UID
+            // Keep identical UID-less masters separate through sequence resolution. The import
+            // picker needs to count both before it can offer to keep both copies.
+            val importUids = mutableMapOf<String, String>()
             for (vEvent in vEvents)
-                if (vEvent.uid == null) {
+                if (vEvent.uid == null || (missingUid != null && vEvent.uid.value.isNullOrBlank())) {
                     val uid = Uid(UUID.randomUUID().toString())
-                    Ical4Android.log.warning("Found VEVENT without UID, using a random one: ${uid.value}")
+                    if (missingUid != null) {
+                        importUids[uid.value] = missingUid(vEvent.toString())
+                        vEvent.uid?.let { vEvent.properties.remove(it) }
+                    }
                     vEvent.properties += uid
                 }
 
@@ -131,6 +137,7 @@ class Event: ICalendar() {
             val events = mutableListOf<Event>()
             for ((uid, vEvent) in mainEvents) {
                 val event = fromVEvent(vEvent)
+                importUids[uid]?.let { event.uid = it }
                 exceptions[uid]?.let { eventExceptions ->
                     event.exceptions.addAll(eventExceptions.map { (_,it) -> fromVEvent(it) })
                 }

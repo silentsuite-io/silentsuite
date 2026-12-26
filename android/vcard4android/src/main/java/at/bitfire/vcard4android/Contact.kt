@@ -175,7 +175,8 @@ class Contact {
          * parsed. No personally-identifiable data is retained or logged — only
          * the failed count is kept.
          */
-        fun fromReaderLenient(reader: Reader, downloader: Downloader?): LenientParseResult {
+        fun fromReaderLenient(reader: Reader, downloader: Downloader?,
+                              missingUid: ((String) -> String)? = null): LenientParseResult {
             val text = reader.readText()
             val blocks = VCARD_BLOCK_REGEX.findAll(text).map { it.value }.toList()
             if (blocks.isEmpty())
@@ -185,7 +186,10 @@ class Contact {
             var failed = 0
             for (block in blocks) {
                 try {
-                    contacts += fromVCard(Ezvcard.parse(block).first(), downloader)
+                    val card = Ezvcard.parse(block).first()
+                    if (missingUid != null && card.uid?.value.isNullOrBlank())
+                        card.uid = Uid(missingUid(block))
+                    contacts += fromVCard(card, downloader)
                 } catch (e: Throwable) {
                     failed++
                 }

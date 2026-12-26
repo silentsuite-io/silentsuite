@@ -228,30 +228,25 @@ class LocalCalendarImportFragment : ListFragment() {
         val applicationContext = requireContext().applicationContext
         val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
                     doImportEvents(fromCalendar, progressDialog, identity, applicationContext, profile)
                         .also { ResultFragment.syncAfterImport(applicationContext, identity.account, it) }
                 }
+            } catch (_: ImportCancelled) {
+                return@launch
             } finally {
+                progressDialog.dismiss()
                 importInProgress = false
             }
 
-            val currentActivity = activity
-            if (currentActivity == null) {
-                Logger.log.warning("Activity is null on import.")
-                return@launch
-            }
-
-            if (progressDialog.isShowing && !currentActivity.isDestroyed && !currentActivity.isFinishing) {
-                progressDialog.dismiss()
-            }
+            if (!isAdded || activity?.isFinishing != false) return@launch
             onImportResult(result)
         }
     }
 
-    private fun doImportEvents(
+    private suspend fun doImportEvents(
         fromCalendar: LocalCalendar,
         progressDialog: Dialog,
         identity: CollectionLifecycleIdentity,
@@ -277,6 +272,13 @@ class LocalCalendarImportFragment : ListFragment() {
                 val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 return DeviceImporter.copyCalendar(source, localCalendar,
                     stillCurrent = current,
+                    choose = {
+                        val choice = chooseDuplicates()
+                        val checked = DeviceImporter.destinationCalendar(account, provider, uid)
+                        if (checked !is DeviceImporter.Destination.Ready || checked.collection.id != localCalendar.id)
+                            throw DeviceImporter.StaleRoute()
+                        choice
+                    },
                     progress = { done, total ->
                         activity?.runOnUiThread {
                             progressBar.max = total
@@ -286,6 +288,10 @@ class LocalCalendarImportFragment : ListFragment() {
             } finally {
                 provider.release()
             }
+        } catch (e: ImportCancelled) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: DeviceImporter.StaleRoute) {
             return staleImportResult()
         } catch (e: SecurityException) {
