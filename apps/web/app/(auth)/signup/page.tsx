@@ -50,6 +50,7 @@ import {
   isBillingProblem,
   isRenewableAnnualOfferError,
   releaseUnfinishedSignupCheckout,
+  affiliateCodeFrom,
   requestSignupEmailOwnership,
   retireSignupEmailOwnership,
   type AnnualCheckoutActivation,
@@ -1017,7 +1018,7 @@ function CryptoPaymentPanel({
             </button>
           </div>
 
-          <Link href={session.checkoutUrl} onClick={handleExternalCheckout} className="inline-flex h-9 w-full items-center justify-center rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-navy-100">
+          <Link href={session.checkoutUrl} onClick={handleExternalCheckout} className="inline-flex h-9 w-full items-center justify-center rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-[rgb(var(--muted))]/20">
             Open in BTCPay instead
           </Link>
         </div>
@@ -1846,6 +1847,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     const params = new URLSearchParams(window.location.search)
     return params.has('email_verification_token') || params.has('token')
   })
+  // Kept in memory only, and sent only with the hosted signup's first confirmation-email request.
+  const [affiliateCode] = useState(() => typeof window === 'undefined' ? undefined : affiliateCodeFrom(window.location.search))
   const referral = useSignupReferral(step === 'account' && !initialPaymentRecovery && !navigation.recovery
     && !paymentNeedsVerification && !signupNeedsVerification && !paymentRecoveryRequested
     && (!verificationEntry || emailProofUnavailable) && !isSelfHosted && !isCustomServer(serverUrl))
@@ -2171,7 +2174,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setSendingEmail(true)
     try {
       saveEmailProofContext(context)
-      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode }))
+      await trackIssuedLink(context, requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email: identifier, requestId, referralCode, affiliateCode }))
       if (!mountedRef.current || sentRequestRef.current !== requestId) return
       unconfirmedInvite.current = null
       setReferralCode('')
@@ -2186,7 +2189,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } finally {
       if (mountedRef.current && sentRequestRef.current === requestId) setSendingEmail(false)
     }
-  }, [setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
+  }, [affiliateCode, setReferralCode, createEtebaseAccount, prepareSignupDraft, referral.code, referral.enabled, rememberDevice, returnTo, serverUrl, startResendCooldown, trackIssuedLink])
 
   const handleSelfHostChoice = useCallback(async () => {
     try {

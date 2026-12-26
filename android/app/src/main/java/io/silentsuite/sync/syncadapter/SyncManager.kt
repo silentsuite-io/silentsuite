@@ -99,7 +99,8 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
 
 /**
  * Test seam: uploads or discards the local changes and lists the server's in place of
- * [SyncManager.performSync]'s own loops, and returns how many items still need a retry. The app never sets it.
+ * [SyncManager.performSync]'s own loops and of [NewSync], and returns how many items still need a retry. The app
+ * never sets it.
  */
 @Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null
 
@@ -146,6 +147,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     private var localDeleted: List<T> = emptyList()
     private var uploads = UploadRun()
+    private val replayUploads = HashMap<String, String>()
     private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
 
     private class PushItem(
@@ -188,6 +190,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     fun performSync(): ProviderOutcome {
         uploads = UploadRun()
+        replayUploads.clear()
         uploaded = CalendarUploadReport(serviceType)
         syncItemsTotal = 0
         syncItemsDeleted = 0
@@ -225,10 +228,9 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rebuild = replayFromStart(sharedToken)
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
-            remoteSyncOverride?.let { sync ->
-                val retry = sync(RemoteSync(sharedToken, rebuild))
-                return if (retry > 0) failUnresolved(retry) else finished()
-            }
+            val retry = remoteSyncOverride?.invoke(RemoteSync(sharedToken, rebuild))
+                ?: NewSync.run(context, account, serviceType, cachedCollection.col.uid) { RemoteSync(sharedToken, rebuild) }
+            if (retry != null) return if (retry > 0) failUnresolved(retry) else finished()
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
@@ -345,6 +347,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             // Restart sync if interrupted
             syncResult.fullSyncRequested = true
             return ProviderOutcome.CANCELLED
+        } catch (_: RustSyncException) {
+            // NewSync has paused itself, so the repeat uses the loops above.
+            syncResult.fullSyncRequested = true
+            return ProviderOutcome.CANCELLED
         } catch (e: Exception) {
             if (e is UnauthorizedException) {
                 syncResult.stats.numAuthExceptions++
@@ -395,7 +401,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         return ProviderOutcome.SUCCESS
     }
 
-    /** What [performSync]'s loops read and write, for [remoteSyncOverride]. It keeps no state of its own. */
+    /** What [performSync]'s loops read and write, for [RustSync]. It keeps no state of its own. */
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
         val manager get() = this@SyncManager
         val local get() = localCollection!!
@@ -415,6 +421,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
         fun hasPendingChange(item: Item) = hasLocalChange(item)
+        fun persistUpload(item: Item) = synchronized(etebaseLocalCache) { cacheUpload(item) }
 
         /** False for an item that cannot be stored. */
         fun apply(item: Item) = applyRemoteItem(item)
@@ -566,6 +573,32 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     protected open fun hasLocalChange(item: Item): Boolean = false
 
+    // A previous upload can first appear in a later incremental listing. Both engines check
+    // the provider revision in processItem, after any page snapshot Rust took before applying it.
+    protected fun isUnchangedListing(item: Item, localETag: String?): Boolean =
+        !replaying && !item.isDeleted && localETag != null && localETag == item.etag && !discardsLocalChanges()
+
+    // A split provider batch can store the parent revision before its children. The cache
+    // advances only after the whole download succeeds, or before acknowledging an upload.
+    protected fun cachedRevisionMatches(item: Item): Boolean = synchronized(etebaseLocalCache) {
+        etebaseLocalCache.itemEtag(itemMgr, cachedCollection.col.uid, item.uid) == item.etag
+    }
+
+    // A clean row can change between a pending check and the provider write. Avoid the write
+    // altogether for confirmed echoes. A time-zone rebuild must still reapply older revisions.
+    protected fun keepStoredRevision(item: Item, localETag: String?, pending: () -> Boolean): Boolean {
+        if (replaying)
+            return !item.isDeleted && localETag != null && localETag == item.etag &&
+                replayUploads[item.uid] == localETag
+        return isUnchangedListing(item, localETag) && (cachedRevisionMatches(item) || pending())
+    }
+
+    private fun cacheUpload(item: Item) {
+        etebaseLocalCache.itemSet(itemMgr, cachedCollection.col.uid, item)
+        if (replaying && serviceType != CollectionInfo.Type.ADDRESS_BOOK && !item.isDeleted)
+            replayUploads[item.uid] = item.etag
+    }
+
     protected fun canReuse(item: Item): Boolean = retryOnly && !item.isDeleted && item.uid !in blocked
 
     private fun pushItems(chunk: List<PushItem>) {
@@ -580,7 +613,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val colUid = cachedCollection.col.uid
             for (pushed in chunk) {
                 val item = pushed.item
-                etebaseLocalCache.itemSet(itemMgr, colUid, item)
+                cacheUpload(item)
                 // The confirmed revision is cached, so the pending create can be retired.
                 etebaseLocalCache.pendingCreateRemove(colUid, item.uid)
             }

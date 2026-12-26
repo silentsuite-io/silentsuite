@@ -11,6 +11,8 @@ export interface VEvent {
   vtimezones?: string[][];
   overrides?: string[][];
   importError?: string;
+  /** File-only input to the generated UID when a detached slot cannot be stored. */
+  detachedSource?: string;
   dtstart: string;
   dtend?: string;
   duration?: string;
@@ -88,12 +90,9 @@ export function escapeText(text: string): string {
     .replace(/\n/g, '\\n');
 }
 
+/** In one pass, so an escaped backslash before "n" (C:\\new) is not read as a line break. */
 export function unescapeText(text: string): string {
-  return text
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\');
+  return text.replace(/\\([nN,;\\])/g, (_, ch: string) => /n/i.test(ch) ? '\n' : ch);
 }
 
 /** Split a multi-valued iCalendar text property on unescaped commas, then
@@ -713,7 +712,7 @@ export function partitionRetainedRDates(
 }
 
 /** Whether a retained VALARM still has the anchor its TRIGGER needs. Other components have no rule. */
-function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, durationWritten: boolean): boolean {
+function alarmAnchored(block: string[], hasAnchor: boolean, hasDue: boolean, durationWritten: boolean): boolean {
   if (!/^BEGIN:VALARM$/i.test(block[0]!)) return true;
   let depth = 0;
   for (const line of block) {
@@ -723,8 +722,8 @@ function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, dura
     const trigger = parseProperty(line);
     if (trigger.name !== 'TRIGGER') continue;
     if ((trigger.params['VALUE'] ?? '').toUpperCase() === 'DATE-TIME') return true;
-    if ((trigger.params['RELATED'] ?? '').toUpperCase() === 'END') return hasDue || (hasStart && durationWritten);
-    return hasStart;
+    if ((trigger.params['RELATED'] ?? '').toUpperCase() === 'END') return hasDue || (hasAnchor && durationWritten);
+    return hasAnchor;
   }
   return true;
 }
@@ -733,10 +732,15 @@ function alarmAnchored(block: string[], hasStart: boolean, hasDue: boolean, dura
  * Retained lines to write for a VTODO: valid properties (source order), then
  * valid components (source order), minus temporal content whose anchor the
  * written DTSTART/DUE no longer supports. Inputs are never changed.
+ *
+ * RFC 5545 counts repeats and reminders from DTSTART, but other apps also write them on tasks that
+ * only have DUE and count from that, as OpenTasks and the Bridge's vobject do. Without either date,
+ * or with an UNTIL of the other form, OpenTasks fails on the task, so those lines are still left out.
  */
 function retainedTodoLines(todo: VTodo): string[] {
   const start = todo.dtstart ? retainedDateForm(todo.dtstart, todo.dtstartParams) : undefined;
   const hasDue = !!todo.due;
+  const anchor = start ?? (todo.due ? retainedDateForm(todo.due, todo.dueParams) : undefined);
   const properties = (todo.unknownProperties ?? []).filter((line) => {
     if (!isRetainableProperty(line, TODO_MODELLED_PROPERTIES)) return false;
     const { name, params, value } = parseProperty(line);
@@ -745,20 +749,20 @@ function retainedTodoLines(todo: VTodo): string[] {
         // RFC 5545: DURATION needs DTSTART and excludes DUE; a DATE start allows days/weeks only.
         return !!start && !hasDue && (!start.date || !/T/i.test(value));
       case 'RRULE':
-        return !!start && untilMatchesStart(value, start);
+        return !!anchor && untilMatchesStart(value, anchor);
       case 'RDATE':
       case 'EXDATE':
-        // RFC 5545 §3.8.5: every value keeps DTSTART's value type and local-time form.
-        return !!start && recurrenceDatesMatchStart(value, params, start);
+        // RFC 5545 §3.8.5: every value keeps the anchor's value type and local-time form.
+        return !!anchor && recurrenceDatesMatchStart(value, params, anchor);
       case 'RECURRENCE-ID':
-        return !!start && recurrenceIdMatchesStart(value, params, start);
+        return !!anchor && recurrenceIdMatchesStart(value, params, anchor);
       default:
         return true;
     }
   });
   const durationWritten = properties.some((line) => parseProperty(line).name === 'DURATION');
   const components = (todo.unknownComponents ?? []).filter(
-    (block) => isRetainableComponent(block, TODO_FORBIDDEN_COMPONENTS) && alarmAnchored(block, !!start, hasDue, durationWritten),
+    (block) => isRetainableComponent(block, TODO_FORBIDDEN_COMPONENTS) && alarmAnchored(block, !!anchor, hasDue, durationWritten),
   );
   return [...properties, ...components.flat()];
 }
@@ -856,7 +860,8 @@ export function generateRetainedComponent(block: readonly string[], top: 'VEVENT
 export function generateRetainedTodoOverrides(writtenTodo: string, blocks: string[][]): string[] {
   const master = unfoldLines(writtenTodo).split('\r\n');
   const uid = topLevelProperty(master, 'UID')?.value;
-  const start = topLevelProperty(master, 'DTSTART');
+  // Without DTSTART a task repeats from DUE, see retainedTodoLines.
+  const start = topLevelProperty(master, 'DTSTART') ?? topLevelProperty(master, 'DUE');
   if (!uid || !start || !(topLevelProperty(master, 'RRULE') || topLevelProperty(master, 'RDATE'))) return [];
   const startForm = retainedDateForm(start.value, start.params);
   return blocks.flatMap((block) => {
@@ -943,31 +948,82 @@ export function generateVTodo(todo: VTodo): string {
 }
 
 /**
- * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
+ * What tells the events or tasks of one collection apart: the UID, and for a changed date stored
+ * without its series also the date it replaces, because several of those share one UID.
  */
-export function parseVCalendar(ical: string): VEvent[] {
-  const unfolded = unfoldLines(ical);
-  const lines = unfolded.split(/\r?\n/);
-  const events: VEvent[] = [];
-  const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
+export function itemKey(item: { uid: string; unknownProperties?: readonly string[] }): string {
+  const slot = item.unknownProperties?.map(parseProperty).find(({ name }) => name === 'RECURRENCE-ID');
+  return slot ? `${item.uid}\n${slot.value}` : item.uid;
+}
+
+/** `itemKey` of one stored item's text, or null when it has no readable UID. */
+export function storedItemKey(ical: string, type: 'VEVENT' | 'VTODO'): string | null {
+  const block = unfoldLines(splitCalendarItem(ical, type)?.main ?? ical.trim()).split(/\r?\n/);
+  const uid = topLevelProperty(block, 'UID')?.value;
+  const slot = topLevelProperty(block, 'RECURRENCE-ID');
+  return uid ? itemKey({ uid, unknownProperties: slot ? [`RECURRENCE-ID:${slot.value}`] : [] }) : null;
+}
+
+/** A file's VEVENTs or VTODOs as unfolded lines, grouped by UID. */
+function componentsByUid(ical: string, type: 'VEVENT' | 'VTODO'): string[][][] {
+  const begin = new RegExp(`^BEGIN:${type}\\s*$`, 'i');
+  const end = new RegExp(`^END:${type}\\s*$`, 'i');
   const groups = new Map<string, string[][]>();
-  let eventLines: string[] | undefined;
-  for (const line of lines) {
-    if (/^BEGIN:VEVENT\s*$/i.test(line)) eventLines = ['BEGIN:VEVENT'];
-    else if (eventLines) {
-      eventLines.push(line);
-      if (/^END:VEVENT\s*$/i.test(line)) {
-        // Missing UIDs must not accidentally join otherwise unrelated events.
-        const uid = topLevelProperty(eventLines, 'UID')?.value;
+  let block: string[] | undefined;
+  for (const line of unfoldLines(ical).split(/\r?\n/)) {
+    if (begin.test(line)) block = [`BEGIN:${type}`];
+    else if (block) {
+      block.push(line);
+      if (end.test(line)) {
+        // Missing UIDs must not accidentally join otherwise unrelated items.
+        const uid = topLevelProperty(block, 'UID')?.value;
         const key = uid ? `uid:${uid}` : `missing:${groups.size}`;
         const group = groups.get(key) ?? [];
-        group.push(eventLines);
+        group.push(block);
         groups.set(key, group);
-        eventLines = undefined;
+        block = undefined;
       }
     }
   }
-  for (const blocks of groups.values()) {
+  return [...groups.values()];
+}
+
+/**
+ * Split a file into tasks, each as the text of one stored item: a series with its changed dates,
+ * a changed date whose series is not in the file, or a single task, with the time zone
+ * definitions it uses. `uid` is empty when the file gives none; `changes` are the changed dates
+ * of the series, each also as an item of its own.
+ */
+export function splitTaskFile(ical: string): { uid: string; content: string; changes: string[] }[] {
+  const definitions = splitCalendarItem(ical, 'VTODO')?.vtimezones ?? [];
+  const item = (unit: string[][]): string => {
+    const lines = unit.flat();
+    const used = new Set(lines.map((line) => decodeTimeZone(parseProperty(line).params['TZID'] ?? '')));
+    const zones = definitions.filter((block) => used.has(topLevelProperty(block, 'TZID')?.value ?? ''));
+    return ['BEGIN:VCALENDAR', ...zones.flat(), ...lines, 'END:VCALENDAR'].join('\r\n');
+  };
+  return componentsByUid(ical, 'VTODO').flatMap((blocks) => {
+    const masters = blocks.filter((block) => !topLevelProperty(block, 'RECURRENCE-ID'));
+    const [series, ...others] = masters;
+    const units = series
+      ? [[series, ...blocks.filter((block) => !masters.includes(block))], ...others.map((block) => [block])]
+      : blocks.map((block) => [block]);
+    return units.map((unit) => ({
+      uid: topLevelProperty(unit[0]!, 'UID')?.value ?? '',
+      content: item(unit),
+      changes: unit.slice(1).map((block) => item([block])),
+    }));
+  });
+}
+
+/**
+ * Parse a file into import units: one master and its overrides per UID, or separate orphan overrides.
+ * `keepMissingUid` leaves the UID of an event without one empty instead of making one up.
+ */
+export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolean }): VEvent[] {
+  const events: VEvent[] = [];
+  const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
+  for (const blocks of componentsByUid(ical, 'VEVENT')) {
     const masters = blocks.filter(block => !topLevelProperty(block, 'RECURRENCE-ID'));
     // Without a master each detached occurrence is an independent import unit.
     const units = masters.length ? masters : blocks;
@@ -985,7 +1041,16 @@ export function parseVCalendar(ical: string): VEvent[] {
         const event = parseVEvent(main.join('\r\n'));
         if (vtimezones.length) event.vtimezones = vtimezones;
         if (overrides.length) event.overrides = overrides;
-        events.push(normalizeImportTimeZones(event));
+        const sourceUid = topLevelProperty(main, 'UID')?.value;
+        const normalized = normalizeImportTimeZones(event);
+        // Normalization drops a RECURRENCE-ID incompatible with DTSTART. Such a
+        // standalone date must never claim the master UID, even on repeat import.
+        if (!masters.length && itemKey(normalized) === normalized.uid) {
+          if (sourceUid) normalized.detachedSource = itemKey(event);
+          normalized.uid = options?.keepMissingUid ? '' : crypto.randomUUID();
+        }
+        if (!sourceUid && options?.keepMissingUid) normalized.uid = '';
+        events.push(normalized);
       } catch {
         events.push({ uid: topLevelProperty(main, 'UID')?.value ?? '', dtstart: topLevelProperty(main, 'DTSTART')?.value ?? '', summary: topLevelProperty(main, 'SUMMARY')?.value, importError: 'This event has an invalid or undefined time zone, or invalid calendar data.' });
       }

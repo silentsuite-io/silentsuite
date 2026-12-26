@@ -10,6 +10,7 @@ export {
   changePassword,
   signLoginEmailChange,
   signMfaAction,
+  signCloudBackupConnect,
   isMfaRequiredError,
   encodeMfaRequest,
   decodeMfaResponse,
@@ -20,6 +21,8 @@ export {
   setSessionRenewer,
 } from './etebase/client.js';
 export type { LoginEmailChangeSignature, MfaFactor, LogInOptions, RenewedSession } from './etebase/client.js';
+export { cloudBackupTargetDigest } from './etebase/cloud-backup-proof.js';
+export type { CloudBackupTarget } from './etebase/cloud-backup-proof.js';
 
 // Etebase constants
 export {
@@ -157,6 +160,8 @@ export {
   serializeTask,
   deserializeTask,
   taskICalDateFromProperty,
+  taskFromVTodo,
+  tasksFromFile,
 } from './models/task.js';
 export type { Task, TaskStatus, TaskICalDate, TaskICalDateKind } from './models/task.js';
 
@@ -188,6 +193,7 @@ export type { DateRange, Priority, SortOrder } from './models/types.js';
 // Synced preferences model
 export {
   DEFAULT_SYNCED_PREFERENCES,
+  SYSTEM_TIMEZONE,
   createSyncedPreferences,
   getSyncedPreferenceValues,
   getSyncedPreferenceTimestamps,
@@ -253,7 +259,8 @@ export {
   validStartWallClock,
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
-  recurrenceRuleMovedWith,
+  movedSeriesTimes,
+  recurrenceMovedWith,
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesBefore,

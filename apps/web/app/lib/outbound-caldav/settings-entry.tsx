@@ -1,37 +1,17 @@
 'use client'
 
+import { Lock, LockOpen } from 'lucide-react'
 import Link from 'next/link'
-import { useAuthStore } from '@/app/stores/use-auth-store'
-import { useState } from 'react'
 import type { CalendarSession } from '../calendar-session'
-import { verifiedNativeOrigin } from './control'
 import { useOwnServerLacks } from '../own-server-feature'
-import { openOwnerScope, setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
-
-const manageButton = 'max-md:min-h-[44px] inline-flex items-center rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))]'
+import { openOwnerScope, useOutboundSession, useOutboundStatus } from './session'
 
 const TABS = [
   { id: 'people', label: 'SilentSuite users', href: '/settings/sharing' },
+  { id: 'apps', label: 'Apps and people', href: '/settings/external-sharing?mode=dav' },
   // Without a mode the page opens on the agent code field, which pairing links rely on.
-  { id: 'apps', label: 'Apps and AI agents', href: '/settings/external-sharing?mode=dav' },
+  { id: 'agents', label: 'AI agents', href: '/settings/external-sharing' },
 ] as const
-
-/** Joins the two sharing pages once External sharing is on in this browser. */
-export function SharingTabs({ current }: { current: typeof TABS[number]['id'] }) {
-  const session = useOutboundSession()
-  const enabled = useExternalSharingEnabled(session)
-  const status = useOutboundStatus(session)
-  const free = useAuthStore(s => s.hostedPlan === 'free')
-  if (!enabled || free || status?.availability === 'disabled') return null
-  return <nav aria-label="Sharing with" className="flex border-b border-[rgb(var(--border))]">
-    {TABS.map(({ id, label, href }) => (
-      <Link key={id} href={href} aria-current={id === current ? 'page' : undefined}
-        className={`-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm font-medium ${id === current
-          ? 'border-[rgb(var(--primary-text))] text-[rgb(var(--foreground))]'
-          : 'border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'}`}>{label}</Link>
-    ))}
-  </nav>
-}
 
 async function askSharing(session: CalendarSession) {
   const scope = openOwnerScope(session, 'manual')
@@ -39,49 +19,34 @@ async function askSharing(session: CalendarSession) {
   finally { scope.close() }
 }
 
-export function ExternalSharingSetting() {
-  const account = useHydratedNativeAccount()
-  const free = useAuthStore(s => s.hostedPlan === 'free')
-  const ownServer = useAuthStore(s => s.user?.id === 'self-hosted')
-  if (free) return <Link className={manageButton} href="/settings/external-sharing">Manage existing shares</Link>
-  if (!account || !verifiedNativeOrigin(account.serverUrl)) return ownServer ? null : <SharingPreference checked={false} />
-  return <AccountSharingPreference />
+function EncryptionStatus({ encrypted }: { encrypted: boolean }) {
+  const Icon = encrypted ? Lock : LockOpen
+  return <p className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${encrypted
+    ? 'border-emerald-600/40 bg-emerald-500/10' : 'border-amber-500/40 bg-amber-500/10'}`}>
+    <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+    <span><strong className="font-medium">{encrypted ? 'End-to-end encrypted' : 'Not end-to-end encrypted'}</strong>
+      {!encrypted && <span className="text-[rgb(var(--muted))]">{' · '}The server keeps a readable copy.</span>}</span>
+  </p>
 }
 
-function AccountSharingPreference() {
+/** Who to share with, and whether that keeps the data encrypted. `locked` keeps a password on screen that is shown only once. */
+export function SharingTabs({ current, locked = false }: { current: typeof TABS[number]['id']; locked?: boolean }) {
   const session = useOutboundSession()
-  const enabled = useExternalSharingEnabled(session)
+  const disabled = useOutboundStatus(session)?.availability === 'disabled'
   const lacks = useOwnServerLacks(session, askSharing)
-  const [failed, setFailed] = useState(false)
-  const toggle = () => {
-    if (!session) return
-    setFailed(false)
-    try { setSharingPreference(session, !enabled) }
-    catch { setFailed(true) }
-  }
-  // A switch that is already on stays, so it can be turned off.
-  if (lacks && !enabled) return null
-  return <SharingPreference checked={enabled} toggle={session ? toggle : undefined} failed={failed} />
-}
-
-function SharingPreference({ checked, toggle, failed }: { checked: boolean; toggle?: () => void; failed?: boolean }) {
-  return (
-    <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor="external-calendar-sharing" className="font-medium text-[rgb(var(--foreground))]">External sharing</label>
-        <input id="external-calendar-sharing" type="checkbox" role="switch" checked={checked} onChange={toggle}
-          disabled={!toggle} aria-describedby="external-calendar-sharing-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" />
-      </div>
-      <p id="external-calendar-sharing-description" className="text-sm text-[rgb(var(--muted))]">
-        Share calendars, task lists, address books or notebooks with an app or AI agent. Shared items are not end-to-end encrypted.
-        This setting applies to this account in this browser.
-        Turning it off pauses updates from this browser. You can revoke each share below.
-      </p>
-      {failed && <p role="alert" className="text-sm">Could not save this setting in your browser.</p>}
-      {toggle && <Link className={manageButton} href="/settings/external-sharing">
-        Manage existing shares
-      </Link>}
-    </div>
-  )
+  return <div className="space-y-3">
+    {!disabled && !lacks && <nav aria-label="Sharing with" className="flex border-b border-[rgb(var(--border))]">
+      {TABS.map(({ id, label, href }) => {
+        const style = `-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm font-medium max-sm:flex-1 max-sm:justify-center max-sm:px-1 max-sm:text-center ${id === current
+          ? 'border-[rgb(var(--primary-text))] text-[rgb(var(--foreground))]'
+          : 'border-transparent text-[rgb(var(--muted))]'}`
+        return locked && id !== current
+          ? <span key={id} aria-disabled="true" className={`${style} opacity-50`}>{label}</span>
+          : <Link key={id} href={href} aria-current={id === current ? 'page' : undefined}
+              className={`${style} hover:text-[rgb(var(--foreground))]`}>{label}</Link>
+      })}
+    </nav>}
+    {current !== 'people' && <h2 className="sr-only">{TABS.find(({ id }) => id === current)!.label}</h2>}
+    <EncryptionStatus encrypted={current === 'people'} />
+  </div>
 }

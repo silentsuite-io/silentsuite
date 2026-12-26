@@ -19,11 +19,14 @@ function keyOfContent(content: string): string | undefined {
  * be read in full (offline, refused, or any item whose content could not be read): then nothing
  * may be written.
  */
-export async function serverImportSourceKeys(type: 'calendar' | 'contacts'): Promise<Set<string> | null> {
+export async function serverImportSourceKeys(
+  type: 'calendar' | 'contacts',
+  onMatch?: (key: string, itemId: string, etag: string | null, collectionUid: string) => void,
+): Promise<Set<string> | null> {
   const etebase = useEtebaseStore.getState()
   if (!etebase.account) return null
   if (etebase.collections[type].length === 0) return new Set()
-  let items: { content: string }[]
+  let items: Awaited<ReturnType<typeof etebase.refreshCollection>>
   // An item whose content could not be read may be an earlier, unacknowledged save: fail closed.
   const report = { unreadable: 0 }
   try {
@@ -37,7 +40,10 @@ export async function serverImportSourceKeys(type: 'calendar' | 'contacts'): Pro
   const keys = new Set<string>()
   for (const item of items) {
     const key = keyOfContent(item.content)
-    if (key) keys.add(key)
+    if (key) {
+      keys.add(key)
+      onMatch?.(key, item.uid, item.revision, item.collectionUid)
+    }
   }
   return keys
 }

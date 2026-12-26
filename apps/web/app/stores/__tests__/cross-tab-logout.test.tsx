@@ -126,7 +126,7 @@ async function openSignedInTab() {
 }
 
 const EVENT_TEXT = 'BEGIN:VCALENDAR\r\nUID:synthetic-event\r\nEND:VCALENDAR'
-const calendarItem = { uid: 'ev-1', isDeleted: false, getMeta: () => ({}), delete: () => {} }
+const calendarItem = { uid: 'ev-1', etag: 'r1', encryptedItem: { lastEtag: 'r1' }, isDeleted: false, getMeta: () => ({}), delete: () => {} }
 
 /** Account A's calendar with one event and a running engine, as a restored tab holds them. */
 function withCalendar() {
@@ -156,8 +156,8 @@ function withTwoCalendars() {
 type Sdk = 'createItem' | 'updateItem' | 'deleteItem'
 const DISPATCHES: [string, () => Promise<unknown>, Sdk][] = [
   ['a create', () => useEtebaseStore.getState().createItem('calendar', EVENT_TEXT, 'tmp-1', 'cal-1'), 'createItem'],
-  ['an update', () => useEtebaseStore.getState().updateItem('calendar', 'ev-1', EVENT_TEXT), 'updateItem'],
-  ['a delete', () => useEtebaseStore.getState().deleteItem('calendar', 'ev-1'), 'deleteItem'],
+  ['an update', () => useEtebaseStore.getState().updateItem('calendar', 'ev-1', EVENT_TEXT), 'updateItemIfUnchanged'],
+  ['a delete', () => useEtebaseStore.getState().deleteItem('calendar', 'ev-1'), 'deleteItemIfUnchanged'],
 ]
 const DISPATCHED: Record<string, unknown> = { 'a create': 'ev-new', 'an update': 'remote', 'a delete': 'remote' }
 const REFUSED: Record<string, unknown> = { 'a create': null, 'an update': false, 'a delete': false }
@@ -478,7 +478,11 @@ describe('explicit logout in another tab', () => {
   it('empties account A\'s items, names, sync time and toasts in this tab, and leaves the newer shared persistence untouched', async () => {
     await openSignedInTab()
     // Account A's decrypted items and names, as a loaded tab holds them.
-    useCalendarStore.setState({ events: [{ id: 'ev-a', title: 'Synthetic A appointment' }] } as never)
+    useCalendarStore.setState({
+      events: [{ id: 'ev-a', title: 'Synthetic A appointment' }],
+      selectedEventId: 'deleted-a',
+      openEventDeleted: { id: 'deleted-a', title: 'Synthetic deleted appointment' },
+    } as never)
     useTaskStore.setState({ tasks: [{ id: 'task-a', title: 'Synthetic A task' }] } as never)
     useContactStore.setState({ contacts: [{ id: 'ct-a', fullName: 'Synthetic A contact' }] } as never)
     useNotebookStore.setState({ lists: [{ id: 'nb-a', name: 'Synthetic A notebook', color: '#f59e0b', visible: true, accessLevel: 1 }], activeListId: 'nb-a' })
@@ -491,6 +495,7 @@ describe('explicit logout in another tab', () => {
 
     await waitFor(() => expect(useEtebaseStore.getState().account).toBeNull(), { timeout: 1500 })
     expect(useAuthStore.getState().user).toBeNull()
+    expect(useCalendarStore.getState().openEventDeleted).toBeNull()
     expect({
       events: useCalendarStore.getState().events.length,
       tasks: useTaskStore.getState().tasks.length,

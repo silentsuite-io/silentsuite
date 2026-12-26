@@ -162,6 +162,9 @@ BIRTHDAYS_BOX_SCENARIOS = [
     {"id": "on-skipped-reads-off", "call": "setBirthdaysCalendar", "checked": True,
      "replies": [{"status": 200, "body": {"ok": False, "status": "skipped"}}, _STATE_OFF],
      "expect": {"checked": False, "disabled": False, "message": True}},
+    {"id": "on-needs-premium", "call": "setBirthdaysCalendar", "checked": True,
+     "replies": [{"status": 200, "body": {"ok": False, "status": "skipped", "needsPremium": True}}, _STATE_OFF],
+     "expect": {"checked": False, "disabled": False, "message": "Needs Premium."}},
     {"id": "on-server-failed-reads-unknown", "call": "setBirthdaysCalendar", "checked": True,
      "replies": [{"status": 500, "body": {"ok": False, "status": "failed"}}, _STATE_UNKNOWN],
      "expect": {"checked": False, "disabled": True, "message": True}},
@@ -334,7 +337,9 @@ def test_rendered_birthdays_checkbox_always_shows_the_state_read_back(tmp_path, 
         assert result["checked"] is expect["checked"], (scenario["id"], result)
         assert result["disabled"] is expect["disabled"], (scenario["id"], result)
         if scenario["call"] == "setBirthdaysCalendar":
-            if expect["message"]:
+            if isinstance(expect["message"], str):
+                assert result["message"] == expect["message"], result
+            elif expect["message"]:
                 assert result["message"] in ("Could not turn it on. Try again.", "Could not turn it off. Try again."), result
                 assert ("turn it " + wanted) in result["message"], result
             else:

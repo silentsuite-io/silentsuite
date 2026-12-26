@@ -3,10 +3,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import { useTaskStore } from '@/app/stores/use-task-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { NOTIFICATION_LOOKAHEAD_MS, NOTIFICATION_MAX_FUTURE_MS, MS_PER_MINUTE } from '@/app/lib/constants'
 import { reminderOccurrences, checkOverdue } from '@silentsuite/core'
-import type { CalendarEvent, ReminderOccurrence } from '@silentsuite/core'
+import type { CalendarEvent, ReminderOccurrence, Task } from '@silentsuite/core'
 
 interface NotificationContextValue {
   permission: NotificationPermission | 'unsupported'
@@ -68,18 +69,25 @@ function playNotificationSound(): void {
 const REMINDER_REFRESH_MS = 60 * MS_PER_MINUTE
 
 interface Reminder extends ReminderOccurrence {
-  event: CalendarEvent
+  item: CalendarEvent | Task
   title: string
   body: string
 }
 
 type PendingReminder = { reminder: Reminder; handle: ReturnType<typeof setTimeout> }
 
-function notification(event: CalendarEvent, reminder: ReminderOccurrence): Reminder {
-  const { absoluteAt, offset, relatedEnd, occurrence: { start, title } } = reminder
+function notification(item: CalendarEvent | Task, reminder: ReminderOccurrence): Reminder {
+  const { absoluteAt, offset, relatedEnd, occurrence: { start, end, title } } = reminder
+  const task = 'completed' in item
+  if (task || item.allDay) {
+    // These reminders can come days early, so the day is shown, with the time a task is due.
+    const time = task && item.due_ical?.kind !== 'date' ? { hour: 'numeric', minute: '2-digit' } as const : {}
+    const day = task ? item.due_date && end : start
+    return { ...reminder, item, title, body: day ? day.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', ...time }) : '' }
+  }
   const time = formatNotificationTime(absoluteAt !== undefined ? new Date(absoluteAt) : start)
   return {
-    ...reminder, event,
+    ...reminder, item,
     title: offset < 0 && !relatedEnd ? `Event in ${formatTimeLabel(-offset)}` : title,
     body: `${title} · ${time}`,
   }
@@ -92,10 +100,11 @@ function matchesNotification(a: Reminder, b: Reminder): boolean {
 
 export function NotificationProvider({ children, disabled = false }: { children: React.ReactNode; disabled?: boolean }) {
   const events = useCalendarStore((s) => s.events)
+  const tasks = useTaskStore((s) => s.tasks)
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('unsupported')
   const pending = useRef(new Map<string, PendingReminder>())
-  const eventsRef = useRef(events)
+  const itemsRef = useRef<(CalendarEvent | Task)[]>([])
   const lifecycle = useRef(0)
   const revision = useRef(0)
   const handles = useRef(new Map<string, string>())
@@ -131,13 +140,15 @@ export function NotificationProvider({ children, disabled = false }: { children:
     const desired = new Map<string, Reminder>()
     const swAlarmData = []
     const nextHandles = new Map<string, string>()
-    const currentEvents = new Map<string, CalendarEvent>()
+    const currentItems = new Map<string, CalendarEvent | Task>()
 
-    for (const event of eventsRef.current) {
-      currentEvents.set(event.id, event)
-      for (const reminder of reminderOccurrences(event, now, now + NOTIFICATION_MAX_FUTURE_MS)) {
+    for (const item of itemsRef.current) {
+      currentItems.set(item.id, item)
+      for (const reminder of reminderOccurrences(item, now, now + NOTIFICATION_MAX_FUTURE_MS)) {
+        // Tasks.org adds "when due" to tasks without a time. Here that would mean midnight.
+        if ('completed' in item && reminder.relatedEnd && item.due_ical?.kind === 'date') continue
         const { id, triggerAt, occurrence } = reminder
-        if (triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, notification(event, reminder))
+        if (triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, notification(item, reminder))
         const handle = handles.current.get(id) ?? crypto.randomUUID()
         nextHandles.set(id, handle)
         swAlarmData.push({ id: handle, title: occurrence.title, triggerAt })
@@ -149,11 +160,11 @@ export function NotificationProvider({ children, disabled = false }: { children:
     const timers = pending.current
     for (const [id, entry] of timers) {
       if (entry.reminder.triggerAt <= now && !desired.has(id)) {
-        const event = currentEvents.get(entry.reminder.event.id)
-        if (event === entry.reminder.event) desired.set(id, entry.reminder)
-        else if (event) {
-          const current = checkOverdue(entry.reminder, event)
-          if (current) desired.set(id, notification(event, current))
+        const item = currentItems.get(entry.reminder.item.id)
+        if (item === entry.reminder.item) desired.set(id, entry.reminder)
+        else if (item) {
+          const current = checkOverdue(entry.reminder, item)
+          if (current) desired.set(id, notification(item, current))
         }
       }
       const current = desired.get(id)
@@ -238,9 +249,9 @@ export function NotificationProvider({ children, disabled = false }: { children:
   }, [disabled, permission, schedule])
 
   useEffect(() => {
-    eventsRef.current = events
+    itemsRef.current = [...events, ...tasks]
     if (!disabled && permission === 'granted') schedule()
-  }, [disabled, events, permission, schedule])
+  }, [disabled, events, tasks, permission, schedule])
 
   return (
     <NotificationContext.Provider value={{ permission, requestPermission }}>

@@ -1,0 +1,177 @@
+{
+  "description": "Digest of a cloud backup target, signed by the client and recomputed by the server from the target it receives, before any rewriting or validation. SHA-256 over the fields in order, each as UTF-8 preceded by its byte length as 4 bytes big-endian. webdav: \"webdav\", url, username, password, nextcloud as \"1\" or \"0\". gdrive: \"gdrive\", code, codeVerifier. Some targets are not valid destinations; they pin the digest only. All values are synthetic.",
+  "vectors": [
+    {
+      "name": "folder link, empty user name",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/s/AbCdEf123456789",
+        "username": "",
+        "password": "synthetic-link-password",
+        "nextcloud": true
+      },
+      "sha256": "dfdd830e8ca2a3ecfb2ae6be101d08d573b1d2546ae81fcf1aeda595a90079f8"
+    },
+    {
+      "name": "the same folder link without the nextcloud flag",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/s/AbCdEf123456789",
+        "username": "",
+        "password": "synthetic-link-password",
+        "nextcloud": false
+      },
+      "sha256": "6cc37c131c050630408dcbaa5edcd721e8c8654173ba631e383eeff10498bab7"
+    },
+    {
+      "name": "folder link with index.php in a sub-folder install",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/nextcloud/index.php/s/AbCdEf123456789",
+        "username": "",
+        "password": "synthetic-link-password",
+        "nextcloud": true
+      },
+      "sha256": "3a9d2ac1d854685f5457dc2bd93d17a8a868cf643e3a75e38fd11fe82d3e7c51"
+    },
+    {
+      "name": "full Nextcloud DAV address, no trailing slash",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/remote.php/dav/files/alice/Backups",
+        "username": "alice",
+        "password": "synthetic-app-password",
+        "nextcloud": true
+      },
+      "sha256": "0bac6c469c2ab166e276175a8266f58560782264b6be3f1b1a279decbb340fe5"
+    },
+    {
+      "name": "the same DAV address with a trailing slash",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/remote.php/dav/files/alice/Backups/",
+        "username": "alice",
+        "password": "synthetic-app-password",
+        "nextcloud": true
+      },
+      "sha256": "7d3598275000148e4960675549b7036ab96d74781b5ecd56634f1efe5d057b62"
+    },
+    {
+      "name": "bare Nextcloud address",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test",
+        "username": "alice@example.test",
+        "password": "synthetic-app-password",
+        "nextcloud": true
+      },
+      "sha256": "b6049e3a55b012951dd67ca143119cffcea26bb39c1d106067497ec7d0c96926"
+    },
+    {
+      "name": "bare Nextcloud address with index.php in a sub-folder install",
+      "target": {
+        "kind": "webdav",
+        "url": "https://cloud.example.test/nextcloud/index.php",
+        "username": "alice",
+        "password": "synthetic-app-password",
+        "nextcloud": true
+      },
+      "sha256": "0b5fc00958c99a1e3e69d393a493208bc749768f5a385b2a3e1f59f0c6d7f751"
+    },
+    {
+      "name": "folder of another WebDAV server",
+      "target": {
+        "kind": "webdav",
+        "url": "https://dav.example.test/files/My%20Backups/",
+        "username": "alice",
+        "password": "synthetic-app-password",
+        "nextcloud": false
+      },
+      "sha256": "81bafe4ba5497886ec1d36fbc6aed1b7cb8c442a3d22ef9a8eb492ac40c84ea9"
+    },
+    {
+      "name": "non-ASCII user name and password",
+      "target": {
+        "kind": "webdav",
+        "url": "https://dav.example.test/files/",
+        "username": "j\u00fcrgen",
+        "password": "p\u00e4ssw\u00f6rt-\u5bc6\u7801-\ud83d\udd11",
+        "nextcloud": false
+      },
+      "sha256": "99057bd104a0f28ce0be3d4e7a47e2241a16b89ba6eaf82ac8565dccfd80d4ae"
+    },
+    {
+      "name": "the same with decomposed accents",
+      "target": {
+        "kind": "webdav",
+        "url": "https://dav.example.test/files/",
+        "username": "ju\u0308rgen",
+        "password": "pa\u0308sswo\u0308rt-\u5bc6\u7801-\ud83d\udd11",
+        "nextcloud": false
+      },
+      "sha256": "7124dfe1dab308e335718a43db76d83dbc917361a24d21769b73bdf183954fa5"
+    },
+    {
+      "name": "surrounding spaces and upper case are kept",
+      "target": {
+        "kind": "webdav",
+        "url": " HTTPS://Cloud.Example.test/ ",
+        "username": " Alice ",
+        "password": " synthetic password ",
+        "nextcloud": true
+      },
+      "sha256": "1680e6cc2e5839d4e7c75bee8cb8570d77a51fc7b18165b1611d216727c32475"
+    },
+    {
+      "name": "text at a field border",
+      "target": {
+        "kind": "webdav",
+        "url": "https://dav.example.test/files/",
+        "username": "alices",
+        "password": "ynthetic-app-password",
+        "nextcloud": false
+      },
+      "sha256": "794d74cb4e8968e0a6760ca5a4d93e9377b3234d0906eca66de19910f3c67e05"
+    },
+    {
+      "name": "the same text split differently",
+      "target": {
+        "kind": "webdav",
+        "url": "https://dav.example.test/files/",
+        "username": "alice",
+        "password": "synthetic-app-password",
+        "nextcloud": false
+      },
+      "sha256": "e83314eda927c45102f16da5dae2baddb12f89ad7678fcf879bc6d0568b1af35"
+    },
+    {
+      "name": "all text fields empty",
+      "target": {
+        "kind": "webdav",
+        "url": "",
+        "username": "",
+        "password": "",
+        "nextcloud": false
+      },
+      "sha256": "3cc2be931e9fe97cfb08d8c7522f85bcbe3213030c1c2bffe312a579932fff9e"
+    },
+    {
+      "name": "Google Drive",
+      "target": {
+        "kind": "gdrive",
+        "code": "4/0Synthetic-code_value",
+        "codeVerifier": "synthetic-code-verifier-0123456789-abcdefghijkl"
+      },
+      "sha256": "b7206989af8b4e3410e994e352bd1abf7732266cd67e24ede2053775348f26f5"
+    },
+    {
+      "name": "Google Drive, empty fields",
+      "target": {
+        "kind": "gdrive",
+        "code": "",
+        "codeVerifier": ""
+      },
+      "sha256": "4f0e57dae3d82659ae3e0a9c12a4f8656d111f5661e3589f32be4f4e7f32ba3f"
+    }
+  ]
+}

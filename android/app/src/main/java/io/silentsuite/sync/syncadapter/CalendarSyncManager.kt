@@ -220,6 +220,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        if (keepStoredRevision(item, local?.eTag) { local?.id?.let { localCalendar().hasPendingUpload(it) } == true })
+            return
         if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this re-read for the next upload")
             return
@@ -315,8 +317,8 @@ internal enum class ReplayLocalChange {
 
 /**
  * A re-read lists every item, also ones the server didn't change, so a local change made while it
- * runs (to the event or any of its exceptions) would otherwise be overwritten. Outside a re-read
- * items are applied as before.
+ * runs (to the event or any of its exceptions) would otherwise be overwritten. Upload echoes
+ * are handled separately by [CalendarSyncManager.processItem].
  */
 internal fun replayLocalChange(replaying: Boolean, remoteDeleted: Boolean, localPending: Boolean): ReplayLocalChange =
     when {

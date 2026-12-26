@@ -33,6 +33,7 @@ import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
 import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.widgets.WidgetSettings
 import io.silentsuite.sync.widgets.WidgetOptions
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +53,50 @@ class SystemSyncPolicyRuntimeTest {
     private val policy = SystemSyncPolicy(context)
     private val generation = "system-sync-generation"
 
-    @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() = withAccount { account ->
+    @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() {
+        mixedSetupModes()
+        calendarEnabledAfterAppOnlySetup()
+    }
+
+    private fun calendarEnabledAfterAppOnlySetup() = withAccount { account ->
+        val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
+        val previousDispatch = requestSyncDispatchOverride
+        val dispatched = mutableListOf<String>()
+        try {
+            SystemSyncPolicy.permissionGrantedForTesting = { false }
+            requestSyncDispatchOverride = { _, authority, _ -> dispatched.add(authority) }
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+            assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, Type.entries.associateWith { Mode.WEB_ONLY }))
+            assertEquals(true, policy.configureSetup(account))
+            awaitReconciled(account, Type.CALENDAR, "App-only Calendar")
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+            assertEquals(Result.WAITING, policy.setMode(account, generation, Type.CALENDAR, Mode.ANDROID_ONLY))
+            policy.resumeCalendarActivation(account, generation)
+            assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
+
+            // Keep the process-wide settings observer from completing activation on our behalf.
+            policy.whileScheduling {
+                SystemSyncPolicy.permissionGrantedForTesting = {
+                    it == Manifest.permission.READ_CALENDAR || it == Manifest.permission.WRITE_CALENDAR
+                }
+                policy.resumeCalendarActivation(account, "stale")
+                assertFalse(policy.allowsRequest(account, CalendarContract.AUTHORITY, true))
+                policy.resumeCalendarActivation(account, generation)
+                val types = requireNotNull(policy.read(account, generation)).types
+                assertTrue(types.getValue(Type.CALENDAR).manual)
+                assertFalse(types.getValue(Type.CALENDAR).waiting)
+                assertEquals(Mode.WEB_ONLY, types.getValue(Type.CONTACTS).mode)
+                assertEquals(Mode.WEB_ONLY, types.getValue(Type.TASKS).mode)
+                requestSync(context, account)
+                assertEquals(listOf(CalendarContract.AUTHORITY), dispatched)
+            }
+        } finally {
+            requestSyncDispatchOverride = previousDispatch
+            SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+        }
+    }
+
+    private fun mixedSetupModes() = withAccount { account ->
         assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
         assertFalse("a fresh row cannot sync before its setup choice",
             policy.begin(account, CalendarContract.AUTHORITY, Bundle()))
@@ -455,13 +499,17 @@ class SystemSyncPolicyRuntimeTest {
         val syncable = ContentResolver.getIsSyncable(account, authority)
         assertTrue(syncable > 0)
         assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, raw))
-        assertFalse(requireNotNull(policy.read(account, generation)).readable)
+        val unreadable = requireNotNull(policy.read(account, generation))
+        assertFalse(unreadable.readable)
+        assertTrue("unreadable choices hide no type", Type.entries.all(unreadable::visible))
 
         assertEquals(Result.STALE, policy.resetUnreadable(account, "obsolete-generation"))
         assertEquals(raw, manager.getUserData(account, SystemSyncPolicy.KEY))
         assertEquals(Result.APPLIED, policy.resetUnreadable(account, generation))
         assertNull(manager.getUserData(account, SystemSyncPolicy.KEY))
-        assertTrue(requireNotNull(policy.read(account, generation)).readable)
+        val default = requireNotNull(policy.read(account, generation))
+        assertTrue(default.readable)
+        assertTrue(default.types.values.all { it.mode == Mode.ANDROID_ONLY })
         assertEquals(syncable, ContentResolver.getIsSyncable(account, authority))
         assertTrue(ContentResolver.getSyncAutomatically(account, authority))
         assertTrue(context.contentResolver.query(calendar, arrayOf(Calendars._ID), null, null, null)
@@ -472,6 +520,38 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(Result.UNAVAILABLE, policy.resetUnreadable(account, generation))
         assertEquals(validRecord, manager.getUserData(account, SystemSyncPolicy.KEY))
         assertEquals(Mode.ANDROID_ONLY, requireNotNull(policy.read(account, generation)).types.getValue(Type.CALENDAR).mode)
+
+        // Records of earlier versions: BOTH was the default there, and only some were chosen.
+        fun modes() = requireNotNull(policy.read(account, generation)).also { assertTrue(it.readable) }
+            .types.mapValues { it.value.mode }
+        fun earlier(vararg settings: Pair<Mode, Long>): String {
+            val record = JSONObject(validRecord).apply { remove("bothChosen") }
+            Type.entries.zip(settings).forEach { (type, setting) ->
+                record.getJSONObject(type.name).put("mode", setting.first.name).put("revision", setting.second)
+            }
+            return record.toString().also {
+                assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, it))
+            }
+        }
+        val phoneOnly = Type.entries.associateWith { Mode.ANDROID_ONLY }
+        val periodic = ContentResolver.getPeriodicSyncs(account, authority).size
+        val untouched = earlier(Mode.BOTH to 0L, Mode.BOTH to 0L, Mode.BOTH to 0L)
+        assertEquals("never chosen", phoneOnly, modes())
+        assertEquals("reading writes nothing", untouched, manager.getUserData(account, SystemSyncPolicy.KEY))
+        assertTrue(ContentResolver.getSyncAutomatically(account, authority))
+        assertEquals(periodic, ContentResolver.getPeriodicSyncs(account, authority).size)
+        earlier(Mode.BOTH to 1L, Mode.BOTH to 1L, Mode.BOTH to 1L)
+        assertEquals("the old setup dialog confirmed as it opened", phoneOnly, modes())
+        earlier(Mode.BOTH to 1L, Mode.ANDROID_ONLY to 1L, Mode.BOTH to 1L)
+        assertEquals("answered in the old setup dialog",
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.BOTH), modes())
+        earlier(Mode.BOTH to 2L, Mode.BOTH to 0L, Mode.BOTH to 0L)
+        assertEquals("turned back on in Settings",
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.ANDROID_ONLY), modes())
+        // A choice made from now on stays, also for a type that never left Android sync.
+        assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CONTACTS, Mode.BOTH))
+        assertEquals(
+            mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.BOTH, Type.TASKS to Mode.ANDROID_ONLY), modes())
     }
 
     @Test fun releasingTheOnlyBirthdaysWriterSettlesContactsPauseWithoutManualReconcile() = withAccount { account ->

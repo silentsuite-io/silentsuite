@@ -114,7 +114,8 @@ export function publishAndroidPresentation(next: Presentation, fromRevision = re
 export function publishAndroidIntegrations(integrations: AndroidAccountSettings['integrations']) {
   publishAndroidPresentation({
     calendar: integrations.calendar.mode !== 'androidOnly',
-    tasks: integrations.tasks.mode !== 'androidOnly',
+    // Android shows Tasks here until a task app can take over. Only its own read tells when; do not hide them first.
+    tasks: integrations.tasks.mode !== 'androidOnly' || (current.tasks && integrations.tasks.availability !== 'ready'),
     contacts: integrations.contacts.mode !== 'androidOnly',
   })
 }

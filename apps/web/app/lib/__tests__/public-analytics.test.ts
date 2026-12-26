@@ -31,11 +31,18 @@ describe('public analytics privacy contract', () => {
     ['?utm_source=mastodon&utm_medium=social&utm_campaign=c07&token=secret#private', '?utm_source=mastodon&utm_campaign=c07'],
     ['?utm_campaign=c60&utm_source=ads', '?utm_source=ads&utm_campaign=c60'],
     ['?utm_source=x&utm_campaign=beta-2026-q2', '?utm_source=twitter&utm_campaign=beta-2026-q2'],
+    ['?utm_source=USER-48213&utm_campaign=beta-2026-q2', '?utm_campaign=beta-2026-q2'],
+    ['?utm_source=max-2&utm_campaign=987654321', '?utm_source=max-2'],
+    ['?utm_source=192.0.2.17&utm_campaign=mail.customer-123456', ''],
+    ['?utm_campaign=Account_ID_17&utm_source=customer-2', ''],
     ['?utm_source=selfhst', '?utm_source=selfhst'],
     ['?utm_campaign=c01', '?utm_campaign=c01'],
     ['?utm_source=OpenAlternative.co&utm_campaign=Spring_Issue', '?utm_source=openalternative.co&utm_campaign=spring_issue'],
     // A bad value is dropped without taking the good one with it.
     ['?utm_source=user%40example.com&utm_campaign=c01', '?utm_campaign=c01'],
+    // An affiliate link code never reaches analytics.
+    ['?via=abcdefgh', ''],
+    ['?utm_source=mastodon&via=abcdefgh', '?utm_source=mastodon'],
   ])('keeps only the source and link labels of %s', (search, kept) => {
     expect(sanitizedSignupPageUrl(signup + search)).toBe(signup + kept)
   })
@@ -173,6 +180,7 @@ describe('public analytics privacy contract', () => {
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
+    'https://dev.localhost/', 'https://wiki.corp/', 'https://files.private/',
     'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'https://router.lan/', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
   ])('omits the referrer for malformed input, ports, credentials and IPs %s', (raw) => {
     expect(canonicalizeReferrer(raw)).toBeUndefined()

@@ -493,6 +493,17 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        // A phone edit can arrive after the last dirty check. Don't rewrite a settled
+        // contact even on the first full listing of a new upload. Label recovery and
+        // failed items still need the server contents, as do groups during a full replay.
+        if (local is LocalContact && !item.isDeleted && local.eTag == item.etag &&
+            local.id?.let { it in awaitingLabels || it in heldIds } == false &&
+            !discardsLocalChanges() && !retryingItems && cachedRevisionMatches(item))
+            return
+        if (local is LocalGroup && isUnchangedListing(item, local.eTag) &&
+            (cachedRevisionMatches(item) || isDirty(local) || local.hasPendingMemberships()))
+            return
+
         if (canReuse(item) && local is LocalContact && local.eTag == item.etag &&
             local.id?.let { it in awaitingLabels } != true && !isDirty(local)) return
         val contact = if (item.isDeleted) null else {

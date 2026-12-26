@@ -107,7 +107,7 @@ export class OfflineQueueRefusedError extends Error {
 const DB_NAME = 'silentsuite-offline-queue'
 const DB_VERSION = 1
 const STORE_NAME = 'mutations'
-const MAX_RETRIES = 3
+export const MAX_RETRIES = 3
 
 /** Maximum number of entries allowed in the queue before warning the user */
 export const MAX_QUEUE_SIZE = 100

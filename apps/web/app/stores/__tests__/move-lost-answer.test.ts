@@ -64,7 +64,7 @@ const BASE_BODY = 'BASE BODY R0'
 const NOTE_MOVE_FAILED = 'Failed to move note. Please try again.'
 const NOTE_MOVE_UNCONFIRMED = 'Move not confirmed: the note may be in both notebooks. Check after the next sync.'
 const EVENT_MOVE_UNCONFIRMED = 'Move not confirmed: the event may be in both calendars. Check after the next sync.'
-const EVENT_RESTORED = 'Couldn\'t delete "event" because it changed after you deleted it. It\'s been restored.'
+const EVENT_RESTORED = 'Couldn\'t delete "Peer title" because it changed after you deleted it. It\'s been restored.'
 
 /** What the server holds for one item: its text, 'deleted' for a tombstone, or 'absent'. */
 async function serverState(account: any, collection: any, uid: string): Promise<string> {
@@ -1194,7 +1194,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await getAll(queueGuard())).toEqual([])
     })
 
-    it('an offline single event move queued at no known revision keeps the event when its copy was deleted', async () => {
+    it('an offline single event move keeps the event when its copy was deleted', async () => {
       const { account, source, target, item, content } = await shownEvent()
       const sourceDelete = server.holdNext(isWriteTo(source))
 
@@ -1205,8 +1205,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       await saving
       server.offline = false
 
-      // Precondition: no revision was known, so the queued delete is unconditional.
-      expect(queued(await getAll(queueGuard()))).toEqual([['delete', source.uid, item.uid, undefined]])
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', source.uid, item.uid, item.etag]])
       const [copy] = await liveItems(account, target)
       expect((await getAll(queueGuard())).map((entry) => entry.movedCopy)).toEqual([{ collectionUid: target.uid, itemUid: copy.uid }])
       await peerDeletes(account, target, copy)

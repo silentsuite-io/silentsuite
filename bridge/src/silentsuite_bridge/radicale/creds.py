@@ -103,7 +103,11 @@ class Credentials:
                 self.valid = False
 
     def save(self):
-        """Merge independent account changes and refuse stale same-account writes."""
+        """Merge independent account changes and refuse stale same-account writes.
+
+        Returns False when the new file is in place but its folder sync failed,
+        so a power loss could still bring back the previous file.
+        """
         directory = os.path.dirname(self.filename)
         os.makedirs(directory, mode=0o700, exist_ok=True)
         with config.exclusive_profile_file_lock(
@@ -111,8 +115,9 @@ class Credentials:
         ):
             current, _ = self._read()
             self._merge_accounts(current)
-            self._write(current, directory)
+            synced = self._write(current, directory)
             self._set_snapshot(current, self._file_identity(os.stat(self.filename)))
+        return synced
 
     def _merge_accounts(self, current):
         before = self._baseline.get("users", {})
@@ -178,6 +183,8 @@ class Credentials:
             # The replacement is already visible, so callers must see it as
             # committed even if the filesystem cannot confirm durability.
             logger.warning("Could not sync the credentials directory")
+            return False
+        return True  # Also where folders cannot be synced (Windows): nothing failed.
 
     def get_server_url(self, username):
         """Resolve the account's endpoint, including credentials from older versions."""

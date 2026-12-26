@@ -7,7 +7,6 @@ import android.content.Context
 import android.provider.CalendarContract.Calendars
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
-import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalContact
@@ -44,87 +43,53 @@ internal object DeviceImporter {
         return if (addressBook.readOnly) Destination.ReadOnly else Destination.Ready(addressBook)
     }
 
-    /**
-     * Copies every event series of [source] into [destination]. A series already copied earlier (same
-     * import UID) is replaced as a whole, so a repeated or interrupted import never duplicates and never
-     * keeps half a series. A [SecurityException] (permission removed) or [StaleRoute] stops the copy;
-     * the series written before stay complete.
-     */
-    fun copyCalendar(
+    suspend fun copyCalendar(
         source: LocalCalendar,
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
+        choose: suspend () -> DuplicateChoice,
+        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ResultFragment.ImportResult {
-        val result = ResultFragment.ImportResult()
         val series = source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null)
         result.total = series.size.toLong()
-        series.forEachIndexed { index, sourceRow ->
-            if (!stillCurrent()) throw StaleRoute()
-            try {
-                val event = requireNotNull(sourceRow.event)
-                val uid = DeviceImport.eventImportUid(event.uid, source.account.type, source.account.name,
-                    source.id, sourceRow.fileName, sourceRow.id)
-                event.uid = uid
-                val existing = destination.queryEvents(DeviceImport.DESTINATION_SERIES_SELECTION, arrayOf(uid)).firstOrNull()
-                if (existing != null) {
-                    existing.updateAsDirty(event)
-                    result.updated++
-                } else {
-                    LocalEvent(destination, event, uid, null).addAsDirty()
-                    result.added++
-                }
-            } catch (e: SecurityException) {
-                throw e
-            } catch (e: Exception) {
-                Logger.log.warning("Couldn't copy an event from another account: ${e.javaClass.name}")
-                result.failed++
-            }
-            progress(index + 1, series.size)
+        fun importUid(sourceRow: LocalEvent, ownUid: String?) =
+            DeviceImport.eventImportUid(ownUid, source.account.type, source.account.name,
+                source.id, sourceRow.fileName, sourceRow.id)
+
+        importBatch(series, result, { importUid(it, it.providerUid) }, destination::importMatches,
+            choose, stillCurrent, progress) { row, uid, existing ->
+            val event = requireNotNull(row.event)
+            check(importUid(row, event.uid) == importUid(row, row.providerUid))
+            event.uid = uid
+            if (existing != null) existing.updateAsDirty(event)
+            else LocalEvent(destination, event, uid, null).addAsDirty()
         }
         return result
     }
 
-    /**
-     * Copies every contact of [source] into [destination]. The source account's own groups become
-     * labels (vCard CATEGORIES) on each contact. A contact copied earlier is replaced, not duplicated.
-     */
-    fun copyContacts(
+    suspend fun copyContacts(
         source: LocalAddressBook,
         destination: LocalAddressBook,
         stillCurrent: () -> Boolean,
+        choose: suspend () -> DuplicateChoice,
+        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ResultFragment.ImportResult {
-        val result = ResultFragment.ImportResult()
         val groupTitles = importableGroupTitles(source)
         val contacts = source.findAllContacts()
         result.total = contacts.size.toLong()
-        contacts.forEachIndexed { index, sourceRow ->
-            if (!stillCurrent()) throw StaleRoute()
-            try {
-                val contact = requireNotNull(sourceRow.contact)
-                // Never the other app's RawContacts.SYNC1: it is that sync adapter's private column.
-                val uid = DeviceImport.contactImportUid(source.account.type, source.account.name,
-                    sourceRow.fileName, sourceRow.id)
-                contact.uid = uid
-                val labels = DeviceImport.labels(contact.categories, sourceRow.getGroupMemberships(), groupTitles)
-                contact.categories.clear()
-                contact.categories.addAll(labels)
-                val existing = destination.findContactByUID(uid)
-                if (existing != null) {
-                    existing.updateAsDirty(contact)
-                    result.updated++
-                } else {
-                    LocalContact(destination, contact, uid, null).createAsDirty()
-                    result.added++
-                }
-            } catch (e: SecurityException) {
-                throw e
-            } catch (e: Exception) {
-                Logger.log.warning("Couldn't copy a contact from another account: ${e.javaClass.name}")
-                result.failed++
-            }
-            progress(index + 1, contacts.size)
+        importBatch(contacts, result, {
+            // SYNC1 belongs to the source sync adapter.
+            DeviceImport.contactImportUid(source.account.type, source.account.name, it.fileName, it.id)
+        }, destination::importMatches, choose, stillCurrent, progress) { row, uid, existing ->
+            val contact = requireNotNull(row.contact)
+            contact.uid = uid
+            val labels = DeviceImport.labels(contact.categories, row.getGroupMemberships(), groupTitles)
+            contact.categories.clear()
+            contact.categories.addAll(labels)
+            if (existing != null) (existing as LocalContact).updateAsDirty(contact)
+            else LocalContact(destination, contact, uid, null).createAsDirty()
         }
         return result
     }

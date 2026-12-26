@@ -97,7 +97,7 @@ def _verified_collection(col):
 def _wrapped_collection_key(eb_col):
     """The collection key, still wrapped, from a collection's cache_save envelope, or None.
 
-    etebase 0.6.1 (etebase-py 0.32.0) stores msgpack [version, data], where data packs the
+    etebase 0.6.5 (etebase-py 0.32.1) stores msgpack [version, data], where data packs the
     collection as an array whose third field is the wrapped key. The envelope is written by the
     binding on this machine, so its shape is not chosen by the server.
     """
@@ -1117,7 +1117,7 @@ def is_session_refused(error):
     """Return True when the server refused this account's stored session (401)."""
     return isinstance(error, HostedSessionRefused) or (
         isinstance(error, _etebase_sdk.Error)
-        and str(error) in _SESSION_REFUSED_DETAILS
+        and etebase_transport.sdk_error_detail(error) in _SESSION_REFUSED_DETAILS
     )
 
 

@@ -180,7 +180,7 @@ class AboutActivity : BaseActivity() {
                 "Apache Software Foundation", R.string.about_license_info_no_warranty, "apache2.html"
         ), ComponentInfo(
                 "commonmark-java", null, "https://github.com/commonmark/commonmark-java",
-                "Atlassian Pty Ltd, Robin Stocker", R.string.about_license_info_no_warranty, "bsd.html"
+                "Atlassian Pty Ltd, Robin Stocker", R.string.about_license_info_no_warranty, "commonmark-java-LICENSE.txt"
         ), ComponentInfo(
                 "dnsjava", null, "http://dnsjava.org/",
                 "Brian Wellington", R.string.about_license_info_no_warranty, "bsd.html"

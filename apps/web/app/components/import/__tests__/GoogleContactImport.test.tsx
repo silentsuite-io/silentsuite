@@ -2,32 +2,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import ContactImport from '../ContactImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { ImportIncompleteError } from '@/app/lib/import-outcome'
+import { deserializeContact } from '@silentsuite/core'
+import { useContactStore } from '@/app/stores/use-contact-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { mapGooglePeople, type ProviderImportVCard } from '@/app/lib/google-import/contact-mapper'
 import { importSourceKeyOf } from '@/app/lib/google-import/source-key'
 
-const store = vi.hoisted(() => ({
-  contacts: [] as { unknownProperties?: string[]; displayName: string }[],
-  importContacts: vi.fn(),
-}))
-/** What the server holds, which can differ from the visible list after a lost acknowledgement. */
 const server = vi.hoisted(() => ({ keys: new Set<string>() as Set<string> | null }))
 vi.mock('@/app/lib/google-import/reconcile', () => ({
   RECONCILE_FAILED_MESSAGE: "Couldn't check what is already saved, so nothing was imported. Check your connection and try again.",
   serverImportSourceKeys: async () => (server.keys ? new Set(server.keys) : null),
 }))
 
-vi.mock('@/app/stores/use-contact-store', () => {
-  const useContactStore = <T,>(selector: (state: typeof store) => T): T => selector(store)
-  useContactStore.getState = () => store
-  return { useContactStore }
-})
 vi.mock('@/app/stores/use-contact-list-store', () => ({
   useContactListStore: <T,>(selector: (state: { lists: { id: string; name: string; color: string; visible: boolean }[]; activeListId: string }) => T): T =>
     selector({ lists: [{ id: 'default', name: 'Default', color: '#10b981', visible: true }], activeListId: 'default' }),
 }))
-vi.mock('@/app/stores/use-etebase-store', () => ({
-  useEtebaseStore: <T,>(selector: (state: { createCollection: () => Promise<null> }) => T): T => selector({ createCollection: async () => null }),
+vi.mock('@/app/stores/use-label-suggestions-store', () => ({
+  useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
 }))
 
 function readGoogle(): ProviderImportVCard[] {
@@ -71,49 +64,54 @@ vi.mock('../MicrosoftImportButton', () => ({
   ),
 }))
 
-type Payload = { displayName: string; categories: string[]; unknownProperties?: string[] }
-
+const upload = vi.fn<ReturnType<typeof useEtebaseStore.getState>['createItemsBatch']>()
+const payloads = (call: number) => upload.mock.calls[call]![1].map(({ content }) => deserializeContact(content))
 describe('Google contact import: interrupt, retry, re-import', () => {
   beforeEach(() => {
-    store.contacts = []
-    store.importContacts.mockReset()
+    useContactStore.setState({ contacts: [] })
+    useAuthStore.setState({ canWrite: () => true })
+    useEtebaseStore.setState({ account: {} as any, resolveCollectionUid: () => 'default', createItemsBatch: upload })
+    upload.mockReset().mockImplementation(async (_, entries, _list, commit, options) => {
+      commit?.(entries[0]!.tempId, {})
+      options!.fileImport!.onSettled?.(entries.map((_, i) => ({ outcome: i ? 'refused' : 'saved', item: null })))
+      return entries.map((entry, i) => i ? null : entry.tempId)
+    })
     server.keys = new Set()
   })
 
   it('keeps the source key in each contact, retries only the unsaved one, and a re-import adds nothing', async () => {
-    const save = (payloads: Payload[]) => { store.contacts.push(...payloads) }
-    store.importContacts
-      .mockImplementationOnce(async (payloads: Payload[]) => { save([payloads[0]!]); throw new ImportIncompleteError(1, [1], false) })
-      .mockImplementationOnce(async (payloads: Payload[]) => { save(payloads); return payloads.length })
     const onImportComplete = vi.fn()
     renderWithIntl(<ContactImport onImportComplete={onImportComplete} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
     expect(await screen.findByText(/Imported 1 of 2 contacts/)).toBeInTheDocument()
-    const first = store.importContacts.mock.calls[0]![0] as Payload[]
+    const first = payloads(0)
     expect(first.map((p) => p.displayName)).toEqual(['Ann', 'Ann'])
     expect(first[0]!.categories).toEqual(['Family'])
     expect(first.map((p) => importSourceKeyOf(p.unknownProperties))).toEqual(readGoogle().map((c) => c.sourceKey))
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
     await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(1))
-    expect((store.importContacts.mock.calls[1]![0] as Payload[]).map((p) => importSourceKeyOf(p.unknownProperties))).toEqual([readGoogle()[1]!.sourceKey])
-    expect(store.contacts).toHaveLength(2)
+    expect(payloads(1).map((p) => importSourceKeyOf(p.unknownProperties))).toEqual([readGoogle()[1]!.sourceKey])
+    expect(useContactStore.getState().contacts).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(await screen.findByText(/Nothing new to import from Google\. 2 already imported contacts were skipped\./)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Import \d+ contacts$/ })).toBeNull()
-    expect(store.importContacts).toHaveBeenCalledTimes(2)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
+    expect(await screen.findByText('2 contacts already exist')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('2 already imported contacts were skipped.')).toBeInTheDocument()
+    expect(upload).toHaveBeenCalledTimes(2)
   })
 
   it('a contact the server saved without acknowledging is not sent again on retry', async () => {
     const [ann, bob] = readGoogle()
-    store.importContacts.mockImplementationOnce(async () => {
+    upload.mockImplementationOnce(async (_, entries, _list, commit, options) => {
       // Both applied remotely; only Ann's acknowledgement arrived.
       server.keys!.add(ann!.sourceKey).add(bob!.sourceKey)
-      store.contacts.push({ displayName: 'Ann', unknownProperties: ann!.unknownProperties })
-      throw new ImportIncompleteError(1, [1], true)
+      commit?.(entries[0]!.tempId, {})
+      options!.fileImport!.onSettled?.([{ outcome: 'saved', item: {} }, { outcome: 'uncertain', item: {} }])
+      return ['first', null]
     })
     renderWithIntl(<ContactImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
@@ -121,8 +119,9 @@ describe('Google contact import: interrupt, retry, re-import', () => {
     expect(await screen.findByText(/weren't confirmed as saved/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
-    expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
-    expect(store.importContacts).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('1 already imported contact was skipped.')).toBeInTheDocument()
+    expect(upload).toHaveBeenCalledTimes(1)
   })
 
   it('writes nothing when the server cannot be read first', async () => {
@@ -131,7 +130,7 @@ describe('Google contact import: interrupt, retry, re-import', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
     expect(await screen.findByText(/Couldn't check what is already saved/)).toBeInTheDocument()
-    expect(store.importContacts).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
   })
 })
 
@@ -139,8 +138,6 @@ describe('Google contact import after a file selection', () => {
   beforeEach(() => {
     provider.hold = false
     provider.pending = null
-    store.contacts = []
-    store.importContacts.mockReset()
     server.keys = new Set()
   })
 
@@ -178,8 +175,6 @@ describe('Google contact load started before a file selection', () => {
   beforeEach(() => {
     provider.hold = true
     provider.pending = null
-    store.contacts = []
-    store.importContacts.mockReset()
   })
 
   const selectFile = () => fireEvent.change(document.querySelector('input[type="file"]')!, {
@@ -213,8 +208,6 @@ describe('overlapping Google and Microsoft runs', () => {
     provider.hold = true
     provider.pending = null
     microsoft.pending = null
-    store.contacts = []
-    store.importContacts.mockReset()
   })
 
   const selectFile = () => fireEvent.change(document.querySelector('input[type="file"]')!, {

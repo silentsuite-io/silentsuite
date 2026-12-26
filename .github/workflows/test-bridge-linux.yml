@@ -51,6 +51,10 @@ jobs:
         working-directory: bridge
         run: python -m pytest tests/ -v --tb=short
 
+      - name: Check the real SDK's error texts
+        working-directory: bridge
+        run: python scripts/check_sdk_error_texts.py
+
   build:
     name: Build linux-x86_64
     runs-on: ubuntu-22.04

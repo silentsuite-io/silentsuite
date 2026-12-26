@@ -45,7 +45,7 @@ export function holdsSession({ epoch, account, fingerprint, origin, userId }: Ca
 export function openCalendarScope(session: CalendarSession, options: {
   write: boolean
   enabled: () => boolean
-  subscribe: (check: () => void) => () => void
+  subscribe?: (check: () => void) => () => void
 }) {
   const controller = new AbortController()
   const allowed = () => holdsSession(session) && !!session.account.authToken && navigator.onLine
@@ -56,7 +56,7 @@ export function openCalendarScope(session: CalendarSession, options: {
     check()
     if (controller.signal.aborted) throw new DOMException('Calendar session ended', 'AbortError')
   }
-  const unsubscribe = [useEtebaseStore.subscribe(check), useAuthStore.subscribe(check), useSyncStore.subscribe(check), options.subscribe(check)]
+  const unsubscribe = [useEtebaseStore.subscribe(check), useAuthStore.subscribe(check), useSyncStore.subscribe(check), ...(options.subscribe ? [options.subscribe(check)] : [])]
   window.addEventListener('offline', check)
   check()
   return {

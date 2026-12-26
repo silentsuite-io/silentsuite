@@ -2,8 +2,9 @@
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -15,7 +16,7 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
-import { formatDate } from '@/app/lib/date'
+import { formatDate, formatEventTimeInput } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
 import { currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
 import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
@@ -30,6 +31,9 @@ import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
+import { TimeInput } from '@/app/components/time-input'
+import { NotificationPrompt } from '@/app/components/notification-prompt'
+import { isRepeatingTask, requiresTimedDue, taskAlarmBlocks, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
 
 // ── Priority config ──
@@ -74,6 +78,9 @@ type Translate = ReturnType<typeof useTranslations>
 
 const STATUS_OPTIONS: TaskStatus[] = ['needs-action', 'in-process', 'completed', 'cancelled']
 
+// Minutes before the due time; '' is no reminder.
+const TASK_REMINDERS = ['0', '15', '60', '1440', '']
+
 // ── Helpers ──
 
 /**
@@ -104,6 +111,13 @@ function formatDueDate(t: Translate, date: Date, closed = false, now: Date = new
   if (diffDays < -1 && !closed) return t('daysOverdue', { count: Math.abs(diffDays) })
   if (diffDays >= 2 && diffDays <= 6) return t('inDays', { count: diffDays })
   return formatDate(date, 'system', { month: 'short', day: 'numeric' })
+}
+
+/** The due day with its time, if it has one. A task overdue for days shows only how many. */
+function dueLabel(t: Translate, task: Task, timeFormat: string, closed: boolean, now: Date = new Date()): string {
+  const day = formatDueDate(t, task.due_date!, closed, now)
+  const time = taskTime(task.due_date, task.due_ical)
+  return time && (closed || dueDayOffset(task.due_date!, now) >= -1) ? `${day} ${formatEventTimeInput(time, timeFormat)}` : day
 }
 
 function dueDateColor(date: Date, closed = false, now: Date = new Date()): string {
@@ -516,6 +530,13 @@ const MOVE_ERRORS: Record<Exclude<TaskMoveOutcome, 'moved' | 'kept-both'>, strin
   'copy-unknown': 'moveUnconfirmed',
 }
 
+// Adding DTSTART changes the recurrence anchor. Even copying the due time can move the
+// series to another weekday and leave its exclusions and moved occurrences behind.
+function replacesTimedDueAnchor(task: Task | undefined, start: string | null, original: string) {
+  return !!start && start !== original && !task?.start_date && isRepeatingTask(task)
+    && !!taskTime(task?.due_date, task?.due_ical)
+}
+
 function TaskDialog({
   mode,
   task,
@@ -537,6 +558,7 @@ function TaskDialog({
   const dialogRef = useRef<HTMLDivElement>(null)
   const t = useTranslations('Labels')
   const tp = useTranslations('TasksPage')
+  const tr = useTranslations('CalendarEditorReminders')
 
   // Focus trap: keep Tab cycling within the dialog
   useFocusTrap(dialogRef)
@@ -550,7 +572,14 @@ function TaskDialog({
   // An ISO day, '' for none, or null while the typed date is not valid (Save waits for a valid one).
   const [startDate, setStartDate] = useState<string | null>(dateInputValue(task?.start_date))
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
-  const datesValid = startDate !== null && dueDate !== null
+  // Null while the typed time cannot be read, like the dates.
+  const [dueTime, setDueTime] = useState<string | null>(taskTime(task?.due_date, task?.due_ical))
+  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
+  const repeating = isRepeatingTask(task)
+  // Minutes before the due time, '' for none, null for reminders set in another app.
+  const [reminder, setReminder] = useState(() => taskReminder(task))
+  const [reminderChosen, setReminderChosen] = useState(dueTime !== '')
   const [priority, setPriority] = useState<Priority | undefined>(task ? task.priority : 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? (task?.completed ? 'completed' : 'needs-action'))
   const [percentComplete, setPercentComplete] = useState(task?.percent_complete ?? (task?.completed ? 100 : 0))
@@ -571,6 +600,16 @@ function TaskDialog({
   const showLists = mode === 'create'
     || (canWrite && moveLists.length > 1 && moveLists.some((list) => list.id === currentListId))
   const linked = useTaskStore((s) => task !== undefined && hasTaskRelation(task, s.tasks))
+  // `task` is what the dialog opened with; this one follows changes synced meanwhile.
+  const current = useTaskStore((s) => s.tasks.find((t) => t.id === task?.id)) ?? task
+  const currentAlarms = taskAlarmBlocks(current)
+  const alarmsChanged = JSON.stringify(currentAlarms) !== JSON.stringify(taskAlarmBlocks(task))
+  const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
+  const timedStart = startPresent && requiresTimedDue(current)
+  const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
+  // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
+  const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
+  const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
   // After a copy whose upload was not answered, another try could add a second one.
   const [copyUnknown, setCopyUnknown] = useState(false)
   const keepsList = mode === 'edit' && (linked || copyUnknown)
@@ -587,6 +626,8 @@ function TaskDialog({
     description: task?.description ?? '',
     start: dateInputValue(task?.start_date),
     due: dateInputValue(task?.due_date),
+    dueTime: taskTime(task?.due_date, task?.due_ical),
+    reminder: taskReminder(task),
     priority: task?.priority,
     status: task?.status ?? (task?.completed ? 'completed' : 'needs-action'),
     percentComplete: task?.percent_complete ?? (task?.completed ? 100 : 0),
@@ -594,7 +635,9 @@ function TaskDialog({
     url: task?.url ?? '',
     categories: [...(task?.categories ?? [])],
   })
-  // Keep the submitted draft open until a create or bundled edit settles.
+  /** The version of the task the person has seen: as opened, or as a message here pointed out. */
+  const seen = useRef(task)
+  // Keep the submitted draft open until it is saved.
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
@@ -627,10 +670,15 @@ function TaskDialog({
 
   const handleSave = useCallback(async () => {
     const trimmed = title.trim()
-    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null) return
+    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || !datesValid) return
 
-    const parsedStart = parseDateInput(startDate)
-    const parsedDue = parseDateInput(dueDate)
+    const was = opened.current
+    if (replacesTimedDueAnchor(current, startDate, was.start)) return
+    const time = dueDate ? dueTime ?? '' : ''
+    const dates = taskDatesPatch({ start: startDate, due: dueDate, dueTime: time }, was, mode === 'edit' ? current : undefined)
+    // A reminder follows the due time, so it goes when the time is removed. A task that had no time
+    // keeps what it was opened with: one chosen for a time that was cleared again is not saved.
+    const nextReminder = time ? reminder : was.dueTime && reminder !== null ? '' : was.reminder
     const progress = normalizeTaskProgress(status, percentComplete)
 
     if (mode === 'create') {
@@ -642,10 +690,8 @@ function TaskDialog({
         await createTask({
           title: trimmed,
           description,
-          start_date: parsedStart,
-          start_ical: dateSource(startDate),
-          due_date: parsedDue,
-          due_ical: dateSource(dueDate),
+          ...dates,
+          ...(time && nextReminder ? { unknownComponents: withTaskReminder(undefined, nextReminder) } : {}),
           priority,
           status,
           ...progress,
@@ -663,16 +709,13 @@ function TaskDialog({
       onClose()
       return
     } else if (task) {
-      const was = opened.current
       const categoriesChanged = categories.length !== was.categories.length
         || categories.some((category, index) => category !== was.categories[index])
       const patch: Partial<Task> = {
         ...(trimmed !== was.title.trim() ? { title: trimmed } : {}),
         ...(description !== was.description ? { description } : {}),
-        // A date field only holds the day, so resending an untouched date would replace its
-        // original time and time zone. Send a date only when it was changed or cleared.
-        ...(startDate !== was.start ? { start_date: parsedStart, start_ical: dateSource(startDate) } : {}),
-        ...(dueDate !== was.due ? { due_date: parsedDue, due_ical: dateSource(dueDate) } : {}),
+        ...dates,
+        ...(!alarmsChanged && nextReminder !== null && nextReminder !== was.reminder ? { unknownComponents: withTaskReminder(current, nextReminder) } : {}),
         ...(priority !== was.priority ? { priority } : {}),
         // Status, completion and progress are sent together, and only when one of them changed.
         ...(status !== was.status || percentComplete !== was.percentComplete ? { status, ...progress } : {}),
@@ -701,29 +744,41 @@ function TaskDialog({
         return
       }
       if (Object.keys(patch).length > 0) {
-        if (isAndroidBundle) {
-          dialogRef.current?.focus()
-          setSaving(true)
-          setSaveError(null)
-          let saved = false
-          try {
-            saved = Boolean(await updateTask(task.id, patch))
-          } catch {
-            // Access or the session can change before the save starts.
-          }
-          if (!saved) {
-            setSaving(false)
-            setSaveError(tp('saveFailed'))
-            return
-          }
-        } else {
-          void updateTask(task.id, patch)
+        const live = () => useTaskStore.getState().tasks.find((entry) => entry.id === task.id)
+        const current = live()
+        // Adding or clearing a due time also converts the synced start between a
+        // date and midnight. Ignore that format change only if the start stays put.
+        const edited = { ...patch }
+        if (startDate === was.start && current?.start_date && patch.start_date?.getTime() === current.start_date.getTime()) {
+          delete edited.start_ical
+        }
+        if (current && changedSinceOpened(seen.current ?? task, current, edited)) {
+          seen.current = current
+          setSaveError(tp('changedElsewhere'))
+          return
+        }
+        dialogRef.current?.focus()
+        setSaving(true)
+        setSaveError(null)
+        let saved = false
+        let changed = false
+        try {
+          saved = Boolean(await updateTask(task.id, patch, () => { changed = true }))
+        } catch {
+          // Access or the session can change before the save starts.
+        }
+        if (!saved) {
+          setSaving(false)
+          if (changed) seen.current = live() ?? seen.current
+          setSaveError(tp(!live() ? 'deletedElsewhere' : changed ? 'changedElsewhere' : 'saveFailed'))
+          return
         }
       }
     }
     onClose()
-  }, [title, saving, canWrite, description, startDate, dueDate, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, createTask, updateTask, moveTask, onClose, tp])
+  }, [title, saving, canWrite, datesValid, alarmsChanged, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
+  const invalidSeriesStart = replacesTimedDueAnchor(current, startDate, opened.current.start)
   if (typeof document === 'undefined') return null
 
   // Rendered into the body: the page's `main` is its own stacking context, so
@@ -750,7 +805,7 @@ function TaskDialog({
             </span>
             <button
               onClick={handleSave}
-              disabled={!title.trim() || saving || !canWrite || !datesValid}
+              disabled={!title.trim() || saving || !canWrite || !datesValid || invalidSeriesStart}
               className="shrink-0 rounded-md bg-emerald-700 px-3 py-1 max-md:min-h-[44px] text-sm font-medium text-white hover:bg-emerald-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               title={!canWrite ? readOnlyTitle : undefined}
             >
@@ -784,7 +839,7 @@ function TaskDialog({
             />
 
             {/* Dates */}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
               <label className="flex items-center gap-3">
                 <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                 <span className="sr-only">{tp('startDate')}</span>
@@ -799,21 +854,75 @@ function TaskDialog({
                   />
                 </div>
               </label>
-              <label className="flex items-center gap-3">
+              <div className="flex items-center gap-3">
                 <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
-                <span className="sr-only">{tp('dueDate')}</span>
                 <div className="flex flex-1 items-center gap-2">
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
                     value={dueDate}
-                    onChange={setDueDate}
+                    onChange={(day) => {
+                      setDueDate(day)
+                      // The time field goes with the date, and unreadable text in it must not block Save.
+                      if (day === '') setDueTime((time) => time ?? '')
+                    }}
                     aria-label={tp('dueDate')}
                     containerClassName="flex-1"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  {showTime && (
+                    <TimeInput
+                      value={dueTime}
+                      onChange={(time) => {
+                        setDueTime(time)
+                        // The first time given to a task comes with a reminder.
+                        if (time && !reminderChosen) {
+                          setReminderChosen(true)
+                          if (reminder === '') setReminder('0')
+                        }
+                      }}
+                      required={repeating || timedStart}
+                      placeholder={tp('time')}
+                      aria-label={tp('dueTime')}
+                      className={`${timeFormat === '24h' ? 'w-16' : 'w-24'} shrink-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 aria-[invalid]:border-red-500`}
+                    />
+                  )}
                 </div>
-              </label>
+              </div>
             </div>
+            {invalidSeriesStart && (
+              <p role="alert" className="text-sm text-[rgb(var(--danger-text))]">{tp('seriesStartConflict')}</p>
+            )}
+
+            {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null || alarmsChanged ? (
+              <div className="flex items-center gap-3 text-sm text-[rgb(var(--muted))]">
+                <Bell className="h-4 w-4 shrink-0" />
+                {currentAlarms.length ? tp('reminderKept') : tp('noReminder')}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-3">
+                  <Bell className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
+                  <select
+                    value={reminder}
+                    onChange={(e) => { setReminderChosen(true); setReminder(e.target.value) }}
+                    aria-label={tp('reminder')}
+                    className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    {TASK_REMINDERS.concat(TASK_REMINDERS.includes(reminder) ? [] : reminder).map((option) => (
+                      <option key={option} value={option}>
+                        {option === '' ? tp('noReminder')
+                          : option === '0' ? tp('atDueTime')
+                            : option === '60' ? tr('hourBefore')
+                              : option === '1440' ? tr('dayBefore')
+                                : Number(option) % 1440 === 0 ? tr('daysBefore', { count: Number(option) / 1440 })
+                                  : tr('minutesBefore', { count: Number(option) })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {reminder !== '' && <NotificationPrompt />}
+              </>
+            ))}
 
             {/* Status and progress */}
             <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -1107,6 +1216,7 @@ type UnsavedText = { sent: string; replaced: string; refused?: boolean }
 
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
+  const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const updateTask = useTaskStore((s) => s.updateTask)
   const deleteTask = useTaskStore((s) => s.deleteTask)
   const toggleComplete = useTaskStore((s) => s.toggleComplete)
@@ -1287,7 +1397,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
-                  {formatDueDate(tp, task.due_date, closed, now)}
+                  {dueLabel(tp, task, timeFormat, closed, now)}
                 </span>
               )}
               {task.priority && (
@@ -1304,7 +1414,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         <div className="flex items-center gap-2 shrink-0 max-md:gap-1.5 max-md:min-w-0">
           {task.due_date && !expanded && (
             <span className={`text-xs max-md:hidden ${dueDateColor(task.due_date, closed, now)}`}>
-              {formatDueDate(tp, task.due_date, closed, now)}
+              {dueLabel(tp, task, timeFormat, closed, now)}
             </span>
           )}
           {!expanded && task.priority && (
@@ -1349,12 +1459,23 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       {expanded && (
         <div className="border-t border-[rgb(var(--border))] px-3 py-3 space-y-3">
           <div className="flex items-center gap-4 flex-wrap">
-            <DateInput
-              value={task.due_date}
-              onChange={(iso) => canWrite && updateTask(task.id, { due_date: parseDateInput(iso), due_ical: dateSource(iso) })}
-              disabled={!canWrite}
-              disabledTitle={readOnlyTitle}
-            />
+            {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
+              <button type="button" className="text-xs underline" disabled={!canWrite}
+                title={canWrite ? undefined : readOnlyTitle} onClick={() => onEdit(task)}>
+                {task.due_date ? formatDate(task.due_date, 'system', { dateStyle: 'medium' }) : tp('taskDueDate')}
+              </button>
+            ) : (
+              <DateInput
+                value={task.due_date}
+                onChange={(iso) => {
+                  if (!canWrite) return
+                  const was = { start: dateInputValue(task.start_date), due: dateInputValue(task.due_date), dueTime: taskTime(task.due_date, task.due_ical) }
+                  updateTask(task.id, taskDatesPatch({ ...was, due: iso }, was, task))
+                }}
+                disabled={!canWrite}
+                disabledTitle={readOnlyTitle}
+              />
+            )}
             <PrioritySelector
               value={task.priority}
               onChange={(p) => canWrite && updateTask(task.id, { priority: p })}

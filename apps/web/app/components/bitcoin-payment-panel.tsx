@@ -238,7 +238,7 @@ export default function BitcoinPaymentPanel({
             </button>
           </div>
 
-          <a href={session.checkoutUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-navy-100">
+          <a href={session.checkoutUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-[rgb(var(--muted))]/20">
             {externalCheckoutLabel}<ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>

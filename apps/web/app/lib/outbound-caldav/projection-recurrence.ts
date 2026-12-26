@@ -143,8 +143,10 @@ export function ruleStarts(
   if (untilValue) {
     until = civilValue(untilValue)
     const form = observance || seed.form === 'zoned' ? 'utc' : seed.form
-    requireValid(until.form === form)
-    const absolute = form === 'utc'
+    // Some exporters end a timed series with an inclusive local calendar date.
+    if (!observance && until.form === 'date') until.wall += DAY - 1000
+    else requireValid(until.form === form)
+    const absolute = until.form === 'utc'
     requireValid((absolute ? toInstant(seed.wall) : seed.wall) <= until.wall)
     upper = Math.min(upper, until.wall + (absolute ? OFFSET_MARGIN : 0))
     rule.delete('UNTIL')

@@ -82,6 +82,20 @@ internal class CalendarWakeRuns(private val context: Context, private val accoun
         return runs()[count - 1]
     }
 
+    /**
+     * Ends the calendar syncs Android still owes the new account. One that failed before the stand-in server was set
+     * up is retried 30 seconds later, often together with a wake held back by the same delay. Such a sync is allowed
+     * to list the server before the wake's own sync, which then rightly reuses that list, and to start Notes.
+     */
+    fun dropOwedSyncs() {
+        ContentResolver.cancelSync(account, CalendarContract.AUTHORITY)
+        // Android cancels on its own thread, and first starts a sync whose turn had already come.
+        SystemClock.sleep(500)
+        await("the owed syncs to end") {
+            !ContentResolver.isSyncActive(account, CalendarContract.AUTHORITY) && all.none { it.thread.isAlive }
+        }
+    }
+
     fun awaitEnded(what: String, run: Run) = await("$what to end") { !run.thread.isAlive }
 
     /** Android decides when: it can defer a sync by 10 seconds behind another one of the same account. */

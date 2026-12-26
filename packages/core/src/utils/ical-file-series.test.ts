@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseVCalendar } from './ical-parser.js';
+import { itemKey, parseVCalendar, storedItemKey } from './ical-parser.js';
 
 const master = ['BEGIN:VEVENT', 'UID:series', 'DTSTART:20261117T100000Z', 'DTEND:20261117T110000Z', 'RRULE:FREQ=DAILY;COUNT=3', 'STATUS:CONFIRMED', 'TRANSP:TRANSPARENT', 'END:VEVENT'];
 const moved = ['BEGIN:VEVENT', 'UID:series', 'RECURRENCE-ID:20261118T100000Z', 'DTSTART:20261118T120000Z', 'DTEND:20261118T130000Z', 'X-KEPT:value', 'END:VEVENT'];
@@ -17,6 +17,16 @@ describe('file recurrence units', () => {
     expect(events).toHaveLength(2);
     expect(events[0]?.unknownProperties).toContain('RECURRENCE-ID:20261118T100000Z');
     expect(events[1]?.status).toBe('CANCELLED');
+  });
+  it('keeps distinct source slots for detached dates that lose their recurrence ID', () => {
+    const day = ['DTSTART;VALUE=DATE:20261120', 'DTEND;VALUE=DATE:20261121', 'END:VEVENT'];
+    const file = calendar([...moved.slice(0, 3), ...day], [...cancelled.slice(0, 3), ...day]);
+    const events = parseVCalendar(file, { keepMissingUid: true });
+    expect(events.map(event => event.uid)).toEqual(['', '']);
+    expect(events.map(event => event.detachedSource)).toEqual(['series\n20261118T100000Z', 'series\n20261119T100000Z']);
+    const [withoutUid] = parseVCalendar(calendar([moved[0]!, moved[2]!, ...day]), { keepMissingUid: true });
+    expect(withoutUid?.detachedSource).toBeUndefined();
+    expect(parseVCalendar(file).every(event => event.uid && event.uid !== 'series')).toBe(true);
   });
   it('rejects an entire unit with an undefined zone only in its override', () => {
     const bad = moved.map(line => line.replace('RECURRENCE-ID:', 'RECURRENCE-ID;TZID=Custom/Missing:'));
@@ -67,5 +77,23 @@ describe('file recurrence units', () => {
     const events = parseVCalendar(calendar(master, master, moved));
     expect(events).toHaveLength(2);
     expect(events.every(event => event.importError)).toBe(true);
+  });
+});
+
+describe('item keys', () => {
+  it('gives a stored event the key of the same event in a file', () => {
+    for (const blocks of [[master, moved, cancelled], [moved], [cancelled]]) {
+      const [event] = parseVCalendar(calendar(...blocks));
+      expect(storedItemKey(calendar(...blocks), 'VEVENT')).toBe(itemKey(event!));
+    }
+    expect(storedItemKey(calendar(moved, master), 'VEVENT')).toBe('series');
+    expect(storedItemKey(calendar(moved), 'VEVENT')).not.toBe(storedItemKey(calendar(cancelled), 'VEVENT'));
+    expect(storedItemKey(master.join('\r\n'), 'VEVENT')).toBe('series');
+    expect(storedItemKey('not a calendar', 'VEVENT')).toBeNull();
+  });
+  it('leaves a missing UID empty only when asked', () => {
+    const source = calendar(master.filter((line) => !line.startsWith('UID')));
+    expect(parseVCalendar(source, { keepMissingUid: true })[0]?.uid).toBe('');
+    expect(parseVCalendar(source)[0]?.uid).toBeTruthy();
   });
 });

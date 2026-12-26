@@ -11,6 +11,9 @@ import { readOutstanding } from '@/app/lib/offline-queue'
 import { contactSource } from '@/app/lib/contact-source'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { ImportIncompleteError, ImportReconcileFailedError, type ImportPositionOutcome } from '@/app/lib/import-outcome'
+import { serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
+import { importSourceKeyOf, importSourceKeys, importSourceLine } from '@/app/lib/google-import/source-key'
+import type { ImportChoice } from '@/app/components/import/use-import-choice'
 import type { ImportFacts } from '@/app/lib/import-report'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { showErrorToast } from '@/app/stores/use-toast-store'
@@ -20,6 +23,7 @@ import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-sto
 interface NewContact {
   /** The vCard UID to keep (file imports); a fresh one is generated when absent. */
   uid?: string
+  sourceKey?: string
   displayName: string
   name?: Partial<Contact['name']>
   phones?: Contact['phones']
@@ -70,7 +74,7 @@ interface ContactActions {
   /** Publishes only a server-confirmed create, in its origin account. */
   createContact: (contact: NewContact) => Promise<CreateContactResult>
   /** Resolves true once the edit is saved remotely or sealed into custody. */
-  updateContact: (id: string, patch: Partial<Contact>) => Promise<boolean>
+  updateContact: (id: string, patch: Partial<Contact>, mode?: 'import') => Promise<boolean>
   canWriteContact: (contact: Contact) => boolean
   setContactFavorite: (id: string, value: boolean) => Promise<boolean>
   /** Removes the contact only after the server delete is accepted; resolves false otherwise. */
@@ -179,8 +183,11 @@ function saveStateOf(ledger: ContactLedger | undefined): ContactSaveState | unde
  */
 const pendingCreates = new Map<string, { accountEpoch: number; record: StoredContact }>()
 
-/** File contact import only: progress and the count of cards already on the server. */
+/** File and provider imports share the destination lock and position-based retry handling. */
 export interface FileImportOptions {
+  ask?: (count: number) => Promise<ImportChoice | null>
+  onCopy?: (position: number, uid: string) => void
+  onUnavailable?: (count: number) => void
   onProgress?: (saved: number, total: number) => void
   onSkipped?: (count: number) => void
 }
@@ -361,9 +368,8 @@ export function resetContactLifecycle(): void {
 export const useContactStore = create<ContactState & ContactActions>()(
     (set, get) => {
       /**
-       * Imports contacts read from a file. Fixes the account and the concrete destination before
-       * reading what is already saved there, leaves out cards whose UID is on the server, and
-       * uploads the rest with bounded, retried requests. Outcomes keep original positions.
+       * Fix the account and destination before checking vCard UIDs or provider keys.
+       * Hold the lock through the choice and uploads. Outcomes keep original positions.
        */
       const importFileContacts = async (newContacts: NewContact[], options: FileImportOptions, facts?: ImportFacts): Promise<number> => {
         const accountEpoch = getAccountEpoch()
@@ -381,7 +387,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
           listId,
           positions,
           collectionUid: etebase.account ? etebase.resolveCollectionUid('contacts', listId) : null,
-          onServer: new Set<string>(),
+          matches: new Map<string, { id: string; revision: string | null } | null>(),
         }))
         const incomplete = (): never => {
           const unsaved = outcomes.flatMap((outcome, position) => (outcome === 'notSent' || outcome === 'refused' || outcome === 'uncertain' ? [position] : []))
@@ -402,33 +408,100 @@ export const useContactStore = create<ContactState & ContactActions>()(
           if (!etebase.account) return incomplete()
           const { serializeContact, deserializeContact, savedRevisionOf } = await import('@silentsuite/core')
           if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+          const provider = newContacts.some(contact => contact.sourceKey !== undefined)
+          const keyOf = (contact: NewContact) => provider ? contact.sourceKey : contact.uid
+          const matches = new Set<number>()
           for (const target of targets) {
             if (!target.collectionUid) continue
-            const onServer = await useEtebaseStore.getState().readCollectionVCardUids('contacts', target.collectionUid, facts)
+            // A provider source is unique across lists. Matching another list can prevent
+            // a duplicate, but never authorizes a write outside the selected destination.
+            const record = (key: string, id: string, revision: string | null, list = target.collectionUid) => {
+              target.matches.set(key, target.matches.has(key) || list !== target.collectionUid ? null : { id, revision })
+            }
+            const known = provider
+              ? await serverImportSourceKeys('contacts', record)
+              : await useEtebaseStore.getState().readCollectionUids('contacts', target.collectionUid, facts, record)
             if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
-            if (!onServer) throw new ImportReconcileFailedError()
-            target.onServer = onServer
-          }
-          let skipped = 0
-          for (const target of targets) {
-            // A destination that vanished during the read has nothing to match; its cards stay not sent.
-            if (!target.collectionUid || useEtebaseStore.getState().resolveCollectionUid('contacts', target.collectionUid) !== target.collectionUid) continue
+            if (!known) throw new ImportReconcileFailedError()
+            if (provider) for (const key of importSourceKeys(get().contacts)) known.add(key)
+            if (useEtebaseStore.getState().resolveCollectionUid('contacts', target.collectionUid) !== target.collectionUid) continue
             for (const position of target.positions) {
-              const uid = newContacts[position]!.uid
-              if (!uid || !target.onServer.has(uid)) continue
-              outcomes[position] = 'skipped'
-              skipped++
-              uncertainFileImports.delete(uncertainKey(accountEpoch, target.collectionUid, uid))
+              const key = keyOf(newContacts[position]!)
+              if (key && known.has(key)) matches.add(position)
             }
           }
+          const choice = matches.size && options.ask ? await options.ask(matches.size) : 'skip'
+          if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+          if (choice === null) throw Object.assign(new Error('Import cancelled'), { name: 'ContactImportCancelledError' })
+          if (!useAuthStore.getState().canWrite()) return incomplete()
+          const copies = new Map<number, string>()
+          let skipped = 0
+          let unavailable = 0
+          let savedBefore = 0
+          for (const target of targets) {
+            const collection = target.collectionUid
+            if (!collection) continue
+            for (const position of target.positions) {
+              if (!matches.has(position)) continue
+              const state = useEtebaseStore.getState()
+              if (state.resolveCollectionUid('contacts', collection) !== collection) break
+              const input = newContacts[position]!
+              if (!provider && input.uid) uncertainFileImports.delete(uncertainKey(accountEpoch, collection, input.uid))
+              if (choice === 'skip') {
+                outcomes[position] = 'skipped'
+                skipped++
+              } else if (choice === 'add') {
+                // A provider card already has a fresh UID assigned to this preview.
+                if (!provider) {
+                  const uid = crypto.randomUUID()
+                  copies.set(position, uid)
+                  options.onCopy?.(position, uid)
+                }
+              } else {
+                const key = keyOf(input)!
+                const remote = target.matches.get(key)
+                const local: StoredContact[] = get().contacts.filter(contact => provider
+                  ? importSourceKeyOf(contact.unknownProperties) === key
+                  : contact.uid === key && state.resolveCollectionUid('contacts', contact.listId) === collection)
+                const base = local[0]
+                if (!remote?.revision || local.length !== 1 || !base || base.id !== remote.id || base.revision !== remote.revision ||
+                    state.resolveCollectionUid('contacts', base.listId) !== collection ||
+                    (state.itemCollectionMap.get(base.id) ?? collection) !== collection || !get().canWriteContact(base) ||
+                    liveLedger(base.id) || getContactOwner(base.id)) {
+                  unavailable++
+                  continue
+                }
+                const replacement = buildContact({ ...input, uid: base.uid, listId: base.listId }, base.id, base.created_at)
+                // A vCard export may have dropped the provider metadata. Keep the link
+                // so the next provider import still recognizes this same contact.
+                const source = importSourceKeyOf(base.unknownProperties)
+                if (source && !importSourceKeyOf(replacement.unknownProperties)) {
+                  replacement.unknownProperties = [...(replacement.unknownProperties ?? []), importSourceLine(source)]
+                }
+                // Clear optional fields absent from the replacement, including an old photo.
+                const saved = await get().updateContact(base.id, {
+                  departments: undefined, unknownProperties: undefined, birthdayIsText: false,
+                  photoSourceLine: undefined, photoIsUri: undefined, ...replacement,
+                }, 'import')
+                if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+                if (!saved) {
+                  outcomes[position] = 'uncertain'
+                  return incomplete()
+                }
+                outcomes[position] = 'saved'
+                set({ fileImport: { saved: ++savedBefore, total: newContacts.length } })
+                options.onProgress?.(savedBefore, newContacts.length)
+              }
+            }
+          }
+          if (unavailable) options.onUnavailable?.(unavailable)
           if (skipped > 0) options.onSkipped?.(skipped)
           const total = outcomes.filter((outcome) => outcome !== 'skipped').length
           // The count drops skipped cards now, not only once the first batch is encrypted.
           if (skipped > 0) set({ fileImport: { saved: 0, total } })
-          let savedBefore = 0
           const now = new Date()
           for (const target of targets) {
-            const positions = target.positions.filter((position) => outcomes[position] !== 'skipped')
+            const positions = target.positions.filter(position => choice === 'add' || !matches.has(position))
             // A destination that vanished during the read gets nothing sent.
             if (positions.length === 0 || !target.collectionUid) continue
             if (useEtebaseStore.getState().resolveCollectionUid('contacts', target.collectionUid) !== target.collectionUid) continue
@@ -437,7 +510,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
             const drafts = positions.map((position, index) => {
               const input = newContacts[position]!
               const tempId = crypto.randomUUID()
-              const built = buildContact(input, tempId, now)
+              const built = buildContact({ ...input, uid: copies.get(position) ?? input.uid }, tempId, now)
               const entry = uncertainFileImports.get(uncertainKey(accountEpoch, collectionUid, built.uid))
               if (entry) replay.set(index, entry.item)
               // A replay uploads its original payload, so the record shows that payload.
@@ -604,7 +677,8 @@ export const useContactStore = create<ContactState & ContactActions>()(
        * photo fields are never sealed; a favorite alone may be. Saves of one
        * contact dispatch in order.
        */
-      const saveContact = async (id: string, patch: Partial<Contact>, sealIntent?: 'favorite'): Promise<boolean> => {
+      const saveContact = async (id: string, patch: Partial<Contact>, mode?: 'favorite' | 'import'): Promise<boolean> => {
+        const sealIntent = mode === 'favorite' ? mode : undefined
         const accountEpoch = getAccountEpoch()
         const guard = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
         if (!guard) return false
@@ -623,7 +697,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
         const draft: StoredContact = { ...base, ...patch, updated_at: new Date(), revision: null }
         // The base's stored text is not this draft's text.
         delete draft[contactSource]
-        if ('photoUrl' in patch) {
+        if ('photoUrl' in patch && mode !== 'import') {
           delete draft.photoSourceLine
           delete draft.photoIsUri
         }
@@ -667,7 +741,9 @@ export const useContactStore = create<ContactState & ContactActions>()(
           if (!isCurrentAccountEpoch(accountEpoch)) return false
           if (outcome === 'remote' && savedEtag) settleGeneration(id, generation, { kind: 'remote', etag: savedEtag, draft })
           else if (outcome === 'queued') settleGeneration(id, generation, { kind: 'queued', text: content })
-          else if (refused) settleGeneration(id, generation, { kind: 'refused' }, star)
+          // An import keeps its unsaved card in the retry preview. Do not also leave
+          // a refused replacement over the original contact, blocking a later retry.
+          else if (refused && mode !== 'import') settleGeneration(id, generation, { kind: 'refused' }, star)
           else settleGeneration(id, generation, { kind: 'failed', base }, star)
           if (outcome === false) {
             if (offlineFavorite) showErrorToast('Connect to the internet to change Favorites.')
@@ -736,9 +812,9 @@ export const useContactStore = create<ContactState & ContactActions>()(
         return persist()
       },
 
-      updateContact: async (id: string, patch: Partial<Contact>) => {
+      updateContact: async (id, patch, mode) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
-        return saveContact(id, patch)
+        return saveContact(id, patch, mode)
       },
 
       canWriteContact: (contact: Contact) => {

@@ -3,7 +3,6 @@ export function ChangeLoginEmail() { return null }
 export function DeleteAccountSection() { return null }
 export function BrowserExperiments() { return null }
 export function LanguageSetting() { return null }
-export function ExternalSharingSetting() { return null }
 export function SharingTabs() { return null }
 export function ExternalSharingPublisher() { return null }
 export function ExternalSharingPage() { return null }

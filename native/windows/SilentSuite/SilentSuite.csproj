@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <!-- Windows 10 21H2, the oldest build of the 1904x family that Microsoft and .NET 10 still
+         support (LTSC 2021). Windows 10 22H2 runs the same system files. -->
+    <TargetPlatformMinVersion>10.0.19044.0</TargetPlatformMinVersion>
+    <RootNamespace>SilentSuite</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- Carry .NET and the Windows App SDK in the app folder, so nothing is installed machine-wide. -->
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\SilentSuite.ico</ApplicationIcon>
+    <Product>SilentSuite</Product>
+    <Company>SilentSuite</Company>
+    <Version>0.0.1</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only the WinUI component. The Microsoft.WindowsAppSDK umbrella package would also ship
+         its AI, machine-learning, search and widget parts, which this app does not use. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Core\SilentSuite.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\SilentSuite.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\SilentSuite.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

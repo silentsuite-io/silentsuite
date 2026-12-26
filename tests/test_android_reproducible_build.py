@@ -267,6 +267,34 @@ def conscrypt_gradle_fixture(directory: Path, *, with_anchor: bool = True) -> Pa
     return android / "build.gradle"
 
 
+def test_conscrypt_ci_mirrors_plugin_classpath_and_build_dependencies(tmp_path: Path):
+    mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+    patch = block_containing(read(CONSCRYPT_SCRIPT), "gradlePluginPortal()")
+    logic = tmp_path / "build-logic"
+    logic.mkdir()
+    root_settings = tmp_path / "settings.gradle"
+    root_settings.write_text(
+        "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n"
+        "dependencyResolutionManagement { repositories { google(); mavenCentral() } }\n",
+        encoding="utf-8",
+    )
+    build = logic / "build.gradle.kts"
+    build.write_text("repositories { mavenCentral(); google(); gradlePluginPortal() }", encoding="utf-8")
+
+    result = run_block(patch, str(tmp_path))
+    assert result.returncode == 0, result.stderr
+    settings = logic / "settings.gradle"
+    plugins = read(settings)
+    assert plugins.index("pluginManagement") < plugins.index(mirror) < plugins.index("gradlePluginPortal()")
+    assert read(root_settings).count(f"google(); {mirror}; mavenCentral()") == 2
+    assert f"{mirror}; mavenCentral(); google(); gradlePluginPortal()" in read(build)
+
+    # Never overwrite plugin resolution rules added by a future upstream release.
+    settings.write_text("upstream", encoding="utf-8")
+    assert run_block(patch, str(tmp_path)).returncode != 0
+    assert read(settings) == "upstream"
+
+
 def test_conscrypt_build_patches_both_java_toolchains_to_jdk17(tmp_path: Path):
     patch = block_containing(read(CONSCRYPT_SCRIPT), "cFlags '-fvisibility=hidden',")
     conscrypt_gradle_fixture(tmp_path)
@@ -795,6 +823,7 @@ def test_etebase_rs_redirect_leaves_both_files_alone_when_it_refuses(tmp_path: P
 ETEBASE_FIX_MARKER = b"Got an invalid chunk index"
 ETEBASE_MAC_EXPORT = b"Java_com_etebase_client_CollectionCrypto_do_1calculateMac"
 REBUILT = ETEBASE_FIX_MARKER + b" " + ETEBASE_MAC_EXPORT
+SYNC_LIBRARY = "libsilentsuite_sync_jni.so"
 
 
 def etebase_repack_fixture(tmp_path: Path, rebuilt: dict[str, bytes]) -> tuple[Path, Path, Path]:
@@ -807,6 +836,7 @@ def etebase_repack_fixture(tmp_path: Path, rebuilt: dict[str, bytes]) -> tuple[P
     for abi, payload in rebuilt.items():
         (native / "jni" / abi).mkdir(parents=True)
         (native / "jni" / abi / "libetebase_android.so").write_bytes(payload)
+        (native / "jni" / abi / SYNC_LIBRARY).write_bytes(b"sync " + abi.encode())
     return original, native, tmp_path / "out.aar"
 
 
@@ -817,13 +847,39 @@ def test_etebase_repack_replaces_every_shipped_copy_with_a_fixed_one(tmp_path: P
         tmp_path, {abi: b"elf " + abi.encode() + b" " + REBUILT for abi in abis}
     )
 
-    result = run_block(repack, str(original), str(native), str(out))
+    result = run_block(repack, str(original), str(native), str(out), SYNC_LIBRARY)
 
     assert result.returncode == 0, result.stderr
     with zipfile.ZipFile(out) as archive:
         for abi in abis:
             assert REBUILT in archive.read(f"jni/{abi}/libetebase_android.so")
+            assert archive.read(f"jni/{abi}/{SYNC_LIBRARY}") == b"sync " + abi.encode()
+            # Its date comes from the script, not from the clock of the machine that builds.
+            assert archive.getinfo(f"jni/{abi}/{SYNC_LIBRARY}").date_time == (1980, 1, 1, 0, 0, 0)
         assert archive.read("classes.jar") == b"classes"
+
+
+def test_etebase_repack_fails_when_one_sync_library_is_missing(tmp_path: Path):
+    repack = block_containing(read(ETEBASE_SCRIPT), "built without the etebase-rs fix")
+    original, native, out = etebase_repack_fixture(
+        tmp_path, {abi: REBUILT for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")}
+    )
+    (native / "jni/x86" / SYNC_LIBRARY).unlink()
+
+    result = run_block(repack, str(original), str(native), str(out), SYNC_LIBRARY)
+
+    assert result.returncode != 0
+    assert "sync libraries that were not built: ['jni/x86/libsilentsuite_sync_jni.so']" in result.stderr
+    assert not out.exists()
+
+
+def test_the_sync_library_is_built_at_the_canonical_root():
+    """Built from the checkout, its bytes could depend on where F-Droid keeps that checkout."""
+    script = read(ETEBASE_SCRIPT)
+    assert 'SYNC_CORE_SOURCE="$BUILD_DIR/sync-core"\n' in script
+    assert '--manifest-path "$SYNC_CORE_SOURCE/jni/Cargo.toml"' in script
+    assert 'host_specific_paths=("$ROOT_DIR")' in script
+    assert 'strip = "symbols"' in read(ROOT / "android/sync-core/jni/Cargo.toml")
 
 
 @pytest.mark.parametrize(
@@ -845,7 +901,7 @@ def test_etebase_repack_fails_closed_without_the_fix_in_every_copy(tmp_path: Pat
     repack = block_containing(read(ETEBASE_SCRIPT), "built without the etebase-rs fix")
     original, native, out = etebase_repack_fixture(tmp_path, rebuilt)
 
-    result = run_block(repack, str(original), str(native), str(out))
+    result = run_block(repack, str(original), str(native), str(out), SYNC_LIBRARY)
 
     assert result.returncode != 0
     assert error in result.stderr

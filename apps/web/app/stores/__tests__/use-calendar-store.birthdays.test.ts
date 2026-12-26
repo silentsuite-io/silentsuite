@@ -8,7 +8,7 @@ import { useAuthStore } from '../use-auth-store'
 
 vi.mock('@/app/stores/use-toast-store', async (importOriginal) => ({ ...await importOriginal<object>(), showErrorToast: vi.fn() }))
 
-const ordinary = { id: 'ev-1', uid: 'ev-1', title: 'Lunch', description: '', location: '', startDate: new Date(2026, 9, 31, 12), endDate: new Date(2026, 9, 31, 13), allDay: false, recurrenceRule: null, exceptions: [], calendarId: 'cal-1', created_at: new Date(), updated_at: new Date() }
+const ordinary = { id: 'ev-1', uid: 'ev-1', title: 'Lunch', description: '', location: '', startDate: new Date(2026, 9, 31, 12), endDate: new Date(2026, 9, 31, 13), allDay: false, recurrenceRule: null, exceptions: [], calendarId: 'cal-1', alarms: [], created: new Date(), updated: new Date() }
 const generated = { ...ordinary, id: 'gen-1', uid: 'ss-bday1-c8970a5b3457981540f4ee428f84a1f4', title: '🎂 Alex', calendarId: 'bday-1' }
 
 describe('calendar store refuses user writes to a managed Birthdays calendar (#738)', () => {
@@ -26,13 +26,13 @@ describe('calendar store refuses user writes to a managed Birthdays calendar (#7
   })
 
   it('does not create an event in it', async () => {
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, ...input } = ordinary
     await expect(useCalendarStore.getState().createEvent({ ...input, calendarId: 'bday-1' } as never)).rejects.toThrow(/birthdays/i)
     expect(createItem).not.toHaveBeenCalled()
   })
 
   it('does not fall back to it as the default calendar', async () => {
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, calendarId: _cal, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, calendarId: _cal, ...input } = ordinary
     const created = await useCalendarStore.getState().createEvent(input as never)
     expect(created.calendarId).toBe('cal-1')
   })
@@ -49,7 +49,7 @@ describe('calendar store refuses user writes to a managed Birthdays calendar (#7
 
   it('with only a managed calendar, a new event has no ordinary target and is refused (no phantom default)', async () => {
     useCalendarListStore.setState({ calendars: [{ id: 'bday-1', name: 'Birthdays', color: '#f59e0b', visible: true }], defaultCalendarId: 'bday-1' })
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, calendarId: _cal, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, calendarId: _cal, ...input } = ordinary
     await expect(useCalendarStore.getState().createEvent(input as never)).rejects.toThrow(/birthdays|calendar/i)
     await expect(useCalendarStore.getState().importEvents([input] as never)).rejects.toThrow(/birthdays|calendar/i)
     expect(createItem).not.toHaveBeenCalled()
@@ -57,12 +57,13 @@ describe('calendar store refuses user writes to a managed Birthdays calendar (#7
   })
 
   it('refuses an import whose target is managed', async () => {
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, ...input } = ordinary
     await expect(useCalendarStore.getState().importEvents([{ ...input, calendarId: 'bday-1' }] as never)).rejects.toThrow(/birthdays/i)
     expect(createItem).not.toHaveBeenCalled()
   })
 
   it('still edits ordinary events', async () => {
+    useEtebaseStore.setState({ itemCache: new Map([['ev-1', {}]]) } as never)
     await useCalendarStore.getState().updateEvent('ev-1', { title: 'Dinner' })
     expect(useCalendarStore.getState().events.find((event) => event.id === 'ev-1')?.title).toBe('Dinner')
   })
@@ -113,7 +114,7 @@ describe('read-only Birthdays calendars: legacy records, recurring scopes, retir
   })
 
   it('refuses every write to a retired Birthdays calendar, including moving an event into it', async () => {
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, ...input } = ordinary
     await expect(useCalendarStore.getState().createEvent({ ...input, calendarId: 'bday-old' } as never)).rejects.toThrow(/birthdays/i)
     await expect(useCalendarStore.getState().updateEvent('old-1', { title: 'Edited' })).rejects.toThrow(/birthdays/i)
     await expect(useCalendarStore.getState().updateEvent('ev-1', { calendarId: 'bday-old' })).rejects.toThrow(/birthdays/i)
@@ -125,9 +126,10 @@ describe('read-only Birthdays calendars: legacy records, recurring scopes, retir
   })
 
   it('a hidden saved default falls back to the first shown ordinary calendar; an ordinary "Birthdays" calendar is writable', async () => {
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, calendarId: _cal, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, calendarId: _cal, ...input } = ordinary
     const created = await useCalendarStore.getState().createEvent(input as never)
     expect(created.calendarId).toBe('cal-named')
+    useEtebaseStore.setState({ itemCache: new Map([['ev-1', {}]]), moveItem: vi.fn(async () => 'ev-1') } as never)
     await useCalendarStore.getState().updateEvent('ev-1', { calendarId: 'cal-named' })
     expect(useCalendarStore.getState().events.find((event) => event.id === 'ev-1')?.calendarId).toBe('cal-named')
   })
@@ -141,7 +143,7 @@ describe('read-only Birthdays calendars: legacy records, recurring scopes, retir
       ],
       defaultCalendarId: 'bday-1',
     })
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, calendarId: _cal, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, calendarId: _cal, ...input } = ordinary
     await expect(useCalendarStore.getState().createEvent({ ...input, calendarId: 'bday-1' } as never)).rejects.toThrow(/birthdays/i)
     expect(createItem).not.toHaveBeenCalled()
     const created = await useCalendarStore.getState().createEvent(input as never)
@@ -150,7 +152,7 @@ describe('read-only Birthdays calendars: legacy records, recurring scopes, retir
 
   it('refuses an explicit default or all target that resolves to a Birthdays calendar', async () => {
     useEtebaseStore.setState({ collections: { calendar: [{ uid: 'bday-old' }, { uid: 'cal-1' }], tasks: [], contacts: [], notes: [] } } as never)
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, ...input } = ordinary
     for (const alias of ['default', 'all']) {
       await expect(useCalendarStore.getState().createEvent({ ...input, calendarId: alias } as never)).rejects.toThrow(/birthdays/i)
       await expect(useCalendarStore.getState().updateEvent('ev-1', { calendarId: alias })).rejects.toThrow(/birthdays/i)
@@ -168,7 +170,7 @@ describe('read-only Birthdays calendars: legacy records, recurring scopes, retir
       ],
       defaultCalendarId: 'bday-old',
     })
-    const { id: _id, uid: _uid, created_at: _c, updated_at: _u, calendarId: _cal, ...input } = ordinary
+    const { id: _id, uid: _uid, created: _c, updated: _u, calendarId: _cal, ...input } = ordinary
     const created = await useCalendarStore.getState().createEvent(input as never)
     expect(created.calendarId).toBe('cal-1')
   })

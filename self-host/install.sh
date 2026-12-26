@@ -97,6 +97,7 @@ generated_override() {
 services:
   server:
     environment:
+      ETEBASE_BOOTSTRAP_ADMIN_TOKEN: ""
       ETEBASE_OWNER_PASSWORD: ${ETEBASE_OWNER_PASSWORD:?Set in .env by install.sh}
       ETEBASE_REGISTRATION_TOKEN: ${ETEBASE_REGISTRATION_TOKEN:?Set in .env by install.sh}
 OVERRIDE

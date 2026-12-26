@@ -248,12 +248,12 @@ editables==0.6 \
     --hash=sha256:1163834902381c4613787951c5914800fdf155ae08848a373b8ea5006780977c \
     --hash=sha256:d70e4698078a1d033e7786d9c64e5be070d058a67c21417024d38a58ac20aa43
     # via -r requirements-lock.in
-etebase==0.32.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin' \
-    --hash=sha256:2443e27da0d6098736b1f3bd0f8f5de6b3d71693431953c8f6610bb0ff676546 \
-    --hash=sha256:3517a5ad71283516aae3c80f9e955b0abbae04f963524e84b1ef67e4dc5135ed \
-    --hash=sha256:41a01d1c8d3b4e3a0350ba5aacd08a01b1b17167bdcc5485b5435fc7618ea1cb \
-    --hash=sha256:c29e84c5313e77547bab96fecc660b626a0c48888c256a53051c859a49b56338 \
-    --hash=sha256:cb7acaf92b4ef1544ea59089bd625fd4622ff9ea2de010e8666e8c095e5af9bd
+etebase==0.32.1 ; platform_machine != 'x86_64' or sys_platform != 'darwin' \
+    --hash=sha256:375cde14be89099f61e86b067fe77966ab79e9a663a3a0b2f1ed49a0300f6b33 \
+    --hash=sha256:5f1f1726f051b302e2f7e1e149f5815ff187ccb676622226f81a18c57326973f \
+    --hash=sha256:a72df4b2e531064e848fc7c9f9c3a4e3993c0dd2d11d389e93f3bff83cd7737f \
+    --hash=sha256:c814c078bafc30727239a91655ce38457e6854339ac7454ce6d77eb871581b47 \
+    --hash=sha256:faf91bc9b651169789faaa9b46d51179b65f725cc444cbb7bbc211099a006835
     # via
     #   --override requirements-lock-overrides.txt
     #   silentsuite-bridge (pyproject.toml)

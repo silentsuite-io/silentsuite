@@ -349,6 +349,7 @@ class WebAppActivityRuntimeTest {
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
                     scenario.onActivity { assertNull(homeButton(it, taskAdvisory)) }
                 }
+                // Tasks work here without a task app, so they need no notice in any mode.
                 val policy = SystemSyncPolicy(context)
                 await("the Tasks pause to settle") {
                     policy.read(account, row.creationId)?.types?.getValue(SystemSyncPolicy.Type.TASKS)
@@ -356,7 +357,10 @@ class WebAppActivityRuntimeTest {
                 }
                 val enabled = policy.setMode(account, row.creationId, SystemSyncPolicy.Type.TASKS, SystemSyncPolicy.Mode.BOTH)
                 assertTrue(enabled in setOf(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy.Result.WAITING))
-                launchWebHome(account).use { openStatusOverview(it, account, taskAdvisory) }
+                launchWebHome(account).use { scenario ->
+                    awaitHomeButton(scenario, R.string.dashboard_status_network)
+                    scenario.onActivity { assertNull(homeButton(it, taskAdvisory)) }
+                }
             }
         } finally {
             ContentResolver.setMasterSyncAutomatically(previousMaster)
@@ -949,6 +953,26 @@ class WebAppActivityRuntimeTest {
                 awaitSettings(scenario)
                 assertFalse(repairs().getBoolean("taskReminder"))
                 assertEquals("unavailable", settings().getJSONObject("integrations").getJSONObject("tasks").getString("availability"))
+
+                // A permission grant can return directly to the web screen, with no sync settings event.
+                val policy = SystemSyncPolicy(context)
+                val calendar = SystemSyncPolicy.Type.CALENDAR
+                pauseHomeType(account, calendar)
+                await("Calendar to finish pausing") {
+                    policy.reconcile(account, row.creationId, calendar).takeIf { it == SystemSyncPolicy.Result.APPLIED }
+                }
+                SystemSyncPolicy.permissionGrantedForTesting = { false }
+                assertEquals(SystemSyncPolicy.Result.WAITING,
+                    policy.setMode(account, row.creationId, calendar, SystemSyncPolicy.Mode.ANDROID_ONLY))
+                fun availability() = settings().getJSONObject("integrations").getJSONObject("calendar").getString("availability")
+                assertEquals("waiting", availability())
+                scenario.moveToState(Lifecycle.State.STARTED)
+                assertEquals(0, ContentResolver.getIsSyncable(account, authority))
+                SystemSyncPolicy.permissionGrantedForTesting = { true }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                await("Calendar to become ready after the grant") { availability().takeIf { it == "ready" } }
+                assertEquals(1, ContentResolver.getIsSyncable(account, authority))
             }
             launch(account).use { fresh ->
                 awaitPage(fresh, START_TITLE)
@@ -1383,24 +1407,30 @@ class WebAppActivityRuntimeTest {
 
     @Test
     fun firstOpenChoiceSavesFromTheBundledPageBeforeConfiguringAndroid() = firstOpenSetup("setup-save") { f ->
-        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
-            val page = setupPage(f)
-            assertNothingConfigured(f)
-            // The setup document runs nothing else, the reminder teardown included, and only its exact shape.
-            for ((operation, args) in listOf("revokeReminders" to "{}", "readPresentation" to "{}",
-                    "setNotesEnabled" to """{"enabled":true}""", "saveSetupModes" to """{"calendar":"both","contacts":"webOnly","tasks":"webOnly"}""")) {
-                assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
+        val previousProvider = TaskProviderHandling.wantedProviderResolver
+        TaskProviderHandling.wantedProviderResolver = { null }
+        try {
+            ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+                val page = setupPage(f)
+                assertNothingConfigured(f)
+                // The setup document runs nothing else, the reminder teardown included, and only its exact shape.
+                for ((operation, args) in listOf("revokeReminders" to "{}", "readPresentation" to "{}",
+                        "setNotesEnabled" to """{"enabled":true}""", "saveSetupModes" to """{"calendar":"both","contacts":"webOnly","tasks":"webOnly"}""")) {
+                    assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
+                }
+                assertNothingConfigured(f)
+                saveOnSetupPage(f, page)
+                val snapshot = await("configuration after the saved choice") { f.configured.get() }
+                assertEquals(mapOf(
+                    SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
+                    SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
+                    SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.WEB_ONLY, // No task app on this device.
+                ), snapshot.types.mapValues { (_, type) -> type.mode })
+                assertEquals(true, WebHome.choice(context, f.row))
+                assertEquals(1, f.monitor.hits)
             }
-            assertNothingConfigured(f)
-            saveOnSetupPage(f, page)
-            val snapshot = await("configuration after the saved choice") { f.configured.get() }
-            assertEquals(mapOf(
-                SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
-                SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
-                SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.ANDROID_ONLY,
-            ), snapshot.types.mapValues { (_, type) -> type.mode })
-            assertEquals(true, WebHome.choice(context, f.row))
-            assertEquals(1, f.monitor.hits)
+        } finally {
+            TaskProviderHandling.wantedProviderResolver = previousProvider
         }
     }
 
@@ -2111,6 +2141,8 @@ class WebAppActivityRuntimeTest {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("channel-schema")
         val sibling = addHostedAccount("channel-sibling")
+        for (row in listOf(account, sibling)) assertEquals(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy(context)
+            .setMode(row, identity(row).creationId, SystemSyncPolicy.Type.CALENDAR, SystemSyncPolicy.Mode.BOTH))
         launch(account).use { scenario ->
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
@@ -2203,7 +2235,10 @@ class WebAppActivityRuntimeTest {
             await("the WebView reports the new same-document route") {
                 url(scenario)?.takeIf { it == "$ORIGIN/calendar/" }
             }
-            assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").getBoolean("calendar"))
+            val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+            assertFalse(presentation.getBoolean("calendar"))
+            assertFalse("contacts use the phone's app by default", presentation.getBoolean("contacts"))
+            assertTrue("tasks stay here without a task app", presentation.getBoolean("tasks"))
             assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"contacts"}""").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "openSystemApp", """{"type":"tasks"}""").getString("error"))
             withHomeFixture(load = {
@@ -2228,6 +2263,9 @@ class WebAppActivityRuntimeTest {
                 assertEquals("androidOnly", calendar.getString("mode"))
                 assertEquals(snapshot.getString("label"), calendar.getString("label"))
                 assertEquals(2, calendar.length())
+                val tasks = navigation.getJSONObject("tasks")
+                assertEquals("without a task app the menu shows SilentSuite's own state", "webOnly", tasks.getString("mode"))
+                assertFalse(tasks.has("label"))
                 assertEquals("calendar", snapshot.getString("type"))
                 assertTrue(snapshot.getLong("lastSuccessAt") > 0)
                 assertFalse(snapshot.toString().contains("hidden-"))
@@ -2329,6 +2367,9 @@ class WebAppActivityRuntimeTest {
         assertEquals("both", calendar().getString("mode"))
         assertEquals("cancelled", set("webOnly", confirm = false).getString("error"))
         assertEquals("both", calendar().getString("mode"))
+        // Any stored mode checks the adapter, which the fixture keeps unsyncable. Without one, the held run may start.
+        assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, null))
+        assertEquals("androidOnly", calendar().getString("mode"))
         val policy = SystemSyncPolicy(context)
         val entered = CountDownLatch(1)
         val finish = CountDownLatch(1)

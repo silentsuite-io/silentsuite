@@ -5,7 +5,8 @@ import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
 import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -18,7 +19,6 @@ import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
-import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
@@ -30,13 +30,23 @@ export default function ExperimentalSettingsPage() {
 
 function ExperimentalSettings() {
   const t = useTranslations('SettingsNavigation')
+  const router = useRouter()
+  useEffect(() => {
+    if (isAndroidBundle || isIOSStore) return
+    const followLink = () => {
+      if (window.location.hash === '#external-calendar-sharing') router.replace('/settings/external-sharing?mode=dav')
+    }
+    followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [router])
   return (
     <section className="space-y-4">
-      <div>
+      {!isAndroidBundle && <div>
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{t('experimental')}</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
-      </div>
-      {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      </div>}
+      {isAndroidBundle ? <AndroidSettingsControls topic="experimental" /> : <BrowserExperiments />}
       {isAndroidBundle && <SearchAllSetting />}
       {isAndroidBundle && <OfflineCopySetting />}
       {isIOSStore && <AppLockSetting />}
@@ -51,7 +61,6 @@ function ExperimentalSettings() {
         <>
           <AppearanceSetting />
           {!isIOSStore && <GoogleImportSetting />}
-          {!isIOSStore && <ExternalSharingSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}
         </>

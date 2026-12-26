@@ -160,7 +160,7 @@ def _bindings(state, sources):
 
 
 def _encrypted_wire(manager, item, base, deleted):
-    # etebase-py 0.32 / Rust SDK 0.6.1 store this versioned MessagePack
+    # etebase-py 0.32.1 / Rust SDK 0.6.5 store this versioned MessagePack
     # tuple, including the saved CAS etag and encrypted chunk bodies.
     cache_version, packed = msgpack.unpackb(manager.cache_save(item, with_content=True))
     uid, version, key, revision, etag = msgpack.unpackb(bytes(packed))

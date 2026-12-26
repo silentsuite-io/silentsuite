@@ -576,6 +576,8 @@ describe('#744 the rendered contact detail saves only through its captured recor
 
     // 744 wired boundary
     expect(ui().queryByRole('status')?.textContent).toContain('Not saved')
+    // The list shows the unsaved text too, so it is marked there as well.
+    expect(ui().getAllByText('Not saved').filter((mark: HTMLElement) => !mark.closest('[role="status"]'))).toHaveLength(1)
 
     expect(ui().getByPlaceholderText('Organization')).toHaveValue('Draft org 744')
   })

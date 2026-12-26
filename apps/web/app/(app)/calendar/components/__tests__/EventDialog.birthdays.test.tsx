@@ -18,9 +18,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => ({
-  useCalendarStore: function useCalendarStore<T>(selector: (state: Record<string, unknown>) => T): T {
+  useCalendarStore: Object.assign(function useCalendarStore<T>(selector: (state: Record<string, unknown>) => T): T {
     return selector({ createEvent: mocks.createEvent, updateEvent: mocks.updateEvent, deleteEvent: mocks.deleteEvent, updateRecurringEvent: vi.fn(), deleteRecurringEvent: vi.fn() })
-  },
+  }, { getState: () => ({ events: [], openEventDeleted: null }) }),
 }))
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: function useAuthStore<T>(selector: (state: { canWrite: () => boolean }) => T): T {

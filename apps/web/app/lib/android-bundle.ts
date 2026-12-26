@@ -11,7 +11,7 @@ export function appPageHref(path: string): string {
   return isAndroidBundle ? path.replace(/\/?$/, '/') : path
 }
 
-export const androidNotesSettingsHref = '/settings/experimental/#notes'
+export const androidNotesSettingsHref = '/settings/android/#notes'
 
 let loginQueueOwner: { epoch: number; fingerprint: string | undefined } | undefined
 

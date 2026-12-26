@@ -1056,7 +1056,7 @@ function HostedSubscriptionPage() {
         )}
 
         {showAddCard && (
-          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} onChoosePayment={openPaymentRecovery} />
+          <AddCardBanner daysRemaining={countdown?.daysLeft ?? null} returnsToFree={data.hostedPlan === 'premium'} onChoosePayment={openPaymentRecovery} />
         )}
 
         {showCryptoFlowNotice && (

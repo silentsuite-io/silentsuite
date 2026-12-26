@@ -39,6 +39,10 @@ set -euo pipefail
 # key leaving the library: etebase-rs-collection-mac.patch in etebase-rs and
 # etebase-java-collection-mac.patch in the bindings. The repacked AAR keeps the
 # upstream classes.jar, so the app carries the Java side of that one class.
+#
+# The app's own Rust sync library (android/sync-core/jni) is built here too and
+# added to the same AAR. The release, the independent rebuilds and F-Droid all run
+# this script already, so the library needs no build step of its own anywhere.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT_DIR="$ROOT_DIR/scripts"
@@ -71,6 +75,8 @@ ETEBASE_JAVA_MAC_PATCH_SHA256="449b64996e08016a600903442bf49b8b9c778487345f6da84
 # The app's copy of the Java class etebase-java-collection-mac.patch generates.
 APP_COLLECTION_CRYPTO="$ROOT_DIR/app/src/main/java/com/etebase/client/CollectionCrypto.java"
 ETEBASE_RS_SOURCE="$BUILD_DIR/etebase-rs"
+SYNC_CORE_SOURCE="$BUILD_DIR/sync-core"
+SYNC_CORE_LIBRARY="libsilentsuite_sync_jni.so"
 NATIVE_OUT="$BUILD_DIR/native"
 ETEBASE_SOURCE="$BUILD_DIR/etebase-java"
 
@@ -139,7 +145,7 @@ fi
 ss_canonical_rust_env
 
 mkdir -p "$BUILD_DIR" "$NATIVE_OUT" "$APP_LIBS_DIR"
-rm -rf "$ETEBASE_SOURCE" "$FLAPIGEN_SOURCE" "$ETEBASE_RS_SOURCE" "$NATIVE_OUT"
+rm -rf "$ETEBASE_SOURCE" "$FLAPIGEN_SOURCE" "$ETEBASE_RS_SOURCE" "$SYNC_CORE_SOURCE" "$NATIVE_OUT"
 mkdir -p "$NATIVE_OUT"
 
 printf 'Using NDK: %s\n' "$NDK_DIR"
@@ -357,6 +363,21 @@ for i in "${!ABIS[@]}"; do
   cp "$built" "$NATIVE_OUT/jni/$abi/libetebase_android.so"
 done
 
+# Copied to the canonical root first: built from the checkout, the library could
+# depend on where that checkout is. It has no dependencies, hence --offline.
+mkdir -p "$SYNC_CORE_SOURCE/jni"
+cp -R "$ROOT_DIR/sync-core/"{Cargo.toml,Cargo.lock,src} "$SYNC_CORE_SOURCE/"
+cp -R "$ROOT_DIR/sync-core/jni/"{Cargo.toml,Cargo.lock,src} "$SYNC_CORE_SOURCE/jni/"
+for i in "${!ABIS[@]}"; do
+  target="${TARGETS[$i]}"
+  echo "Building the sync library for ${ABIS[$i]} ($target)"
+  # The linker for each target is still exported from the loop above.
+  CARGO_TARGET_DIR="$SYNC_CORE_SOURCE/target" \
+    cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" build --target "$target" --release --locked --offline \
+    --manifest-path "$SYNC_CORE_SOURCE/jni/Cargo.toml"
+  cp "$SYNC_CORE_SOURCE/target/$target/release/$SYNC_CORE_LIBRARY" "$NATIVE_OUT/jni/${ABIS[$i]}/"
+done
+
 # The app calls the native method of the Java class flapigen generated for
 # CollectionCrypto through its own copy of that class. A copy whose native
 # method differs would reach the library with the wrong arguments.
@@ -405,13 +426,13 @@ for so in sorted(root.glob('jni/*/*.so')):
     if abi in {'arm64-v8a', 'x86_64'} and any(value < 0x4000 for value in alignments):
         failed = True
 if failed:
-    raise SystemExit('error: rebuilt Etebase 64-bit library is not 16 KB aligned')
+    raise SystemExit('error: rebuilt 64-bit library is not 16 KB aligned')
 PY
 
-# A library that still names CARGO_HOME, the NDK or this account's home
-# directory cannot be rebuilt byte-for-byte anywhere else, so the build fails
+# A library that still names CARGO_HOME, the NDK, this checkout or this account's
+# home directory cannot be rebuilt byte-for-byte anywhere else, so the build fails
 # here rather than after the release is signed.
-host_specific_paths=()
+host_specific_paths=("$ROOT_DIR")
 while IFS= read -r host_path; do
   [[ -n "$host_path" ]] && host_specific_paths+=("$host_path")
 done < <(ss_host_specific_paths "$NDK_DIR" "$CARGO_HOME")
@@ -436,7 +457,7 @@ for so in sorted(root.glob('jni/*/*.so')):
 
 if leaked:
     raise SystemExit(
-        'error: rebuilt Etebase libraries embed host-specific build paths:\n  '
+        'error: rebuilt libraries embed host-specific build paths:\n  '
         + '\n  '.join(leaked)
     )
 if not normalised:
@@ -478,7 +499,7 @@ if actual != expected:
 print(out)
 PY
 
-python3 - "$ORIGINAL_AAR" "$NATIVE_OUT" "$OUT_AAR" <<'PY'
+python3 - "$ORIGINAL_AAR" "$NATIVE_OUT" "$OUT_AAR" "$SYNC_CORE_LIBRARY" <<'PY'
 import pathlib
 import sys
 import zipfile
@@ -486,6 +507,7 @@ import zipfile
 original = pathlib.Path(sys.argv[1])
 native_root = pathlib.Path(sys.argv[2])
 out = pathlib.Path(sys.argv[3])
+sync_library = sys.argv[4]
 replacements = {
     f'jni/{path.parts[-2]}/{path.name}': path
     for path in native_root.glob('jni/*/libetebase_android.so')
@@ -516,6 +538,15 @@ without_mac = sorted(
 if without_mac:
     raise SystemExit(f'error: Etebase libraries built without CollectionCrypto.calculateMac: {without_mac}')
 
+# One sync library beside each Etebase library; Android picks one ABI and takes both from it.
+additions = {
+    str(pathlib.PurePosixPath(name).with_name(sync_library)): path.with_name(sync_library)
+    for name, path in sorted(replacements.items())
+}
+without_sync = sorted(name for name, path in additions.items() if not path.is_file())
+if without_sync:
+    raise SystemExit(f'error: sync libraries that were not built: {without_sync}')
+
 tmp = out.with_suffix(out.suffix + '.tmp')
 out.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(original, 'r') as zin, zipfile.ZipFile(tmp, 'w') as zout:
@@ -534,10 +565,16 @@ with zipfile.ZipFile(original, 'r') as zin, zipfile.ZipFile(tmp, 'w') as zout:
     missing = sorted(set(replacements) - seen)
     if missing:
         raise SystemExit(f'error: original AAR did not contain expected entries: {missing}')
+    for name, path in additions.items():
+        zi = zipfile.ZipInfo(name)  # dated 1980, so the archive does not depend on the build time
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o644 << 16
+        zout.writestr(zi, path.read_bytes())
 tmp.replace(out)
 print(f'Wrote {out}')
 PY
 
 python3 "$ROOT_DIR/scripts/verify-native-16kb.py" \
   --require-lib libetebase_android.so \
+  --require-lib "$SYNC_CORE_LIBRARY" \
   "$OUT_AAR"

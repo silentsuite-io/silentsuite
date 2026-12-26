@@ -531,7 +531,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 501
+    assert len(canonical) == len(runtime_methods) == ledger_size == 508
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -561,8 +561,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 499, 501)
-    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 271, 146)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 506, 508)
+    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 274, 150)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -613,7 +613,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 271, 146)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 274, 150)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -644,7 +644,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "api29-requested" in script and "api21_batch_" not in script
     assert 'command -v timeout >/dev/null 2>&1' in script
     assert re.findall(r"timeout --signal=TERM --kill-after=10s (\d+)s", script) == [
-        "600", "600", "1500", "1500", "1500", "1500", "2400", "1800", "1800", "1800", "1800", "1800"
+        "600", "600", "1500", "1500", "1800", "1500", "2400", "1800", "1800", "1800", "1800", "1800"
     ]
     requested_run = script.index('class="${requested_selector}"')
     save = script.index("\n  save_requested_results", requested_run)
@@ -706,6 +706,14 @@ def _unique_json_object(pairs):
         assert key not in result, f"duplicate JSON key: {key}"
         result[key] = value
     return result
+
+
+def test_every_android_module_runs_its_unit_tests_in_ci():
+    workflow = (ROOT / ".github/workflows/build-android.yml").read_text(encoding="utf-8")
+    modules = sorted(path.parent.parent.name for path in (ROOT / "android").glob("*/src/test"))
+    assert "app" in modules
+    missing = [module for module in modules if f" {module}:testDebugUnitTest" not in workflow]
+    assert missing == []
 
 
 def test_runtime_ledger_model_fails_closed_for_every_executed_noncanonical_testcase():

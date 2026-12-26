@@ -152,6 +152,20 @@ export async function signMfaAction(
   return await account.signMfaAction(...args);
 }
 
+/**
+ * Sign a request to back this account up to one destination, with the current
+ * login key. `targetDigest` is cloudBackupTargetDigest of exactly the target the
+ * caller posts, so the proof is worth nothing for another destination. Only
+ * fetches a login challenge.
+ */
+export async function signCloudBackupConnect(
+  account: Etebase.Account,
+  targetDigest: Uint8Array,
+  mfa?: MfaFactor,
+): Promise<LoginEmailChangeSignature> {
+  return await account.signCloudBackupConnect(targetDigest, mfa);
+}
+
 function msgpackBin(bytes: Uint8Array): number[] {
   const n = bytes.length;
   if (n < 0x100) return [0xc4, n];
