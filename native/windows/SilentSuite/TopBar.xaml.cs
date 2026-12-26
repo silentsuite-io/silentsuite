@@ -30,7 +30,7 @@ public sealed partial class TopBar : UserControl
         }
         MenuItem.EnableNavigation(ThemeMenu, ThemeButton);
         MenuItem.EnableNavigation(AccountMenu, AccountButton);
-        Hint.Add(SyncButton, PlacementMode.Bottom, StatusText);
+        Hint.Add(SyncButton, PlacementMode.Bottom, 4, "SyncHint", StatusText);
     }
 
     internal event Action? SyncRequested;

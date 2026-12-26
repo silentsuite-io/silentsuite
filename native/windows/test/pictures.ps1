@@ -32,11 +32,21 @@ $ready = {
     $script:corner = [Native]::Resize($handle, $width * $scale, ($height + $strip) * $scale + $edge)
 }
 
-function Point-At([string] $Name, $Type) {
+function Point-At([string] $Name, $Type, [switch] $Hover) {
+    # Leave the last menu or button before entering the next one. WinUI can consume
+    # the first pointer move after a flyout closes or the sidebar changes width.
+    if ($Hover) {
+        [Native]::Point($corner.Left + 310, $corner.Top + $strip + 22)
+        Start-Sleep -Milliseconds 100
+    }
     $box = (Wait-For "'$Name'" {
         $found = Find-Name $Name $Type
         if ($found -and -not $found.Current.IsOffscreen) { $found }
     }).Current.BoundingRectangle
+    if ($Hover) {
+        [Native]::Point($box.X + 3, $box.Y + $box.Height / 2)
+        Start-Sleep -Milliseconds 100
+    }
     [Native]::Point($box.X + $box.Width / 2, $box.Y + $box.Height / 2)
     Start-Sleep -Milliseconds 300
 }
@@ -92,9 +102,9 @@ foreach ($theme in 'light', 'dark') {
             Take $menu[0]
             Close-Menu $menu[2]
         }
-        Point-At 'Sync now'
+        Point-At 'Sync now' -Hover
         Take 'shell-sync' -KeepsPointer
-        Point-At 'Contacts' $types::RadioButton
+        Point-At 'Contacts' $types::RadioButton -Hover
         Take 'shell-hover-navigation' -KeepsPointer
         (Wait-Name 'Notes' $types::RadioButton).SetFocus()
         Send '{TAB}'
@@ -122,7 +132,7 @@ foreach ($theme in 'light', 'dark') {
             $box = $item.Current.BoundingRectangle
             $box.Width -gt 0 -and $box.Width -le 56 -and $box.Bottom -lt ($corner.Top + 300)
         } | Out-Null
-        Point-At 'Contacts' $types::RadioButton
+        Point-At 'Contacts' $types::RadioButton -Hover
         Take 'shell-collapsed-hover' -KeepsPointer
         foreach ($page in $pages) {
             Click-On $page $types::RadioButton
