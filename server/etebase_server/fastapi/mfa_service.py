@@ -347,10 +347,25 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def rate_limit_address(value: str):
+    """Keep the original host for local-network policy and group IPv6 by /64."""
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is None:
+            return address, ipaddress.IPv6Network((address, 64), strict=False).network_address
+        address = address.ipv4_mapped
+    return address, address
+
+
 def ip_digest(request: Request) -> str | None:
     address = client_ip(request)
     if not address:
         return None
+    try:
+        _, source = rate_limit_address(address)
+        address = str(source)
+    except ValueError:
+        pass  # Non-IP ASGI peers still get a source budget.
     return hmac.new(settings.SECRET_KEY.encode("utf-8"), address.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -374,18 +389,38 @@ LOGIN_SOURCE_LIMIT = 180
 _PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
+RECENT_LOGIN = "recent_login"
+
+
+def login_pair_digest(account: str, source: str) -> str:
+    return hmac.digest(settings.SECRET_KEY.encode(), f"recent_login:{account}:{source}".encode(), "sha256").hex()
+
+
+def remember_login(request: Request, user: UserType) -> None:
+    try:
+        _, source = rate_limit_address(client_ip(request))
+    except ValueError:
+        return
+    digest = login_pair_digest(f"user:{user.pk}", str(source))
+    record_rate_limit_event(RECENT_LOGIN, user=None, ip_hash=digest)
+
+
 def login_rate_limit(request: Request, action: str, account: str) -> int:
     """Reserve one attempt per applicable budget, without extending a denial."""
     try:
-        address = ipaddress.ip_address(client_ip(request))
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
+        address, network = rate_limit_address(client_ip(request))
     except ValueError:
-        address = None
-    source = str(address)
-    # A local address can represent a whole installation, even for trusted
-    # proxies that forward no client address. Keep both account limits there.
-    budgets = [("account", account, LOGIN_ACCOUNT_LIMIT), ("pair", (account, source), LOGIN_PAIR_LIMIT)]
+        address = network = None
+    source = str(network)
+    budgets = [("pair", (account, source), LOGIN_PAIR_LIMIT)]
+    # Only a completed sign-in earns a separate allowance for this pair.
+    # A challenge doesn't check a password and never spends account slots.
+    if action == "login" and (not address or not MfaRateLimitEvent.objects.filter(
+        scope=RECENT_LOGIN, ip_hash=login_pair_digest(account, source),
+        created_at__gt=timezone.now() - RATE_LIMIT_RETENTION,
+    ).exists()):
+        budgets.append(("account", account, LOGIN_ACCOUNT_LIMIT))
+    # A local address can represent a whole installation.
     if address and not address.is_loopback and not any(address in net for net in _PRIVATE_NETWORKS):
         budgets.append(("source", source, LOGIN_SOURCE_LIMIT))
 
@@ -409,7 +444,10 @@ def login_rate_limit(request: Request, action: str, account: str) -> int:
         for digest, scope, _ in keys:
             record_rate_limit_event(scope, user=None, ip_hash=digest, now=now)
         # Standalone installs may have no scheduled cleanup.
-        expired = MfaRateLimitEvent.objects.filter(scope__startswith="auth_", created_at__lte=now - LOGIN_WINDOW)
+        expired = MfaRateLimitEvent.objects.filter(
+            Q(scope__startswith="auth_", created_at__lte=now - LOGIN_WINDOW)
+            | Q(scope=RECENT_LOGIN, created_at__lte=now - RATE_LIMIT_RETENTION)
+        )
         ids = list(expired.order_by("created_at", "pk").values_list("pk", flat=True)[:32])
         if ids:
             MfaRateLimitEvent.objects.filter(pk__in=ids).delete()

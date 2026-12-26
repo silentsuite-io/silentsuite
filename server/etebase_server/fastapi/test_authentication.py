@@ -1089,7 +1089,7 @@ def test_login_source_budget(auth_app, monkeypatch, signing_key, login, peer):
         assert attempt("THIRD").status_code == 429
         monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 10)
         monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 1)
-        assert attempt("third").status_code == 429
+        assert attempt("third").status_code == (429 if login else normal)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1101,10 +1101,91 @@ def test_login_alias_budgets_expire_without_extending_denials(auth_app, user_fac
     assert login_challenge(clients[0], "alias")[0].status_code == 200
     assert login_challenge(clients[0], "ALIAS@example.org")[0].status_code == 429
     assert login_challenge(clients[1], "alias@example.org")[0].status_code == 200
-    assert login_challenge(clients[2], "alias")[0].status_code == 429
+    assert login_challenge(clients[2], "alias")[0].status_code == 200
     events = models.MfaRateLimitEvent.objects.filter(scope__startswith="auth_")
-    assert events.count() == 4
+    assert events.count() == 3
     old_ids = list(events.values_list("pk", flat=True))
     events.update(created_at=mfa_service.timezone.now() - mfa_service.LOGIN_WINDOW)
     assert login_challenge(clients[0], "alias")[0].status_code == 200
     assert not events.filter(pk__in=old_ids).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recent_signin_budget(auth_app, user_factory, signing_key, monkeypatch):
+    user_factory(username="alice", email="alice@example.org")
+    user_factory(username="bob")
+    owner, other, new = [TestClient(auth_app, client=(f"192.0.2.{i}", 1234)) for i in range(3)]
+    wrong = nacl.signing.SigningKey.generate()
+    monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 2)
+
+    def attempt(client, key, name="alice"):
+        return perform_login(client, username=name, signing_key=key).status_code
+
+    assert attempt(owner, signing_key) == 200
+    recent = models.MfaRateLimitEvent.objects.filter(scope=mfa_service.RECENT_LOGIN)
+    row = recent.get()
+    assert row.user_id is None and len(row.ip_hash) == 64
+    recent.update(created_at=mfa_service.timezone.now() - 2 * mfa_service.LOGIN_WINDOW)
+    assert attempt(other, wrong, "alice@example.org") == 401
+    assert attempt(other, wrong) == 429
+    assert attempt(new, wrong) == 429
+    assert login_challenge(new, "unknown")[0].status_code == 200
+    assert attempt(owner, wrong) == 401
+    assert attempt(owner, signing_key) == 200
+    monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 1)
+    assert attempt(other, wrong, "bob") == 401
+    assert attempt(owner, wrong, "bob") == 429
+    assert recent.count() == 2
+
+    recent.update(created_at=mfa_service.timezone.now() - mfa_service.RATE_LIMIT_RETENTION)
+    assert attempt(owner, signing_key) == 429
+    assert not recent.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_signin_networks(auth_app, user_factory, monkeypatch):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    user_factory(username="alice")
+    app = ProxyHeadersMiddleware(auth_app, trusted_hosts="127.0.0.1")
+    monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 1)
+
+    def challenge(peer, forwarded):
+        client = TestClient(app, client=(peer, 1234))
+        client.headers.update({"X-Forwarded-For": forwarded, "CF-Connecting-IP": forwarded, "X-Real-IP": forwarded})
+        return login_challenge(client, "alice")[0].status_code
+
+    assert challenge("192.0.2.1", "192.0.2.2") == 200
+    assert challenge("::ffff:192.0.2.1", "192.0.2.3") == 429
+    assert challenge("127.0.0.1", "2001:db8::1") == 200
+    assert challenge("127.0.0.1", "2001:db8::2") == 429
+    assert challenge("127.0.0.1", "2001:db8:0:1::1") == 200
+    monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 10)
+    monkeypatch.setattr(mfa_service, "LOGIN_SOURCE_LIMIT", 1)
+    assert challenge("2001:db8::3", "192.0.2.4") == 429
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recent_pair_still_has_login_limit(auth_app, user_factory, signing_key, monkeypatch):
+    user_factory(username="alice")
+    client = TestClient(auth_app, client=("192.0.2.1", 1234))
+    assert perform_login(client, username="alice", signing_key=signing_key).status_code == 200
+    monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 1)
+    body = build_signed_response(username="alice", challenge_bytes=bytes(64), signing_key=signing_key)
+    assert msgpack_post(client, f"{AUTH_PREFIX}/login/", body).status_code == 429
+
+
+@pytest.mark.django_db(transaction=True)
+def test_login_rollback_leaves_no_recent_network(auth_app, user_factory, signing_key, monkeypatch):
+    user_factory(username="alice")
+    client = TestClient(auth_app, client=("192.0.2.1", 1234))
+    remember = mfa_service.remember_login
+
+    def abort(request, user):
+        remember(request, user)
+        transaction.set_rollback(True)
+
+    monkeypatch.setattr(mfa_service, "remember_login", abort)
+    perform_login(client, username="alice", signing_key=signing_key)
+    assert not models.MfaRateLimitEvent.objects.filter(scope=mfa_service.RECENT_LOGIN).exists()
+    assert not AuthToken.objects.exists()
