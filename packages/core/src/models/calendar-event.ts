@@ -483,9 +483,13 @@ export function occurrenceEnd(
 ): Date {
   if (event.allDay) {
     const days = (recurrenceCivil(event.endDate, undefined, true) - recurrenceCivil(event.startDate, undefined, true)) / 86_400_000;
-    const dayStart = (offset: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
-    // `start` is midnight, except for a changed date with its own time.
-    return new Date(dayStart(days) + start.getTime() - dayStart(0));
+    // A synced task can start on a date but still have a due hour. Keep that local
+    // hour across clock changes, plus any time shift from a changed occurrence.
+    const end = event.endDate;
+    const due = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days,
+      end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
+    const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    return new Date(due.getTime() + (start.getTime() - midnight.getTime()));
   }
   const duration = currentDuration(event);
   const nominal = duration !== undefined
