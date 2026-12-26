@@ -32,7 +32,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
-import { isRepeatingTask, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
+import { isRepeatingTask, requiresTimedDue, taskAlarmBlocks, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
 
 // ── Priority config ──
@@ -566,11 +566,9 @@ function TaskDialog({
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   // Null while the typed time cannot be read, like the dates.
   const [dueTime, setDueTime] = useState<string | null>(taskTime(task?.due_date, task?.due_ical))
-  const datesValid = startDate !== null && dueDate !== null && (!dueDate || dueTime !== null)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
   const repeating = isRepeatingTask(task)
-  const showTime = dueDate !== '' && (!repeating || dueTime !== '')
   // Minutes before the due time, '' for none, null for reminders set in another app.
   const [reminder, setReminder] = useState(() => taskReminder(task))
   const [reminderChosen, setReminderChosen] = useState(dueTime !== '')
@@ -596,6 +594,11 @@ function TaskDialog({
   const linked = useTaskStore((s) => task !== undefined && hasTaskRelation(task, s.tasks))
   // `task` is what the dialog opened with; this one follows changes synced meanwhile.
   const current = useTaskStore((s) => s.tasks.find((t) => t.id === task?.id)) ?? task
+  const alarmsChanged = JSON.stringify(taskAlarmBlocks(current)) !== JSON.stringify(taskAlarmBlocks(task))
+  const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
+  const timedStart = startPresent && requiresTimedDue(current)
+  const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
+  const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !!dueTime)))
   // After a copy whose upload was not answered, another try could add a second one.
   const [copyUnknown, setCopyUnknown] = useState(false)
   const keepsList = mode === 'edit' && (linked || copyUnknown)
@@ -654,7 +657,7 @@ function TaskDialog({
 
   const handleSave = useCallback(async () => {
     const trimmed = title.trim()
-    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || (dueDate && dueTime === null)) return
+    if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || !datesValid) return
 
     const was = opened.current
     const time = dueDate ? dueTime ?? '' : ''
@@ -698,7 +701,7 @@ function TaskDialog({
         ...(trimmed !== was.title.trim() ? { title: trimmed } : {}),
         ...(description !== was.description ? { description } : {}),
         ...dates,
-        ...(nextReminder !== null && nextReminder !== was.reminder ? { unknownComponents: withTaskReminder(current, nextReminder) } : {}),
+        ...(!alarmsChanged && nextReminder !== null && nextReminder !== was.reminder ? { unknownComponents: withTaskReminder(current, nextReminder) } : {}),
         ...(priority !== was.priority ? { priority } : {}),
         // Status, completion and progress are sent together, and only when one of them changed.
         ...(status !== was.status || percentComplete !== was.percentComplete ? { status, ...progress } : {}),
@@ -748,7 +751,7 @@ function TaskDialog({
       }
     }
     onClose()
-  }, [title, saving, canWrite, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
+  }, [title, saving, canWrite, datesValid, alarmsChanged, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
   if (typeof document === 'undefined') return null
 
@@ -851,7 +854,7 @@ function TaskDialog({
                           if (reminder === '') setReminder('0')
                         }
                       }}
-                      required={repeating}
+                      required={repeating || timedStart}
                       placeholder={tp('time')}
                       aria-label={tp('dueTime')}
                       className={`${timeFormat === '24h' ? 'w-16' : 'w-24'} shrink-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 aria-[invalid]:border-red-500`}
@@ -861,7 +864,7 @@ function TaskDialog({
               </div>
             </div>
 
-            {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null ? (
+            {showTime && (dueTime || (dueTime === null && reminderChosen)) && (reminder === null || alarmsChanged ? (
               <div className="flex items-center gap-3 text-sm text-[rgb(var(--muted))]">
                 <Bell className="h-4 w-4 shrink-0" />
                 {tp('reminderKept')}
@@ -1427,16 +1430,22 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
       {expanded && (
         <div className="border-t border-[rgb(var(--border))] px-3 py-3 space-y-3">
           <div className="flex items-center gap-4 flex-wrap">
-            <DateInput
-              value={task.due_date}
-              onChange={(iso) => {
-                if (!canWrite) return
-                const was = { start: dateInputValue(task.start_date), due: dateInputValue(task.due_date), dueTime: taskTime(task.due_date, task.due_ical) }
-                updateTask(task.id, taskDatesPatch({ ...was, due: iso }, was, task))
-              }}
-              disabled={!canWrite}
-              disabledTitle={readOnlyTitle}
-            />
+            {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
+              <button type="button" className="text-xs underline" disabled={!canWrite} onClick={() => onEdit(task)}>
+                {tp('taskDueDate')}
+              </button>
+            ) : (
+              <DateInput
+                value={task.due_date}
+                onChange={(iso) => {
+                  if (!canWrite) return
+                  const was = { start: dateInputValue(task.start_date), due: dateInputValue(task.due_date), dueTime: taskTime(task.due_date, task.due_ical) }
+                  updateTask(task.id, taskDatesPatch({ ...was, due: iso }, was, task))
+                }}
+                disabled={!canWrite}
+                disabledTitle={readOnlyTitle}
+              />
+            )}
             <PrioritySelector
               value={task.priority}
               onChange={(p) => canWrite && updateTask(task.id, { priority: p })}

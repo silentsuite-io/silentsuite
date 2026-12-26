@@ -39,6 +39,12 @@ function taskDate(day: string, time: string, source?: TaskICalDate): { date: Dat
   return { date, ical: { kind: 'utc', value: `${wall(0)}Z` } }
 }
 
+/** A real start time cannot be dropped to make a date-only due compatible. */
+export function requiresTimedDue(task?: Task): boolean {
+  const start = taskTime(task?.start_date, task?.start_ical)
+  return !!start && (start !== '00:00' || isRepeatingTask(task))
+}
+
 /** What the date fields hold: ISO days or '', and HH:mm or ''. */
 export interface TaskDays { start: string; due: string; dueTime: string }
 
@@ -55,7 +61,7 @@ export function taskDatesPatch(next: TaskDays, was: TaskDays, task?: Task): Part
     else if (startTime === '00:00') nextStartTime = ''
   }
   const patch: Partial<Task> = {}
-  if (next.start !== was.start || (next.start && nextStartTime !== startTime)) {
+  if (next.start !== was.start || (task?.start_date && nextStartTime !== startTime)) {
     // Only its form changes unless a day was picked: a day synced meanwhile stays.
     const day = next.start === was.start && task?.start_date ? isoDay(task.start_date) : next.start
     const start = taskDate(day, nextStartTime, task?.start_ical ?? task?.due_ical)
@@ -72,15 +78,22 @@ export function taskDatesPatch(next: TaskDays, was: TaskDays, task?: Task): Part
 
 const isAlarm = (block: string[]) => /^BEGIN:VALARM$/i.test(block[0] ?? '')
 
+// Compare complete blocks: distinct alarms can have the same visible offset.
+export function taskAlarmBlocks(task?: Task): string[][] {
+  return task?.unknownComponents?.filter(isAlarm) ?? []
+}
+
 /**
  * Minutes before the due time of a task's reminder, '' without one, or null for reminders this
  * editor cannot show (several, or tied to something else), which are kept as they are.
  */
 export function taskReminder(task: Task | undefined): string | null {
   const alarms = task ? taskAlarms(task) : []
+  if (alarms.length !== taskAlarmBlocks(task).length) return null
   if (alarms.length === 0) return ''
   const { action, trigger, triggerParams } = alarms[0]!
   const minutes = parseAlarmTriggerMinutes(trigger)
+  if (alarms[0]!.source?.some(line => /^(REPEAT|DURATION)[;:]/i.test(line))) return null
   if (alarms.length > 1 || action.toUpperCase() !== 'DISPLAY' || triggerParams?.['RELATED']?.toUpperCase() !== 'END'
     || minutes === null || !Number.isInteger(minutes) || minutes < 0) return null
   return String(minutes)
@@ -88,7 +101,14 @@ export function taskReminder(task: Task | undefined): string | null {
 
 /** The task's subcomponents with its reminder replaced by one that follows the due time. */
 export function withTaskReminder(task: Task | undefined, minutes: string): string[][] {
-  const others = (task?.unknownComponents ?? []).filter((block) => !isAlarm(block))
+  const blocks = task?.unknownComponents ?? []
+  // Only a single editable DISPLAY alarm reaches here. Keep its description and vendor properties.
+  if (minutes && blocks.some(isAlarm)) {
+    const trigger = buildAlarmTrigger(Number(minutes))
+    return blocks.map(block => !isAlarm(block) ? block : block.map(line =>
+      /^TRIGGER[;:]/i.test(line) ? line.slice(0, line.lastIndexOf(':') + 1) + trigger : line))
+  }
+  const others = blocks.filter(block => !isAlarm(block))
   return minutes === '' ? others : [...others, [
     'BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER;RELATED=END:${buildAlarmTrigger(Number(minutes))}`, 'DESCRIPTION:Reminder', 'END:VALARM',
   ]]
