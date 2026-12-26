@@ -104,6 +104,7 @@ final class WindowState {
     var editor: EditorTarget?
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
+    var listEditing = ListEditing()
     var activeNote: NoteSession?
 
     func writableNotebooks(_ model: AppModel) -> [ItemList] {

@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasChanges: Bool {
+        state?.listEditing.busy == true || state?.listEditing.field != nil ||
         state?.activeNote?.changed == true || state?.activeNote?.busy == true ||
         state?.editorHasChanges == true || state?.changing.isEmpty == false || (model?.lostByQuitting ?? 0) > 0
     }

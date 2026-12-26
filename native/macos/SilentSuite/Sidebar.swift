@@ -21,9 +21,7 @@ struct Sidebar: View {
                         SmallCalendar(model: model, state: state)
                             .padding(.top, 1)
                             .overlay(alignment: .top) { Look.border.frame(height: 1) }
-                        if state.area == .notes && !model.isLocked {
-                            NotebookPanel(books: model.notebooks, state: state)
-                        } else if let words = state.area.words {
+                        if let words = state.area.words, !model.isLocked {
                             ListPanel(model: model, state: state, words: words)
                         }
                         Look.border.frame(height: 1)
@@ -163,12 +161,16 @@ extension WindowArea {
                   delete: "Delete address book",
                   onlyAdmin: "Only an admin of this shared address book can delete it.",
                   another: "Create another address book before deleting.")
-        case .notes, .admin, .settings: nil
+        case .notes:
+            Words(title: "Notebooks", add: "Add notebook", theDefault: "Default notebook", delete: "Delete notebook",
+                  onlyAdmin: "Only an admin of this shared notebook can delete it.",
+                  another: "Create another notebook before deleting.")
+        case .admin, .settings: nil
         }
     }
 }
 
-/// The calendars, the task lists or the address books.
+/// The lists of the current page, including notebooks.
 private struct ListPanel: View {
     let model: AppModel
     let state: WindowState
@@ -188,16 +190,51 @@ private struct ListPanel: View {
                     .foregroundStyle(Look.muted)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                IconButton(icon: .plus, name: words.add, kind: .tiny, size: 14, box: 18) { NSAlert.sayNotYet() }
+                IconButton(icon: .plus, name: words.add, kind: .tiny, size: 14, box: 18) {
+                    state.listEditing.begin(model, area: state.area, lists: lists)
+                }
+                .disabled(!state.listEditing.allowed(model) || state.listEditing.field != nil)
             }
             .padding(.bottom, 4)
             VStack(spacing: 2) {
+                if state.area == .notes {
+                    Button { state.notebook = nil } label: {
+                        HStack(spacing: 8) {
+                            Icon(.layers, 14)
+                            Text("All notebooks").line(.xs, .medium)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(6)
+                        .contentShape(.rect)
+                        .focusMark()
+                    }
+                    .buttonStyle(Bare())
+                    .foregroundStyle(state.notebook == nil ? Look.primaryText : Look.foreground)
+                    .background(state.notebook == nil ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
+                    .accessibilityAddTraits(state.notebook == nil ? .isSelected : [])
+                }
                 ForEach(lists, id: \.id) { list in
-                    ListRow(list: list, words: words, isDefault: list.id == first, isLast: lists.count == 1,
+                    ListRow(model: model, state: state, list: list, words: words, isDefault: list.id == first,
                             count: state.area == .contacts ? model.contactCounts[list.id] ?? 0 : nil,
-                            isShown: Binding(get: { !state.hidden.contains(list.id) }, set: { isShown in
-                                if isShown { state.hidden.remove(list.id) } else { state.hidden.insert(list.id) }
+                            isShown: Binding(get: {
+                                state.area == .notes ? !state.hiddenNotebooks.contains(list.id) : !state.hidden.contains(list.id)
+                            }, set: { shown in
+                                if state.area == .notes {
+                                    if shown {
+                                        state.hiddenNotebooks.remove(list.id)
+                                    } else {
+                                        state.hiddenNotebooks.insert(list.id)
+                                        if state.notebook == list.id { state.notebook = nil }
+                                    }
+                                } else if shown { state.hidden.remove(list.id) } else { state.hidden.insert(list.id) }
                             }))
+                }
+                if let field = state.listEditing.field, field.area == state.area, field.list == nil {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color(hex: field.color)).frame(width: 12, height: 12)
+                        ListNameField(model: model, editing: state.listEditing)
+                    }
+                    .padding(4)
                 }
             }
         }
@@ -210,16 +247,18 @@ private struct ListPanel: View {
         case .calendar: model.calendars.map { ItemList(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite) }
         case .tasks: model.taskLists
         case .contacts: model.addressBooks
-        case .notes, .admin, .settings: []
+        case .notes: model.notebooks
+        case .admin, .settings: []
         }
     }
 }
 
 private struct ListRow: View {
+    let model: AppModel
+    let state: WindowState
     let list: ItemList
     let words: WindowArea.Words
     let isDefault: Bool
-    let isLast: Bool
     let count: Int?
     @Binding var isShown: Bool
     @Environment(Layers.self) private var layers
@@ -227,19 +266,57 @@ private struct ListRow: View {
     @State private var frame = CGRect.zero
     @State private var id = UUID()
 
+    @State private var controls: ListControls?
+    @State private var choosingColor = false
+
+    private var editing: ListEditing { state.listEditing }
+    private var canEdit: Bool {
+        editing.allowed(model) && editing.field == nil && controls?.canEdit == true && controls?.deleteBlock != .generated
+    }
+
+    private var hint: LocalizedStringResource? {
+        switch controls?.deleteBlock {
+        case .lastOne: words.another
+        case .notAdmin: words.onlyAdmin
+        case .generated: "Managed by Birthdays."
+        case .waitingChanges: "Wait for pending changes to sync."
+        case .notLoaded, .unreadable: "This list could not be checked."
+        case .readOnly: "Read-only"
+        case nil: nil
+        }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Toggle(list.name, isOn: $isShown)
                 .toggleStyle(ColorBox(color: Color(hex: list.color)))
                 .accessibilityHint(list.canWrite ? "" : String(localized: "Read-only"))
-            Text(list.name)
-                .line(.xs)
-                .foregroundStyle(isShown ? Look.foreground : Look.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-                .onTapGesture { isShown.toggle() }
-                // The box has the name.
-                .accessibilityHidden(true)
+            if editing.field?.list?.id == list.id {
+                ListNameField(model: model, editing: editing)
+            } else if state.area == .notes {
+                Button { state.chooseNotebook(list.id) } label: {
+                    Text(list.name).line(.xs, state.notebook == list.id ? .medium : .normal)
+                        .foregroundStyle(state.notebook == list.id ? Look.primaryText : isShown ? Look.foreground : Look.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .focusMark()
+                }
+                .buttonStyle(Bare())
+                .accessibilityAddTraits(state.notebook == list.id ? .isSelected : [])
+            } else {
+                Text(list.name)
+                    .line(.xs)
+                    .foregroundStyle(isShown ? Look.foreground : Look.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                    .onTapGesture { isShown.toggle() }
+                    // The box has the name.
+                    .accessibilityHidden(true)
+            }
+            if editing.unconfirmed.contains(list.id) {
+                Icon(.triangleAlert, 12).foregroundStyle(Look.Shade.amber500)
+                    .accessibilityLabel("Unconfirmed change")
+            }
             if let count {
                 Text(count, format: .number)
                     .monospacedDigit()
@@ -255,7 +332,7 @@ private struct ListRow: View {
                 }
                 Spacer(minLength: 0)
                 MenuButton(name: "Open \(list.name) actions", width: 176, isSmall: true,
-                           hint: !list.canWrite ? words.onlyAdmin : isLast ? words.another : nil,
+                           hint: hint,
                            around: (frame, id)) { items } label: {
                     Icon(.ellipsis, 14, label: "Open \(list.name) actions").frame(width: 24, height: 24)
                 }
@@ -269,18 +346,55 @@ private struct ListRow: View {
                     in: .rect(cornerRadius: Look.Radius.base, style: .circular))
         .onHover { isHovered = $0 }
         .help(list.canWrite ? "" : String(localized: "Read-only"))
+        .background(state.notebook == list.id ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
         .place($frame)
+        .task(id: ControlRequest(list: list, generation: editing.generation, waiting: model.waiting)) {
+            let current = try? await model.client.listControls(id: list.id)
+            if !Task.isCancelled { controls = current }
+        }
+        .popover(isPresented: $choosingColor) {
+            HStack(spacing: 6) {
+                let palette = state.area.palette
+                ForEach(palette.indices, id: \.self) { index in
+                    let color = palette[index]
+                    Button {
+                        choosingColor = false
+                        guard canEdit, let controls, color.hex != list.color.lowercased() else { return }
+                        editing.send(model) {
+                            try await model.client.changeList(id: list.id, revision: controls.revision, name: nil, color: color.hex)
+                        }
+                    } label: {
+                        Circle().fill(Color(hex: color.hex)).frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(Bare())
+                    .accessibilityLabel(Text(color.name))
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    private struct ControlRequest: Equatable {
+        let list: ItemList
+        let generation: Int
+        let waiting: [WaitingChange]
     }
 
     private var items: [WebMenu.Item] {
         [
-            .init(icon: .pencil, title: "Rename", action: NSAlert.sayNotYet),
+            .init(icon: .pencil, title: "Rename", isOn: canEdit) {
+                guard canEdit, let controls, let account = model.account else { return }
+                editing.field = .init(area: state.area, account: account, list: list, revision: controls.revision,
+                                      color: list.color, name: list.name)
+            },
             isDefault
                 ? .init(icon: .star, title: words.theDefault, kind: .star, isOn: false, action: {})
-                : .init(icon: .star, title: "Set as default", action: NSAlert.sayNotYet),
-            .init(icon: .palette, title: "Change color", action: NSAlert.sayNotYet),
-            .init(icon: .trash2, title: words.delete, kind: .danger, isOn: list.canWrite && !isLast,
-                  action: NSAlert.sayNotYet),
+                : .init(icon: .star, title: "Set as default", isOn: false, action: {}),
+            .init(icon: .palette, title: "Change color", isOn: canEdit) { choosingColor = true },
+            .init(icon: .trash2, title: words.delete, kind: .danger, isOn: canEdit && controls?.deleteBlock == nil) {
+                guard canEdit, let controls else { return }
+                Task { await editing.remove(model, list: list, controls: controls, words: words) }
+            }
         ]
     }
 }
@@ -307,61 +421,5 @@ private struct ColorBox: ToggleStyle {
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
         }
-    }
-}
-
-/// Hiding a notebook excludes it from both the list and local search.
-private struct NotebookPanel: View {
-    let books: [ItemList]
-    let state: WindowState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Notebooks").textCase(.uppercase).tracking(0.5)
-                .line(.px10, .semibold).foregroundStyle(Look.muted)
-                .accessibilityAddTraits(.isHeader)
-            Button { state.notebook = nil } label: {
-                HStack(spacing: 8) {
-                    Icon(.layers, 14)
-                    Text("All notebooks").line(.xs, .medium)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(6)
-                .contentShape(.rect)
-                .focusMark()
-            }
-            .buttonStyle(Bare())
-            .foregroundStyle(state.notebook == nil ? Look.primaryText : Look.foreground)
-            .background(state.notebook == nil ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
-            .accessibilityAddTraits(state.notebook == nil ? .isSelected : [])
-            ForEach(books, id: \.id) { book in
-                let selected = state.notebook == book.id
-                let visible = !state.hiddenNotebooks.contains(book.id)
-                HStack(spacing: 8) {
-                    Toggle(book.name, isOn: Binding(get: { visible }, set: { shown in
-                        if shown {
-                            state.hiddenNotebooks.remove(book.id)
-                        } else {
-                            state.hiddenNotebooks.insert(book.id)
-                            if selected { state.notebook = nil }
-                        }
-                    }))
-                    .toggleStyle(ColorBox(color: Color(hex: book.color)))
-                    Button { state.chooseNotebook(book.id) } label: {
-                        Text(book.name).line(.xs, selected ? .medium : .normal)
-                            .foregroundStyle(selected ? Look.primaryText : visible ? Look.foreground : Look.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                            .focusMark()
-                    }
-                    .buttonStyle(Bare())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-                .padding(4)
-                .background(selected ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 }

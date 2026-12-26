@@ -137,9 +137,15 @@ final class PictureTests: AppTestCase {
         take("app-settings")
         app.buttons["Calendar"].click()
         app.buttons["Add calendar"].click()
-        XCTAssertTrue(app.buttons["OK"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        take("app-not-yet")
-        app.typeKey(.return, modifierFlags: [])
+        let listName = app.textFields["list-name"]
+        XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
+        take("calendar-add")
+        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["Open Work actions"].click()
+        app.buttons["Rename"].click()
+        XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
+        take("calendar-rename")
+        app.typeKey(.escape, modifierFlags: [])
 
         app.buttons["Collapse sidebar"].click()
         app.buttons["Contacts"].hover()
