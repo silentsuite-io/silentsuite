@@ -115,11 +115,15 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <StackPanel Orientation="Horizontal" Spacing="2">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
           <TextBlock x:Name="PeriodTitle" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
               AutomationProperties.LiveSetting="Polite" Style="{StaticResource SubtitleTextBlockStyle}"
               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-          <DropDownButton x:Name="ViewButton" Style="{StaticResource TinyButton}" Tag="chevron-down"
+          <DropDownButton x:Name="ViewButton" HorizontalAlignment="Stretch" Style="{StaticResource TinyButton}" Tag="chevron-down"
               AutomationProperties.Name="Calendar views" ToolTipService.ToolTip="Calendar views">
             <DropDownButton.Flyout>
               <MenuFlyout x:Name="ViewMenu" AutomationProperties.Name="Calendar views" Placement="Bottom">
@@ -129,7 +133,7 @@
               </MenuFlyout>
             </DropDownButton.Flyout>
           </DropDownButton>
-        </StackPanel>
+        </Grid>
         <Border x:Name="Badge" Grid.Column="1" VerticalAlignment="Center" Padding="8,2"
             Background="{ThemeResource surface}" CornerRadius="6" ToolTipService.ToolTip="Calendar week">
           <TextBlock x:Name="WeekNumber" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource muted}" />

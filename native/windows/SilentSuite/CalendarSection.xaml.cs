@@ -196,6 +196,11 @@ public sealed partial class CalendarSection : Section
             : start.Month != end.Month ? $"{start:MMMM d} – {end:MMMM d, yyyy}"
             : $"{start:MMMM d}–{end:d, yyyy}";
         Badge.Visibility = VisibleIf(view == WeekItem);
+        // In Month, the heading itself opens the menu. Keep the same focus and keyboard target.
+        Grid.SetColumn(ViewButton, view == MonthItem ? 0 : 1);
+        ViewButton.Width = view == MonthItem ? double.NaN : 24;
+        ViewButton.Tag = view == MonthItem ? "" : "chevron-down";
+        Caption.ColumnSpacing = view == MonthItem ? 4 : 8;
         AgendaItem.Visibility = VisibleIf(view == AgendaItem);
         WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
         var zone = Dates.Zone;

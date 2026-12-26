@@ -122,9 +122,9 @@ public sealed partial class WeekView : UserControl
         var before = span.FirstDay.ToDate() < week[0].Date.ToDate();
         var after = span.LastDay.ToDate() > week[^1].Date.ToDate();
         var bar = new Grid();
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(before ? 10 : 0) });
         bar.ColumnDefinitions.Add(new ColumnDefinition());
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(after ? 10 : 0) });
         var button = events.Block(item, day, bar, 20, false);
         var label = new Border
         {

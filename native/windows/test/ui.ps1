@@ -168,6 +168,7 @@ Check 'searching across dates, opening the result and hiding a calendar' {
 }
 
 Check 'the date menu opens Agenda with the keyboard' {
+    Open-Month
     Assert (-not (Find-Id 'AgendaItem')) 'just Week and Month in the grid switcher'
     (Wait-Id 'ViewButton').SetFocus()
     Send '{ENTER}'

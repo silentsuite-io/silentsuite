@@ -7,6 +7,9 @@
       <Setter Property="BorderBrush" Value="{ThemeResource primary-text}" />
     </Style>
     <Style x:Key="FromPrevious" TargetType="Path">
+      <Setter Property="Width" Value="10" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Stretch" Value="Fill" />
       <Setter Property="Fill" Value="{ThemeResource primary-20}" />
       <Setter Property="Data" Value="M10,0 L0,10 L10,20 Z" />
     </Style>
