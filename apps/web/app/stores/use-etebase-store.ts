@@ -7316,7 +7316,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               console.error('[etebase-store] Failed to queue the rollback of a moved item', getSafeErrorDetails(queueErr))
             }
           }
-          if (!rollbackQueued) return keptBoth()
+          // A queued calendar cleanup can still leave both events if the copy changes before replay.
+          if (!rollbackQueued || type === 'calendar') return keptBoth()
         }
         return moveFailed()
       }

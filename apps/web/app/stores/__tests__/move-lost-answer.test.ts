@@ -1148,9 +1148,16 @@ describe('a move whose answer is lost keeps the copy', () => {
       answerNormally()
 
       expect(targetWrites).toBe(2)
-      expect(await liveEventCount(account, target)).toBe(1)
+      const copies = await liveItems(account, target)
+      expect(copies).toHaveLength(1)
+      const [copy] = copies
+      expect(queued(await getAll(queueGuard()))).toEqual([['delete', target.uid, copy.uid, copy.etag]])
       expect(await serverState(account, source, item.uid)).toBe(content)
       expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED, { stay: true }])
+
+      await replayAll()
+      expect(await liveEventCount(account, target)).toBe(0)
+      expect(await serverState(account, source, item.uid)).toBe(content)
     })
 
     // A scoped series edit saves both parts in the source calendar, then moves the new part.
