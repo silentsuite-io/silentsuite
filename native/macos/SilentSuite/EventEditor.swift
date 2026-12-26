@@ -132,7 +132,7 @@ struct EventEditor: View {
                     } message: {
                         // Removing the rule or changing between timed and all-day events drops overrides.
                         if let form, form.repeats == .never {
-                            Text("Stopping repeats deletes the other dates, including any you edited separately.")
+                            Text("Only the first event in the series remains. All later dates and all individual edits are deleted.")
                         } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
                             Text("Choosing All Events removes changes you made to individual dates.")
                         } else {

@@ -97,7 +97,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.windows.buttons["All Events"].firstMatch.waitForNonExistence(timeout: 5))
         pick("Never", from: "repeat", in: app)
         app.buttons["Save"].click()
-        XCTAssertTrue(app.staticTexts["Stopping repeats deletes the other dates, including any you edited separately."].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Only the first event in the series remains. All later dates and all individual edits are deleted."].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "series-stop-warning")
     }
 
