@@ -2032,6 +2032,51 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(copyContent).not.toMatch(/^(UID:changed-dates|ORGANIZER|ATTENDEE)/m)
     })
 
+    it.each([
+      ['COUNT=1', [1, 8]],
+      ['UNTIL=20270308T235959Z', [1, 8]],
+      ['COUNT=2', [1, 8, 17]],
+      ['UNTIL=20270315T090000Z', [1, 8, 17]],
+    ] as const)('shortened split %s keeps changes by original date after reload', async (end, expected) => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, { recurrenceRule: `FREQ=WEEKLY;${end}` }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      const { masterContent, copyContent } = lastScoped()
+      expect(days(shown(masterContent, copyContent))).toEqual(expected)
+      expect(masterContent).not.toMatch(/^RECURRENCE-ID/m)
+      expect(copyContent.match(/^RECURRENCE-ID.*$/gm) ?? []).toEqual(
+        expected.length === 3 ? ['RECURRENCE-ID;TZID=Europe/Berlin:20270315T100000'] : [],
+      )
+    })
+
+    it('a shorter series keeps a moved date whose retimed slot is still in the rule', async () => {
+      const event = seedRemote(item('Europe/Berlin'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        recurrenceRule: 'FREQ=WEEKLY;COUNT=2',
+        startDate: new Date('2027-03-08T11:00:00Z'), endDate: new Date('2027-03-08T12:00:00Z'),
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      const { masterContent, copyContent } = lastScoped()
+      expect(days(shown(masterContent, copyContent))).toEqual([1, 8, 17])
+      expect(copyContent).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270315T120000')
+      expect(copyContent).not.toContain('STATUS:CANCELLED')
+    })
+
+    it.each([false, true])('a new pattern retains a moved date only when added by RDATE (%s)', async (added) => {
+      const extra = 'RDATE;TZID=Europe/Berlin:20270315T100000'
+      const original = item('Europe/Berlin')
+      const event = seedRemote(added ? original.replace('SUMMARY:Weekly', extra + '\r\nSUMMARY:Weekly') : original)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        recurrenceRule: 'FREQ=WEEKLY;INTERVAL=2;COUNT=2',
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+
+      const { masterContent, copyContent } = lastScoped()
+      // March 22 still belongs to the new pattern, so its cancellation must survive.
+      expect(copyContent).toContain('STATUS:CANCELLED')
+      expect(copyContent.includes(extra)).toBe(added)
+      expect(days(shown(masterContent, copyContent))).toEqual(added ? [1, 8, 17] : [1, 8])
+    })
+
     it('this and all future events that no longer repeat: the single event takes no later changed dates', async () => {
       const event = seedRemote(item('Europe/Berlin'))
       await useCalendarStore.getState().updateRecurringEvent(event.id, { recurrenceRule: null }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))

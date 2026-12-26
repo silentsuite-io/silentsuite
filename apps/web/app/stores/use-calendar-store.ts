@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -999,6 +999,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
         else newRecurring.recurrenceRule = retimedRecurrenceRule(newRecurringBase, newRecurring)
+        if (patch.recurrenceRule && patch.recurrenceRule !== newRecurringBase.recurrenceRule && newRecurring.overrides?.length) {
+          Object.assign(newRecurring, overridesInSeries(newRecurring))
+        }
         return saveScopedEdit(updatedMaster, newRecurring)
       }
       case 'all': {

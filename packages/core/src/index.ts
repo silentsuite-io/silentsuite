@@ -267,6 +267,7 @@ export {
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesAfter,
+  overridesInSeries,
   overridesBefore,
   overridesInForm,
 } from './models/calendar-event.js';
