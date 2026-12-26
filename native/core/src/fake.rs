@@ -42,6 +42,7 @@ pub(crate) struct FakeAccount {
     is_online: bool,
     today: Date,
     signing_in: Option<SessionState>,
+    device: BTreeMap<String, String>,
     calendars: Vec<Calendar>,
     task_lists: Vec<ItemList>,
     address_books: Vec<ItemList>,
@@ -96,6 +97,7 @@ impl FakeAccount {
             is_online: true,
             today: date(today)?,
             signing_in: None,
+            device: BTreeMap::new(),
             calendars: Vec::new(),
             task_lists: Vec::new(),
             address_books: Vec::new(),
@@ -170,7 +172,16 @@ impl FakeAccount {
         Ok(())
     }
 
+    pub(crate) fn device(&mut self) -> Result<&mut BTreeMap<String, String>> {
+        self.require_session()?;
+        if self.is_locked() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        Ok(&mut self.device)
+    }
+
     fn forget(&mut self) {
+        self.device.clear();
         self.calendars.clear();
         self.task_lists.clear();
         self.address_books.clear();

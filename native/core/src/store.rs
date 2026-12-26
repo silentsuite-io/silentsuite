@@ -377,7 +377,9 @@ pub(crate) fn delete(file: &Path) -> io::Result<()> {
     // From replacing a damaged file that was interrupted. First, or it could come back.
     delete_database(&file.with_extension("new"))?;
     delete_file(&file.with_extension(WHOLE))?;
-    delete_database(file)
+    delete_database(file)?;
+    delete_file(&file.with_extension("device"))?;
+    delete_file(&file.with_extension("device.new"))
 }
 
 /// Puts the new file in the place of a damaged one, also at the next start after a crash: from the

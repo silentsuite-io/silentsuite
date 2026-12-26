@@ -40,6 +40,7 @@ use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
+mod device;
 mod list_edit;
 mod reminders;
 
@@ -92,6 +93,7 @@ struct Open {
     next_check: Option<NextCheck>,
     /// The last pause a server asked for. It also holds for the next sign-in.
     billing_wait: Rc<Cell<Option<NextCheck>>>,
+    device: BTreeMap<String, String>,
     pins: Pins,
     copy: LocalCopy,
     looks: Looks,
@@ -411,6 +413,7 @@ impl RealAccount {
             is_proven: false,
             next_check: hosted.then(NextCheck::now),
             billing_wait: self.billing_wait.clone(),
+            device: BTreeMap::new(),
             pins,
             copy: LocalCopy::none(file.with_extension(store::EXTENSION)),
             looks: Looks::default(),
@@ -452,6 +455,7 @@ impl RealAccount {
         if let Some(before) = before.filter(|before| before.owner == open.owner) {
             queue = Some(before.queue);
             open.accepted = before.accepted;
+            open.device = before.device;
             looks = Some(before.looks);
             open.copy.take_over(&before.copy);
         }
