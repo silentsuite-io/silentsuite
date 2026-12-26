@@ -478,7 +478,11 @@ describe('explicit logout in another tab', () => {
   it('empties account A\'s items, names, sync time and toasts in this tab, and leaves the newer shared persistence untouched', async () => {
     await openSignedInTab()
     // Account A's decrypted items and names, as a loaded tab holds them.
-    useCalendarStore.setState({ events: [{ id: 'ev-a', title: 'Synthetic A appointment' }] } as never)
+    useCalendarStore.setState({
+      events: [{ id: 'ev-a', title: 'Synthetic A appointment' }],
+      selectedEventId: 'deleted-a',
+      openEventDeleted: { id: 'deleted-a', title: 'Synthetic deleted appointment' },
+    } as never)
     useTaskStore.setState({ tasks: [{ id: 'task-a', title: 'Synthetic A task' }] } as never)
     useContactStore.setState({ contacts: [{ id: 'ct-a', fullName: 'Synthetic A contact' }] } as never)
     useNotebookStore.setState({ lists: [{ id: 'nb-a', name: 'Synthetic A notebook', color: '#f59e0b', visible: true, accessLevel: 1 }], activeListId: 'nb-a' })
@@ -491,6 +495,7 @@ describe('explicit logout in another tab', () => {
 
     await waitFor(() => expect(useEtebaseStore.getState().account).toBeNull(), { timeout: 1500 })
     expect(useAuthStore.getState().user).toBeNull()
+    expect(useCalendarStore.getState().openEventDeleted).toBeNull()
     expect({
       events: useCalendarStore.getState().events.length,
       tasks: useTaskStore.getState().tasks.length,
