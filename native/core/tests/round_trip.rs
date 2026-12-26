@@ -569,7 +569,9 @@ fn tasks_and_contacts_go_both_ways() {
     let second = open(&folder.join("second"), &Arc::default());
     let password = setting("SS_FIXTURE_PASSWORD");
     assert_eq!(sign_in(&second, LISTER, password), Ok(SignInStep::Done));
-    wait_until("the second account sync", || phase(&second) == SyncPhase::Idle);
+    wait_until("the second account sync", || {
+        phase(&second) == SyncPhase::Idle
+    });
     let settings = block_on(second.settings()).unwrap();
     assert!(settings.loaded && !settings.unsent);
     assert_eq!(settings.first_day_of_week, "sunday");
