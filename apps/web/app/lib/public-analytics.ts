@@ -6,6 +6,8 @@ import { annualOfferAnalyticsDimensions, type AnnualOfferAnalyticsDimensions } f
 // UUIDs and free text do not match and are dropped.
 const CAMPAIGN_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const CAMPAIGN_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/
+// Keep numbered campaigns and partner names, but drop numbers, IPv4 shapes and labelled account IDs.
+const CAMPAIGN_RECIPIENT = /^\d+$|(?:^|[._-])(?:\d{1,3}(?:\.\d{1,3}){3}(?:$|[._-])|(?:user|uid|account|acct|customer|client|member|subscriber|recipient|contact|profile|id)[._-]?(?:id[._-]?)?\d)/
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
@@ -86,7 +88,7 @@ function campaignLabel(params: URLSearchParams, key: string): string | undefined
   const values = params.getAll(key)
   if (values.length !== 1) return undefined
   const value = values[0].toLowerCase()
-  return CAMPAIGN_LABEL.test(value) && !CAMPAIGN_ID.test(value) ? value : undefined
+  return CAMPAIGN_LABEL.test(value) && !CAMPAIGN_ID.test(value) && !CAMPAIGN_RECIPIENT.test(value) ? value : undefined
 }
 
 export function sanitizedSignupPageUrl(rawUrl: string): string {
