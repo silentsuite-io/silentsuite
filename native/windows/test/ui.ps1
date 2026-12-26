@@ -724,6 +724,57 @@ Check 'read notes from visible notebooks with the keyboard' {
     Wait-Name 'No visible notes' | Out-Null
 }
 
+Check 'create, edit and delete a Markdown note' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^n'
+    Set-Text 'TitleBox' 'Train tickets'
+    Set-Text 'BodyBox' '## Tickets'
+    Send '^s'
+    Wait-Closed
+    Open-Line 'Train tickets' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Assert ((Get-Text 'BodyBox') -eq '## Tickets') 'the Markdown source'
+    Set-Text 'TitleBox' 'refused'
+    Set-Text 'BodyBox' '## Keep this'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'The change was not saved.' | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq '## Keep this') 'a refused edit keeps the draft'
+    Set-Text 'TitleBox' 'Return tickets'
+    Save-Screenshot 'note-edit'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Line 'Return tickets' | Out-Null
+    Wait-For 'updated note preview' { (Find-Id 'NoteBody').Current.Name -eq '## Keep this' } | Out-Null
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Wait-Closed
+    Wait-NoLine 'Return tickets'
+}
+
+Check 'recover a queued note and protect newer typing' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'unconfirmed conflict'
+    Set-Text 'BodyBox' 'Original draft'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Assert ((Get-Text 'BodyBox') -eq 'Original draft') 'the kept note'
+    Set-Text 'BodyBox' 'Later draft'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Keep editing' $types::Button)
+    Assert ((Get-Text 'BodyBox') -eq 'Later draft') 'the new text is protected'
+    Set-Text 'TitleBox' 'Recovered'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert ((Wait-Line 'Recovered').Current.Name.Contains('Later draft')) 'the replacement saves the latest text'
+}
+
 Check 'the contact list' {
     Open-Section 'Contacts'
     foreach ($name in 'Ada Lovelace', 'Zoë Müller', 'Beispiel Sanitär GmbH', 'Choir', 'Front Desk') { Wait-Line $name | Out-Null }
@@ -1042,6 +1093,21 @@ function Test-View([string] $View, [string[]] $Ids) {
 }
 
 function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($script:gaps -join "`n    ")" }
+
+Check 'hosted notes stay read-only and the old preview is gone after switching accounts' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Assert (-not (Find-Id 'NoteBody')) 'no preview from the other account'
+    Assert (-not (Find-Id 'NewButton')) 'no new hosted note'
+    Open-Line 'Planning' 'NoteBody'
+    Assert (-not (Find-Id 'EditButton')) 'no hosted edit'
+    Send '^n'
+    Assert (-not (Find-Id 'TitleBox')) 'no hosted edit through a shortcut'
+}
 
 Check 'hosted accounts that may not do everything' {
     Switch-Account 'no-access'

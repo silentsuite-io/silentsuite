@@ -113,7 +113,7 @@ function Assert-Disk([string[]] $More) {
         } | Sort-Object -Unique)
     $expected = @(@('lock') + $More | Where-Object { $_ } | Sort-Object)
     Assert (($names -join ' ') -eq ($expected -join ' ')) "$expected on the disk, not $names"
-    $secrets = 'Kept', 'Fixture calendar', 'Fixture tasks', 'Fixture contacts', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_DIRECT,
+    $secrets = 'Kept', 'Fixture calendar', 'Fixture tasks', 'Fixture contacts', 'Fixture notes', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_DIRECT,
         $env:SS_FIXTURE_SERVER
     foreach ($file in $files) {
         if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
@@ -425,6 +425,29 @@ Check 'tasks with a real account, which the other client reads whole' {
     Wait-NoLine 'Made here'
     Assert (-not (Get-Stored 'SUMMARY:Made here' 'tasks')) 'no deleted task on the server'
     Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'the two others'
+}
+
+Check 'a second client reads the Markdown and title written on Windows' {
+    Open-Section 'Notes'
+    node $otherClient notes make
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Name 'Hide Fixture notes' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Shopping'
+    Set-Text 'BodyBox' '- Milk'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Stored '- Milk' 'notes'
+    $before = Get-Stored '- Milk' 'notes'
+    Assert ($before.meta.name -eq 'Shopping') 'the title in metadata'
+    Open-Line 'Shopping' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Set-Text 'BodyBox' '- Oats'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Stored '- Oats' 'notes'
+    $after = Get-Stored '- Oats' 'notes'
+    Assert ($before.uid -eq $after.uid -and $after.content -ceq '- Oats') 'only Markdown on the same item'
 }
 
 Check 'contacts with a real account, which the other client reads whole' {

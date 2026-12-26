@@ -8,7 +8,7 @@ using SilentSuite.Core;
 
 namespace SilentSuite;
 
-// A page with collections and items. MainPage has everything around them.
+// The calendar, the tasks or the contacts. MainPage has everything around them.
 public abstract partial class Section : UserControl
 {
     // Versions of lines that a click has changed and the list still shows. True once that is saved.
@@ -24,7 +24,7 @@ public abstract partial class Section : UserControl
     // What the sidebar lists.
     internal Collection[] Collections { get; private set; } = [];
 
-    private protected abstract Button? New { get; }
+    private protected abstract Button New { get; }
     private protected abstract CoreChange CollectionsChange { get; }
     private protected abstract CoreChange ItemsChange { get; }
 
@@ -71,7 +71,7 @@ public abstract partial class Section : UserControl
         // If nothing can be changed at all, that is about the account, and a note says it.
         var canWrite = read.Any(c => c.CanWrite);
         Collections = [.. read.Select(c => new Collection(c, !hidden.Contains(c.Id), canWrite && !c.CanWrite))];
-        if (New is { } button) button.IsEnabled = canWrite;
+        New.IsEnabled = canWrite;
         Page.ShowCollections(this);
         ShowItems();
     }
@@ -104,7 +104,7 @@ public abstract partial class Section : UserControl
         && Collections.Any(c => c.CanWrite) && Collections.FirstOrDefault(c => c.Id == collection)?.CanWrite != true;
 
     // Back to where the user was, or to a place that is always there.
-    internal virtual void OnEditorClosed() => New?.Focus(FocusState.Programmatic);
+    internal virtual void OnEditorClosed() => New.Focus(FocusState.Programmatic);
 
     private void Load()
     {

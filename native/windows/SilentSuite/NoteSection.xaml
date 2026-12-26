@@ -15,8 +15,14 @@
     </Grid.RowDefinitions>
     <TextBlock Text="Notes" VerticalAlignment="Center" Style="{StaticResource text-lg}"
         FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1" />
-    <TextBlock Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
+    <TextBlock x:Name="ReadOnlyLabel" Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
         Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
+    <Button x:Name="NewButton" HorizontalAlignment="Right" Content="New note" Click="OnNew"
+        Style="{StaticResource MainButton}" Visibility="Collapsed" IsEnabled="False">
+      <Button.KeyboardAccelerators>
+        <KeyboardAccelerator Key="N" Modifiers="Control" />
+      </Button.KeyboardAccelerators>
+    </Button>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
         <ColumnDefinition x:Name="ListWidth" Width="320" />
@@ -92,12 +98,16 @@
           <TextBlock x:Name="NoteTitle" AutomationProperties.HeadingLevel="Level2"
               Style="{StaticResource text-lg}" FontWeight="SemiBold" VerticalAlignment="Center"
               TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
-          <Button x:Name="ClosePreview" Grid.Column="1" Content="Close" Click="OnClose"
-              AutomationProperties.Name="Close note preview" Style="{StaticResource QuietButton}">
-            <Button.KeyboardAccelerators>
-              <KeyboardAccelerator Key="Escape" />
-            </Button.KeyboardAccelerators>
-          </Button>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="EditButton" Content="Edit" Click="OnEdit" AutomationProperties.Name="Edit note"
+                Style="{StaticResource QuietButton}" Visibility="Collapsed" />
+            <Button x:Name="ClosePreview" Content="Close" Click="OnClose"
+                AutomationProperties.Name="Close note preview" Style="{StaticResource QuietButton}">
+              <Button.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" />
+              </Button.KeyboardAccelerators>
+            </Button>
+          </StackPanel>
         </Grid>
         <ScrollViewer x:Name="Reader" Grid.Row="1">
           <TextBlock x:Name="NoteBody" TextWrapping="Wrap" IsTextSelectionEnabled="True" />

@@ -89,9 +89,9 @@ public sealed partial class WaitingNotes : UserControl
 
     internal static bool IsDeletion(WaitingChange change) => change.Content is
         WaitingContent.ForEvent { Draft: null } or WaitingContent.ForTask { Draft: null }
-        or WaitingContent.ForContact { Draft: null };
+        or WaitingContent.ForContact { Draft: null } or WaitingContent.ForNote { Draft: null };
 
     private static bool IsNew(WaitingChange change) => change.Content is
         WaitingContent.ForEvent { OccurrenceId: null } or WaitingContent.ForTask { TaskId: null }
-        or WaitingContent.ForContact { ContactId: null };
+        or WaitingContent.ForContact { ContactId: null } or WaitingContent.ForNote { NoteId: null };
 }

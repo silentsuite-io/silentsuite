@@ -108,6 +108,7 @@ public sealed partial class MainPage : UserControl
 
     private ItemEditor? Editor => EditorArea.Content as ItemEditor;
     internal bool IsEditing => Editor is not null;
+    internal bool CanEditNotes => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
     internal bool IsSaving => Editor?.IsSaving == true;
@@ -132,6 +133,7 @@ public sealed partial class MainPage : UserControl
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
         (session, isStored) = (newSession, isNowStored);
+        ((NoteSection)sections[Place.Notes]).ShowAccess();
         ShowAccount();
         if (session is SessionState.SignedIn) Editor?.OnSignedIn();
     }
@@ -315,6 +317,7 @@ public sealed partial class MainPage : UserControl
         {
             WaitingContent.ForTask => Place.Tasks,
             WaitingContent.ForContact => Place.Contacts,
+            WaitingContent.ForNote => Place.Notes,
             _ => Place.Calendar,
         };
         Side.Choose(page);

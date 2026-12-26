@@ -14,6 +14,7 @@ public sealed partial class NoteSection : Section
     private int latestSearch;
     private int latestOpen;
     private NoteLine? selected;
+    private NoteDetails? previewed;
 
     internal NoteSection(CoreClient core, MainPage page) : base(core, page)
     {
@@ -21,11 +22,60 @@ public sealed partial class NoteSection : Section
         List.ItemsSource = lines;
     }
 
-    private protected override Button? New => null;
+    private protected override Button New => NewButton;
     private protected override CoreChange CollectionsChange => CoreChange.Notes;
     private protected override CoreChange ItemsChange => CoreChange.Notes;
     private protected override Task<ItemList[]> ReadCollections() => Core.Notebooks();
-    internal override Task<EditorForm?> FormFor(WaitingChange change) => Task.FromResult<EditorForm?>(null);
+
+    internal void ShowAccess()
+    {
+        NewButton.Visibility = VisibleIf(Page.CanEditNotes);
+        ReadOnlyLabel.Visibility = VisibleIf(!Page.CanEditNotes);
+        EditButton.Visibility = VisibleIf(Page.CanEditNotes && previewed?.CanWrite == true);
+    }
+
+    private void OnNew(object sender, RoutedEventArgs e)
+    {
+        if (!Page.CanEditNotes || Page.IsEditing || DefaultCollection is not { } book) return;
+        ClearPreview();
+        Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(book, "", "")));
+    }
+
+    private void OnEdit(object sender, RoutedEventArgs e)
+    {
+        if (!Page.CanEditNotes || Page.IsEditing || previewed is not { CanWrite: true } note) return;
+        // Edit the exact revision the user saw, even when a refresh is in flight.
+        latestOpen++;
+        Page.Edit(new NoteForm(Core, Collections, note, note.Draft));
+    }
+
+    internal override void OnEditorClosed()
+    {
+        ShowItems();
+        if (selected is not null) ClosePreview.Focus(FocusState.Programmatic);
+        else if (!NewButton.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
+    }
+
+    internal override async Task<EditorForm?> FormFor(WaitingChange change)
+    {
+        if (!Page.CanEditNotes || change.Content is not WaitingContent.ForNote kept) return null;
+        NoteDetails? details = null;
+        try
+        {
+            if (kept.NoteId is { } id) details = await Core.NoteDetails(id);
+        }
+        catch (CoreException.NotFound) when (kept.Draft is not null)
+        {
+            // Recover a deleted note as a new one.
+        }
+        if (!Page.CanEditNotes) return null;
+        if (kept.Draft is not null && details is not null)
+        {
+            details = MustMove(details.Draft.NotebookId, details.CanWrite)
+                ? null : details with { Revision = kept.Revision ?? "" };
+        }
+        return new NoteForm(Core, Collections, details, kept.Draft ?? details!.Draft);
+    }
 
     internal override void ShowItems() => Page.Try(LoadItems);
 
@@ -44,7 +94,7 @@ public sealed partial class NoteSection : Section
         if (selected is null) return;
         var match = lines.FirstOrDefault(line => line.Id == selected.Id);
         if (match is null) ClearPreview();
-        else if (match.Revision != selected.Revision) await ReadNote(match, focus: false);
+        else if (match.Revision != selected.Revision || match.CanWrite != selected.CanWrite) await ReadNote(match, focus: false);
     }
 
     private void OnOpen(object sender, ItemClickEventArgs e)
@@ -64,6 +114,8 @@ public sealed partial class NoteSection : Section
         if (request != latestOpen || Page.IsEditing || details.Revision != line.Revision
             || !lines.Contains(line) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
         selected = line;
+        previewed = details;
+        ShowAccess();
         NoteTitle.Text = line.Title;
         // Treat all Markdown as text. Opening a note must never fetch linked content.
         NoteBody.Text = details.Draft.Text;
@@ -79,6 +131,8 @@ public sealed partial class NoteSection : Section
     {
         latestOpen++;
         selected = null;
+        previewed = null;
+        ShowAccess();
         NoteTitle.Text = NoteBody.Text = "";
         ArrangePanes();
     }
@@ -116,7 +170,7 @@ public sealed partial class NoteSection : Section
 }
 
 internal sealed partial record NoteLine(string Id, string Revision, string Title, string Excerpt, string Edited,
-    string BookId, string Book, SolidColorBrush Color, bool ShowBook) : ILine
+    string BookId, string Book, SolidColorBrush Color, bool ShowBook, bool CanWrite) : ILine
 {
     public static NoteLine For(NoteEntry note, Collection book, bool showBook)
     {
@@ -131,7 +185,8 @@ internal sealed partial record NoteLine(string Id, string Revision, string Title
             edited = local.ToString(DateOnly.FromDateTime(local) == Dates.Today ? "t"
                 : local.Year == Dates.Today.Year ? "MMM d" : "MMM d, yyyy");
         }
-        return new(note.Id, note.Revision, note.Title, note.Excerpt, edited, book.Id, book.Name, book.Brush, showBook);
+        var title = string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title;
+        return new(note.Id, note.Revision, title, note.Excerpt, edited, book.Id, book.Name, book.Brush, showBook, note.CanWrite);
     }
 
     public override string ToString() => $"{Title}, {Book}, {Edited}, {Excerpt}";
