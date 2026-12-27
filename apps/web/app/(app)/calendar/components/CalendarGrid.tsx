@@ -1734,6 +1734,12 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       <div
         ref={rootRef}
         className="sx-silentsuite-calendar relative flex-1 min-h-0"
+        // Schedule-X writes both sizes on :root. The hidden desktop or mobile grid
+        // can overwrite either one, so keep the axis and event scale local to this pane.
+        style={{
+          '--sx-week-grid-height': `${weekLayout.gridHeight}px`,
+          '--sx-week-grid-hour-height': `${weekLayout.gridHeight / (displayDayEndHour - displayDayStartHour)}px`,
+        } as React.CSSProperties}
         data-mobile-days={displayView && displayView !== 'month' ? effectiveWeekDays : undefined}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}

@@ -246,6 +246,31 @@ function markEventElement(element: HTMLElement, title = 'Overnight') {
 }
 
 describe('CalendarGrid timed-event integration', () => {
+  it('keeps the hour axis and timed events on the same local scale when another grid is hidden', () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private measure: () => void) {}
+      observe(element: Element) { observers.set(element, this.measure) }
+      disconnect() {}
+    })
+    const { container } = render(<><CalendarGrid events={[]} /><CalendarGrid displayView="week" events={[]} /></>)
+    const [desktop, phone] = container.querySelectorAll<HTMLElement>('.sx-silentsuite-calendar')
+    const scale = (grid: HTMLElement) => [
+      grid.style.getPropertyValue('--sx-week-grid-height'),
+      grid.style.getPropertyValue('--sx-week-grid-hour-height'),
+    ]
+    const resize = (height: number) => {
+      Object.defineProperty(phone, 'clientHeight', { configurable: true, value: height })
+      act(() => observers.get(phone)!())
+    }
+    resize(600)
+    expect(scale(phone)).toEqual(['768px', '48px'])
+    expect(scale(desktop)).toEqual(['1024px', '64px'])
+    resize(900)
+    expect(scale(phone)).toEqual(['900px', '56.25px'])
+    expect(mocks.calendar.$app.config.weekOptions.value.gridHeight).toBe(900)
+  })
+
   it('updates mounted Schedule-X visible date and time output when synced time format changes', async () => {
     render(<CalendarGrid events={[]} />)
     expect(screen.getByText('18:30 · 13/07/2026')).toBeInTheDocument()
