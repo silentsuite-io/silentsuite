@@ -354,7 +354,7 @@ describe('the notebook list of the split button', () => {
     fireEvent.click(sidebar.getByRole('button', { name: 'Add notebook' }))
     const name = sidebar.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(name, { target: { value: 'Plans' } })
-    // Focus leaving the field saves it, once; the refusal puts the name back.
+    await act(async () => { fireEvent.keyDown(name, { key: 'Enter' }) })
     await act(async () => { opener().focus() })
     expect(storeMock.etebaseState.createCollection).toHaveBeenCalledTimes(1)
     expect(sidebar.getByRole('textbox', { name: 'Notebook name' })).toHaveValue('Plans')

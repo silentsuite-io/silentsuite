@@ -1,4 +1,4 @@
-import { Palette } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 export const PRESET_COLORS = [
@@ -32,10 +32,10 @@ export function CollectionColorPicker({ value, onChange, label }: {
       ))}
       <label title={customLabel} className="relative grid h-7 w-7 place-items-center rounded-full focus-within:outline focus-within:outline-2 focus-within:outline-[rgb(var(--focus-ring))] max-md:h-11 max-md:w-11">
         <span
-          className={`grid h-5 w-5 place-items-center rounded-full text-[rgb(var(--foreground))] ${custom ? selected : ''}`}
+          className={`grid h-5 w-5 place-items-center rounded-full text-[rgb(var(--foreground))] ${custom ? selected : 'border border-current'}`}
           style={{ backgroundColor: custom ? value : undefined }}
         >
-          {!custom && <Palette className="h-5 w-5" />}
+          {!custom && <Plus aria-hidden="true" className="h-4 w-4" />}
         </span>
         <input
           type="color"

@@ -51,6 +51,20 @@ describe('ContactListPanel', () => {
     useDomainSnapshotStore.setState({ appliedEpoch: { contacts: getAccountEpoch() } })
   })
 
+  it('creates a new address book with a custom color', async () => {
+    mockEtebaseState.createCollection.mockResolvedValueOnce('new')
+    renderWithIntl(<ContactListPanel />)
+    fireEvent.click(screen.getByLabelText('Add address book'))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Travel' } })
+    fireEvent.blur(input)
+    expect(mockEtebaseState.createCollection).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Custom color'), { target: { value: '#824376' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledWith('contacts', 'Travel', '#824376')
+    await vi.waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  })
+
   it('shows how many contacts each address book holds, including hidden ones', () => {
     mockContactState.contacts = [
       { id: '1', listId: 'contacts-1' },

@@ -66,6 +66,20 @@ describe('NotebookListPanel', () => {
     mockNotebookState.setActiveList.mockReset()
   })
 
+  it('creates a new notebook with a custom color', async () => {
+    mockEtebaseState.createCollection.mockResolvedValueOnce('new')
+    renderWithIntl(<NotebookListPanel />)
+    fireEvent.click(screen.getByLabelText('Add notebook'))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Travel' } })
+    fireEvent.blur(input)
+    expect(mockEtebaseState.createCollection).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Custom color'), { target: { value: '#824376' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledWith('notes', 'Travel', '#824376')
+    await vi.waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  })
+
   it('persists notebook color changes through collection metadata', () => {
     renderWithIntl(<NotebookListPanel />)
 
@@ -333,6 +347,20 @@ describe('NotebookListPanel', () => {
     await vi.waitFor(() => expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument())
     expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(2)
     expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
+  })
+
+  it('does not blur a rename when another notebook finishes saving', async () => {
+    const { finishCreate } = startPendingCreate()
+    fireEvent.click(screen.getByLabelText('Open Personal actions'))
+    fireEvent.click(screen.getByText('Rename'))
+    const rename = screen.getByLabelText('Rename Personal')
+    fireEvent.change(rename, { target: { value: 'Jour' } })
+    expect(rename).toHaveFocus()
+
+    await finishCreate('notes-4')
+
+    expect(rename).toHaveFocus()
+    expect(updateCollectionMeta).not.toHaveBeenCalled()
   })
 
   it('ignores a second Enter while the create in the same panel is running', async () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { isCompositionKey } from '@/app/lib/composition-key'
 import { CollectionColorPicker } from './CollectionColorPicker'
@@ -7,9 +7,10 @@ export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose
   placeholder: string
   initialColor: string
   onCreate: (name: string, color: string) => Promise<string | null>
-  onClose: () => void
+  onClose: (restoreFocus: boolean) => void
 }) {
   const t = useTranslations('GuidePicker')
+  const form = useRef<HTMLDivElement>(null)
   const [name, setName] = useState('')
   const [color, setColor] = useState(initialColor)
   const [saving, setSaving] = useState(false)
@@ -18,27 +19,36 @@ export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose
     if (saving || !name.trim()) return
     setSaving(true)
     try {
-      if (await onCreate(name.trim(), color)) onClose()
+      if (await onCreate(name.trim(), color)) {
+        // A different row may now be editing a name that saves on blur.
+        onClose(!!form.current?.contains(document.activeElement))
+      }
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <fieldset
-      disabled={saving}
+    <div
+      ref={form}
+      data-new-collection
       className="min-w-0 space-y-2 px-1 py-2"
       onKeyDown={event => {
-        if (isCompositionKey(event)) return
+        if (saving || isCompositionKey(event)) return
         if (event.key === 'Escape') {
           event.stopPropagation()
-          onClose()
+          onClose(true)
         }
       }}
     >
       <input
         autoFocus
         type="text"
+        readOnly={saving}
+        spellCheck={false}
+        {...{ writingsuggestions: 'false' }}
+        autoComplete="off"
+        data-gramm="false"
         value={name}
         onChange={event => setName(event.target.value)}
         onKeyDown={event => {
@@ -49,19 +59,21 @@ export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:border-[rgb(var(--focus-ring))]"
+        className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1.5 text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] focus:ring-2 focus:ring-[rgb(var(--focus-ring))] focus:border-[rgb(var(--focus-ring))]"
       />
-      <CollectionColorPicker value={color} onChange={setColor} />
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" disabled={!name.trim()} onClick={create}
-          className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1.5 font-medium text-white disabled:opacity-50 max-md:min-h-[44px]">
-          {t('create')}
-        </button>
-        <button type="button" onClick={onClose} className="px-1 text-[rgb(var(--muted))] max-md:min-h-[44px]">
-          {t('cancel')}
-        </button>
-      </div>
+      <fieldset disabled={saving} className="min-w-0 space-y-2">
+        <CollectionColorPicker value={color} onChange={setColor} />
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" disabled={!name.trim()} onClick={create}
+            className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1.5 font-medium text-white disabled:opacity-50 max-md:min-h-[44px]">
+            {t('create')}
+          </button>
+          <button type="button" onClick={() => onClose(true)} className="px-1 text-[rgb(var(--muted))] max-md:min-h-[44px]">
+            {t('cancel')}
+          </button>
+        </div>
+      </fieldset>
       <p className="text-xs text-[rgb(var(--muted))]">{t('editLater')}</p>
-    </fieldset>
+    </div>
   )
 }

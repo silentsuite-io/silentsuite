@@ -1798,16 +1798,12 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     if (!notebookId || !canStartNote || atLimitFor(notebookId) || createInFlight.current) return
     createInFlight.current = true
     const fromHeader = rowNotebookId === undefined || fromList
-    // A name being typed or a delete waiting to be confirmed, in the sidebar or the phone sheet,
-    // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
-    // save half a name, and closing the sheet fires no blur and drops the name or the question.
-    // An empty field without focus is one whose notebook is still being created.
-    // New note and the header's notebook list left the sidebar before the create, so a name
-    // without focus there was left behind and the title takes over; one typed while the create
-    // ran has the focus, and keeps it like a row's.
+    // Keep an active editor or color picker open. A submitted name stays visible but is
+    // read-only, so a new note can still open over it once the user leaves the form.
     const isPanelInUse = () => document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+      || !!document.activeElement?.closest('[data-notebook-panel] [data-new-collection]')
       || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
-        .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
+        .some((field) => field === document.activeElement || (!fromHeader && !field.readOnly && field.value !== ''))
     // Before the first await: iOS opens the keyboard only for a focus made in the tap.
     const hold = isPanelInUse() ? null : holdTitleFocus(t('titleLabel'))
     const accountEpoch = getAccountEpoch()

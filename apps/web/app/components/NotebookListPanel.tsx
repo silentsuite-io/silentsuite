@@ -12,7 +12,7 @@ import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
-import { isCompositionKey } from '@/app/lib/composition-key'
+import { NewCollectionForm } from './NewCollectionForm'
 import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 
 /** The message for each reason a notebook delete was refused. */
@@ -42,12 +42,9 @@ export function NotebookListPanel() {
   const { createInNotebook, atLimitFor } = useNotebookNewNoteStore()
   const [isAdding, setIsAdding] = useState(false)
   const offerPremiumIfFull = useNewCollectionOffer('notes')
-  const [newName, setNewName] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Notebook | null>(null)
-  const isCreatingRef = useRef(false)
   const addButtonRef = useRef<HTMLButtonElement>(null)
-  const nameInputRef = useRef<HTMLInputElement>(null)
-  // Set when Enter or Escape closes the field, so focus returns to "+" instead of the page.
+  // Return focus to the add button only if the user has not moved on.
   const focusAddRef = useRef(false)
 
   useEffect(() => {
@@ -64,31 +61,14 @@ export function NotebookListPanel() {
     if (document.activeElement === null || document.activeElement === document.body) addButtonRef.current?.focus()
   }, [lists])
 
-  // fromKeyboard: Enter returns focus to "+" if the field still has it; a blur moves no focus.
-  const handleAdd = useCallback(async (fromKeyboard = false) => {
-    if (isCreatingRef.current) return
-    const name = newName.trim()
-    if (name) {
-      isCreatingRef.current = true
-      setNewName('')
-      let uid: string | null | undefined
-      try {
-        uid = await createCollection('notes', name, getNextColor())
-      } catch {
-        // Like a refused create: the name stays in the field and it says so.
-        showErrorToast('Notebook not created: the server did not confirm it.')
-        uid = null
-      } finally {
-        isCreatingRef.current = false
-      }
-      if (uid) {
-        if (fromKeyboard && document.activeElement === nameInputRef.current) focusAddRef.current = true
-        setIsAdding(false)
-      } else {
-        setNewName(name)
-      }
+  const handleAdd = useCallback(async (name: string, color: string) => {
+    try {
+      return await createCollection('notes', name, color)
+    } catch {
+      showErrorToast('Notebook not created: the server did not confirm it.')
+      return null
     }
-  }, [createCollection, getNextColor, newName])
+  }, [createCollection])
 
   const handleDelete = useCallback((id: string) => {
     if (lists.length <= 1) return
@@ -124,13 +104,11 @@ export function NotebookListPanel() {
     setActiveList(id)
   }, [lists, setActiveList, toggleVisibility])
 
-  // Closing the sheet fires no blur, so it stays while a field holds a name, typed or kept after a
-  // create that failed, as after a row's "+". It also stays while a notebook is being created: the
-  // tap that chose a name blurred the field first, and a create that fails gives the name back.
+  // The form keeps its name during a save and after a refusal. Don't dismiss it on a row tap.
   const panelRef = useRef<HTMLDivElement>(null)
   const closeSheetUnlessNaming = useCallback(() => {
     const fields = Array.from(panelRef.current?.querySelectorAll<HTMLInputElement>('input[type="text"]') ?? [])
-    if (!isCreatingRef.current && !fields.some((field) => field.value !== '')) closeSheet?.()
+    if (!fields.some((field) => field.value !== '')) closeSheet?.()
   }, [closeSheet])
 
   // What a press on a notebook's name does. A plain one narrows the list to that notebook, or back
@@ -230,41 +208,15 @@ export function NotebookListPanel() {
         ))}
 
         {isAdding && (
-          <div className="flex items-center gap-1 px-1">
-            <div
-              className="h-3 w-3 shrink-0 rounded-sm"
-              style={{ backgroundColor: getNextColor() }}
-            />
-            <input
-              ref={nameInputRef}
-              autoFocus
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (isCompositionKey(e)) return
-                if (e.key === 'Enter') void handleAdd(true)
-                if (e.key === 'Escape') {
-                  focusAddRef.current = true
-                  setIsAdding(false)
-                }
-              }}
-              onBlur={() => {
-                if (newName.trim()) handleAdd()
-                else setIsAdding(false)
-              }}
-              placeholder={t('notebookName')}
-              aria-label={t('notebookName')}
-              // The note title field's writing-aid settings (NoteTitleField.tsx).
-              spellCheck={false}
-              // Not in React's attribute types yet.
-              {...{ writingsuggestions: 'false' }}
-              autoComplete="off"
-              data-gramm="false"
-              // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
-              className="flex-1 min-w-0 bg-transparent text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] rounded focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
-            />
-          </div>
+          <NewCollectionForm
+            placeholder={t('notebookName')}
+            initialColor={getNextColor()}
+            onCreate={handleAdd}
+            onClose={(restoreFocus) => {
+              focusAddRef.current = restoreFocus
+              setIsAdding(false)
+            }}
+          />
         )}
       </div>
 
