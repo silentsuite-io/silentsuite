@@ -22,7 +22,7 @@ sudo dnf install kdepim-runtime-etesync
 
 ### Debian / Ubuntu
 
-Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
+Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains the Bridge for both Free and Premium accounts. It also runs on newer releases such as Ubuntu 26.04.
 
 ### Other Distributions
 

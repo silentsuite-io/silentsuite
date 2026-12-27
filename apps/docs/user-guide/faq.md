@@ -8,13 +8,13 @@ SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryptio
 
 ### Is SilentSuite free?
 
-Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
+Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share and use the [Bridge](./apps/dav-bridge.md) to sync calendars, contacts and tasks with desktop apps. Free has a storage limit, and the app shows how much you have used.
 
 Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
 ### What does Premium cost?
 
-**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. It adds more collections and notes, encrypted shares with others, External sharing and the [Bridge](./apps/dav-bridge.md) for desktop apps.
+**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. Premium adds more collections and notes, encrypted sharing with others, [External sharing](./external-sharing.md), [connected calendars](./connected-calendars.md) and the [Birthdays calendar](./calendar.md#birthdays-calendar).
 
 Card payments renew each year until you cancel. A year prepaid with Bitcoin, Lightning or Monero does not renew. New accounts can request a full refund within 14 days of their first payment.
 

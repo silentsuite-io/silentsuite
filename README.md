@@ -41,8 +41,8 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 | Hosted plan | Price | What you get |
 | --- | --- | --- |
-| **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. |
-| **Premium** | €36 a year | More collections and notes, encrypted shares with others and the Desktop Bridge. |
+| **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can use the Desktop Bridge and accept one encrypted share. |
+| **Premium** | €36 a year | More collections and notes, encrypted sharing with others, External sharing, connected calendars and the Birthdays calendar. |
 
 €36 a year is the Early Adopter price. The future Standard price is €48 a year. Card payments renew each year until you cancel. New accounts can request a full refund within 14 days of their first payment. [Compare plans](https://silentsuite.io/#pricing)
 
@@ -50,7 +50,7 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 | --- | --- |
 | [Web](https://app.silentsuite.io) | Sign in from a browser. Import calendars and contacts from ICS and vCard files. |
 | [Android](https://docs.silentsuite.io/user-guide/apps/android) | Install from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android/) or a signed APK. Choose which calendars, address books and task lists to sync. |
-| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. Hosted accounts need Premium. |
+| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. The Bridge works on both Free and Premium. |
 
 Find the signed Android APK, desktop downloads and checksums in the [latest release](https://github.com/silentsuite-io/silentsuite/releases/latest).
 

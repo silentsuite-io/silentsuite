@@ -24,7 +24,7 @@ sudo dnf install evolution-etesync
 
 ### Debian / Ubuntu
 
-Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
+Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains the Bridge for both Free and Premium accounts. It also runs on newer releases such as Ubuntu 26.04.
 
 On **Ubuntu 24.04** only, you can also install the native Evolution module from the [EteSync PPA](https://launchpad.net/~silentetefan/+archive/ubuntu/etesync). It provides `evolution-etesync` 1.1.2 and `libetebase` 0.6.0.
 

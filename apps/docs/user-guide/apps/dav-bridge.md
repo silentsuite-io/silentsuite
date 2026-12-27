@@ -1,6 +1,8 @@
 # SilentSuite Bridge
 
-SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows. Accounts on SilentSuite's hosted service need Premium to use it.
+SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows.
+
+The Bridge works with Free, Premium and self-hosted accounts. On Free, you can edit one calendar, one address book and one task list. You can also accept one encrypted share. On the hosted service, you need Premium for more collections, sharing with others, [External sharing](../external-sharing.md), [connected calendars](../connected-calendars.md) and the [Birthdays calendar](../calendar.md#birthdays-calendar).
 
 ## How It Works
 

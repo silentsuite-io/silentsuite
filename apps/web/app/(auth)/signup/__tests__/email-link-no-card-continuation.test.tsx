@@ -410,6 +410,8 @@ describe('email-link seven-day no-card continuation', () => {
     if (quote) return screen.getByRole('button', { name: 'Get Premium now' })
     // Each plan lists what it includes beside its own button.
     expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('One notebook with up to 10 notes')
+    expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('Sync desktop apps through Bridge')
+    expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Connect external calendars')
     expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Create encrypted shares')
     // The plan screen quotes Premium so its price shows; the quote reserves nothing.
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
