@@ -126,10 +126,44 @@ describe('TaskDatePicker calendar popover', () => {
     )
     openPicker()
     const backdrop = screen.getByTestId('task-date-picker-backdrop')
+    // Pointer down must not remove the backdrop, or the click that follows
+    // could land on a button underneath.
     fireEvent.pointerDown(backdrop)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     fireEvent.click(backdrop)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(underneath).not.toHaveBeenCalled()
+  })
+
+  it('Tab and Shift+Tab cycle inside the picker instead of leaving it', () => {
+    renderWithIntl(
+      <>
+        <button type="button">Cancel</button>
+        <TaskDateInput value="2026-11-20" onChange={() => {}} aria-label="Due date" />
+      </>,
+    )
+    openPicker()
+    const first = screen.getByRole('button', { name: 'Previous month' })
+    const last = screen.getByRole('button', { name: 'Clear date' })
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+    // From a focused day, Tab stays among picker controls and Enter on the
+    // wrapped control never reaches the button behind the calendar.
+    const day = screen.getByRole('gridcell', { name: /November 20, 2026/ })
+    day.focus()
+    fireEvent.keyDown(day, { key: 'Tab' })
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  })
+
+  it('the panel is height capped and scrollable on small screens', () => {
+    renderWithIntl(<TaskDateInput value="2026-11-20" onChange={() => {}} aria-label="Due date" />)
+    const panel = openPicker()
+    expect(panel.className).toContain('overflow-y-auto')
+    expect(panel.className).toContain('max-h-[calc(100dvh-1rem)]')
+    expect(panel.className).toContain('max-sm:max-h-[calc(100dvh-1.5rem)]')
   })
 
   it('quick picks use the current date at selection time, not at mount', () => {

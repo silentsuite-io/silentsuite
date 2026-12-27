@@ -87,16 +87,34 @@ export function TaskDatePicker({
   // task editor, so Back pops it first and the draft stays open underneath.
   useAndroidOverlayBack(open, () => close())
 
-  // Escape is captured before the task editor document listener can see it,
-  // so it closes only the calendar and never discards the draft.
+  // Escape and Tab are captured before the task editor document listeners
+  // can see them. Escape closes only the calendar and never discards the
+  // draft. Tab and Shift+Tab cycle inside the picker: the panel is portalled
+  // outside the editor dialog, so the editor focus trap would otherwise pull
+  // focus back to its first control, Cancel, where Enter discards the draft.
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        close()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const focusable = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), select:not([disabled])') ?? [],
+      ).filter((el) => el.tabIndex >= 0)
+      if (focusable.length === 0) return
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      close()
+      const index = focusable.indexOf(document.activeElement as HTMLElement)
+      const next = index === -1
+        ? focusable[event.shiftKey ? focusable.length - 1 : 0]
+        : focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]
+      next?.focus()
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
@@ -116,7 +134,13 @@ export function TaskDatePicker({
     const focusInGrid = active instanceof HTMLElement && active.getAttribute('role') === 'gridcell'
     // On open, and while arrowing through the grid, focus follows the focused
     // day. Month and year controls keep focus when they change the view.
-    if (!focusInPanel || focusInGrid) dayRefs.current.get(focusedIso)?.focus()
+    if (!focusInPanel || focusInGrid) {
+      // On open, keep the month controls in view on short screens instead of
+      // scrolling the focused day into view. Arrow movement scrolls normally.
+      const opening = !focusInPanel
+      dayRefs.current.get(focusedIso)?.focus({ preventScroll: opening })
+      if (opening && panelRef.current) panelRef.current.scrollTop = 0
+    }
   }, [open, focusedIso, view])
 
   // The panel is portalled to the body and positioned from the trigger, so
@@ -242,19 +266,21 @@ export function TaskDatePicker({
       {open && typeof document !== 'undefined' && createPortal(
         <>
           {/* Backdrop covers the whole viewport above the bottom navigation
-              and the editor, so a tap outside only closes the calendar and
-              can never activate a button underneath. */}
+              and the editor. It closes on click, not pointer down: closing
+              on pointer down would remove it before the click lands, so the
+              click could fall through to a button underneath such as the
+              editor Cancel button. */}
           <div
             aria-hidden="true"
             data-testid="task-date-picker-backdrop"
             onPointerDown={(e) => {
               e.preventDefault()
               e.stopPropagation()
-              close(false)
             }}
             onClick={(e) => {
               e.preventDefault()
               e.stopPropagation()
+              close(false)
             }}
             className="fixed inset-0 z-[70] bg-black/40 sm:bg-transparent"
           />
@@ -263,7 +289,7 @@ export function TaskDatePicker({
             role="dialog"
             aria-label={`${t('openCalendar')}: ${fieldLabel}`}
             style={panelStyle}
-            className="fixed z-[71] w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+            className="fixed z-[71] max-h-[calc(100dvh-1rem)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
           >
             <div className="flex items-center gap-1.5">
               <button
