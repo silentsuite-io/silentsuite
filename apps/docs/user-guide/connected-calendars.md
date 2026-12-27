@@ -29,6 +29,14 @@ You can connect up to eight calendars. The list from **Find calendars** expires 
 
 In the Android web home, open **Settings → Extras**. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
 
+## If some events are missing
+
+A connected calendar can hold up to 2,000 files. Each file can be up to 1 MiB. One file can contain a whole repeating series. If new files exceed these limits, SilentSuite may show the files it could read as a read-only copy. If it can’t safely update an existing event, it keeps the last copy instead.
+
+Open **Manage CalDAV connections** to check the affected calendar and any file name shown. Check the original calendar at your provider before relying on an empty time slot. Sharing and bookings that depend on this calendar pause until a complete sync succeeds.
+
+Reduce large attachments or split the calendar at your provider, then check again after the next sync.
+
 ## Check an edit
 
 **Allow changes at provider** lets SilentSuite change the original calendar within your provider's permissions. Supported edits include the title, notes, location, start and end of ordinary events. Deleting a repeating event can remove the whole series. Manage invitations, replies and unsupported events at the provider.

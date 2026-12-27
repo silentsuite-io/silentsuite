@@ -1,5 +1,6 @@
 """Synchronous, storage-free CalDAV operations for the fenced worker only."""
 
+import re
 import uuid
 from datetime import datetime, timezone
 from functools import wraps
@@ -8,7 +9,7 @@ from xml.etree import ElementTree as ET
 from vobject.base import backslashEscape
 
 from .parsing import external_dav_parse as dav, external_ical as ical
-from .transport import ICS_LIMIT, Transport, absolute
+from .transport import ICS_LIMIT, EventTooLarge, ReadLimit, Transport, absolute
 
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
@@ -75,7 +76,10 @@ def _multi(client, url, names, depth=0, *, report=None, selected=False):
         return None
     _require(status == 207 and headers.get_content_type() in ("application/xml", "text/xml")
              and "Content-Range" not in headers)
-    root = dav._xml(body)
+    try:
+        root = dav._xml(body)
+    except ProviderError:
+        raise ProviderError("uncertain") from None
     _require(root.tag == D + "multistatus")
     allowed = {D + "response", D + "responsedescription"}
     if report is not None:
@@ -219,7 +223,8 @@ def _listing(client, url, stage, sync):
         root = _multi(client, url, _MEMBER, report=report)
     full = root is None
     if full:
-        _require(stage["pages"] < 32)
+        if stage["pages"] >= 32:
+            raise ReadLimit()
         stage.update(token=None, full=True, listed={})
         root = _multi(client, url, _MEMBER, 1)
     else:
@@ -239,7 +244,9 @@ def _listing(client, url, stage, sync):
                 _require(dav._status(row) == 507 and row.find(D + "propstat") is None)
             continue
         _child(client, url, href)
-        _require(href not in listed and len(listed) < 2 * _MAX_MEMBERS)
+        if len(listed) >= 2 * _MAX_MEMBERS:
+            raise ReadLimit()
+        _require(href not in listed)
         if row.find(D + "status") is not None:
             _require(not full and dav._status(row) == 404 and row.find(D + "propstat") is None)
             listed[href] = False
@@ -253,7 +260,9 @@ def _listing(client, url, stage, sync):
     stage["pages"] += 1
     _require(not full or seen_self)
     if not full and seen_self:
-        _require(stage["pages"] < 32 and token not in stage["seen"])
+        if stage["pages"] >= 32:
+            raise ReadLimit()
+        _require(token not in stage["seen"])
         stage["seen"].append(token)
         return False
     return True
@@ -287,12 +296,18 @@ def _read(client, candidate, href, info=None):
         props = _one(client, href, _MEMBER)
         if props is not None:
             info = _member_info(props)
-    status, headers, body = client.request("GET", href, headers={"Accept": "text/calendar"})
-    if info is None and status == 404:
-        return None
-    _require(status not in (403, 404) and info is not None, "uncertain")
-    _require(status == 200)
-    _require(headers.get_content_type() == "text/calendar" and "Content-Range" not in headers)
+    try:
+        status, headers, body = client.request("GET", href, headers={"Accept": "text/calendar"})
+        if info is None and status == 404:
+            return None
+        _require(status not in (403, 404) and info is not None, "uncertain")
+        _require(status == 200)
+        _require(headers.get_content_type() == "text/calendar" and "Content-Range" not in headers)
+        if len(body) > ICS_LIMIT:
+            raise EventTooLarge()
+    except EventTooLarge as error:
+        error.overflow.update(oversized=1, fileLabel=_file_label(href))
+        raise
     dav._calendar_envelope(body)
     text = body.decode("utf-8")
     etag = dav._strong(headers.get("ETag"))
@@ -304,6 +319,11 @@ def _read(client, candidate, href, info=None):
     if not etag or "Schedule-Tag" in headers or not _ordinary(body):
         allowed = []
     return {"href": href, "etag": etag, "ics": text, "rights": ["read", *allowed]}
+
+
+def _file_label(href):
+    leaf = href.rsplit("/", 1)[-1]
+    return leaf if re.fullmatch(r"[A-Za-z0-9_-]{1,60}\.ics", leaf, re.I | re.ASCII) else None
 
 
 @_boundary
@@ -332,8 +352,13 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
             stage["token"] = token
         listed = stage["listed"]
         live = {href for href, present in listed.items() if present}
-        _require(len(live) <= _MAX_MEMBERS, "unsupported")
-        pending = old.keys() | live
+        # Pop all known paths and absence probes before admitting new files.
+        new = sorted(live - old.keys(), reverse=True)
+        pending = set(old)
+        stage.update(newCount=len(new), removed=[], liveCount=len(live))
+        if len(live) > _MAX_MEMBERS:
+            stage["overflow"] = {"listed": len(live), "oversized": 0, "excess": len(live) - _MAX_MEMBERS,
+                                 "fileLabel": None, "blocked": False}
         resources = []
         for href in sorted(live & old.keys()):
             info, cached = listed[href], old[href]
@@ -346,8 +371,10 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
                 resources.append(dict(cached, rights=rights))
                 pending.remove(href)
         size = sum(len(item["ics"].encode()) for item in resources)
-        _require(size <= 32 << 20, "unsupported")
-        stage.update(pending=sorted(pending), resources=resources, size=size,
+        if size > 32 << 20:
+            raise ReadLimit()
+        pending = new + sorted(pending)
+        stage.update(pending=pending, resources=resources, size=size,
                      listed={href: listed.get(href) or None for href in pending})
     elif stage["pending"]:
         href = stage["pending"][-1]
@@ -359,20 +386,47 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
                 # Check the parent's identity and read permission after both 404s.
                 _, current, _ = _bind(profile, guard)
                 _require(current["rights"] == candidate["rights"], "uncertain")
+        except EventTooLarge as error:
+            error.overflow.update(listed=stage.get("liveCount"))
+            # Older checkpoints cannot prove this is a new path.
+            if missing or len(stage["pending"]) > stage.get("newCount", 0):
+                raise
+            overflow = stage.setdefault("overflow", dict(error.overflow, blocked=False, oversized=0))
+            overflow["oversized"] += 1
+            if not overflow["fileLabel"]:
+                overflow["fileLabel"] = _file_label(href)
+            overflow["excess"] = max(0, stage["liveCount"] - overflow["oversized"] - _MAX_MEMBERS)
+            item = None
         except ProviderError as error:
-            if missing and error.code not in ("revoked", "unauthorized", "transient"):
+            if missing and error.code not in ("revoked", "unauthorized", "transient", "uncertain"):
                 raise ProviderError("uncertain", error.retry_after) from None
             raise
-        _require((item is None) == missing, "uncertain")
+        else:
+            _require((item is None) == missing, "uncertain")
+            if missing:
+                stage.setdefault("removed", []).append(href)
         if item is not None:
             size = stage["size"] + len(item["ics"].encode())
-            _require(size <= 32 << 20, "unsupported")
+            if size > 32 << 20:
+                raise ReadLimit()
             stage["size"] = size
             stage["resources"].append(item)
         stage["pending"].pop()
         del stage["listed"][href]
+    if "overflow" in stage:
+        stage["token"] = None
+        if stage["pending"] and len(stage["resources"]) == _MAX_MEMBERS:
+            _require(len(stage["pending"]) <= stage["newCount"], "uncertain")
+            overflow = stage["overflow"]
+            overflow["excess"] = len(stage["pending"])
+            if not overflow["fileLabel"]:
+                overflow["fileLabel"] = _file_label(stage["pending"][-1])
+            stage["pending"].clear()
     if not stage["pending"]:
-        return {"done": True, "candidate": candidate, "resources": stage["resources"], "token": stage["token"]}
+        result = {"done": True, "candidate": candidate, "resources": stage["resources"], "token": stage["token"]}
+        if "overflow" in stage:
+            result.update(overflow=stage["overflow"], removed=stage["removed"])
+        return result
     return stage
 
 

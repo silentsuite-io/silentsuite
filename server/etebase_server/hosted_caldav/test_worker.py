@@ -498,3 +498,85 @@ def test_only_the_selected_calendar_syncs_and_disconnect_stops_requests(auth, mo
     worker.cleanup()
     assert requests == ["discover", team, team]
     assert not any(model.objects.exists() for model in (Source, Resource, Job, Operation))
+
+
+def test_partial_first_copy_is_owner_only_until_complete(auth, monkeypatch):
+    dispatch("connect", *auth, test_control.ready(auth))
+    issue = {"listed": 2, "oversized": 1, "excess": 0, "fileLabel": "big.ics", "blocked": False}
+    item = resource()
+    calls = []
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        if previous:
+            assert previous == [item] and "token" not in profile
+            return {"done": True, "candidate": profile["candidate"], "resources": previous, "token": "complete"}
+        if not stage:
+            return {"done": False, "overflow": issue, "pending": ["item.ics"]}
+        return {"done": True, "candidate": profile["candidate"], "resources": [item],
+                "token": None, "overflow": issue, "removed": []}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    monkeypatch.setattr(worker.dav_v2_store, "reconcile_source", lambda *_: calls.append("reconcile"))
+    monkeypatch.setattr(worker.dav_v2, "refresh_source", lambda *a, **kw: calls.append("refresh"))
+    step()
+    source = Source.objects.get()
+    assert source.state == "uncertain" and "partialStage" in keys.unseal(source)
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["state"] == "initializing" and not status["rights"] and status["overflow"] == issue
+    step()
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["state"] == "uncertain" and status["stale"] and status["lastSuccess"] is None
+    assert status["rights"] == ["read"] and status["overflow"] == issue and not calls
+    page = dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
+    assert page["stale"] and page["upserts"][0]["rights"] == ["read"]
+    row = Resource.objects.get()
+    test_control.denied(403, "operations", *auth, test_control.edit(row), source.pk)
+    step()
+    source.refresh_from_db()
+    assert source.state == "active" and source.last_success and keys.unseal(source)["token"] == "complete"
+    assert "overflow" not in dispatch("sources", *auth, {})["sources"][0]
+    assert calls == ["reconcile", "refresh"] and Resource.objects.get().pk == row.pk
+
+
+def test_existing_overflow_preserves_queued_edit_and_snapshot(auth, monkeypatch):
+    source, row, body = queue(auth, monkeypatch)
+    before = keys.unseal(Operation.objects.get())
+
+    def too_large(*args, **kwargs):
+        raise provider.EventTooLarge()
+
+    monkeypatch.setattr(provider, "prepare", too_large)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2 and source.last_success
+    assert dispatch("sources", *auth, {})["sources"][0]["overflow"]["blocked"]
+    assert Resource.objects.get().version == row.version
+    assert Operation.objects.get().phase == "queued" and keys.unseal(Operation.objects.get()) == before
+    assert before["proposal"] == body
+
+    def recovered(profile, previous, stage, *, guard):
+        return {"done": True, "candidate": profile["candidate"], "resources": previous, "token": "new"}
+
+    monkeypatch.setattr(provider, "snapshot", recovered)
+    step()
+    source.refresh_from_db()
+    assert source.state == "active" and "overflow" not in keys.unseal(source)
+    assert Resource.objects.get().version == row.version
+    assert Operation.objects.get().phase == "queued" and keys.unseal(Operation.objects.get()) == before
+
+
+def test_partial_checkpoint_cannot_drop_a_known_row(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+    issue = {"listed": 1, "oversized": 1, "excess": 0, "fileLabel": None, "blocked": False}
+
+    def incomplete(profile, previous, stage, *, guard):
+        return {"done": True, "candidate": profile["candidate"], "resources": [],
+                "overflow": issue, "removed": [], "token": None}
+
+    monkeypatch.setattr(provider, "snapshot", incomplete)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2
+    assert Resource.objects.get(removed_at=None).version == row.version

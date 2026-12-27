@@ -201,6 +201,12 @@ def _put(source, row, data, now):
     _save(row, data or {})
 
 
+def _suspend(source, profile, now):
+    source.state = "uncertain"
+    source.state_changed_at = now
+    profile.pop("token", None)
+
+
 def _publish(source, profile, snapshot, now):
     candidate = snapshot["candidate"]
     if control._binding(candidate) != control._binding(profile["candidate"]) or "read" not in candidate["rights"]:
@@ -211,6 +217,9 @@ def _publish(source, profile, snapshot, now):
             or any("read" not in item["rights"] for item in entries)):
         raise provider.ProviderError("uncertain")
     old = _live(source)
+    partial = "overflow" in snapshot
+    if partial and old.keys() - {item["href"] for item in entries} != set(snapshot.get("removed", ())):
+        raise provider.ProviderError("uncertain")
     # A full poll may see an uncertain create before the dedicated read-back succeeds.
     # Bind that href once so subsequent edits and retries refer to the same target.
     pending_creates = {}
@@ -224,11 +233,17 @@ def _publish(source, profile, snapshot, now):
         row = previous[0] if previous else Resource(source=source)
         if previous is None or changed_rights or previous[1] != data:
             _put(source, row, data, now)
-        if operation := pending_creates.get(data["href"]):
+        if not partial and (operation := pending_creates.get(data["href"])):
             operation.resource_id = row.pk
             operation.save(update_fields=["resource_id"])
     for row, _ in old.values():
         _put(source, row, None, now)
+    if partial:
+        _suspend(source, profile, now)
+        profile.update(candidate=candidate, partialEpoch=source.epoch, overflow=snapshot["overflow"], pollFirst=True)
+        return
+    profile.pop("partialEpoch", None)
+    profile.pop("overflow", None)
     profile.update(candidate=candidate, token=snapshot["token"], tokenEpoch=source.epoch)
     source.last_success = now
     if source.state != "active":
@@ -247,11 +262,12 @@ def _retry(source, profile, error):
     profile["failures"] = failures
     if error.code != "transient":
         profile.pop("stage", None)
+        profile.pop("partialStage", None)
     if error.code == "uncertain":
         # Provider membership is in doubt. Never infer removals from a partial response.
-        source.state = "uncertain"
-        source.state_changed_at = timezone.now()
-        profile.pop("token", None)
+        _suspend(source, profile, timezone.now())
+        if isinstance(error, provider.ReadLimit):
+            profile.update(overflow=error.overflow, pollFirst=True)
     delay = max(error.retry_after or 0, min(3600, 30 * 2 ** (failures - 1)))
     # An owner operation can wake the job early. It cannot bypass provider backoff.
     if error.retry_after:
@@ -264,8 +280,16 @@ def _continuing(stage, ticket):
             and bool(stage.get("startedAt")))
 
 
+def _checkpoint(profile, ticket, started_at, stage):
+    # Older workers must never resume a partial import as a complete poll.
+    key = "partialStage" if "overflow" in stage else "stage"
+    profile[key] = {"epoch": ticket.epoch, "revision": ticket.revision,
+                    "startedAt": started_at.isoformat(), "data": stage}
+
+
 def _poll(ticket, profile, previous):
     progress = profile.pop("stage", None)
+    progress = profile.pop("partialStage", progress)
     stage = None
     # A paginated poll must predate a write if its first page predates the write.
     # Older checkpoints have no timestamp and cannot prove that ordering.
@@ -288,8 +312,11 @@ def _poll(ticket, profile, previous):
             if error.code != "transient" or not stage:
                 raise
             with locked(ticket) as source:
-                profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": stage}
+                _checkpoint(profile, ticket, started_at, stage)
                 return _retry(source, profile, error)
+        if "overflow" in result and (not stage or "overflow" not in stage):
+            # Fence sharing before the next provider exchange.
+            break
         if result["done"] or not result.get("pending") or time.monotonic() >= until:
             break
         stage, previous = result, []
@@ -297,6 +324,8 @@ def _poll(ticket, profile, previous):
         if result["done"]:
             now = timezone.now()
             _publish(source, profile, result, now)
+            if "overflow" in result:
+                return _next(source, profile, 270 + secrets.randbelow(61))
             profile.pop("failures", None)
             profile.pop("pollFirst", None)
             due = _next(source, profile, 270 + secrets.randbelow(61))
@@ -305,9 +334,10 @@ def _poll(ticket, profile, previous):
             if Operation.objects.filter(source=source, phase="queued").exists():
                 due = timezone.now()
         else:
-            profile["stage"] = {
-                "epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": result,
-            }
+            if "overflow" in result:
+                _suspend(source, profile, timezone.now())
+                profile.update(overflow=result["overflow"], pollFirst=True)
+            _checkpoint(profile, ticket, started_at, result)
             due = _next(source, profile, 0)
     return due
 
@@ -470,7 +500,7 @@ def _step(ticket):
                     return timezone.now()
         else:
             # Once the provider has built its pending list it no longer reads previous members.
-            stage = profile.get("stage", {})
+            stage = profile.get("partialStage") or profile.get("stage", {})
             continuing = _continuing(stage, ticket) and "pending" in stage["data"]
             previous = [] if continuing else [entry for _, entry in _live(source).values()]
     if not op:

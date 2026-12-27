@@ -94,6 +94,16 @@ def _deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
+class ReadLimit(ProviderError):
+    def __init__(self):
+        super().__init__("uncertain")
+        self.overflow = {"listed": None, "oversized": 0, "excess": 0, "fileLabel": None, "blocked": True}
+
+
+class EventTooLarge(ReadLimit):
+    """Only a successful calendar GET may be skipped on a new import."""
+
+
 def _receive(response, limit, *, method=None):
     headers = response.headers
     lengths = headers.get_all("Content-Length", [])
@@ -102,14 +112,20 @@ def _receive(response, limit, *, method=None):
             or any(len(headers.get_all(key, [])) > 1 for key in (
                 "Content-Type", "Content-Encoding", "ETag", "Schedule-Tag", "Retry-After"))
             or (transfers and (lengths or len(transfers) != 1 or transfers[0].lower() != "chunked"))
-            or (lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])
-                             or int(lengths[0]) > limit))
+            or (lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])))
             or (not lengths and not transfers and response.status != 204
                 and not (method in ("PUT", "DELETE") and response.status in (200, 201)
                          and response.will_close))):
         raise ProviderError("transient")
-    data = response.read(limit + 1)
-    if len(data) > limit or (lengths and len(data) != int(lengths[0])):
+    data = None if lengths and int(lengths[0]) > limit else response.read(limit + 1)
+    if data is None or len(data) > limit:
+        if (method == "GET" and response.status == 200 and headers.get_content_type() == "text/calendar"
+                and "Content-Range" not in headers):
+            raise EventTooLarge()
+        if method in ("GET", "PROPFIND", "REPORT"):
+            raise ReadLimit()
+        raise ProviderError("transient")
+    if lengths and len(data) != int(lengths[0]):
         raise ProviderError("transient")
     return response.status, headers, data
 

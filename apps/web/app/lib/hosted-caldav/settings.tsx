@@ -86,6 +86,16 @@ function failure(error: unknown) {
   return 'Could not confirm the result. Check your connection and refresh.'
 }
 
+function IncompleteCalendar({ issue }: { issue: NonNullable<HostedSource['overflow']> }) {
+  return <div role="status" className="space-y-1 break-words">
+    <p>{issue.blocked ? 'Sync couldn’t update this calendar.' : 'Some events are missing. This copy is read-only.'}</p>
+    {issue.oversized > 0 && <p>{issue.oversized === 1 ? 'One file exceeds' : issue.oversized + ' files exceed'} the 1 MiB limit.</p>}
+    {issue.excess > 0 && <p>{issue.excess === 1 ? 'One file is' : issue.excess + ' files are'} over the 2,000-file limit.</p>}
+    {issue.fileLabel && <p>Check <bdi>{issue.fileLabel}</bdi> at your provider.</p>}
+    <p>Sharing is paused until a complete sync succeeds.</p>
+  </div>
+}
+
 function Connections({ session, enabled }: { session: HostedSession; enabled: boolean }) {
   const canWrite = useAuthStore((s) => s.canWrite())
   const [status, setStatus] = useState<Awaited<ReturnType<typeof listSources>>>()
@@ -156,6 +166,7 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
           {source.lastSuccess && ' · Last synced ' + new Date(source.lastSuccess).toLocaleString()}
           {source.pending > 0 && ' · ' + source.pending + ' pending'}
         </p>
+        {status.enabled && source.overflow && <IncompleteCalendar issue={source.overflow} />}
         {source.atCapacity && <p>Change history is full. Disconnect and reconnect to make edits again.</p>}
         {canWrite && (confirm === source ? <div className="space-y-2">
           <p>Disconnect <bdi>{label}</bdi>? SilentSuite deletes this connection, its credentials and stored events. Events at your provider stay there. Pending edits may be lost.</p>

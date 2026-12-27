@@ -147,3 +147,27 @@ def test_other_responses_still_need_explicit_framing(peer, method, status):
     response.will_close = True
     with pytest.raises(t.ProviderError):
         t.Transport(INPUT, Mock()).request(method, "/cal/e.ics")
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_calendar_get_bound(peer, chunked):
+    response = peer[-1]
+    response.headers["Content-Type"] = "text/calendar"
+    if chunked:
+        del response.headers["Content-Length"]
+        response.headers["Transfer-Encoding"] = "chunked"
+    else:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT))
+    response.read.return_value = b"x" * t.ICS_LIMIT
+    assert len(t._receive(response, t.ICS_LIMIT, method="GET")[2]) == t.ICS_LIMIT
+    response.read.reset_mock()
+    if not chunked:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT + 1))
+    response.read.return_value += b"x"
+    with pytest.raises(t.EventTooLarge, match="uncertain"):
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert response.read.call_count == int(chunked)
+    response.status = 404
+    with pytest.raises(t.ReadLimit) as caught:
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert not isinstance(caught.value, t.EventTooLarge)

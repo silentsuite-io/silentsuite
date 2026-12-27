@@ -398,3 +398,56 @@ def test_etag_only_report_uses_complete_listing_instead_of_guessing_access(wire)
     result = p.snapshot(wire.profile, [BASE])
     assert result["done"] and result["token"] is None
     assert result["resources"] == [dict(BASE, rights=["read"])]
+
+
+def test_new_oversized_member_does_not_block_ordinary_files(wire):
+    wire.cal += SYNC
+    wire.reports = [multi(row(MEMBER, PROPS), row(URL + "big.ics", PROPS), "<sync-token>new</sync-token>")]
+    stage = p.snapshot(wire.profile, [])
+    wire.body = "x" * (p.ICS_LIMIT + 1)
+    stage = p.snapshot(wire.profile, [], stage)
+    assert not stage["done"] and stage["token"] is None
+    wire.body = ICS
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["resources"] == [BASE] and result["token"] is None and not result["removed"]
+    assert result["overflow"] == {
+        "listed": 2, "oversized": 1, "excess": 0, "fileLabel": "big.ics", "blocked": False,
+    }
+
+
+def test_existing_oversized_member_blocks_instead_of_skipping(wire):
+    wire.listing = multi(row(URL, CAL), row(MEMBER, PROPS), row(URL + "a.ics", PROPS))
+    stage = p.snapshot(wire.profile, [dict(BASE, etag='"old"')])
+    wire.body = "x" * (p.ICS_LIMIT + 1)
+    with pytest.raises(p.EventTooLarge, match="uncertain") as caught:
+        p.snapshot(wire.profile, [], stage)
+    assert caught.value.overflow["blocked"] and caught.value.overflow["fileLabel"] == "item.ics"
+    assert stage["pending"][-1] == MEMBER
+
+
+def test_over_capacity_preserves_known_members_and_confirms_removal(wire):
+    previous = [dict(BASE, href=URL + f"z{i}.ics") for i in range(2000)]
+    rows = [row(item["href"], PROPS) for item in previous]
+    wire.listing = multi(row(URL, CAL), *rows, row(MEMBER, PROPS))
+    result = p.snapshot(wire.profile, previous)
+    assert result["done"] and result["overflow"]["excess"] == 1
+    assert result["overflow"]["fileLabel"] == "item.ics"
+    assert {item["href"] for item in result["resources"]} == {item["href"] for item in previous}
+    assert not result["removed"] and all(method != "GET" for method, *_ in wire.requests)
+
+    wire.listing = multi(row(URL, CAL), *rows[1:], row(MEMBER, PROPS), row(URL + "other.ics", PROPS))
+    stage = p.snapshot(wire.profile, previous)
+    wire.props = wire.body = None
+    stage = p.snapshot(wire.profile, [], stage)
+    assert stage["removed"] == [previous[0]["href"]]
+    wire.body = ICS
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["overflow"]["excess"] == 1 and BASE in result["resources"]
+    wire.listing = multi(row(URL, CAL), *rows[1:], row(MEMBER, PROPS))
+    recovered = p.snapshot(wire.profile, result["resources"])
+    assert recovered["done"] and "overflow" not in recovered and len(recovered["resources"]) == 2000
+
+
+@pytest.mark.parametrize("leaf", ["a@b.ics", "a%20b.ics", "x" * 61 + ".ics", "private"])
+def test_overflow_label_excludes_provider_paths_and_unsafe_names(leaf):
+    assert p._file_label(URL + leaf) is None
