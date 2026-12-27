@@ -736,7 +736,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
-    /** Device sign-out of the web home: the web profile this screen signs out, with its generation. */
     private fun confirmLogout() {
         // A sign-out message that is still showing goes while the question is asked. When a dialog
         // reports that it ended without a sign-out and the last attempt failed, it is shown again.

@@ -2804,6 +2804,35 @@ class WebAppActivityRuntimeTest {
                     true.takeIf { scenario.state == Lifecycle.State.RESUMED }
                 }
                 awaitSettings(scenario)
+                // Fail after writing the marker but before clearing Notes or removing the account.
+                val previous = CurrentAccountSignOutViewModel.seamsFactory
+                CurrentAccountSignOutViewModel.seamsFactory = { app, exact, id ->
+                    val real = AndroidCurrentAccountSignOut(app, exact, id)
+                    object : CurrentAccountSignOutCoordinator.Seams by real {
+                        override fun cancelSync(identity: Pair<String, String>) = error("stop before removal")
+                    }
+                }
+                try {
+                    val row = identity(account)
+                    scenario.onActivity { activity ->
+                        val profile = checkNotNull(WebCalendar.get().enabledProfile(row))
+                        assertTrue(DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile.name, 0L, null)))
+                    }
+                    val failed = awaitSignOutReview(account)
+                    onView(withText(R.string.navigation_drawer_logout)).inRoot(isDialog()).perform(click())
+                    await("failure after the sign-out marker") { true.takeIf { onMain { failed.showingRemovalFailure } } }
+                    assertEquals(row, DeviceSignOut.readMarker(context)?.row)
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    await("web settings to resume after cancellation") {
+                        true.takeIf { scenario.state == Lifecycle.State.RESUMED }
+                    }
+                    assertNull(DeviceSignOut.readMarker(context))
+                    assertNull(onMain { DeviceSignOut.review(row) })
+                    assertTrue(account in manager.getAccountsByType(App.accountType))
+                    awaitSettings(scenario)
+                } finally {
+                    CurrentAccountSignOutViewModel.seamsFactory = previous
+                }
                 postSettings(scenario, "reviewRemoveAccount")
                 val review = awaitSignOutReview(account)
                 try {

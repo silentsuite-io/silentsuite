@@ -44,6 +44,8 @@ class DeviceSignOutActivity : BaseActivity() {
     private val model: CurrentAccountSignOutViewModel by viewModels()
     private var dialog: AlertDialog? = null
     internal val showingQuestion get() = dialog?.isShowing == true
+    internal val showingRemovalFailure get() = showingQuestion &&
+        model.currentState() is CurrentAccountSignOutState.RemovalFailed
     internal lateinit var row: ExactAccountIdentity
         private set
     private lateinit var profile: String
@@ -105,10 +107,12 @@ class DeviceSignOutActivity : BaseActivity() {
         }
         if (isFinishing || !model.ownsCurrentGeneration() || !bound()) return@launch finish()
         // The page's token and count never enter the intent or saved state. After process death the count is unknown.
-        val web = DeviceSignOut.review(row)?.takeIf { it.profile == profile }?.webCount
+        val interrupted = DeviceSignOut.readMarker(this@DeviceSignOutActivity)?.takeIf { it.row == row }
+        // An interrupted review may predate newer offline edits.
+        val web = if (interrupted == null) DeviceSignOut.review(row)?.takeIf { it.profile == profile }?.webCount else null
         val unknown = keys == null || web == null || notes.unreadable
         val total = if (unknown) 0 else (web!! + keys!!.size + notes.count).toInt()
-        val stopped = DeviceSignOut.readMarker(this@DeviceSignOutActivity)?.takeIf { it.row == row }?.notesClearing == true
+        val stopped = interrupted?.notesClearing == true
         val message = (if (stopped) getString(R.string.notes_sign_out_stopped) + "\n\n" else "") + when {
             unknown -> getString(R.string.device_sign_out_unknown)
             total > 0 -> resources.getQuantityString(R.plurals.device_sign_out_unsynced, total, total)
@@ -129,13 +133,17 @@ class DeviceSignOutActivity : BaseActivity() {
     }
 
     private fun failure(state: CurrentAccountSignOutState) {
+        fun cancel() {
+            // After removal only cleanup can finish the job. Keep its durable marker until then.
+            if (state is CurrentAccountSignOutState.CleanupFailed) finish() else leave(false)
+        }
         dialog = MaterialAlertDialogBuilder(this)
             .setMessage(UnsyncedNotesSignOutPolicy.failureMessage(state))
             .setPositiveButton(R.string.retry) { _, _ ->
                 if (state is CurrentAccountSignOutState.CleanupFailed) model.begin() else ask()
             }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
-            .setOnCancelListener { finish() }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
+            .setOnCancelListener { cancel() }
             .show()
     }
 

@@ -132,9 +132,14 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("the accepted discard confirms what its dialog showed, then asks for the sign-out",
             branch.contains("signOutModel.confirmNotesDiscard(next.shown)") &&
                 branch.indexOf("confirmNotesDiscard") < branch.indexOf("signOutModel.begin()"))
-        assertEquals("a sign-out is asked for in four places: the plain question, the accepted discard, Retry, and the " +
-            "web home's device sign-out", 4,
+        assertEquals("the plain question, the accepted discard and Retry", 3,
             Regex("signOutModel\\.begin\\(\\)").findAll(activity).count())
+        val device = source("webapp/DeviceSignOutActivity.kt")
+        assertEquals("one device confirmation", 1, Regex("model\\.confirmDevice\\(").findAll(device).count())
+        assertTrue(device.contains("model.confirmDevice(notes, if (unknown) null else keys)\n                model.begin()"))
+        assertTrue(device.contains("if (state is CurrentAccountSignOutState.CleanupFailed) model.begin() else ask()"))
+        assertEquals("only confirmation and cleanup retry can start removal or cleanup", 2,
+            Regex("model\\.begin\\(\\)").findAll(device).count())
     }
 
     @Test fun `a refused sign-out asks again, and a sign-out stopped after a clear says what may be gone`() {
