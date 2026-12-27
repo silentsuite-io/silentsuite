@@ -139,6 +139,7 @@ class ReminderDeliveryTest {
         hooks.denyNotifications = false
         wake()
         await { posted().size == 1 }
+        fixture.checkReminderAndAccountNavigation(owner, id)
         fixture.replaceReminderAccount(owner.row)
         wake(current.token)
         await { posted().isEmpty() }

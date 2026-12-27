@@ -11,6 +11,7 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.accounts.OnAccountsUpdateListener
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
 import android.content.Context
@@ -222,18 +223,27 @@ internal class WebCalendar private constructor(private val context: Context) {
         if (existing != null) {
             if (upgrade) return false // Leave an existing Calendar window and its navigation alone.
             if (existing === context) return true
-            // Android reorders by component, ignoring the account extras. Never surface a sibling writer.
-            if (views.values.any { group ->
-                    group.any { it !== existing && it.isInternalView() && it.taskId == existing.taskId }
-                }) return false
-            val task = context.getSystemService(ActivityManager::class.java)?.appTasks
-                ?.firstOrNull { it.taskInfo.taskId == existing.taskId } ?: return false
-            val front = task.taskInfo.topActivity
-            if (front?.className == WebAppActivity::class.java.name) task.moveToFront()
-            else task.startActivity(context, Intent(existing.intent).apply {
-                flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            }, null)
-            return true
+            // Reordering matches the activity class, ignoring account extras. With several homes
+            // in one task, reopen just the requested writer from its retained profile instead.
+            val shared = views.values.any { group ->
+                group.any { it !== existing && it.isInternalView() && it.taskId == existing.taskId }
+            }
+            if (shared) {
+                if (!existing.isHome || !home) return false
+                existing.closeProfile()
+            } else {
+                val reopen = Intent(existing.intent).apply { flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT }
+                if (context is Activity && context.taskId == existing.taskId) {
+                    context.startActivity(reopen)
+                } else {
+                    // A previous install can still have a separate document in Recents.
+                    val task = context.getSystemService(ActivityManager::class.java)?.appTasks
+                        ?.firstOrNull { it.taskInfo.taskId == existing.taskId } ?: return false
+                    if (task.taskInfo.topActivity?.className == WebAppActivity::class.java.name) task.moveToFront()
+                    else task.startActivity(context, reopen, null)
+                }
+                return true
+            }
         }
         val intent = if (home) WebAppActivity.homeIntent(context, row.account(), row.creationId)
             else WebAppActivity.newIntent(context, row.account(), row.creationId)

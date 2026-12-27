@@ -2061,6 +2061,53 @@ class WebAppActivityRuntimeTest {
         return owner
     }
 
+    internal fun checkReminderAndAccountNavigation(owner: ReminderDelivery.Owner, id: String) = withHomeFixture {
+        val other = addHostedAccount("reminder-sibling")
+        val sibling = identity(other)
+        assertTrue(onMain { WebHome.setChoice(context, sibling, true) })
+        fun reminder() = onMain {
+            context.startActivity(Intent(context, ReminderOpenActivity::class.java)
+                .setData(Uri.parse("reminder://open/$id/CALENDAR"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        fun resumed(row: ExactAccountIdentity) = await("web home for the requested account") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+            }
+        }
+        fun switchFrom(home: WebAppActivity) {
+            onMain { home.openNativeDashboard(owner.row, leaveWeb = false) }
+            val dashboard = awaitNativeDashboard(Account(owner.row.name, owner.row.type))
+            onMain {
+                val target = checkNotNull(dashboard.findViewById<View>(AccountActivity.accountRowViewId(sibling)))
+                assertTrue(target.performClick())
+            }
+        }
+        val opened = mutableSetOf<WebAppActivity>()
+        try {
+            reminder()
+            val first = resumed(owner.row).also { opened.add(it) }
+            val taskId = onMain { first.taskId }
+            val tasks = checkNotNull(context.getSystemService(android.app.ActivityManager::class.java))
+            await("reminder opens a visible task") {
+                tasks.appTasks.map { it.taskInfo }.firstOrNull {
+                    it.taskId == taskId && it.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0
+                }
+            }
+            switchFrom(first)
+            assertEquals(taskId, resumed(sibling).also { opened.add(it) }.taskId)
+            reminder()
+            val returned = resumed(owner.row).also { opened.add(it) }
+            assertEquals(taskId, returned.taskId)
+            switchFrom(returned)
+            assertEquals(taskId, resumed(sibling).also { opened.add(it) }.taskId)
+        } finally {
+            onMain { opened.filterNot { it.isDestroyed }.forEach { it.finish() } }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     internal fun replaceReminderAccount(row: ExactAccountIdentity) {
         removeAccountAndWait(Account(row.name, row.type))
         addAccount(row.name, "new-reminder-row", HOSTED_SERVER, optIn = false)
