@@ -1,0 +1,5 @@
+Your calendar follows your phone’s time zone unless you choose another one. If you enable calendar sync in Settings, it starts after you grant permission.
+
+You can set a due time for a task without losing its reminders. Contacts sync again with address books created before version 0.5.
+
+When an import finds duplicates, you can skip them, add copies or update items with a single match. Skip is preselected. Sync starts after the import.
