@@ -1556,7 +1556,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   )
 
   const handleTouchMove = useCallback(
-    (e: React.TouchEvent) => {
+    (e: TouchEvent) => {
       if (longPressTimerRef.current && !isDragMovingRef.current) {
         // Cancel long-press if finger moves before 500ms
         const touch = e.touches[0]
@@ -1572,7 +1572,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       }
 
       if (!isDragMovingRef.current || !dragMoveStartRef.current) return
-      e.preventDefault() // Prevent page scroll
+      if (e.cancelable) e.preventDefault()
 
       const touch = e.touches[0]
       const wrapper = e.currentTarget as HTMLElement
@@ -1609,6 +1609,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     },
     [updateDragMovePosition],
   )
+
+  // React's passive touchmove listener cannot stop the calendar scrolling under
+  // a dragged event. Leave native scrolling alone until the long press activates.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    root.addEventListener('touchmove', handleTouchMove, { passive: false })
+    return () => root.removeEventListener('touchmove', handleTouchMove)
+  }, [handleTouchMove])
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
@@ -1745,7 +1754,6 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
         onDragOver={handleExternalDragOver}
