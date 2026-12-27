@@ -133,7 +133,7 @@ export function AndroidDrawer({ email, close, signOut }: {
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
         </a>
         <div className="mt-auto border-t border-[rgb(var(--border))] pt-2">
-          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={() => { void dismiss(); signOut() }}>
+          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={async () => { if (!closing.current) { await dismiss(); signOut() } }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}
           </button>
         </div>

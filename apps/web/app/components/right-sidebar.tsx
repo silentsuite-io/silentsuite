@@ -7,7 +7,7 @@ const RIGHT_SIDEBAR_ID = 'app-right-sidebar'
 
 /** Full-height column on the right of the app shell; empty (and zero width) unless a page fills it. */
 export function RightSidebarSlot() {
-  return <div id={RIGHT_SIDEBAR_ID} className="hidden md:flex" />
+  return <div id={RIGHT_SIDEBAR_ID} className="hidden md:flex pb-[var(--android-bottom,0px)]" />
 }
 
 /**
