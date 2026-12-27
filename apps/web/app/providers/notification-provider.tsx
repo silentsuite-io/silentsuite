@@ -180,7 +180,6 @@ export function NotificationProvider({ children, disabled = false }: { children:
     // A timer may be queued by the browser but waiting to run. Keep it if the
     // same alarm still exists. Only previously pending alarms can fire overdue.
     const timers = pending.current
-    const activeSnoozeTimers = snoozeTimers.current
     for (const [id, entry] of timers) {
       if (entry.reminder.triggerAt <= now && !desired.has(id)) {
         const item = currentItems.get(entry.reminder.item.id)
@@ -266,6 +265,9 @@ export function NotificationProvider({ children, disabled = false }: { children:
       snoozeTimers.current.set(alarmId, handle)
     }
     const sw = navigator.serviceWorker
+    // On startup the page has no overdue timers of its own. Ask the worker to
+    // recover missed alarms inside a message event before it can go idle.
+    sw?.controller?.postMessage({ type: 'CHECK_ALARMS' })
     sw?.addEventListener?.('controllerchange', schedule)
     sw?.addEventListener?.('message', onWorkerMessage)
     let active = true

@@ -463,6 +463,19 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('checks missed alarms once on startup, not when a page timer is overdue', async () => {
+    vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    const checks = () => postMessage.mock.calls.filter(([data]) => data.type === 'CHECK_ALARMS')
+    expect(checks()).toHaveLength(1)
+    vi.setSystemTime(new Date('2026-03-09T17:46:00Z'))
+    visible()
+    await flushAsync()
+    expect(checks()).toHaveLength(1)
+    view.unmount()
+  })
+
   it('posts MARK_ALARM_FIRED when showing a notification and schedules a page timer on ALARM_SNOOZED', async () => {
     vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
     let swMessageHandler: ((event: MessageEvent) => void) | undefined

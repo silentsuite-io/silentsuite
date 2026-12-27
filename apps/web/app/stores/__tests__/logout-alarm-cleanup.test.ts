@@ -238,6 +238,27 @@ describe('logout clears service-worker reminders', () => {
     expect(await readAlarmDb()).toEqual([row])
   })
 
+  it('leaves interrupted delivery retryable and serializes overlapping checks', async () => {
+    const worker = loadWorker()
+    const row = await scheduleOne(worker, Date.now() - 1000)
+    worker.showNotification.mockRejectedValueOnce(new Error('interrupted'))
+    await runPeriodicCheck(worker)
+    expect(await readAlarmDb()).toEqual([row])
+
+    const restarted = loadWorker()
+    await Promise.all([runPeriodicCheck(restarted), runPeriodicCheck(restarted)])
+    expect(restarted.showNotification).toHaveBeenCalledTimes(1)
+    expect(await readAlarmDb()).toEqual([{ ...row, fired: true }])
+  })
+
+  it('keeps a snooze selected while delivery is finishing', async () => {
+    const worker = loadWorker()
+    const row = await scheduleOne(worker, Date.now() - 1000)
+    worker.showNotification.mockImplementationOnce(() => clickSnooze(worker, 'snooze-10', row.id))
+    await runPeriodicCheck(worker)
+    expect((await readAlarmDb())[0]?.snoozeUntil).toBeGreaterThan(Date.now())
+  })
+
   it('a check already running when CLEAR_ALARMS arrives stops before the next reminder', async () => {
     const worker = loadWorker()
     const now = Date.now()

@@ -139,13 +139,16 @@
     }
   }
 
-  async function markFired(id) {
+  async function markFired(id, delivered) {
     if (!uuid.test(id)) return
     const generation = cleared
     await alarms('readwrite', store => {
       const req = store.get(id)
       req.onsuccess = () => {
         if (generation !== cleared || !req.result) return
+        // A click can snooze the notification before showNotification resolves.
+        if (delivered && (req.result.triggerAt !== delivered.triggerAt
+          || req.result.generation !== delivered.generation || req.result.snoozeUntil !== delivered.snoozeUntil)) return
         const { snoozeUntil, ...shown } = req.result
         store.put({ ...shown, fired: true })
       }
@@ -179,6 +182,7 @@
     }
     const current = await alarms('readonly', store => store.get(row.id))
     if (!current || current.triggerAt !== row.triggerAt || current.generation !== row.generation
+      || current.fired !== row.fired || current.snoozeUntil !== row.snoozeUntil
       || current.expires !== row.expires || String(current.iv) !== String(row.iv)) return
     if (row.generation && !authorized(row, await readAuthority())) return
     if (generation !== cleared) return
@@ -201,10 +205,21 @@
     })
     if (generation !== cleared || (row.generation && !authorized(row, await readAuthority()))) {
       for (const notification of await self.registration.getNotifications({ tag: row.id })) notification.close()
+      return
     }
+    return true
   }
 
-  async function check() {
+  // Keep the row retryable until delivery succeeds. Queue simultaneous wakeups
+  // so two checks cannot both display the same pending row.
+  let checks = Promise.resolve()
+  function check() {
+    const next = checks.then(checkDue)
+    checks = next.catch(() => {})
+    return next
+  }
+
+  async function checkDue() {
     const generation = cleared
     const now = Date.now()
     const due = []
@@ -226,9 +241,7 @@
             : row.triggerAt <= now - (row.fired ? 86400000 : 3600000))) {
           cursor.delete()
         } else if (snoozed ? row.snoozeUntil <= now : !row.fired && row.triggerAt <= now) {
-          const { snoozeUntil, ...shown } = row
-          cursor.update({ ...shown, fired: true })
-          due.push(shown)
+          due.push(row)
         }
         cursor.continue()
       }
@@ -237,7 +250,9 @@
       if (generation !== cleared) return
       // Do not replace a richer notification already shown by the open page.
       const shown = await self.registration.getNotifications({ tag: row.id }).catch(() => [])
-      if (!shown.some(notification => notification.tag === row.id)) await display(row, generation).catch(() => {})
+      if (shown.some(notification => notification.tag === row.id) || await display(row, generation).catch(() => false)) {
+        await markFired(row.id, row)
+      }
     }
   }
 
@@ -306,9 +321,9 @@
         const row = await alarms('readonly', store => store.get(id)).catch(() => null)
         if (!row || generation !== cleared) return
         if (row.generation && !authorized(row, await readAuthority())) return
-        await alarms('readwrite', store => store.put({
-          ...row, fired: true, snoozeUntil,
-        })).catch(() => {})
+        await alarms('readwrite', store => {
+          if (generation === cleared) store.put({ ...row, fired: true, snoozeUntil })
+        }).catch(() => {})
         if (generation !== cleared) return
         if (delay <= 300000) {
           await new Promise(resolve => {
