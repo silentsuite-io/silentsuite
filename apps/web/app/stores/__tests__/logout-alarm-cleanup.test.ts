@@ -740,4 +740,58 @@ describe('reminder storage migration', () => {
     await runPeriodicCheck(worker)
     expect(worker.showNotification).not.toHaveBeenCalled()
   })
+
+  it('re-emits pending snoozes on SYNC_SNOOZES after page reload', async () => {
+    const listeners: Record<string, Listener> = {}
+    const clientPostMessage = vi.fn()
+    const src = readFileSync(path.resolve(__dirname, '../../../public/notification-worker.js'), 'utf8')
+    const self2 = {
+      addEventListener: (type: string, fn: Listener) => { listeners[type] = fn },
+      registration: { showNotification: vi.fn(async () => {}), getNotifications: vi.fn(async () => []) },
+      clients: { matchAll: vi.fn(async () => [{ url: '/calendar', postMessage: clientPostMessage }]), openWindow: async () => null },
+      Notification: { maxActions: 2 },
+    }
+    new Function('self', 'indexedDB', 'setInterval', 'setTimeout', 'clearTimeout', src)(
+      self2, indexedDB, () => 0, setTimeout, clearTimeout,
+    )
+    const snoozeUntil = Date.now() + 10 * 60000
+    const row = { id: crypto.randomUUID(), triggerAt: Date.now() - 60000, fired: true, snoozeUntil }
+    await withAlarmStore('readwrite', store => store.put(row))
+
+    let done!: Promise<unknown>
+    listeners.message!({ data: { type: 'SYNC_SNOOZES' }, waitUntil: (p: Promise<unknown>) => { done = p } })
+    await done
+    expect(clientPostMessage).toHaveBeenCalledWith({
+      type: 'ALARM_SNOOZED',
+      alarmId: row.id,
+      snoozeUntil,
+    })
+  })
+
+  it('does not duplicate a notification already shown by the open page', async () => {
+    const worker = loadWorker()
+    const row = await scheduleOne(worker, Date.now() - 5000)
+    worker.shown.push({ title: 'Shown by page', tag: row.id, close: () => {} } as any)
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
+  it('drops unfired reminders older than 1 hour on schedule refresh and check', async () => {
+    const worker = loadWorker()
+    const expired = { id: crypto.randomUUID(), triggerAt: Date.now() - 61 * 60000 }
+    await withAlarmStore('readwrite', store => store.put(expired))
+
+    let scheduled!: Promise<unknown>
+    worker.listeners.message!({
+      data: { type: 'SCHEDULE_ALARMS_V2', alarms: [] },
+      waitUntil: (p: Promise<unknown>) => { scheduled = p },
+    })
+    await scheduled
+    expect((await readAlarmDb()).some(a => a.id === expired.id)).toBe(false)
+
+    await withAlarmStore('readwrite', store => store.put(expired))
+    await runPeriodicCheck(worker)
+    expect((await readAlarmDb()).some(a => a.id === expired.id)).toBe(false)
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
 })

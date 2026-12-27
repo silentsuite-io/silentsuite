@@ -6,7 +6,6 @@
     en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder' },
     de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung' },
     it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria' },
-    bn: { 5: '৫ মিনিট পরে মনে করান', 10: '১০ মিনিট পরে মনে করান', 60: '১ ঘণ্টা পরে মনে করান', dismiss: 'বাতিল করুন', body: 'মনে করিয়ে দেওয়া' },
   }
   let writes = Promise.resolve()
   let cleared = 0
@@ -266,6 +265,20 @@
       event.waitUntil?.(done)
     } else if (event.data?.type === 'CHECK_ALARMS') {
       const done = check().catch(() => {})
+      event.waitUntil?.(done)
+    } else if (event.data?.type === 'SYNC_SNOOZES') {
+      const done = (async () => {
+        const now = Date.now()
+        const rows = await alarms('readonly', store => store.getAll()).catch(() => [])
+        const pendingSnoozes = rows.filter(row => Number.isSafeInteger(row.snoozeUntil) && row.snoozeUntil > now)
+        if (!pendingSnoozes.length) return
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+        for (const client of clients) {
+          for (const row of pendingSnoozes) {
+            client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: row.id, snoozeUntil: row.snoozeUntil })
+          }
+        }
+      })()
       event.waitUntil?.(done)
     }
   })

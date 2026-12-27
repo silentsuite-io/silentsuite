@@ -235,9 +235,12 @@ export function NotificationProvider({ children, disabled = false }: { children:
     handles.current = nextHandles
     const worker = navigator.serviceWorker?.controller
     const version = ++revision.current
-    if (worker) void sendReminderSchedule(worker, swAlarmData, () => revision.current === version, localeRef.current, snoozeMinutesRef.current).catch(() => {
-      // The active page still owns its timers if the worker has gone away.
-    })
+    if (worker) {
+      void sendReminderSchedule(worker, swAlarmData, () => revision.current === version, localeRef.current, snoozeMinutesRef.current).catch(() => {
+        // The active page still owns its timers if the worker has gone away.
+      })
+      worker.postMessage({ type: 'SYNC_SNOOZES' })
+    }
   }, [])
 
   useEffect(() => {
