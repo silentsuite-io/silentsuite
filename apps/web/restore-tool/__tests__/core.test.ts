@@ -21,7 +21,8 @@ const TASK = [
   'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', 'BEGIN:VTODO', 'UID:t1', 'DTSTAMP:20261201T080000Z',
   'CREATED:20261201T080000Z', 'LAST-MODIFIED:20261201T080000Z', 'SUMMARY:Buy bread', 'END:VTODO', 'END:VCALENDAR',
 ].join('\r\n')
-const CONTACT = ['BEGIN:VCARD', 'VERSION:4.0', 'UID:c1', 'FN:Zoë Ångström', 'N:Ångström;Zoë;;;', 'END:VCARD'].join('\r\n')
+// Without REV, each export uses the current time and can differ by a second.
+const CONTACT = ['BEGIN:VCARD', 'VERSION:4.0', 'UID:c1', 'REV:20261201T080000Z', 'FN:Zoë Ångström', 'N:Ångström;Zoë;;;', 'END:VCARD'].join('\r\n')
 // Large and without repeats, so the library splits it into several chunks.
 const LONG_NOTE = Array.from({ length: 40_000 }, (_, line) => `line ${line * 7919}`).join('\n')
 
@@ -178,7 +179,10 @@ describe('restoreFiles', () => {
     const changed = await backupRecords(owner, [
       ...COLLECTIONS,
       { type: 'etebase.vevent', items: [{ content: 'not a calendar item' }] },
-      { type: 'etebase.vcard', items: [{ content: '' }, { content: 'not a contact' }] },
+      { type: 'etebase.vcard', items: [
+        { content: '' }, { content: 'not a contact' },
+        { content: 'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c2\r\nFN:No revision\r\nEND:VCARD' },
+      ] },
       { type: 'etebase.vtodo', items: [{ content: TASK }] },
     ])
     const items = changed.filter((record) => record.t === 'item')
@@ -188,8 +192,10 @@ describe('restoreFiles', () => {
     // A collection whose key does not open takes its items with it.
     changed.filter((record) => record.t === 'col').at(-1)!.collectionKey[30] ^= 1
     const { zip, counts } = await restoreFiles(await openBackup(backupFile(changed), PASSWORD))
-    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 1, notes: 2, other: 1, unreadable: 7 })
-    expect((await zip.file('silentsuite-contacts.vcf')!.async('string')).match(/BEGIN:VCARD/g)).toHaveLength(1)
+    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 2, notes: 2, other: 1, unreadable: 7 })
+    const contacts = await zip.file('silentsuite-contacts.vcf')!.async('string')
+    expect(contacts.match(/BEGIN:VCARD/g)).toHaveLength(2)
+    expect(contacts).toContain('FN:No revision')
     expect(await zip.file('silentsuite-calendar.ics')!.async('string')).toContain('SUMMARY:Lunch')
   })
 
