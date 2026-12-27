@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import CalendarPage from '../calendar-workspace'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '@/messages/en.json'
@@ -13,7 +14,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 // Calendar page tests. The visibility suite guards against hidden calendars
 // leaking into the agenda/grid; the mobile reachability suite (epic #295)
-// asserts the nav buttons and collection switcher render with accessible
+// asserts the nav buttons render with accessible
 // labels and the expected responsive / touch-target classes. jsdom does not
 // evaluate CSS media queries, so both suites complement manual width QA.
 // Accessible names backed by next-intl messages are resolved from the message
@@ -189,7 +190,7 @@ describe('CalendarPage calendar visibility', () => {
 
   it('resets account-local calendar body state across idle before the next account is ready', () => {
     const rendered = renderWithIntl(<CalendarPage />)
-    fireEvent.click(screen.getByRole('button', { name: manageCalendars }))
+    act(() => { openCollectionMenu('calendar') })
     expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
 
     storeMock.preferencesSyncState.status = 'idle'
@@ -632,13 +633,12 @@ describe('CalendarPage mobile reachability', () => {
     expect(screen.getByTestId('mobile-agenda')).toHaveAttribute('data-mode', 'upcoming')
   })
 
-  it('exposes a mobile collection switcher with a 44px touch target', () => {
+  it('only opens calendar management from its own menu action', () => {
     renderWithIntl(<CalendarPage />)
-
-    const folderButton = screen.getByRole('button', { name: manageCalendars })
-    expect(folderButton).toBeInTheDocument()
-    // Mobile-only control that meets the minimum touch target.
-    expect(folderButton.className).toContain('md:hidden')
-    expect(folderButton.className).toContain('touch-target')
+    expect(screen.queryByRole('button', { name: manageCalendars })).not.toBeInTheDocument()
+    act(() => { openCollectionMenu('tasks') })
+    expect(screen.queryByTestId('collection-sheet')).not.toBeInTheDocument()
+    act(() => { openCollectionMenu('calendar') })
+    expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
   })
 })

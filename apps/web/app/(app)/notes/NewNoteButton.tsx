@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom'
 import { ChevronDown, Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import type { Notebook } from '@/app/stores/use-notebook-store'
+import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { NotebookPicker } from './NotebookPicker'
 
 // Tailwind's `md`: below it the list of notebooks is a bottom sheet, at it and up a popover.
@@ -37,6 +38,7 @@ interface NewNoteButtonProps {
   onFocusLost: () => void
   /** In the note's row on a phone: the "+" and the notebook part only, so the save state keeps its room. The name stays for screen readers. */
   compact?: boolean
+  floating: boolean
 }
 
 /**
@@ -68,7 +70,7 @@ export function FocusReporter({ children, onUnmount }: { children: ReactNode; on
  * New note in two parts: one creates a note where New note's rule says, the other names that
  * notebook and opens a list of the writable ones, where a choice creates one note there.
  */
-export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, compact = false }: NewNoteButtonProps) {
+export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, floating, compact = false }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
   const pickerId = useId()
@@ -130,10 +132,27 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
   // way it closes, and its focus would be left on nothing.
   const listOpen = picker !== null
   useEffect(() => {
-    if (!listOpen || (showPart && !loading)) return
+    if (!listOpen || (showPart && !loading && !floating)) return
     setPicker(null)
     onFocusLost()
-  }, [listOpen, showPart, loading, onFocusLost])
+  }, [listOpen, showPart, loading, floating, onFocusLost])
+
+  // The phone editor already has a notebook selector.
+  if (floating) {
+    return (
+      <>
+        <MobileAddButton
+          ref={mainRef}
+          label={t('newNote')}
+          disabled={!canCreate}
+          title={offReason}
+          aria-describedby={describedBy}
+          onClick={onCreate}
+        />
+        {targetText && <span id={targetId} className="sr-only" translate="no">{targetText}</span>}
+      </>
+    )
+  }
 
   return (
     <div className="relative flex min-w-0 justify-end">

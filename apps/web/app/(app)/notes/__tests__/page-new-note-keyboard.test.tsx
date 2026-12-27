@@ -1,3 +1,4 @@
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -661,8 +662,7 @@ describe('New note on iOS', () => {
     })
   })
 
-  // Below the breakpoint the notebook lists are sheets over the page, and an open note has a
-  // New note of its own. jsdom has no layout: the header's New note stays in the page there.
+  // A phone has a single floating New note in both the list and the editor.
   describe('on a phone', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', (query: string) => ({
@@ -681,22 +681,18 @@ describe('New note on iOS', () => {
       expect(title()).toHaveFocus()
     }
 
-    it('hands the focus to the title from the notebook list of New note, a sheet here', async () => {
+    it('opens the current notebook directly and hands focus to the new title', async () => {
       const finish = pendingCreate()
       renderWithIntl(<NotesPage />)
-      fireEvent.click(screen.getByRole('button', { name: /^Choose the notebook for a new note/ }))
-      expect(screen.getByRole('dialog', { name: 'New note in' })).toHaveAttribute('aria-modal', 'true')
-
-      fireEvent.click(screen.getByRole('option', { name: /Work/ }))
-
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'work' })
+      fireEvent.click(screen.getByRole('button', { name: 'New note' }))
+      expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
       await expectHandedOver(finish)
+      expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveValue('personal')
     })
 
-    it('hands the focus to the title from a "+" in the notebooks sheet, whose close gives it to its button first', async () => {
+    it('hands focus to the title after creation from the notebooks sheet', async () => {
       const finish = pendingCreate()
-      renderWithIntl(<NotesPage />)
+      renderWithIntl(<><button onClick={() => openCollectionMenu('notes')}>Manage notebooks</button><NotesPage /></>)
       const opener = screen.getByRole('button', { name: 'Manage notebooks' })
       act(() => opener.focus())
       fireEvent.click(opener)
@@ -717,16 +713,15 @@ describe('New note on iOS', () => {
         renderWithIntl(<NotesPage />)
         fireEvent.click(screen.getByRole('button', { name: /Existing/ }), { detail: 1 })
         expect(title()).toHaveValue('Existing')
-        // The header's, hidden behind the note on a phone, then the note's own.
-        const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'New note' })
-        expect(buttons).toHaveLength(2)
-        return buttons[1]!
+        return screen.getByRole<HTMLButtonElement>('button', { name: 'New note' })
       }
 
       it('hands the focus to the new note, and leaves the open one as it was', async () => {
         vi.useFakeTimers()
+        useNotebookStore.setState({ activeListId: 'work' })
         const finish = pendingCreate()
         fireEvent.click(openNote())
+        expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
         // The open note stays on the screen while the create runs, and none of the typing is its.
         expect(document.querySelector('[data-note-title]')).toHaveValue('Existing')
 

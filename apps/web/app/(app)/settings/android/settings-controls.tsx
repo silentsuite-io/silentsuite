@@ -372,6 +372,10 @@ export function AndroidSettingsControls({ topic, plan }: {
                     })}</span>}
                   </p>
                 )}
+                {/* Native collection reads and creation are scoped to each type's own route. */}
+                {current?.mode === 'androidOnly' && (
+                  <Row label={system(`collections.${type}`)} href={`/${type}/`} />
+                )}
                 {type === 'tasks' && missingTaskApp ? (
                   <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
                     {repairs?.taskReminder ? t('taskAppNeeded') : t('unavailable')}

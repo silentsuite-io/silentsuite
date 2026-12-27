@@ -148,7 +148,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   }
 
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
+    <div className={`flex flex-col gap-2 px-4 py-3 ${canWrite ? 'max-md:pb-20' : ''}`}>
       {mode === 'upcoming' && (
         <p className="px-1 text-xs font-medium text-[rgb(var(--muted))]">
           {t('nextEvents')}

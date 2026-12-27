@@ -160,8 +160,9 @@ beforeEach(() => {
   wide = true
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({
-    // A max-width query is the one-pane layout: it matches on a phone, not on a wide screen.
-    matches: query.includes('max-width') ? !wide : wide,
+    // Exercise both placements of the split button's picker independently of
+    // the phone layout, where the editor itself offers the destination.
+    matches: query.includes('min-width') && wide,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},

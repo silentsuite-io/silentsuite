@@ -1,5 +1,5 @@
-import { screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const auth = vi.hoisted(() => ({ canWrite: true }))
@@ -7,16 +7,31 @@ const auth = vi.hoisted(() => ({ canWrite: true }))
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: (selector: (state: { canWrite: () => boolean }) => unknown) => selector({ canWrite: () => auth.canWrite }),
 }))
-vi.mock('../EventDialog', () => ({ EventDialog: () => null }))
+vi.mock('../EventDialog', () => ({ EventDialog: ({ mode }: { mode: string }) => <div role="dialog">{mode}</div> }))
 
 import { FloatingAddButton } from '../FloatingAddButton'
 
 describe('FloatingAddButton', () => {
-  it('shows the + button when the account can write', () => {
+  it('opens the event editor directly when the account can write', () => {
     auth.canWrite = true
     renderWithIntl(<FloatingAddButton />)
 
-    expect(screen.getByRole('button', { name: 'New event' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'New event' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('create')
+  })
+
+  it('stays clear of the keyboard and returns when it closes', () => {
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, scale: 1 })
+    vi.stubGlobal('visualViewport', viewport)
+    onTestFinished(() => vi.unstubAllGlobals())
+    renderWithIntl(<FloatingAddButton />)
+    const button = screen.getByRole('button', { name: 'New event' })
+    viewport.height -= 260
+    act(() => { viewport.dispatchEvent(new Event('resize')) })
+    expect(button).not.toBeVisible()
+    viewport.height = window.innerHeight
+    act(() => { viewport.dispatchEvent(new Event('resize')) })
+    expect(button).toBeVisible()
   })
 
   it('hides the + button while the account is read-only', () => {

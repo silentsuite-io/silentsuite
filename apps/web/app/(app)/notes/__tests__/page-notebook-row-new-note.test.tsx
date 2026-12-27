@@ -1,3 +1,4 @@
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -376,7 +377,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
   describe('in the phone notebooks sheet', () => {
     const openSheet = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
+      act(() => { openCollectionMenu('notes') })
       return within(screen.getByRole('dialog', { name: 'Notebooks' }))
     }
 
@@ -492,7 +493,7 @@ describe.each([
     renderApp()
     startCreate()
     expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1)
-    if (where === 'phone sheet') fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
+    if (where === 'phone sheet') act(() => { openCollectionMenu('notes') })
     const panel = where === 'sidebar' ? sidebar() : within(screen.getByRole('dialog', { name: 'Notebooks' }))
     fireEvent.click(panel.getByRole('button', { name: 'Add notebook' }))
     const name = panel.getByRole('textbox', { name: 'Notebook name' })

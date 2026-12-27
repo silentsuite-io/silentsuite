@@ -104,8 +104,8 @@ describe('MobileCollectionSheet', () => {
     // ...and only there: the sheet itself no longer scrolls, so it carries no bottom padding of its own.
     expect(sheet.className).not.toContain('pb-[var(--android-bottom,env(safe-area-inset-bottom))]')
     // vh is the baseline; dvh only where the engine supports it, so older engines still get a height cap.
-    expect(sheet.className).toContain('max-h-[80vh]')
-    expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[80dvh]')
+    expect(sheet).toHaveClass('left-0', 'inset-y-0', 'max-h-[100vh]')
+    expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[100dvh]')
   })
 
   it('keeps the header outside the scrolling body, so rows can never be drawn over it or scrolled under it', () => {
@@ -121,7 +121,7 @@ describe('MobileCollectionSheet', () => {
     expect(scroller.contains(header)).toBe(false)
     expect(sheet.className).toMatch(/(^|\s)flex(\s|$)/)
     expect(sheet.className).toMatch(/(^|\s)flex-col(\s|$)/)
-    expect(sheet.className).toMatch(/(^|\s)max-h-\[80vh\](\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)max-h-\[100vh\](\s|$)/)
     expect(sheet.className).toMatch(/(^|\s)overflow-hidden(\s|$)/)
     expect(scroller.className).toMatch(/(^|\s)min-h-0(\s|$)/)
     expect(scroller.className).toMatch(/(^|\s)flex-1(\s|$)/)
