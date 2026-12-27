@@ -130,6 +130,8 @@ class AccountDashboardStateTest {
         assertEquals(AccountDashboardAction.OPEN_SYNC_SETTINGS, presentAccountDashboard(unscheduled, null).action)
         assertEquals(AccountDashboardLabel.CONFIGURATION, webHomePresentation(listOf(reduceWebHomeState(missing))).label)
         val manual = success.copy(schedule = SyncSchedule.MANUAL)
+        assertEquals(unscheduled, reduceWebHomeState(missing.copy(pending = true)))
+        assertEquals(AccountDashboardState.MANUAL, reduceWebHomeState(manual.copy(pending = true)).state)
         assertEquals(AccountDashboardAction.SYNC_NOW, presentAccountDashboard(reduceAccountDashboardState(manual), 5).action)
         assertEquals(AccountDashboardLabel.MANUAL, webHomePresentation(listOf(reduceWebHomeState(manual))).label)
         val denied = reduceAccountDashboardState(input(permission = false))

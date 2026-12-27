@@ -1583,7 +1583,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             initializedIdentity = identity
 
             syncStatusListener = ContentResolver.addStatusChangeListener(
-                SYNC_OBSERVER_TYPE_ACTIVE or ContentResolver.SYNC_OBSERVER_TYPE_PENDING, this)
+                SYNC_OBSERVER_TYPE_ACTIVE or ContentResolver.SYNC_OBSERVER_TYPE_PENDING or SYNC_OBSERVER_TYPE_SETTINGS, this)
             // The in-app Notes job has no ContentResolver footprint; observe it directly.
             NotesSyncCoordinator.addListener(this)
 

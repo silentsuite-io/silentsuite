@@ -149,7 +149,9 @@ internal fun reduceWebHomeState(input: AccountDashboardInput): AccountDashboardM
     if (model.state != AccountDashboardState.QUEUED && model.state != AccountDashboardState.REQUESTED) return model
     val last = reduceAccountDashboardState(input.copy(pending = false, status = input.status?.copy(activeRequestId = null)))
     val requested = input.status?.activeRequestId != null
-    return if (last.failure != null || (!requested && last.state == AccountDashboardState.SUCCESS)) last else model
+    val settled = last.state == AccountDashboardState.SUCCESS || last.state == AccountDashboardState.MANUAL ||
+        last.state == AccountDashboardState.UNSCHEDULED
+    return if (last.failure != null || (!requested && settled)) last else model
 }
 
 internal fun systemDashboardState(
@@ -160,7 +162,7 @@ internal fun systemDashboardState(
 ) = reduceWebHomeState(AccountDashboardInput(
     loaded = service != null, running = service?.refreshing == true, setupComplete = true,
     masterSyncEnabled = master, permissionReady = state.permissionGranted,
-    schedule = if (state.waiting) SyncSchedule.MISSING else service?.schedule ?: SyncSchedule.MISSING,
+    schedule = service?.schedule ?: SyncSchedule.MISSING,
     providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
     status = service?.status, loadFailed = loadFailed, pending = service?.pending == true, now = System.currentTimeMillis(),
 ))

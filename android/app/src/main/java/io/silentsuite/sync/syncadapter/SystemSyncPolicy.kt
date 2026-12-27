@@ -336,7 +336,7 @@ internal class SystemSyncPolicy(
                 val target = primary(row, type)
                 when {
                     setting?.mode == Mode.WEB_ONLY -> SyncSchedule.APP_ONLY
-                    setting?.change != null || target == null || !target.syncable() -> SyncSchedule.MISSING
+                    setting?.change == Change.ENABLE || target == null || !target.syncable() -> SyncSchedule.MISSING
                     record == null -> when {
                         !target.automatic() -> SyncSchedule.MANUAL
                         periodic(target).isNotEmpty() -> SyncSchedule.AUTOMATIC

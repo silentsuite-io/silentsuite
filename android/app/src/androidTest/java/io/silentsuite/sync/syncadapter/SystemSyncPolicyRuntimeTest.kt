@@ -143,6 +143,15 @@ class SystemSyncPolicyRuntimeTest {
                         policy.schedules(account, generation)[type] == SyncSchedule.AUTOMATIC &&
                             ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 3600L && it.extras.isEmpty }
                     }
+                    if (type == Type.CALENDAR && attempt == 1) policy.whileScheduling {
+                        // Model the stale read immediately after changing an existing job.
+                        // Android may update its period without delivering another settings event.
+                        assertEquals(Result.WAITING, missing.setInterval(account, generation, 14400L))
+                        awaitSystemSync("four-hour job visible before reconciliation") {
+                            policy.schedules(account, generation)[type] == SyncSchedule.AUTOMATIC &&
+                                ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 14400L }
+                        }
+                    }
                     policy.setMode(account, generation, type, Mode.WEB_ONLY)
                     awaitReconciled(account, type, "$type pause before regrant")
                     SystemSyncPolicy.permissionGrantedForTesting = { false }
