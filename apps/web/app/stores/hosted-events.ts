@@ -188,7 +188,10 @@ function controller(session: HostedSession) {
     } catch (error) {
       if (read !== scope || !active()) return
       unavailable = true
-      if (error instanceof HostedError && error.status === 404) settle(false, false)
+      // A server without the endpoint may omit CORS headers on its 404. Retry on return
+      // without discarding any loaded calendars or unsent changes on a network failure.
+      const missing = session.userId === 'self-hosted' && !entries.size && error instanceof HostedError && error.status === 0
+      if (missing || (error instanceof HostedError && error.status === 404)) settle(false, false)
       else {
         retry = retry ? Math.min(retry * 2, EMPTY_MS) : RETRY_MS
         nextLook = Date.now() + retry

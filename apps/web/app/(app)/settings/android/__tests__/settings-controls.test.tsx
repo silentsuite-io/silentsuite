@@ -244,6 +244,13 @@ describe('Android Settings', () => {
     expect(screen.queryByText('Install OpenTasks')).toBeNull()
   })
 
+  it('still lets an owner turn off connected Android copies when modes are unreadable', async () => {
+    const bridge = repairBridge(() => ({ ...healthy, connectedCalendarsEnabled: true, repairs: { ...repairs, unreadable: true } }))
+    await screen.findByRole('button', { name: 'Reset choices' })
+    fireEvent.click(screen.getByRole('switch', { name: 'Sync connected calendars to Android' }))
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'setConnectedCalendarsEnabled', args: { enabled: false } })
+  })
+
   it('replaces inferred modes with a single reset and refreshes on cancellation', async () => {
     let corrupt = true
     const bridge = repairBridge(() => ({ ...healthy, repairs: { ...repairs, unreadable: corrupt } }))

@@ -10,7 +10,8 @@ import { isIOSStore } from '@/app/lib/ios-store'
 import { openCalendarScope, useCalendarSession } from '../calendar-session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
-const PREFIX = 'silentsuite-connected-caldav-v1:'
+// An older open tab can clear its drafts when its switch key changes. Keep this hint separate.
+const PREFIX = 'silentsuite-connected-caldav-seen-v1:'
 const CHANGED = 'silentsuite-hosted-calendars-changed'
 
 // Reuse the signed-in native session and its account fences.
@@ -35,13 +36,13 @@ export function useHostedEnabled(session: HostedSession | null) {
 
 /** Whether this browser last saw connected calendars, so that a failed first check is worth telling the user. */
 export function hadConnections(session: HostedSession) {
-  try { return localStorage.getItem(PREFIX + session.fingerprint) === 'on' }
+  try { return localStorage.getItem(PREFIX + session.fingerprint) === 'connected' }
   catch { return false }
 }
 
 export function rememberConnections(session: HostedSession, connected: boolean) {
   try {
-    if (connected) localStorage.setItem(PREFIX + session.fingerprint, 'on')
+    if (connected) localStorage.setItem(PREFIX + session.fingerprint, 'connected')
     else localStorage.removeItem(PREFIX + session.fingerprint)
   } catch { /* Storage is unavailable. */ }
 }

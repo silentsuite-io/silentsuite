@@ -86,6 +86,25 @@ it('links the calendar list to Import and waits for consent before provider disc
   expect(send.mock.calls[0]![0]).toMatch(/hosted-caldav\/sources$/)
 })
 
+it('ignores a legacy switch on an own server without a connected calendar endpoint', async () => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  localStorage.setItem('silentsuite-connected-caldav-v1:fixture', 'on')
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve)) })
+  expect(view().unavailable).toBe(false)
+  expect(localStorage.getItem('silentsuite-connected-caldav-v1:fixture')).toBe('on')
+  const now = vi.spyOn(Date, 'now')
+  try {
+    now.mockReturnValue(Date.now() + 16 * 60_000)
+    hostedEvents()!.poll()
+    expect(send).toHaveBeenCalledOnce()
+    fireEvent.focus(window)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  } finally { now.mockRestore() }
+})
+
 it('leaves empty accounts idle until a later return, then picks up calendars connected elsewhere', async () => {
   send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
   renderWithIntl(<HostedEvents />)

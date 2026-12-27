@@ -327,9 +327,16 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   function syncRows() {
     const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
+    const calendar = account?.integrations.calendar
+    const connectedCopies = <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
+      checked={account?.connectedCalendarsEnabled}
+      disabled={account?.connectedCalendarsEnabled === undefined || (!account.connectedCalendarsEnabled &&
+        (repairs?.unreadable || calendar?.mode === 'webOnly' || calendar?.availability !== 'ready'))}
+      onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
     if (repairs?.unreadable) return (
       <Group>
         <NoticeRow action={<TextButton onClick={open({ operation: 'resetSyncModes', args: {} })}>{t('resetModes')}</TextButton>}>{t('unreadable')}</NoticeRow>
+        {account?.connectedCalendarsEnabled && connectedCopies}
       </Group>
     )
     const modeLabels = { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
@@ -361,12 +368,7 @@ export function AndroidSettingsControls({ topic, plan }: {
                   // Existing dual-mode selections must always show their real saved value.
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
-                {type === 'calendar' && (
-                  <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
-                    checked={account?.connectedCalendarsEnabled}
-                    disabled={account?.connectedCalendarsEnabled === undefined || (!account.connectedCalendarsEnabled && (!onAndroid || current?.availability !== 'ready'))}
-                    onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-                )}
+                {type === 'calendar' && connectedCopies}
                 {onAndroid && status && current.availability === 'ready' && (
                   <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
                     {system(`status.${status.label}`)}
