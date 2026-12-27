@@ -41,7 +41,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 | App and version | Platform | Result and connection |
 |---|---|---|
-| [Etar](./android.md) | Android | Not tested · System calendar |
+| [Etar](./android.md) 13 (LineageOS) | Android | **Works** via the system calendar. An all-day event and a change to one date in a series synced. |
 | Fossify Calendar | Android | Not tested · System calendar |
 | KashCal | Android | Not tested · System calendar |
 | Google Calendar | Android | Not tested · System calendar |
@@ -65,6 +65,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 | App and version | Platform | Result and connection |
 |---|---|---|
+| Android Contacts (AOSP) 1.7.34 | Android | **Works** via system contacts. Created, edited and deleted a contact. |
 | Fossify Contacts | Android | Not tested · System contacts |
 | Google Contacts | Android | Not tested · System contacts |
 | DAVx⁵ 4.5.24-ose | Android | **Read verified** via external sharing. Both contacts downloaded. |
@@ -101,7 +102,9 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 ### What the tests covered
 
-**Tasks.org 15.14.2** on Android 13 (Waydroid), SilentSuite 0.5.25-beta, 11 Dec 2026. Six tasks downloaded. A new task synced with its edited title. After deletion, only the original six remained. The dashboard still said “Sync queued” after sync finished.
+**Android 13** (Waydroid), SilentSuite 0.6.1-beta, 27 Dec 2026. We used the recommended setup and selected the SilentSuite calendar in Etar, the SilentSuite address book in Android Contacts and Personal Tasks in Tasks.org. After we tapped **Sync now**, the web app showed each new item once. Edits and deletions synced too. A second sync produced no duplicates and no deleted items returned.
+
+In Etar, we also changed the title of one event in a weekly series set to Japan Standard Time. The web app showed the new title on that date and the original title on the surrounding dates. We checked the saved reminder in Etar but didn’t test notification delivery.
 
 **Thunderbird 162** on Ubuntu 26.04.1, Bridge 0.6.1-beta, 27 Dec 2026. A hosted Free account connected through the Bridge. The test used Thunderbird’s built-in sync functions. An all-day event with a reminder, a vCard 4.0 contact and a task appeared in the web app. Edits and deletions reached the web app too. Syncing again produced no duplicates and no deleted items returned. The test also changed one occurrence of a weekly event in another time zone.
 
