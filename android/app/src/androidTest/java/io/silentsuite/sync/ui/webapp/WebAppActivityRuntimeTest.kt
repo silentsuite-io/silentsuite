@@ -604,10 +604,10 @@ class WebAppActivityRuntimeTest {
                     assertTrue(DeviceSignOut.writeMarker(context, DeviceSignOut.Marker(row, profile.name, profile.generation)))
                     WebAppActivity.assetsOverride = instrumentation.context.assets
                     tapRetry(pending)
-                    finishExactOverview(account)
+                    finishSignOutReview(account)
                     WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
                     launchHomeEntry()
-                    finishExactOverview(account, launchedFromPackage = true)
+                    finishSignOutReview(account)
                     assertEquals(beforeRetry, launches())
                     assertEquals(row, DeviceSignOut.readMarker(context)?.row)
                     assertEquals(true, WebHome.choice(context, row))
@@ -1349,6 +1349,27 @@ class WebAppActivityRuntimeTest {
         val button = awaitHomeButton(scenario, label)
         onMain { assertTrue(button.performClick()) }
         finishExactOverview(account)
+    }
+
+    private fun awaitSignOutReview(account: Account): DeviceSignOutActivity {
+        val expected = identity(account)
+        return await("device sign-out for the exact account") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<DeviceSignOutActivity>().singleOrNull { it.row == expected && it.showingQuestion }
+            }
+        }
+    }
+
+    private fun finishSignOutReview(account: Account) {
+        val review = awaitSignOutReview(account)
+        onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
+            if (missing != null) throw missing
+            assertTrue(view.isShown)
+        }
+        // Simulate leaving before a decision. Only explicit Cancel or Sync now clears the marker.
+        onMain { review.finish() }
+        instrumentation.waitForIdleSync()
     }
 
     private fun finishExactOverview(account: Account, launchedFromPackage: Boolean = false) {
@@ -2784,14 +2805,9 @@ class WebAppActivityRuntimeTest {
                 }
                 awaitSettings(scenario)
                 postSettings(scenario, "reviewRemoveAccount")
-                val dashboard = await("the exact native removal screen") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<AccountActivity>().singleOrNull()
-                    }
-                }
+                val review = awaitSignOutReview(account)
                 try {
-                    assertEquals(account, dashboard.intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
+                    assertEquals(identity(account), review.row)
                     // The one device sign-out question of this exact row; Cancel keeps everything.
                     onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
                         if (missing != null) throw missing
@@ -2802,7 +2818,7 @@ class WebAppActivityRuntimeTest {
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(account)) != null })
                     assertTrue(account in manager.getAccountsByType(App.accountType))
                 } finally {
-                    onMain { dashboard.finish() }
+                    onMain { review.finish() }
                 }
             }
         } finally {

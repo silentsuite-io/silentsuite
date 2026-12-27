@@ -66,7 +66,10 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
     assert "val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)" in launch
     # Neither the web home nor recovery may cover an interrupted sign-out review.
     assert re.search(
-        r"if \(savedInstanceState == null && webDestination == null && !deviceSignOut &&\s*"
+        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == selectedRow \}\?\.let \{ marker ->\s*"
+        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*"
+        r"finish\(\)\s*return\s*\}\s*"
+        r"if \(savedInstanceState == null &&\s*"
         r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\)\)\s*\{\s*"
         r"if \(WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
         r"intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) && "
