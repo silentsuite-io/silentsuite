@@ -457,3 +457,17 @@ def test_bad_discovery_hint_stops_before_second_request(monkeypatch, locations):
     with pytest.raises(p.ProviderError):
         p.discover(dict(CREDENTIALS, endpoint=known))
     assert calls == [known]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_root_denial_or_outage_never_probes_another_address(monkeypatch, status):
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        return reply(status)
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    with pytest.raises(p.ProviderError):
+        p.discover(dict(CREDENTIALS, endpoint=ORIGIN))
+    assert calls == [ORIGIN + "/"]

@@ -108,7 +108,7 @@ def install_provider(settings, monkeypatch, origin):
     DeploymentGate.objects.update_or_create(pk=1, defaults={"enabled": True, "heartbeat": timezone.now()})
     wire = SyntheticProvider()
 
-    def request(client, method, url, *, headers=None, body=None):
+    def request(client, method, url, *, headers=None, body=None, discovery=False):
         client.guard()
         return wire.request(method, url, headers=headers, body=body)
 
