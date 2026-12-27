@@ -226,15 +226,23 @@ class WebAppActivityRuntimeTest {
                         .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
                 }
             }
-            assertTrue(home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
+            assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             onMain { home.onBackPressedDispatcher.onBackPressed() }
             val dashboard = awaitNativeDashboard(account)
             onMain {
+                assertEquals(home.taskId, dashboard.taskId)
                 val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
                 assertTrue(menu.findItem(R.id.nav_about).isVisible)
                 assertTrue(menu.findItem(R.id.nav_invitations).isVisible)
-                dashboard.finish()
+                dashboard.onBackPressedDispatcher.onBackPressed()
+            }
+            await("Back returns to the same web home") {
+                onMain {
+                    home.takeIf { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(it) == Stage.RESUMED }
+                }
+            }
+            onMain {
                 home.finish()
             }
             instrumentation.waitForIdleSync()
