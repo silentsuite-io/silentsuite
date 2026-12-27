@@ -351,7 +351,9 @@ def test_failed_preflight_cannot_dispatch(auth, monkeypatch, reason):
     assert op.phase == reason and op.dispatch_at is None
 
 
-def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
+@pytest.mark.parametrize("case", ["complete", "partial", "full"])
+def test_unknown_create_read_back_after_poll(auth, monkeypatch, case):
+    partial = case != "complete"
     source = test_control.active(auth)
     body = {
         "opId": str(uuid4()), "epoch": 1, "action": "create",
@@ -369,7 +371,13 @@ def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
 
     def snapshot(profile, previous, stage, *, guard):
         guard()
-        return {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
+        result = {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
+        if case == "full" and not previous:
+            result["resources"] = [dict(item, href="other.ics")]
+            result["overflow"] = {"listed": 2, "oversized": 0, "excess": 1, "fileLabel": None, "blocked": False}
+        elif partial and not previous:
+            result["overflow"] = {"listed": 2, "oversized": 1, "excess": 0, "fileLabel": None, "blocked": False}
+        return result
 
     monkeypatch.setattr(provider, "prepare", prepare)
     monkeypatch.setattr(provider, "dispatch", fail("unknown"))
@@ -380,10 +388,41 @@ def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
     step()
     step()
     row = Resource.objects.get()
-    assert Operation.objects.get().resource_id == row.pk
+    op = Operation.objects.get()
+    assert op.phase == "unknown"
+    if case == "full":
+        # Model a full calendar with one slot so the pending file did not fit.
+        monkeypatch.setattr(provider, "_MAX_MEMBERS", 1)
+        assert op.resource_id is None
+    else:
+        assert op.resource_id == row.pk
+    if partial:
+        source.refresh_from_db()
+        assert source.state == "uncertain"
+        ready = test_control.ready(auth)
+        query = {"epoch": 1, "discoveryId": ready["discoveryId"], **ready["selections"][0]}
+        assert dispatch("reauthorize", *auth, query, source.pk)["epoch"] == 2
     monkeypatch.setattr(provider, "reconcile", lambda *args, **kwargs: item)
     step()
     assert Resource.objects.count() == 1
+    if case == "full":
+        op.refresh_from_db()
+        source.refresh_from_db()
+        assert op.phase == "unknown" and source.state == "uncertain"
+        step()  # A complete listing now replaces the other file.
+        step()  # Confirm the write against its newly bound row.
+        op.refresh_from_db()
+        source.refresh_from_db()
+        assert source.state == "active" and op.phase == "applied"
+        assert Resource.objects.get(removed_at=None).pk == op.resource_id
+        return
+    if partial:
+        op.refresh_from_db()
+        assert op.phase == "applied" and op.resource_id == row.pk
+        step()
+        source.refresh_from_db()
+        assert source.state == "active" and Resource.objects.get().pk == row.pk
+        return
     assert dispatch("operations", *auth, body, source.pk)["result"] == {
         "resourceId": str(row.pk), "version": str(row.version),
     }
@@ -531,3 +570,112 @@ def test_initial_failure_clears_after_progress(auth, monkeypatch):
     monkeypatch.setattr(provider, "snapshot", lambda *args, **kwargs: {"done": False, "resources": []})
     step()
     assert "syncIssue" not in dispatch("sources", *auth, {})["sources"][0]
+
+
+def test_partial_first_copy_is_owner_only_until_complete(auth, monkeypatch):
+    dispatch("connect", *auth, test_control.ready(auth))
+    issue = {"listed": 2, "oversized": 1, "excess": 0, "fileLabel": "big.ics", "blocked": False}
+    item = resource()
+    calls = []
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        if previous:
+            assert previous == [item] and "token" not in profile
+            return {"done": True, "candidate": profile["candidate"], "resources": previous, "token": "complete"}
+        if not stage:
+            return {"done": False, "overflow": issue, "pending": ["item.ics"]}
+        return {"done": True, "candidate": profile["candidate"], "resources": [item],
+                "token": None, "overflow": issue, "removed": []}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    monkeypatch.setattr(worker.dav_v2_store, "reconcile_source", lambda *_: calls.append("reconcile"))
+    monkeypatch.setattr(worker.dav_v2, "refresh_source", lambda *a, **kw: calls.append("refresh"))
+    step()
+    source = Source.objects.get()
+    assert source.state == "uncertain" and "partialStage" in keys.unseal(source)
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["state"] == "initializing" and not status["rights"] and status["overflow"] == issue
+    step()
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["state"] == "uncertain" and status["stale"] and status["lastSuccess"] is None
+    assert status["rights"] == ["read"] and status["overflow"] == issue and not calls
+    page = dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
+    assert page["stale"] and page["upserts"][0]["rights"] == ["read"]
+    row = Resource.objects.get()
+    test_control.denied(403, "operations", *auth, test_control.edit(row), source.pk)
+    step()
+    source.refresh_from_db()
+    assert source.state == "active" and source.last_success and keys.unseal(source)["token"] == "complete"
+    assert "overflow" not in dispatch("sources", *auth, {})["sources"][0]
+    assert calls == ["reconcile", "refresh"] and Resource.objects.get().pk == row.pk
+
+
+def test_existing_overflow_preserves_queued_edit_and_snapshot(auth, monkeypatch):
+    source, row, body = queue(auth, monkeypatch)
+    before = keys.unseal(Operation.objects.get())
+
+    def too_large(*args, **kwargs):
+        raise provider.EventTooLarge()
+
+    monkeypatch.setattr(provider, "prepare", too_large)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2 and source.last_success
+    assert dispatch("sources", *auth, {})["sources"][0]["overflow"]["blocked"]
+    assert Resource.objects.get().version == row.version
+    assert Operation.objects.get().phase == "queued" and keys.unseal(Operation.objects.get()) == before
+    assert before["proposal"] == body
+
+    def recovered(profile, previous, stage, *, guard):
+        return {"done": True, "candidate": profile["candidate"], "resources": previous, "token": "new"}
+
+    monkeypatch.setattr(provider, "snapshot", recovered)
+    step()
+    source.refresh_from_db()
+    assert source.state == "active" and "overflow" not in keys.unseal(source)
+    assert Resource.objects.get().version == row.version
+    assert Operation.objects.get().phase == "queued" and keys.unseal(Operation.objects.get()) == before
+
+
+def test_partial_checkpoint_cannot_drop_a_known_row(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+    issue = {"listed": 1, "oversized": 1, "excess": 0, "fileLabel": None, "blocked": False}
+
+    def incomplete(profile, previous, stage, *, guard):
+        return {"done": True, "candidate": profile["candidate"], "resources": [],
+                "overflow": issue, "removed": [], "token": None}
+
+    monkeypatch.setattr(provider, "snapshot", incomplete)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2
+    assert Resource.objects.get(removed_at=None).version == row.version
+
+
+def test_unknown_write_blocks_alias_after_row_disappears(auth, monkeypatch):
+    source, row, _ = queue(auth, monkeypatch)
+    target = "item%40day.ics"
+    worker._save(row, dict(keys.unseal(row), href=target))
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    step()
+    monkeypatch.setattr(provider, "dispatch", lambda *args, **kwargs: pytest.fail("resent"))
+    monkeypatch.setattr(provider, "reconcile", fail("unknown"))
+    step()
+    row.removed_at = timezone.now()
+    row.save()
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        assert previous == [] and profile["intentHrefs"] == [target]
+        return {"done": True, "resources": [dict(resource(), href="item@day.ics")],
+                "candidate": profile["candidate"], "token": "new"}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2
+    assert "token" not in keys.unseal(source) and "intentHrefs" not in keys.unseal(source)
+    assert Operation.objects.get().phase == "unknown"
+    assert Resource.objects.get().removed_at is not None

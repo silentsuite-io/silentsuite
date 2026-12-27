@@ -114,7 +114,9 @@ def _stale(source, now):
 
 
 def _rights(source, profile, now):
-    if source.state not in ("active", "uncertain") or _expired(source, now) or source.last_success is None:
+    partial = source.state == "uncertain" and profile.get("partialEpoch") == source.epoch
+    if (source.state not in ("active", "uncertain") or _expired(source, now)
+            or (source.last_success is None and not partial)):
         return []
     rights = _candidate(profile["candidate"])["rights"]
     if "read" not in rights:
@@ -152,6 +154,13 @@ def _status(source, enabled, now, *, premium_required=False):
                 status["label"] = candidate["label"]
                 return status
             rights = _rights(source, profile, now)
+            if status["state"] == "uncertain":
+                if "overflow" in profile:
+                    status["overflow"] = profile["overflow"]
+                # Clients retain drafts during initialization. No snapshot from
+                # an earlier authorization may be exposed while rebuilding.
+                if not rights and source.last_success is None:
+                    status["state"] = "initializing"
             status.update(
                 label=candidate["label"], capabilities=candidate["rights"], rights=rights[:1] if capacity else rights
             )
@@ -307,6 +316,9 @@ def _transition(action, source, profile, request, token, now, enabled):
         _require(action == "pause" and source.state in ("initializing", "active", "uncertain"))
         # Resume must rebuild a complete snapshot before restoring access.
         profile.pop("stage", None)
+        profile.pop("partialStage", None)
+        profile.pop("partialEpoch", None)
+        profile.pop("overflow", None)
         profile.pop("token", None)
         keys.seal(source, profile)
 

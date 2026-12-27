@@ -134,6 +134,26 @@ it('requires a new discovery and one explicit selection before reauthorizing', a
   expect(JSON.parse(String(send.mock.calls[3]![1]!.body))).toEqual({ epoch: 2, candidateId, discoveryId, consent: 'read' })
 })
 
+it('explains partial and blocked calendars without treating an incomplete copy as current', async () => {
+  const partial = { ...source, lastSuccess: null, state: 'uncertain', stale: true, overflow: {
+    listed: 2005, oversized: 1, excess: 5, fileLabel: 'large-file.ics', blocked: false,
+  } }
+  const blocked = { ...partial, rights: [], overflow: { ...partial.overflow, blocked: true, fileLabel: null } }
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [partial] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [blocked] }))
+  render(<ConnectedCalendarsSetting />)
+  fireEvent.click(button('Manage CalDAV connections'))
+  await screen.findByText(/Some events are missing/)
+  expect(screen.getByText('large-file.ics')).toBeVisible()
+  expect(screen.getByText(/One file exceeds/)).toBeVisible()
+  expect(screen.getByText(/5 files are over/)).toBeVisible()
+  expect(screen.getByText(/Sharing is paused/)).toBeVisible()
+  expect(button('Pause')).toBeEnabled()
+  fireEvent.click(button('Refresh'))
+  await screen.findByText(/couldn’t update this calendar/)
+  expect(screen.queryByText('large-file.ics')).toBeNull()
+})
+
 it('preserves purge when both the server and browser opt-in are disabled', async () => {
   send.mockResolvedValueOnce(Response.json({ enabled: false, sources: [{ ...source, label: null, capabilities: [], rights: [] }] }))
     .mockResolvedValueOnce(Response.json({ state: 'disconnected', unknown: true }))
