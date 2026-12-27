@@ -155,6 +155,8 @@ it('shows every page, also one hidden with the former menu editor', () => {
 it.each([
   ['SYNCED', 'SETTLING', 'busy'],
   ['SYNCED', 'NEVER_SYNCED', 'off'],
+  ['SYNCED', 'MANUAL', 'off'],
+  ['SYNCED', 'CONFIGURATION', 'attention'],
   ['NETWORK', 'SYNCING', 'attention'],
 ] as const)('ranks %s and %s as %s', (a, b, worse) => {
   expect(worseTone(systemTone(a), systemTone(b))).toBe(worse)

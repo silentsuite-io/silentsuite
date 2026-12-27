@@ -588,6 +588,7 @@
       "SETTLING": "Synchronisierung wird abgeschlossen…",
       "QUEUED": "Synchronisierung vorgemerkt",
       "REQUESTED": "Synchronisierung angefordert",
+      "MANUAL": "Manuelle Synchronisierung",
       "NEVER_SYNCED": "Noch nicht synchronisiert",
       "SYNCED": "Synchronisiert",
       "INTERRUPTED": "Synchronisierung unterbrochen",

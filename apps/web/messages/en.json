@@ -588,6 +588,7 @@
       "SETTLING": "Finishing sync…",
       "QUEUED": "Sync queued",
       "REQUESTED": "Sync requested",
+      "MANUAL": "Manual sync",
       "NEVER_SYNCED": "Not synced yet",
       "SYNCED": "Synced",
       "INTERRUPTED": "Sync interrupted",

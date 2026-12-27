@@ -226,7 +226,7 @@ class WebAppActivity : BaseActivity() {
         val row = boundRow
         if (row != null && !isSetup) {
             lifecycleScope.launch(Dispatchers.IO) {
-                SystemSyncPolicy(applicationContext).resumeCalendarActivation(Account(row.name, row.type), row.creationId)
+                SystemSyncPolicy(applicationContext).resumePendingActivations(Account(row.name, row.type), row.creationId)
             }
         }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)

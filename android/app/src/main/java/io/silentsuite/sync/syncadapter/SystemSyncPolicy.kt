@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
+enum class SyncSchedule { AUTOMATIC, MANUAL, APP_ONLY, MISSING }
+
 /** Device-local intent. The current Android settings remain authoritative for automatic sync. */
 internal class SystemSyncPolicy(
     context: Context,
@@ -314,12 +316,38 @@ internal class SystemSyncPolicy(
             targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
     }
 
-    internal fun resumeCalendarActivation(account: Account, creationId: String) {
+    internal fun resumePendingActivations(account: Account, creationId: String) {
         mutate(account, creationId) { row ->
             val record = load(row) ?: return@mutate Result.APPLIED
-            if (record.settings.getValue(Type.CALENDAR).change != Change.ENABLE) return@mutate Result.APPLIED
-            apply(row, record, setOf(Type.CALENDAR))
+            val pending = record.settings.filter { (type, setting) ->
+                setting.change == Change.ENABLE && providerAvailable(type) && hasPermissions(type)
+            }
+            apply(row, record, pending.keys)
         }
+    }
+
+    /** Loaded off the UI thread. A successful past run does not prove a periodic job still exists. */
+    internal fun schedules(account: Account, creationId: String): Map<Type, SyncSchedule> = synchronized(lock) {
+        runCatching {
+            val row = current(account, creationId) ?: return@synchronized emptyMap()
+            val record = load(row)
+            Type.entries.associateWith { type ->
+                val setting = record?.settings?.getValue(type)
+                val target = primary(row, type)
+                when {
+                    setting?.mode == Mode.WEB_ONLY -> SyncSchedule.APP_ONLY
+                    setting?.change == Change.ENABLE || target == null || !target.syncable() -> SyncSchedule.MISSING
+                    record == null -> when {
+                        !target.automatic() -> SyncSchedule.MANUAL
+                        periodic(target).isNotEmpty() -> SyncSchedule.AUTOMATIC
+                        else -> SyncSchedule.MISSING
+                    }
+                    record.interval == AccountSettings.SYNC_INTERVAL_MANUALLY -> SyncSchedule.MANUAL
+                    target.automatic() && hasSchedule(target, record.interval) -> SyncSchedule.AUTOMATIC
+                    else -> SyncSchedule.MISSING
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */
@@ -372,6 +400,20 @@ internal class SystemSyncPolicy(
                 record = record.copy(settings = record.settings + (type to setting.copy(change = null)),
                     taskAuthority = taskAuthority)
                 if (!persist(row, record)) return Result.UNAVAILABLE
+                // The observer can finish activation before onResume. Only the writer clearing
+                // ENABLE requests the first automatic run. Setup has its own initial sync.
+                if (setting.change == Change.ENABLE && record.interval > 0 &&
+                    AccountSettings.setupState(manager, row.account, true) == PostLoginSetupState.COMPLETE) {
+                    val authority = primary(row, type)?.authority ?: continue
+                    val extras = Bundle().apply {
+                        putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                        putBoolean(EXTRA_FORCE_COLLECTION_REFRESH, true)
+                        putSyncMainIdentity(this, SyncStatusStore(app).identity(row.account, requireNotNull(row.generation)))
+                    }
+                    dispatch(row.account, authority, extras, userInitiated = false) {
+                        dispatchSync(row.account, authority, extras)
+                    }
+                }
             }
         }
         return if (waiting) Result.WAITING else Result.APPLIED

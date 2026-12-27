@@ -191,3 +191,10 @@ it('fills free space with the fifth calendar and preserves zero counts and color
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   } finally { rect.mockRestore() }
 })
+
+it('keeps the last success available for deliberate manual sync', async () => {
+  install(() => ({ ...sample, label: 'MANUAL', interval: -1, automatic: false }))
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  expect(await screen.findByText(/Last synced/)).toBeInTheDocument()
+  expect(screen.queryByText('Device auto-sync is off')).not.toBeInTheDocument()
+})
