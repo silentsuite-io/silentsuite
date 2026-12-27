@@ -17,6 +17,8 @@ import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
+import { AndroidImportGuide } from './android-import-guide'
+import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
   AndroidSettingsError,
@@ -85,6 +87,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const tBirthdays = useTranslations('SettingsExperimental.BirthdaysContacts')
+  const [guide, setGuide] = useState<{ client: AndroidSettingsClient; autoStart: boolean } | null>(null)
   const clientRef = useRef<AndroidSettingsClient | null>(null)
   const changing = useRef(false)
   const readSequence = useRef(0)
@@ -151,6 +154,10 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (currentRead() && !changing.current) {
           setLoading(false)
           if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
+          if (topic === 'transfers' && next.account.useWebHome) {
+            const autoStart = takeGuideOffer(epoch)
+            setGuide(previous => previous?.client === client && !autoStart ? previous : { client, autoStart })
+          }
           setSnapshot(next)
         }
       } catch {
@@ -626,6 +633,9 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   return (
     <div className="space-y-4">
+      {topic === 'transfers' && account?.useWebHome && guide && (
+        <AndroidImportGuide key={String(guide.autoStart)} client={guide.client} autoStart={guide.autoStart} />
+      )}
       {!snapshot && !loading && (
         <div role="status" className="flex items-center justify-between gap-2 px-4 text-sm text-[rgb(var(--muted))]">
           {t('controlsUnavailable')}<TextButton onClick={retry}>{t('retryRead')}</TextButton>

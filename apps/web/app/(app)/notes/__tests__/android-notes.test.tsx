@@ -20,13 +20,16 @@ const sdk = vi.hoisted(() => ({ createCollection: vi.fn(), deleteItem: vi.fn(), 
 vi.hoisted(() => vi.stubEnv('NEXT_PUBLIC_ANDROID_BUNDLE', 'true'))
 vi.mock('@silentsuite/core', async (original) => ({ ...await original<object>(), ...sdk }))
 vi.mock('../../settings/experimental/browser-experiments', () => import('@/android-bundle/hidden-settings'))
-vi.mock('next/navigation', () => ({ usePathname: () => '/notes/', useRouter: () => ({ replace: vi.fn() }) }))
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
+vi.mock('next/navigation', () => ({ usePathname: () => '/notes/', useRouter: () => router }))
 
 const email = 'notes@example.test'
 const notebook = { uid: 'notebook', accessLevel: 1, getMeta: () => ({ name: 'Personal Notes' }) }
 const fetchCollection = vi.fn()
 const account = { getCollectionManager: () => ({ fetch: fetchCollection }) }
 const item = { uid: 'note', getContent: vi.fn(async () => 'example note'), getMeta: () => ({}) }
+let guideOffer: boolean
+let offerReads: number
 let presentationFailed: boolean
 let owner: 'native' | 'web' | 'transition'
 let fingerprint: string
@@ -53,11 +56,16 @@ beforeEach(async () => {
   fingerprint = `notes-account-${++attempt}`
   owner = 'web'
   presentationFailed = false
+  guideOffer = false
+  offerReads = 0
+  router.replace.mockReset()
+  router.push.mockReset()
   const port = Object.assign(new EventTarget(), {
     postMessage(raw: string) {
       const { id, operation } = JSON.parse(raw)
       expect(operation).toBe('readPresentation')
-      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner }
+      if (guideOffer) offerReads++
+      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}) }
       queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify(presentationFailed
           ? { version: 1, id, ok: false, error: 'failed' }
@@ -92,6 +100,15 @@ afterEach(() => {
 })
 
 describe('Notes in the Android bundle', () => {
+  it('opens a pending guide once even if focus repeats the offer before navigation', async () => {
+    guideOffer = true
+    bundle()
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/settings/android/#transfers'))
+    await changeOwner('web')
+    expect(offerReads).toBeGreaterThanOrEqual(2)
+    expect(router.push).toHaveBeenCalledTimes(1)
+  })
+
   it('uses the verified owner instead of the browser rule and gates item download, mutations and replay', async () => {
     owner = 'native'
     const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }

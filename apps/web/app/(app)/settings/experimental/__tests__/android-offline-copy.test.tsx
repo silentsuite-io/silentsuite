@@ -19,7 +19,8 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { OfflineCopySetting } from '../offline-copy-setting'
 
 vi.hoisted(() => vi.stubEnv('NEXT_PUBLIC_ANDROID_BUNDLE', 'true'))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/calendar/' }))
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/calendar/' }))
 
 const identity = { id: 21, username: 'sdk-principal', loginVersion: 4 }
 const account = { user: { username: identity.username }, serverUrl: ETEBASE_SERVER_URL, authToken: 'synthetic' }
@@ -28,6 +29,8 @@ let binding: string | undefined
 const start = () => renderWithIntl(<AndroidHomePolicy><OfflineCopySetting /></AndroidHomePolicy>)
 
 beforeEach(async () => {
+  router.replace.mockReset()
+  router.push.mockReset()
   localStorage.clear()
   sessionStorage.clear()
   establishLogoutGeneration(null)

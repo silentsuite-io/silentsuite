@@ -49,6 +49,7 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
     progress: (Int, Int) -> Unit,
     prepare: (ImportDuplicates) -> Unit = {},
     skipped: (S, D) -> Unit = { _, _ -> },
+    preserve: Set<String> = emptySet(),
     write: (S, String, D?) -> Unit,
 ) {
     val uids = rows.map(uidOf)
@@ -65,7 +66,7 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
             val uid = uids[index]
             val matches = lookup(uid)
             val writeUid = plan.writeUid(uid, matches.map { it.target() })
-            if (writeUid == null) {
+            if (writeUid == null || writeUid == uid && uid in preserve) {
                 matches.singleOrNull()?.let { skipped(row, it) }
             } else {
                 val existing = if (writeUid == uid) matches.singleOrNull() else null

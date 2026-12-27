@@ -76,6 +76,16 @@ internal class HostedPlan {
         }
     }
 
+    /** A cached null cannot distinguish paid access from an unsuccessful plan read. */
+    internal fun confirmedImportPlan(http: OkHttpClient, capture: SessionTokenCapture): FreePlan? =
+        confirmedImportPlan(http, "Token " + checkNotNull(capture.tokenFor(origin)))
+
+    @Synchronized
+    internal fun confirmedImportPlan(http: OkHttpClient, auth: String): FreePlan? {
+        check(refresh(bounded(http), auth, force = true))
+        return free.value
+    }
+
     private fun read(http: OkHttpClient, request: Request): JSONObject? =
         http.newCall(request).execute().use { response ->
             if (response.code == 503) unavailable = true

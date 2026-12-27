@@ -98,6 +98,8 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
         private set
     @Volatile var integrationCollectionTypes: Set<String> = emptySet()
         private set
+    @Volatile internal var freshGuideGeneration: String? = null
+        private set
     @Volatile var inventoryLoaded: Boolean = false
         private set
     @Volatile var inventoryOutcome: PostLoginSetupOrchestrator.InventoryOutcome =
@@ -401,9 +403,17 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
             val required = Constants.COLLECTION_TYPES.toList()
             val hosted = expectedCreationId?.let { HostedPlan.forId(it) }
             var release: Pair<String, Long>? = null
+            var initiallyEmpty: Boolean? = null
+            val uploaded = mutableSetOf<String>()
+            freshGuideGeneration = null
             val reconciliation = CollectionReconciliation.reconcile(required,
                 refresh = {
                 checkpoint()
+                // The first pass must also see notebooks and external calendars. These
+                // count against a fresh account but never satisfy or trigger default creation.
+                val inspectAll = initiallyEmpty == null
+                val types = if (inspectAll) Constants.SYNCED_COLLECTION_TYPES else Constants.COLLECTION_TYPES
+                var sawCollection = false
                 val byUid = linkedMapOf<String, CollectionEligibility.Collection>()
                 val generated = mutableSetOf<String>()
                 release = null
@@ -414,9 +424,11 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                     checkpoint()
                     if (++pages > MAX_PAGES) throw IllegalStateException("Collection inventory page cap exceeded")
                     val previousToken = stoken
-                    val chunk = manager.list(Constants.COLLECTION_TYPES, FetchOptions().stoken(previousToken).limit(PAGE_SIZE))
-                    synchronized(cache) { cache.admitCollections(manager, chunk.data.toList()) }
-                    chunk.data.forEach {
+                    val chunk = manager.list(types, FetchOptions().stoken(previousToken).limit(PAGE_SIZE))
+                    if (chunk.data.isNotEmpty()) sawCollection = true
+                    val defaults = chunk.data.filter { it.collectionType in required }
+                    synchronized(cache) { cache.admitCollections(manager, defaults) }
+                    defaults.forEach {
                         if (hosted?.free?.value != null && it.collectionType == Constants.ETEBASE_TYPE_CALENDAR) {
                             generated.remove(it.uid)
                             if (!it.isDeleted && it.verify() && BirthdayCollections.marker(it) != null)
@@ -434,6 +446,7 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                     if (!done && (stoken == null || stoken == previousToken))
                         throw IllegalStateException("Collection inventory token did not progress")
                 }
+                if (inspectAll) initiallyEmpty = !sawCollection
                 val plan = hosted?.free?.value
                 if (plan != null && generated.isNotEmpty()) {
                     val calendars = byUid.values.filter { !it.removed && it.type == Constants.ETEBASE_TYPE_CALENDAR }
@@ -476,6 +489,7 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                 checkpoint()
                 try {
                     manager.upload(created)
+                    uploaded.add(created.uid)
                 } finally {
                     // A lost response can also have advanced the account revision.
                     if (hosted?.free?.value != null) hosted.inventoryChanged()
@@ -486,7 +500,22 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
             })
             checkpoint()
             when (reconciliation) {
-                CollectionReconciliation.Result.Ready -> false
+                CollectionReconciliation.Result.Ready -> {
+                    // Optional evidence only. A failed probe must never prevent sign-in.
+                    if (initiallyEmpty == true && uploaded.size == required.size && expectedCreationId != null) {
+                        val empty = runCatching {
+                            val page = manager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(PAGE_SIZE))
+                            CollectionEligibility.onlyNewDefaults(page.isDone, page.data.map { it.uid }, uploaded) && page.data.all {
+                                checkpoint()
+                                val items = manager.getItemManager(it).list(FetchOptions().limit(1))
+                                items.isDone && items.data.isEmpty()
+                            }
+                        }.getOrDefault(false)
+                        checkpoint()
+                        if (empty) freshGuideGeneration = expectedCreationId
+                    }
+                    false
+                }
                 CollectionReconciliation.Result.Limited -> true
                 CollectionReconciliation.Result.Recovery -> throw IllegalStateException("No recoverable remote collection inventory")
             }
