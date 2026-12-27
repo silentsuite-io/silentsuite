@@ -267,6 +267,7 @@ export {
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesAfter,
+  hasMismatchedRecurrenceId,
   overridesInSeries,
   overridesBefore,
   overridesInForm,

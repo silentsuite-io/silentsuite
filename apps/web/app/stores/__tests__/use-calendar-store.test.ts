@@ -2098,6 +2098,31 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(lastScoped().copyContent).toContain('SUMMARY:Moved')
     })
 
+    it.each([
+      ['timed', 'RECURRENCE-ID;VALUE=DATE:20270315', 3],
+      ['timed', 'RECURRENCE-ID:20270315', 4],
+      ['all-day', 'RECURRENCE-ID:20270315T100000Z', 3],
+    ] as const)('refuses a split when a %s series has a mismatched %s', async (kind, id, count) => {
+      const original = item('Europe/Berlin')
+        .replace('RECURRENCE-ID;TZID=Europe/Berlin:20270315T100000', id)
+        .replace('SUMMARY:Moved', 'SUMMARY:Moved\r\nDESCRIPTION:Only on the changed appointment')
+      const raw = kind === 'timed' ? original : original
+        .replace('DTSTART;TZID=Europe/Berlin:20270301T100000', 'DTSTART;VALUE=DATE:20270301')
+        .replace('DTEND;TZID=Europe/Berlin:20270301T110000', 'DTEND;VALUE=DATE:20270302')
+        .replaceAll(';TZID=Europe/Berlin:20270322T100000', ';VALUE=DATE:20270322')
+      const event = seedRemote(raw)
+      const before = serializeCalendarEvent(event)
+      expect(before).toContain('DESCRIPTION:Only on the changed appointment')
+      const split = event.allDay ? new Date(2027, 2, 8) : new Date('2027-03-08T09:00:00Z')
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        recurrenceRule: `FREQ=WEEKLY;COUNT=${count}`,
+      }, 'this_and_future', split)
+
+      expect(result).toBe('failed')
+      expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
+      expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
+    })
+
     it.each(['edit', 'delete'] as const)('rejects a split onto another changed date before either write, then allows a single %s', async (action) => {
       const original = item('Europe/Berlin')
         .replace('SUMMARY:Weekly', 'RDATE;TZID=Europe/Berlin:20270316T100000\r\nSUMMARY:Weekly')
