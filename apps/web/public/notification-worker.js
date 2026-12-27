@@ -1,7 +1,13 @@
 /** Imported by the main service worker. Never persist event text or event IDs. */
 (() => {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-  const snoozes = new Map()
+  const snoozeDurations = { snooze: 300000, 'snooze-5': 300000, 'snooze-10': 600000, 'snooze-60': 3600000 }
+  const actionLabels = {
+    en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder' },
+    de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung' },
+    it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria' },
+    bn: { 5: '৫ মিনিট পরে মনে করান', 10: '১০ মিনিট পরে মনে করান', 60: '১ ঘণ্টা পরে মনে করান', dismiss: 'বাতিল করুন', body: 'মনে করিয়ে দেওয়া' },
+  }
   let writes = Promise.resolve()
   let cleared = 0
 
@@ -71,12 +77,18 @@
 
   function sanitize(raw) {
     if (typeof raw?.id !== 'string' || !uuid.test(raw.id) || !Number.isSafeInteger(raw.triggerAt)) return null
-    const { id, triggerAt, generation, expires, iv, ct } = raw
-    if (generation === undefined) return { id, triggerAt }
+    const { id, triggerAt, generation, expires, iv, ct, locale, snoozeMinutes, snoozeUntil, fired } = raw
+    if (locale !== undefined && !Object.hasOwn(actionLabels, locale)) return null
+    if (snoozeUntil !== undefined && !Number.isSafeInteger(snoozeUntil)) return null
+    if (snoozeMinutes !== undefined && ![5, 10, 60].includes(snoozeMinutes)) return null
+    if (fired !== undefined && typeof fired !== 'boolean') return null
+    const common = { id, triggerAt, ...(locale ? { locale } : {}),
+      ...(snoozeMinutes ? { snoozeMinutes } : {}), ...(snoozeUntil ? { snoozeUntil } : {}), ...(fired ? { fired } : {}) }
+    if (generation === undefined) return common
     if (typeof generation !== 'string' || !uuid.test(generation) || !Number.isSafeInteger(expires)
       || Object.prototype.toString.call(iv) !== '[object Uint8Array]' || iv.length !== 12
       || Object.prototype.toString.call(ct) !== '[object ArrayBuffer]' || ct.byteLength < 16) return null
-    return { id, triggerAt, generation, expires, iv, ct }
+    return { ...common, generation, expires, iv, ct }
   }
 
   function schedule(rows, clear = false) {
@@ -93,9 +105,17 @@
           store.clear()
           // Keep the sealed row briefly so a click can resolve its opaque handle.
           if (!clear) for (const row of old.result) {
-            if (row.fired && row.triggerAt > Date.now() - 86400000) store.put(row)
+            if (row.fired && Math.max(row.triggerAt, row.snoozeUntil ?? 0) > Date.now() - 86400000) store.put(row)
           }
-          for (const row of batch) store.put(row)
+          const previous = new Map(old.result.map(row => [row.id, row]))
+          for (const row of batch) {
+            const before = previous.get(row.id)
+            // A routine schedule refresh must not cancel a snooze the user just chose.
+            if (!clear && before?.snoozeUntil && before.triggerAt === row.triggerAt
+              && before.generation === row.generation) {
+              store.put({ ...row, fired: true, snoozeUntil: before.snoozeUntil })
+            } else store.put(row)
+          }
         }
       })
     })
@@ -112,8 +132,6 @@
 
   async function clearAll() {
     cleared++
-    for (const [timer, resolve] of snoozes) { clearTimeout(timer); resolve() }
-    snoozes.clear()
     await Promise.all([schedule([], true), closeShown().catch(() => {})])
   }
 
@@ -137,9 +155,21 @@
       || current.expires !== row.expires || String(current.iv) !== String(row.iv)) return
     if (row.generation && !authorized(row, await readAuthority())) return
     if (generation !== cleared) return
+    const labels = actionLabels[row.locale] ?? actionLabels.en
+    const minutes = [5, 10, 60].includes(row.snoozeMinutes) ? row.snoozeMinutes : 5
+    // Preserve the existing flow exactly: chosen Snooze duration, then Dismiss.
+    const actions = [
+      { action: `snooze-${minutes}`, title: labels[minutes] },
+      { action: 'dismiss', title: labels.dismiss },
+    ]
+    const when = new Date(row.snoozeUntil ?? row.triggerAt)
+    const time = new Intl.DateTimeFormat(row.locale ?? 'en', { hour: 'numeric', minute: '2-digit' }).format(when)
     await self.registration.showNotification(title, {
-      icon: '/icon-192.svg', tag: row.id,
-      actions: [{ action: 'snooze', title: 'Snooze 5 min' }, { action: 'dismiss', title: 'Dismiss' }],
+      body: `${labels.body} · ${time}`,
+      icon: '/icon-192.png', badge: '/notification-badge.svg', tag: row.id,
+      timestamp: when.getTime(), lang: row.locale ?? 'en', dir: 'auto',
+      renotify: true, requireInteraction: true, vibrate: [200, 100, 200],
+      actions: actions.slice(0, Math.max(0, self.Notification?.maxActions ?? 2)),
       data: { alarmId: row.id, generation: row.generation },
     })
     if (generation !== cleared || (row.generation && !authorized(row, await readAuthority()))) {
@@ -163,11 +193,15 @@
         const row = cursor.value
         // A schedule can be replaced while the secure database is read.
         if (row.generation && !observed.has(row.generation)) { cursor.continue(); return }
-        if ((row.generation && !authorized(row, entry)) || row.triggerAt <= now - (row.fired ? 86400000 : 120000)) {
+        const snoozed = Number.isSafeInteger(row.snoozeUntil)
+        if ((row.generation && !authorized(row, entry))
+          || (snoozed ? row.snoozeUntil <= now - 86400000
+            : row.triggerAt <= now - (row.fired ? 86400000 : 3600000))) {
           cursor.delete()
-        } else if (!row.fired && row.triggerAt <= now) {
-          cursor.update({ ...row, fired: true })
-          due.push(row)
+        } else if (snoozed ? row.snoozeUntil <= now : !row.fired && row.triggerAt <= now) {
+          const { snoozeUntil, ...shown } = row
+          cursor.update({ ...shown, fired: true })
+          due.push(shown)
         }
         cursor.continue()
       }
@@ -182,6 +216,7 @@
 
   self.addEventListener('activate', event => {
     event.waitUntil(Promise.all([
+      check().catch(() => {}),
       alarms('readonly', store => store.count()).catch(() => {}),
       self.registration.getNotifications().then(shown => {
         for (const notification of shown) {
@@ -201,6 +236,10 @@
     }
   })
 
+  self.addEventListener('sync', event => {
+    if (event.tag === 'check-alarms') event.waitUntil(check())
+  })
+
   self.addEventListener('periodicsync', event => {
     if (event.tag === 'check-alarms') event.waitUntil(check())
   })
@@ -208,20 +247,20 @@
   self.addEventListener('notificationclick', event => {
     event.notification.close()
     const id = event.notification.data?.alarmId
-    if (event.action === 'snooze') {
+    if (Object.hasOwn(snoozeDurations, event.action)) {
       if (!uuid.test(id)) return
       const generation = cleared
-      event.waitUntil(new Promise(resolve => {
-        const timer = setTimeout(async () => {
-          snoozes.delete(timer)
-          try {
-            const row = await alarms('readonly', store => store.get(id))
-            if (row) await display(row, generation)
-          } catch { /* Permission or storage unavailable. */ }
-          resolve()
-        }, 300000)
-        snoozes.set(timer, resolve)
-      }))
+      // Persist the choice on the sealed alarm row. A service worker timer is
+      // not reliable for an hour, and changing triggerAt would break the
+      // sealed title authentication, which binds the original trigger time.
+      event.waitUntil((async () => {
+        const row = await alarms('readonly', store => store.get(id)).catch(() => null)
+        if (!row || generation !== cleared) return
+        if (row.generation && !authorized(row, await readAuthority())) return
+        await alarms('readwrite', store => store.put({
+          ...row, fired: true, snoozeUntil: Date.now() + snoozeDurations[event.action],
+        })).catch(() => {})
+      })())
     } else if (event.action !== 'dismiss') {
       event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
         const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]

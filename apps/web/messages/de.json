@@ -185,6 +185,22 @@
     "collapseSidebar": "Seitenleiste einklappen",
     "expandSidebar": "Seitenleiste ausklappen"
   },
+  "Notifications": {
+    "snooze10Minutes": "10 Min. schlummern",
+    "snooze1Hour": "1 Std. schlummern",
+    "snooze5Minutes": "5 Min. schlummern",
+    "snoozeDuration": "Erinnerung schlummern",
+    "snoozeDurationDescription": "Wenn du bei einer Erinnerung auf Schlummern tippst, kommt sie nach dieser Zeit zurück.",
+    "minutes5": "5 Minuten",
+    "minutes10": "10 Minuten",
+    "hour1": "1 Stunde",
+    "dismiss": "Schließen",
+    "permissionGranted": "Erinnerungsbenachrichtigungen sind aktiv.",
+    "permissionDefault": "Aktivieren Sie Erinnerungsbenachrichtigungen, damit Erinnerungen Sie erreichen.",
+    "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlauben Sie Benachrichtigungen für diese Website in den Browsereinstellungen und öffnen Sie diese Seite erneut.",
+    "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen. Erinnerungen werden weiterhin in der App angezeigt.",
+    "enableNotifications": "Benachrichtigungen aktivieren"
+  },
   "AppError": {
     "title": "Etwas ist schiefgelaufen",
     "description": "Ein unerwarteter Fehler ist aufgetreten. Prüfe deine Verbindung und versuche es erneut.",

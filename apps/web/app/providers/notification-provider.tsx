@@ -1,7 +1,9 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
 import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
+import { reminderNotificationActions, reminderNotificationOptions, type SnoozeMinutes } from '@/app/lib/notification-actions'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
@@ -102,6 +104,9 @@ export function NotificationProvider({ children, disabled = false }: { children:
   const events = useCalendarStore((s) => s.events)
   const tasks = useTaskStore((s) => s.tasks)
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
+  const notificationSnoozeMinutes = usePreferencesStore((s) => s.notificationSnoozeMinutes)
+  const locale = useLocale()
+  const t = useTranslations('Notifications')
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('unsupported')
   const pending = useRef(new Map<string, PendingReminder>())
   const itemsRef = useRef<(CalendarEvent | Task)[]>([])
@@ -109,11 +114,27 @@ export function NotificationProvider({ children, disabled = false }: { children:
   const revision = useRef(0)
   const handles = useRef(new Map<string, string>())
   const notificationSoundRef = useRef(notificationSound)
+  const localeRef = useRef(locale)
+  const snoozeMinutesRef = useRef<SnoozeMinutes>(5)
+  const actionLabelsRef = useRef({ snooze: '', dismiss: '' })
+  actionLabelsRef.current = {
+    snooze: t(notificationSnoozeMinutes === 60 ? 'snooze1Hour'
+      : notificationSnoozeMinutes === 10 ? 'snooze10Minutes' : 'snooze5Minutes'),
+    dismiss: t('dismiss'),
+  }
 
   // Keep sound preference ref in sync
   useEffect(() => {
     notificationSoundRef.current = notificationSound
   }, [notificationSound])
+
+  useEffect(() => {
+    localeRef.current = locale
+  }, [locale])
+
+  useEffect(() => {
+    snoozeMinutesRef.current = notificationSnoozeMinutes
+  }, [notificationSnoozeMinutes])
 
   // Check notification support
   useEffect(() => {
@@ -188,17 +209,14 @@ export function NotificationProvider({ children, disabled = false }: { children:
         const canDeliver = () => lifecycle.current === generation && Notification.permission === 'granted'
         if (!canDeliver()) return
         if (notificationSoundRef.current) playNotificationSound()
-        const options = { body, icon: '/icon-192.svg', tag, silent: !notificationSoundRef.current }
+        const options = reminderNotificationOptions({ body, tag, timestamp: entry.reminder.triggerAt, locale: localeRef.current, silent: !notificationSoundRef.current })
         if ('serviceWorker' in navigator) {
           try {
             const registration = await navigator.serviceWorker.ready
             if (!canDeliver()) return
             await registration.showNotification(title, {
               ...options,
-              actions: [
-                { action: 'snooze', title: 'Snooze 5 min' },
-                { action: 'dismiss', title: 'Dismiss' },
-              ],
+              actions: reminderNotificationActions(actionLabelsRef.current, snoozeMinutesRef.current, (Notification as typeof Notification & { maxActions?: number }).maxActions ?? 2),
               data: { alarmId: tag },
             } as NotificationOptions)
             return
@@ -214,7 +232,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
     handles.current = nextHandles
     const worker = navigator.serviceWorker?.controller
     const version = ++revision.current
-    if (worker) void sendReminderSchedule(worker, swAlarmData, () => revision.current === version).catch(() => {
+    if (worker) void sendReminderSchedule(worker, swAlarmData, () => revision.current === version, localeRef.current, snoozeMinutesRef.current).catch(() => {
       // The active page still owns its timers if the worker has gone away.
     })
   }, [])
@@ -251,7 +269,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
   useEffect(() => {
     itemsRef.current = [...events, ...tasks]
     if (!disabled && permission === 'granted') schedule()
-  }, [disabled, events, tasks, permission, schedule])
+  }, [disabled, events, tasks, permission, schedule, notificationSnoozeMinutes])
 
   return (
     <NotificationContext.Provider value={{ permission, requestPermission }}>

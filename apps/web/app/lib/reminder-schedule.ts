@@ -43,12 +43,12 @@ async function deviceKey(current: () => boolean) {
   })
 }
 
-export async function sendReminderSchedule(worker: ServiceWorker, reminders: Reminder[], latest: () => boolean) {
+export async function sendReminderSchedule(worker: ServiceWorker, reminders: Reminder[], latest: () => boolean, locale = 'en', snoozeMinutes: 5 | 10 | 60 = 5) {
   const boundary = captureSessionBoundary()
   const epoch = getAccountEpoch()
   const scope = getSessionScope()
   const current = () => latest() && boundary() && isCurrentAccountEpoch(epoch) && scope === getSessionScope()
-  let alarms: object[] = reminders.map(({ id, triggerAt }) => ({ id, triggerAt }))
+  let alarms: object[] = reminders.map(({ id, triggerAt }) => ({ id, triggerAt, locale, snoozeMinutes }))
   if (scope === 'device' && reminders.length) {
     try {
       const entry = await deviceKey(current)
@@ -61,7 +61,7 @@ export async function sendReminderSchedule(worker: ServiceWorker, reminders: Rem
           const additionalData = encoder.encode(JSON.stringify(['reminder', 1, server, profile, owner,
             identity.id, identity.username, identity.loginVersion, generation, expires, id, triggerAt]))
           const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, encoder.encode(title))
-          return { id, triggerAt, generation, expires, iv, ct }
+          return { id, triggerAt, generation, expires, iv, ct, locale, snoozeMinutes }
         }))
       }
     } catch {

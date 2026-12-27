@@ -185,6 +185,22 @@
     "collapseSidebar": "Riduci la barra laterale",
     "expandSidebar": "Espandi la barra laterale"
   },
+  "Notifications": {
+    "snooze10Minutes": "Rimanda di 10 min",
+    "snooze1Hour": "Rimanda di 1 ora",
+    "snooze5Minutes": "Rimanda di 5 min",
+    "snoozeDuration": "Rimanda promemoria",
+    "snoozeDurationDescription": "Quando tocchi Rimanda su un promemoria, torna dopo questo tempo.",
+    "minutes5": "5 minuti",
+    "minutes10": "10 minuti",
+    "hour1": "1 ora",
+    "dismiss": "Ignora",
+    "permissionGranted": "Le notifiche dei promemoria sono attive.",
+    "permissionDefault": "Attiva le notifiche dei promemoria per riceverli.",
+    "permissionDenied": "Le notifiche dei promemoria sono bloccate in questo browser. Consenti le notifiche per questo sito nelle impostazioni del browser, poi riapri questa pagina.",
+    "permissionUnsupported": "Questo browser non supporta le notifiche dei promemoria. I promemoria restano visibili nell’app.",
+    "enableNotifications": "Attiva le notifiche"
+  },
   "AppError": {
     "title": "Qualcosa è andato storto",
     "description": "Si è verificato un errore imprevisto. Controlla la tua connessione e riprova.",
