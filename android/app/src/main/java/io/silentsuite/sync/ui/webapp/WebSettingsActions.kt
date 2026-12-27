@@ -430,7 +430,8 @@ internal class WebSettingsActions(
                             if (!WebCalendar.get().current(selected))
                                 return@setSingleChoiceItems unavailable()
                             val target = Account(selected.name, selected.type)
-                            val opened = open(AccountActivity.newHomeIntent(activity, target, selected.creationId))
+                            val opened = WebHome.openSelected(activity, selected) ||
+                                open(AccountActivity.newHomeIntent(activity, target, selected.creationId))
                             done(opened)
                             if (opened) activity.closeProfile()
                         }

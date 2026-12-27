@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,8 +39,16 @@ class AccountRoutingContractTest {
         assertTrue(notification.contains("detailsIntent.putExtras(extras)"))
         assertTrue("setup opens home for the exact generation it validated", Regex(
             """val exact = exactAccount\(\) \?: return true\s+val creationId = accountCreationId \?: return false\s+""" +
+                """val home = ExactAccountIdentity\(exact\.type, exact\.name, creationId\)\s+""" +
+                """if \(!WebHome\.openSelected\(this, home\)\)\s*\{\s*""" +
                 """startActivity\(AccountActivity\.newHomeIntent\(this, exact, creationId\)\)"""
         ).containsMatchIn(setup))
+        val dispatch = setup.substringAfter("if (!WebHome.openSelected(this, home))")
+            .substringBefore("finish()").filterNot { it.isWhitespace() }
+        assertTrue(dispatch.startsWith("{startActivity(AccountActivity.newHomeIntent(this,exact,creationId))}" +
+            "elseif(model.freshGuideGeneration==creationId&&exactAccount()!=null&&WebHome.canOpen(this,home)){"))
+        assertTrue(dispatch.substringAfter("WebHome.canOpen(this,home)){").substringBefore("}").contains("ImportGuide.offer(creationId)"))
+        assertEquals(1, setup.split("ImportGuide.offer(").size - 1)
         val exactAccount = setup.substringAfter("private fun exactAccount(): Account? =")
             .substringBefore("private fun ")
         assertTrue(Regex(

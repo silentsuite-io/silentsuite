@@ -4,6 +4,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Context
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -12,6 +13,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.ui.setup.ConnectivityPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
@@ -118,6 +120,14 @@ internal object WebHome {
     fun canOpenSetup(row: ExactAccountIdentity): Boolean = runCatching {
         App.postLoginBootstrapSucceeded && eligible(row) && WebCalendar.get().enabledProfile(row) != null
     }.getOrDefault(false)
+
+    /** Setup and account selection can skip the overview only for a ready, consenting row. */
+    fun openSelected(activity: Activity, row: ExactAccountIdentity): Boolean {
+        if (DeviceSignOut.readMarker(activity)?.row == row || !canOpen(activity, row)) return false
+        if (!ActiveAccountManager.setActiveAccount(activity, row)) return false
+        // Recheck after the preference commit. An interrupted sign-out must still get its review.
+        return DeviceSignOut.readMarker(activity)?.row != row && open(activity, row)
+    }
 
     fun open(context: Context, row: ExactAccountIdentity, launcher: Boolean = false): Boolean {
         val calendar = WebCalendar.get()
