@@ -16,7 +16,7 @@ from etebase_server.hosted_caldav import config as hosted_config, keys
 from etebase_server.hosted_caldav.models import Source
 from etebase_server.hosted_caldav.test_races import race
 
-from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_dav as dav_http, test_persistence as legacy
+from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_dav, test_persistence as legacy
 from .models import DavMapping, DavReceipt, Grant, GrantSource, Journal, Reservation
 from .test_persistence import BASE, User, admin as admin, owner as owner, sharing as sharing
 
@@ -264,11 +264,11 @@ def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted,
     assert published.status_code == 200
     for result in (confirmed, published.json(), sharing.get(target + "/state", headers=headers).json()):
         assert "calendarNames" not in str(result) and all(name not in str(result) for name in names)
-    sharing.app.include_router(dav_http.dav.router)
-    monkeypatch.setitem(dav_http.CREDENTIALS, "full", credentials)
+    sharing.app.include_router(test_dav.dav.router)
+    monkeypatch.setitem(test_dav.CREDENTIALS, "full", credentials)
     home = f"{config.DAV_V2_BASE}calendars/{grant.pk}/"
-    rows = dav_http.rows(dav_http.propfind(sharing, home, "<d:displayname/>", depth="1", account="full"))
-    assert {path: dav_http.property_values(row)[dav_http.D + "displayname"].text for path, row in rows.items()} == {
+    rows = test_dav.rows(test_dav.propfind(sharing, home, "<d:displayname/>", depth="1", account="full"))
+    assert {path: test_dav.property_values(row)[test_dav.D + "displayname"].text for path, row in rows.items()} == {
         home: "SilentSuite CalDAV", home + "events-1/": names[0], home + "events-2/": names[1],
     }
     profile = keys.unseal(hosted)

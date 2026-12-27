@@ -431,6 +431,9 @@ def test_pairing_migration_preserves_existing_grants(client, owner, _backend):
         _, _, finish = prepare(client, owner)
         with pytest.raises(RuntimeError, match="Drain outstanding"):
             MigrationExecutor(connection).migrate([previous])
+        # The rollback already removed calendar_names before the pairing guard stopped it.
+        # Restore the current schema before revoking through the current owner API.
+        MigrationExecutor(connection).migrate(LATEST)
         check(client.delete(f"{BASE}/grants/{finish['grantId']}?kinds=1", headers=owner[2]), 204)
         MigrationExecutor(connection).migrate([previous])
         assert old.get_model("outbound_caldav", "Grant").objects.get().pk == grant.pk
