@@ -44,6 +44,19 @@ import java.util.UUID
 internal object HostedCalendarSync {
     private const val KEY = "connected_calendars_v1"
 
+    // Pin the original on-disk UUID to this account generation and server. Upgrades must
+    // keep the existing UUID because it is also inside each encrypted draft.
+    fun binding(manager: AccountManager, account: Account, generation: String, origin: String, username: String): UUID =
+        synchronized(AccountSettings::class.java) {
+            check(generation.isNotBlank() && manager.getUserData(account, AccountSettings.KEY_CREATION_ID) == generation)
+            val scope = "$generation\u0000$origin"
+            val key = "connected_binding_" + UUID.nameUUIDFromBytes(scope.toByteArray())
+            manager.getUserData(account, key)?.let { return@synchronized UUID.fromString(it) }
+            val legacy = UUID.nameUUIDFromBytes("$scope\u0000$username".toByteArray())
+            check(AccountSettings.writeVerified(manager, account, key, legacy.toString()))
+            legacy
+        }
+
     private fun choice(manager: AccountManager, account: Account, generation: String): String? =
         manager.getUserData(account, KEY)?.takeIf { generation.isNotBlank() && it.startsWith("$generation:") &&
             it.removePrefix("$generation:").matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) }
@@ -125,7 +138,7 @@ internal object HostedCalendarSync {
         val origin = SchedulingControlHttp.origin(principal) ?: return ProviderOutcome.SKIPPED
         val session = settings.etebaseSession ?: return ProviderOutcome.SKIPPED
         val username = settings.username()
-        val binding = UUID.nameUUIDFromBytes("$generation\u0000$origin\u0000$username".toByteArray())
+        val binding = binding(manager, account, generation, origin.toString(), username)
         val current = SyncRunGuard(context, account, generation) {
             // A renewal keeps the row and generation; a sign-in replacement still stops the run.
             guard.mayWrite() && SessionRenewal.sameSession(session, settings.etebaseSession) && settings.uri?.toString()?.toHttpUrlOrNull() == principal &&
@@ -145,7 +158,9 @@ internal object HostedCalendarSync {
                 cache.replicaDirectory(principal.toString(), generation)) { uid ->
                 cache.collectionGet(sdk.collectionManager, uid).col
             }
-            return HostedProjection(account, provider, binding, cache, current, api, drafts).run()
+            return HostedProjection(account, provider, binding, cache, current, api, drafts) {
+                io.silentsuite.sync.syncadapter.notifyUnsentChanges(context)
+            }.run()
         }
     }
 }
@@ -158,6 +173,7 @@ internal class HostedProjection(
     private val guard: SyncRunGuard,
     private val remote: HostedDavApi,
     private val drafts: HostedDrafts,
+    private val onChangesKept: () -> Unit = {},
 ) {
     private val api = HostedDavApi { path, body ->
         guard.check()
@@ -213,13 +229,22 @@ internal class HostedProjection(
         false
     }
 
+    private fun suspendForSignIn(calendar: LocalCalendar, retained: Set<String>) {
+        val id = requireNotNull(calendar.name).substringAfterLast(':')
+        drafts.withdraw(calendar, id, null, "sign in again", retained)
+        if (drafts.hasDrafts(id)) onChangesKept()
+    }
+
     private fun membership(local: List<LocalCalendar>): Membership {
         val response = try {
             api.post("sources", JSONObject())
         } catch (failure: HostedDavFailure) {
             if (failure.code == 401 || failure.code == 403) {
-                for (calendar in local) calendarWrite { calendar.delete() }
-                for (source in drafts.storedSources()) calendarWrite { drafts.clear(source) }
+                // The client has already tried renewal. An authentication failure gives
+                // no authoritative list of removals, so preserve proposals as on pause.
+                val retained = drafts.storedSources() + local.map { requireNotNull(it.name).substringAfterLast(':') }
+                val sources = retained.toSet()
+                for (calendar in local) calendarWrite { suspendForSignIn(calendar, sources) }
             }
             throw failure
         }
@@ -333,7 +358,8 @@ internal class HostedProjection(
             if (changed) source.snapshot(api) else emptyMap()
         } catch (failure: HostedDavFailure) {
             // A missing operation receipt is not evidence that the source has gone away.
-            if (failure.code in setOf(401, 403, 404)) guard.write(cache) { drafts.clear(source.id); existing?.delete() }
+            if (failure.code in setOf(401, 403) && existing != null) guard.write(cache) { suspendForSignIn(existing, retained) }
+            if (failure.code == 404) guard.write(cache) { drafts.clear(source.id); existing?.delete() }
             throw failure
         }
         fun checkExpiry() {
