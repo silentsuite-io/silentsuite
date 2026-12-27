@@ -32,7 +32,7 @@ import io.silentsuite.sync.resource.LocalTaskList
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.TaskProviderHandling
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
@@ -420,11 +420,14 @@ class PostLoginSetupActivity : BaseActivity() {
                 if (isFinishing) return false
                 val exact = exactAccount() ?: return true
                 val creationId = accountCreationId ?: return false
-                startActivity(AccountActivity.newHomeIntent(this, exact, creationId))
-                // App-only setups can use the file instructions. Device access is checked per step.
                 val home = ExactAccountIdentity(exact.type, exact.name, creationId)
-                if (model.freshGuideGeneration == creationId && WebHome.canOpen(this, home))
+                if (!WebHome.openSelected(this, home)) {
+                    startActivity(AccountActivity.newHomeIntent(this, exact, creationId))
+                } else if (model.freshGuideGeneration == creationId && exactAccount() != null &&
+                    WebHome.canOpen(this, home)) {
+                    // Offer only after dispatch. The page consumes this once after permission prompts.
                     io.silentsuite.sync.ui.importlocal.ImportGuide.offer(creationId)
+                }
                 if (exactAccount() == null) return false
                 finish()
                 false

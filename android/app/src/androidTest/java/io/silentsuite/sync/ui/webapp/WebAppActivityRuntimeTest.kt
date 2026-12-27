@@ -219,6 +219,27 @@ class WebAppActivityRuntimeTest {
             assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
             assertFalse(onMain { WebHome.canUpgrade(context, row) })
             assertNull(WebHome.choice(context, identity(sibling)))
+            // Re-entering completed setup must dispatch directly and must not offer a fresh import.
+            val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
+            try {
+                context.startActivity(PostLoginSetupActivity.newIntent(context, account, row.creationId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val resumed = await("completed setup to open the exact home") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<WebAppActivity>().singleOrNull { it.matchesBoundRow(row) && it.isHome }
+                    }
+                }
+                try {
+                    assertEquals(0, overview.hits)
+                    assertFalse(onMain { io.silentsuite.sync.ui.importlocal.ImportGuide.takeOffer(row.creationId) })
+                } finally {
+                    onMain { resumed.finish() }
+                    instrumentation.waitForIdleSync()
+                }
+            } finally {
+                instrumentation.removeMonitor(overview)
+            }
             launchHomeEntry()
             val home = await("the launcher to open the opted-in web home") {
                 onMain {
@@ -603,6 +624,8 @@ class WebAppActivityRuntimeTest {
                 try {
                     assertTrue(DeviceSignOut.writeMarker(context, DeviceSignOut.Marker(row, profile.name, profile.generation)))
                     WebAppActivity.assetsOverride = instrumentation.context.assets
+                    assertTrue(onMain { WebHome.canOpen(pending, row) })
+                    assertFalse(onMain { WebHome.openSelected(pending, row) })
                     tapRetry(pending)
                     finishExactOverview(account)
                     WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
@@ -870,20 +893,26 @@ class WebAppActivityRuntimeTest {
                 snapshot(reopened, useHome = false, canRecover = true)
                 val target = identity(sibling)
                 assertTrue(onMain { WebHome.setChoice(context, target, true) })
-                postSettings(reopened, "openAccountPicker")
-                onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
-                val home = await("the selected account’s web home") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(target) }
-                    }
-                }
+                val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
                 try {
-                    assertEquals(target, ActiveAccountManager.getActiveIdentity(context))
-                    assertTrue(home.isHome)
+                    postSettings(reopened, "openAccountPicker")
+                    onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+                    val home = await("the selected account’s web home") {
+                        onMain {
+                            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                                .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(target) }
+                        }
+                    }
+                    try {
+                        assertEquals(target, ActiveAccountManager.getActiveIdentity(context))
+                        assertTrue(home.isHome)
+                        assertEquals(0, overview.hits)
+                    } finally {
+                        onMain { home.finish() }
+                        instrumentation.waitForIdleSync()
+                    }
                 } finally {
-                    onMain { home.finish() }
-                    instrumentation.waitForIdleSync()
+                    instrumentation.removeMonitor(overview)
                 }
             }
             assertSyncRepairCapabilities()
