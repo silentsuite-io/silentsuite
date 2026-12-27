@@ -269,6 +269,7 @@ export {
   overridesAfter,
   hasMismatchedRecurrenceId,
   fixedOverrideDates,
+  ruleOverlapsFixedDates,
   overridesInSeries,
   overridesBefore,
   overridesInForm,

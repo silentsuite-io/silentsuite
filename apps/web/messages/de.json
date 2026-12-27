@@ -905,6 +905,7 @@
     "deleteEventHeading": "Termin löschen",
     "deleteEventDescription": "Diesen Termin aus dem ausgewählten Kalender entfernen.",
     "deleteEvent": "Termin löschen",
+    "unsafeSplit": "Nichts gespeichert. Beim Teilen dieser Serie könnte sich ein Termin ändern oder verschwinden. Bearbeite einzelne Termine oder brich ab, um die Serie unverändert zu lassen.",
     "reopenToEdit": "Termin nicht gespeichert. Kopiere deine Änderungen und öffne den Termin erneut, bevor du ihn weiter bearbeitest.",
     "unconfirmedSave": "Es konnte nicht bestätigt werden, dass dieser Termin gespeichert wurde. Wenn er nach der nächsten Synchronisierung in deinem Kalender erscheint, füge ihn nicht noch einmal hinzu.",
     "notSaved": "Termin nicht gespeichert. Bitte versuche es erneut.",

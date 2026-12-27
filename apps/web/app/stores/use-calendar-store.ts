@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, fixedOverrideDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, fixedOverrideDates, ruleOverlapsFixedDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -119,7 +119,7 @@ interface CalendarActions {
     scope: RecurrenceScope,
     instanceDate: Date,
     openedMaster?: StoredCalendarEvent,
-  ) => Promise<ScopedCalendarSave | void>
+  ) => Promise<ScopedCalendarSave | 'unsafe-split' | void>
   /**
    * `masterPatch` is merged into the series for scope 'this' (an invited series counts its revision
    * up with the removed date). `opened`: as in updateEvent and deleteEvent.
@@ -948,17 +948,13 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }
       case 'this_and_future': {
         // Check the original IDs before retiming can hide an ambiguous imported slot.
-        if (hasMismatchedRecurrenceId(master)) return 'failed'
+        if (hasMismatchedRecurrenceId(master)) return 'unsafe-split'
         // End the master's RRULE just before instanceDate
         const until = untilBeforeOccurrence(master, instanceDate)
         // Retained RDATEs at or after the cut leave the original series with its RRULE.
         const retainedDates = splitRetainedRecurrenceDates(master, instanceDate)
-        const fixedDates = fixedOverrideDates(master, instanceDate, retainedDates.fromInstants, {
-          editingRule: patch.recurrenceRule !== undefined,
-          retiming: (patch.startDate ?? instanceDate).getTime() !== instanceDate.getTime()
-            || (patch.timezone !== undefined && patch.timezone !== master.timezone),
-        })
-        if (!fixedDates || (fixedDates.size && (patch.recurrenceRule === null || (patch.allDay ?? master.allDay) !== master.allDay))) return 'failed'
+        const fixedDates = fixedOverrideDates(master, instanceDate, retainedDates.fromInstants, patch.recurrenceRule !== undefined)
+        if (fixedDates.size && (patch.recurrenceRule === null || (patch.allDay ?? master.allDay) !== master.allDay)) return 'unsafe-split'
         const earlierExclusions: Date[] = []
         const laterExclusions: Date[] = []
         for (const date of master.exceptions) {
@@ -1007,6 +1003,10 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         Object.assign(newRecurring, overridesMovedWith(newRecurringBase, newRecurring, move, fixedDates))
         if (move) Object.assign(newRecurring, movedSeriesTimes(newRecurring, move))
         else newRecurring.recurrenceRule = retimedRecurrenceRule(newRecurringBase, newRecurring)
+        const retiming = +newRecurring.startDate !== +instanceDate || newRecurring.timezone !== master.timezone
+        if (retiming && (ruleOverlapsFixedDates(master, fixedDates) || ruleOverlapsFixedDates(newRecurring, fixedDates))) {
+          return 'unsafe-split'
+        }
         if (patch.recurrenceRule && patch.recurrenceRule !== newRecurringBase.recurrenceRule && newRecurring.overrides?.length) {
           Object.assign(newRecurring, overridesInSeries(newRecurring, fixedDates))
         }
@@ -1016,7 +1016,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         for (const block of newRecurring.overrides ?? []) {
           const slot = overrideRecurrenceId(newRecurring, block)?.getTime()
           if (slot === undefined) continue
-          if (changedSlots.has(slot)) return 'failed'
+          if (changedSlots.has(slot)) return 'unsafe-split'
           changedSlots.add(slot)
         }
         return saveScopedEdit(updatedMaster, newRecurring)

@@ -2119,7 +2119,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
         recurrenceRule: `FREQ=WEEKLY;COUNT=${count}`,
       }, 'this_and_future', split)
 
-      expect(result).toBe('failed')
+      expect(result).toBe('unsafe-split')
       expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
       expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
     })
@@ -2138,7 +2138,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
         startDate: new Date('2027-03-09T09:00:00Z'), endDate: new Date('2027-03-09T10:00:00Z'),
       }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
 
-      expect(result).toBe('failed')
+      expect(result).toBe('unsafe-split')
       expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
       expect(etebaseMock.state.updateItem).not.toHaveBeenCalled()
       expect(etebaseMock.state.createItem).not.toHaveBeenCalled()
@@ -2166,7 +2166,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
         recurrenceRule: 'FREQ=WEEKLY;COUNT=3',
       }, 'this_and_future', cut.instanceDate)
-      expect(result).toBe('failed')
+      expect(result).toBe('unsafe-split')
       expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
       expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
     })
@@ -2197,7 +2197,34 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
         startDate, endDate: new Date(+startDate + HOUR),
         ...(shorten ? { recurrenceRule: 'FREQ=WEEKLY;COUNT=3' } : {}),
       }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
-      expect(result).toBe('failed')
+      expect(result).toBe('unsafe-split')
+      for (const write of [etebaseMock.state.saveScopedCalendarEdit, etebaseMock.state.updateItem, etebaseMock.state.createItem]) {
+        expect(write).not.toHaveBeenCalled()
+      }
+      expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
+    })
+
+    it.each(['cancelled', 'moved', 'hour', 'earlier edit'])('refuses to move the rule onto a fixed date: %s', async (kind) => {
+      const hour = kind === 'hour'
+      const slot = hour ? '20270322T110000' : kind === 'moved' ? '20270316T100000' : '20270323T100000'
+      let raw = item('Europe/Berlin')
+      if (kind === 'earlier edit') {
+        const daily = seedRemote(raw.replace('FREQ=WEEKLY;COUNT=5', 'FREQ=DAILY;COUNT=31').replaceAll('20270322T', '20270323T'))
+        await useCalendarStore.getState().updateRecurringEvent(daily.id, { recurrenceRule: 'FREQ=WEEKLY;COUNT=5' }, 'all', daily.startDate)
+        raw = lastUpdated()
+        resetStore()
+      } else {
+        raw = raw.replace('SUMMARY:Weekly', 'RDATE;TZID=Europe/Berlin:' + slot + '\r\nSUMMARY:Weekly')
+          .replaceAll(kind === 'moved' ? '20270315T100000' : '20270322T100000', slot)
+      }
+      const event = seedRemote(raw)
+      const before = serializeCalendarEvent(event)
+      const startDate = new Date(hour ? '2027-03-08T10:00:00Z' : '2027-03-09T09:00:00Z')
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate, endDate: new Date(+startDate + HOUR),
+        ...(kind === 'earlier edit' ? { recurrenceRule: 'FREQ=WEEKLY;COUNT=3' } : {}),
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      expect(result).toBe('unsafe-split')
       for (const write of [etebaseMock.state.saveScopedCalendarEdit, etebaseMock.state.updateItem, etebaseMock.state.createItem]) {
         expect(write).not.toHaveBeenCalled()
       }
@@ -2212,7 +2239,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
         ...(change === 'time' ? {} : { recurrenceRule: 'FREQ=WEEKLY;BYHOUR=10;COUNT=3' }),
       }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
       if (change === 'both') {
-        expect(result).toBe('failed')
+        expect(result).toBe('unsafe-split')
         for (const write of [etebaseMock.state.saveScopedCalendarEdit, etebaseMock.state.updateItem, etebaseMock.state.createItem]) {
           expect(write).not.toHaveBeenCalled()
         }
@@ -2230,7 +2257,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
         : { recurrenceRule: 'FREQ=WEEKLY;COUNT=3', startDate: new Date('2027-03-08T11:00:00Z'), endDate: new Date('2027-03-08T12:00:00Z') },
       'this_and_future', new Date('2027-03-08T09:00:00Z'))
       if (action === 'stop') {
-        expect(result).toBe('failed')
+        expect(result).toBe('unsafe-split')
         expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
       } else {
         expect(lastScoped().copyContent).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270316T100000')
