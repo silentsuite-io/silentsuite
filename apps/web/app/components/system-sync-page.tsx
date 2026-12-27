@@ -96,7 +96,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
 }
 
 const icons = { calendar: CalendarDays, contacts: Users, tasks: ListChecks }
-const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-2 py-2 sm:px-4 text-sm font-medium disabled:opacity-60'
+const button = 'inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:opacity-60'
 const secondary = button + ' border border-[rgb(var(--border))] hover:bg-[rgb(var(--background))]'
 const muted = 'text-sm text-[rgb(var(--muted))]'
 
@@ -139,8 +139,8 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
   }, [data, onMore])
 
   return (
-    <section className="mx-auto max-w-xl space-y-6 py-2 text-[rgb(var(--foreground))] md:py-6">
-      <div className="space-y-4 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:p-5">
+    <section className="mx-auto w-full max-w-xl space-y-6 px-4 py-3 text-[rgb(var(--foreground))] md:py-6 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
+      <div className="space-y-3 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
         <div role="status" aria-live={active ? 'off' : undefined} className="space-y-1">
           <p className={`flex items-center gap-2 ${settled ? 'text-sm' : 'font-medium'}`}>
             <StatusIcon aria-hidden className={`h-4 w-4 shrink-0 ${settled ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
@@ -150,40 +150,42 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
           {!data.master && data.label !== 'SYNC_PAUSED' && <p className={muted}>{t('status.SYNC_PAUSED')}</p>}
           {data.master && !data.automatic && data.interval > 0 && <p className={muted}>{settings('automaticSyncOff')}</p>}
         </div>
-        <div className="flex items-center justify-between gap-2 [overflow-wrap:anywhere]">
-          {data.provider && <button type="button" className={button + ' text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
-            disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} className="shrink-0" /></button>}
-          <Link href={settingsHref} aria-label={`${settings('syncInterval')} ${interval} ${t('allTypes')}`}
-            className="flex min-h-11 max-w-[46%] shrink-0 items-center gap-1 text-sm">
-            <span>
-              {interval}
-              <span className="block text-xs text-[rgb(var(--muted))]">{t('allTypes')}</span>
-            </span>
-            <ChevronRight aria-hidden size={16} className="shrink-0" />
-          </Link>
-        </div>
-        {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
+        {data.provider && (
+          <button type="button" className={button + ' w-full text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
+            disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} className="shrink-0" /></button>
+        )}
+        <Link href={settingsHref} aria-label={`${settings('syncInterval')} ${interval} ${t('allTypes')}`}
+          className="flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border-t border-[rgb(var(--border))] px-1 pt-3 text-sm transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--background))]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]">
+          <span className="min-w-0">
+            <span className="block font-medium text-[rgb(var(--foreground))]">{interval}</span>
+            <span className="block text-xs text-[rgb(var(--muted))]">{t('allTypes')}</span>
+          </span>
+          <ChevronRight aria-hidden size={16} className="shrink-0 text-[rgb(var(--muted))]" />
+        </Link>
+        {repair && <button type="button" className={secondary + ' w-full'} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>
-      <div className="px-1">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
+      <div className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
           <button type="button" className={secondary} disabled={busy} onClick={onAdd}><Plus aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
         </div>
         {data.total === null ? <p className={muted}>{data.label === 'CHECKING' ? t('status.CHECKING') : t('loadFailed')}</p>
           : data.total === 0 ? <p className={muted}>{t('empty')}</p> : (
-            <ul className="space-y-1">
+            <ul className="divide-y divide-[rgb(var(--border))] overflow-hidden rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]">
               {data.collections.map((item, index) => (
-                <li key={index} className="flex min-h-12 items-center gap-3 py-3 text-sm">
-                  <Icon aria-hidden style={{ color: item.color }} size={17} className="shrink-0 text-[rgb(var(--muted))]" />
-                  <bdi className="flex-1 [overflow-wrap:anywhere]">{item.name || t('untitled')}</bdi>
+                <li key={index} className="flex min-h-14 items-center gap-3 px-4 py-3 text-sm">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[rgb(var(--background))]/60">
+                    <Icon aria-hidden style={{ color: item.color }} size={18} className="shrink-0 text-[rgb(var(--muted))]" />
+                  </span>
+                  <bdi className="flex-1 font-medium [overflow-wrap:anywhere]">{item.name || t('untitled')}</bdi>
                   {item.itemCount !== undefined && <span className={muted + ' tabular-nums'}>{item.itemCount.toLocaleString(locale)}</span>}
                   {(item.removed || item.readOnly) && <span className={muted}>{item.removed ? t('removed') : t('readOnly')}</span>}
                 </li>
               ))}
             </ul>
           )}
-        {data.total !== null && data.collections.length < data.total && <button ref={more} type="button" className="mx-auto flex min-h-11 items-center gap-1 text-sm text-[rgb(var(--primary-text))]" onClick={onMore}>{t('more')}<ChevronDown aria-hidden size={16} /></button>}
+        {data.total !== null && data.collections.length < data.total && <button ref={more} type="button" className="mx-auto flex min-h-12 items-center gap-1 rounded-xl px-4 text-sm font-medium text-[rgb(var(--primary-text))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" onClick={onMore}>{t('more')}<ChevronDown aria-hidden size={16} /></button>}
       </div>
     </section>
   )
