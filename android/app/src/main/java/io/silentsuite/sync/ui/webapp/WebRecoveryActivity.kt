@@ -97,8 +97,12 @@ class WebRecoveryActivity : BaseActivity() {
     // A sign-out can start or the selected account can change while this screen is visible.
     private fun canRetry(): Boolean {
         if (isFinishing || isDestroyed) return false
-        if (DeviceSignOut.readMarker(this)?.row != row && WebHome.optedIn(this, row)) return true
-        startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+        val marker = DeviceSignOut.readMarker(this)
+        when {
+            marker?.row == row -> startActivity(DeviceSignOutActivity.newIntent(this, marker))
+            WebHome.optedIn(this, row) -> return true
+            else -> startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+        }
         finish()
         return false
     }

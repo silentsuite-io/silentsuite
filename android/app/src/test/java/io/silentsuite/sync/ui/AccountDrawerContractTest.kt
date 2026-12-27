@@ -30,7 +30,7 @@ class AccountDrawerContractTest {
         val signOut = File(main, "java/io/silentsuite/sync/ui/AndroidCurrentAccountSignOut.kt").readText()
         listOf("R.id.caldav", "R.id.carddav", "R.id.taskdav").forEach { assertTrue(it, activity.contains(it)) }
         assertTrue(activity.contains("AppSettingsActivity.newIntent(this, account, accountCreationId)"))
-        assertTrue(activity.contains("replacement.creationId"))
+        assertTrue(signOut.contains("replacement.creationId"))
         assertTrue(activity.contains("fun newIntent(context: Context, account: Account, creationId: String)"))
         assertTrue(activity.contains("row.id = rowId"))
         assertTrue(activity.contains("accountRowViewId(identity)"))

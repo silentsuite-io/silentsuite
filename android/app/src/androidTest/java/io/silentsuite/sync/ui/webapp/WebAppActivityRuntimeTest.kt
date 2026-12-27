@@ -627,10 +627,10 @@ class WebAppActivityRuntimeTest {
                     assertTrue(onMain { WebHome.canOpen(pending, row) })
                     assertFalse(onMain { WebHome.openSelected(pending, row) })
                     tapRetry(pending)
-                    finishExactOverview(account)
+                    finishSignOutReview(account)
                     WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
                     launchHomeEntry()
-                    finishExactOverview(account, launchedFromPackage = true)
+                    finishSignOutReview(account)
                     assertEquals(beforeRetry, launches())
                     assertEquals(row, DeviceSignOut.readMarker(context)?.row)
                     assertEquals(true, WebHome.choice(context, row))
@@ -1391,6 +1391,27 @@ class WebAppActivityRuntimeTest {
         val button = awaitHomeButton(scenario, label)
         onMain { assertTrue(button.performClick()) }
         finishExactOverview(account)
+    }
+
+    private fun awaitSignOutReview(account: Account): DeviceSignOutActivity {
+        val expected = identity(account)
+        return await("device sign-out for the exact account") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<DeviceSignOutActivity>().singleOrNull { it.row == expected && it.showingQuestion }
+            }
+        }
+    }
+
+    private fun finishSignOutReview(account: Account) {
+        val review = awaitSignOutReview(account)
+        onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
+            if (missing != null) throw missing
+            assertTrue(view.isShown)
+        }
+        // Simulate leaving before a decision. Only explicit Cancel or Sync now clears the marker.
+        onMain { review.finish() }
+        instrumentation.waitForIdleSync()
     }
 
     private fun finishExactOverview(account: Account, launchedFromPackage: Boolean = false) {
@@ -2825,15 +2846,39 @@ class WebAppActivityRuntimeTest {
                     true.takeIf { scenario.state == Lifecycle.State.RESUMED }
                 }
                 awaitSettings(scenario)
-                postSettings(scenario, "reviewRemoveAccount")
-                val dashboard = await("the exact native removal screen") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<AccountActivity>().singleOrNull()
+                // Fail after writing the marker but before clearing Notes or removing the account.
+                val previous = CurrentAccountSignOutViewModel.seamsFactory
+                CurrentAccountSignOutViewModel.seamsFactory = { app, exact, id ->
+                    val real = AndroidCurrentAccountSignOut(app, exact, id)
+                    object : CurrentAccountSignOutCoordinator.Seams by real {
+                        override fun cancelSync(identity: Pair<String, String>) = error("stop before removal")
                     }
                 }
                 try {
-                    assertEquals(account, dashboard.intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
+                    val row = identity(account)
+                    scenario.onActivity { activity ->
+                        val profile = checkNotNull(WebCalendar.get().enabledProfile(row))
+                        assertTrue(DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile.name, 0L, null)))
+                    }
+                    val failed = awaitSignOutReview(account)
+                    onView(withText(R.string.navigation_drawer_logout)).inRoot(isDialog()).perform(click())
+                    await("failure after the sign-out marker") { true.takeIf { onMain { failed.showingRemovalFailure } } }
+                    assertEquals(row, DeviceSignOut.readMarker(context)?.row)
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    await("web settings to resume after cancellation") {
+                        true.takeIf { scenario.state == Lifecycle.State.RESUMED }
+                    }
+                    assertNull(DeviceSignOut.readMarker(context))
+                    assertNull(onMain { DeviceSignOut.review(row) })
+                    assertTrue(account in manager.getAccountsByType(App.accountType))
+                    awaitSettings(scenario)
+                } finally {
+                    CurrentAccountSignOutViewModel.seamsFactory = previous
+                }
+                postSettings(scenario, "reviewRemoveAccount")
+                val review = awaitSignOutReview(account)
+                try {
+                    assertEquals(identity(account), review.row)
                     // The one device sign-out question of this exact row; Cancel keeps everything.
                     onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
                         if (missing != null) throw missing
@@ -2844,7 +2889,7 @@ class WebAppActivityRuntimeTest {
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(account)) != null })
                     assertTrue(account in manager.getAccountsByType(App.accountType))
                 } finally {
-                    onMain { dashboard.finish() }
+                    onMain { review.finish() }
                 }
             }
         } finally {
