@@ -77,12 +77,14 @@ const source = z.object({
   state: z.string().max(24), validUntil: timestamp, lastSuccess: timestamp, nextPoll: timestamp,
   stale: z.boolean(), pending: z.int().nonnegative(), atCapacity: z.boolean(),
   label: z.string().max(256).nullable(), capabilities: rights, rights,
+  progress: z.object({ done: z.int().nonnegative(), total: z.int().nonnegative() }).optional(),
+  syncIssue: z.string().optional(),
 })
 export type HostedSource = z.infer<typeof source>
 export type HostedRight = HostedSource['rights'][number]
 
 export class HostedError extends Error {
-  constructor(readonly status: number) { super('Calendar connection request failed') }
+  constructor(readonly status: number, readonly retryAfter?: number) { super('Calendar connection request failed') }
 }
 
 async function readResponse(response: Response) {
@@ -137,6 +139,12 @@ export function openHostedScope(session: HostedSession, permission: 'read' | 'wr
         body: JSON.stringify(body), signal: controller.signal,
       }))
       assertCurrent()
+      if (response.status === 429) {
+        const limit = z.object({ retryAfter: z.int().positive().max(3600) })
+          .safeParse(await readResponse(response).catch(() => null))
+        assertCurrent()
+        throw new HostedError(429, limit.data?.retryAfter)
+      }
       if (response.status !== expectedStatus) throw new HostedError(response.status)
       const parsed = schema.safeParse(await readResponse(response))
       assertCurrent()
@@ -156,5 +164,5 @@ export function openHostedScope(session: HostedSession, permission: 'read' | 'wr
 export type HostedScope = ReturnType<typeof openHostedScope>
 
 export function listSources(scope: HostedScope) {
-  return scope.post('/sources', {}, z.object({ enabled: z.boolean(), sources: z.array(source).max(8) }))
+  return scope.post('/sources', {}, z.object({ enabled: z.boolean(), premiumRequired: z.boolean().optional(), sources: z.array(source).max(8) }))
 }

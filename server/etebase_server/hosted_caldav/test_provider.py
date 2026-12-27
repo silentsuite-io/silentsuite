@@ -86,6 +86,12 @@ def wire(monkeypatch):
     return wire
 
 
+def test_missing_service_address(monkeypatch):
+    monkeypatch.setattr(p.Transport, "request", lambda *args, **kwargs: reply(404))
+    with pytest.raises(p.ProviderError, match="not_found"):
+        p.discover(CREDENTIALS)
+
+
 def test_principal_home_discovery(monkeypatch):
     responses = iter([
         multi(row("/", PRINCIPAL)),

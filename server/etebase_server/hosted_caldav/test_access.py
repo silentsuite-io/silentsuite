@@ -206,7 +206,10 @@ def test_idle_refresh_outage_and_explicit_disconnect(auth, monkeypatch, decision
     expire()
     monkeypatch.setattr(access, "verify", lambda _: decision)
     status = dispatch("sources", *auth, {})
-    assert not status["enabled"] and status["sources"][0]["label"] is None
+    assert not status["enabled"]
+    assert status.get("premiumRequired", False) is (decision is False)
+    assert status["sources"][0]["label"] == ("Work" if decision is False else None)
+    assert status["sources"][0]["capabilities"] == []
     assert status["sources"][0]["rights"] == []
     test_control.denied(503, "changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
     assert Resource.objects.get().pk == row.pk

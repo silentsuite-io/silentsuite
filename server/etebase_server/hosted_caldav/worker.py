@@ -19,6 +19,7 @@ from etebase_server.outbound_caldav.models import DavReceipt, Reservation
 
 from . import access, config, control, keys, provider
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
+from .transport import NonPublicAddress
 
 LEASE = timedelta(seconds=60)
 DRAIN = timedelta(seconds=60)
@@ -168,6 +169,7 @@ def _save(row, data):
 def _discover(ticket):
     with locked(ticket) as row:
         data = keys.unseal(row)
+    reason = "empty"
     try:
         candidates = provider.discover(data["input"], guard=lambda: guard(ticket))
         if (not 0 < len(candidates) <= 64
@@ -175,11 +177,16 @@ def _discover(ticket):
                 or len({c["candidateId"] for c in candidates}) != len(candidates)
                 or any("read" not in c["rights"] for c in candidates)):
             candidates = []
-    except provider.ProviderError:
+    except provider.ProviderError as error:
+        # Keep a closed set of reasons, never provider text or the failed login.
+        reason = {"unauthorized": "login", "unsupported": "unsupported",
+                  "not_found": "address"}.get(error.code, "unavailable")
+        if isinstance(error, NonPublicAddress):
+            reason = "private"
         candidates = []
     with locked(ticket) as row:
         row.state = "ready" if candidates else "failed"
-        _save(row, {**data, "candidates": candidates} if candidates else {"candidates": []})
+        _save(row, {**data, "candidates": candidates} if candidates else {"candidates": [], "reason": reason})
         _lease(ticket).delete()
 
 
@@ -245,6 +252,11 @@ def _next(source, profile, delay):
 def _retry(source, profile, error):
     failures = min(profile.get("failures", 0) + 1, 8)
     profile["failures"] = failures
+    if source.state == "initializing":
+        profile["syncFailure"] = {
+            "epoch": source.epoch,
+            "reason": "unsupported" if error.code == "unsupported" else "retry",
+        }
     if error.code != "transient":
         profile.pop("stage", None)
     if error.code == "uncertain":
@@ -294,6 +306,7 @@ def _poll(ticket, profile, previous):
             break
         stage, previous = result, []
     with locked(ticket) as source:
+        profile.pop("syncFailure", None)
         if result["done"]:
             now = timezone.now()
             _publish(source, profile, result, now)

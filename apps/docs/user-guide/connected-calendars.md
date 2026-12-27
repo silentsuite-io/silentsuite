@@ -2,7 +2,7 @@
 
 You can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline.
 
-Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need Premium. If **Manage CalDAV connections** says server sync is disabled, you can still disconnect existing calendars.
+Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need Premium. If your plan expires, newer servers still show the names of connected calendars. Older servers may show only a generic label. If your account has write access, you can still disconnect a calendar.
 
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.
@@ -23,6 +23,8 @@ A link to a web calendar, an iCalendar feed, a private network address or a sign
 Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge.md)? There is no automatic transfer. Check that your edits have reached the provider and stop the old sync before connecting the same calendar here. If you're unsure which calendar Bridge uses or whether it still has edits to send, keep using that setup.
 
 ## Connect a calendar
+
+Google Calendar requires Google sign-in, which isn’t available here. You can try to find calendars five times per hour. If you reach that limit, the app shows how long to wait when the server provides a retry time.
 
 1. In the web app, open **Settings → Extras** and turn on **Connected calendars** for this device.
 2. Select **Manage CalDAV connections → Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
@@ -55,6 +57,7 @@ Under **Manage CalDAV connections**, choose the action for the affected calendar
 | What you see or want | What to do |
 | --- | --- |
 | Stop sync temporarily | Choose **Pause**. The server keeps the login and stored calendar. **Resume** starts a fresh sync. |
+| First sync in progress | Choose **Refresh** to check the status. If the server reports progress, you’ll see how many calendar files it has checked. Older servers may show **Starting sync** until the first sync finishes. |
 | Out of date or checking calendar | Treat the displayed events as the last known copy. Check the provider and refresh later. Changes are blocked until sync succeeds. |
 | Sign in again | Choose **Reauthorize**, enter a valid app password, select the same calendar and choose **Restart sync**. A different account or calendar needs its own connection. |
 | Change history is full | The connection becomes read-only at 100,000 recorded change requests. Check for pending or uncertain edits at the provider before disconnecting and connecting again. Reauthorizing alone keeps the history. |
