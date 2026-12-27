@@ -206,6 +206,8 @@
     "retry": "Retry",
     "email": "Email address",
     "password": "Password",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "remember": "Keep me signed in on this device",
     "loggingIn": "Logging in...",
     "login": "Log in",

@@ -206,6 +206,8 @@
     "retry": "Erneut versuchen",
     "email": "E-Mail-Adresse",
     "password": "Passwort",
+    "showPassword": "Passwort anzeigen",
+    "hidePassword": "Passwort verbergen",
     "remember": "Auf diesem Gerät angemeldet bleiben",
     "loggingIn": "Anmeldung läuft…",
     "login": "Anmelden",
