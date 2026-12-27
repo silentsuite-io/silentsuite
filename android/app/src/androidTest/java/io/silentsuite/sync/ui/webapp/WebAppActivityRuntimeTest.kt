@@ -226,15 +226,23 @@ class WebAppActivityRuntimeTest {
                         .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
                 }
             }
-            assertTrue(home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
+            assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             onMain { home.onBackPressedDispatcher.onBackPressed() }
             val dashboard = awaitNativeDashboard(account)
             onMain {
+                assertEquals(home.taskId, dashboard.taskId)
                 val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
                 assertTrue(menu.findItem(R.id.nav_about).isVisible)
                 assertTrue(menu.findItem(R.id.nav_invitations).isVisible)
-                dashboard.finish()
+                dashboard.onBackPressedDispatcher.onBackPressed()
+            }
+            await("Back returns to the same web home") {
+                onMain {
+                    home.takeIf { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(it) == Stage.RESUMED }
+                }
+            }
+            onMain {
                 home.finish()
             }
             instrumentation.waitForIdleSync()
@@ -2051,6 +2059,64 @@ class WebAppActivityRuntimeTest {
             policy.reconcile(account, row.creationId, type).takeIf { it == SystemSyncPolicy.Result.APPLIED }
         }
         return owner
+    }
+
+    internal fun checkReminderAndAccountNavigation(owner: ReminderDelivery.Owner, id: String) = withHomeFixture {
+        val other = addHostedAccount("reminder-sibling")
+        val sibling = identity(other)
+        assertTrue(onMain { WebHome.setChoice(context, sibling, true) })
+        fun reminder() = onMain {
+            context.startActivity(Intent(context, ReminderOpenActivity::class.java)
+                .setData(Uri.parse("reminder://open/$id/CALENDAR"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        fun resumed(row: ExactAccountIdentity) = await("web home for the requested account") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+            }
+        }
+        fun switchFrom(home: WebAppActivity) {
+            onMain { home.openNativeDashboard(owner.row, leaveWeb = false) }
+            val dashboard = awaitNativeDashboard(Account(owner.row.name, owner.row.type))
+            onMain {
+                val target = checkNotNull(dashboard.findViewById<View>(AccountActivity.accountRowViewId(sibling)))
+                assertTrue(target.performClick())
+            }
+        }
+        val opened = mutableSetOf<WebAppActivity>()
+        try {
+            reminder()
+            val first = resumed(owner.row).also { opened.add(it) }
+            val taskId = onMain { first.taskId }
+            val tasks = checkNotNull(context.getSystemService(android.app.ActivityManager::class.java))
+            await("reminder opens a visible task") {
+                tasks.appTasks.map { it.taskInfo }.firstOrNull {
+                    it.taskId == taskId && it.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0
+                }
+            }
+            switchFrom(first)
+            assertEquals(taskId, resumed(sibling).also { opened.add(it) }.taskId)
+            reminder()
+            val returned = resumed(owner.row).also { opened.add(it) }
+            assertEquals(taskId, returned.taskId)
+            switchFrom(returned)
+            val second = resumed(sibling).also { opened.add(it) }
+            assertEquals(taskId, second.taskId)
+            onMain { second.openNativeDashboard(sibling, leaveWeb = false) }
+            val dashboard = awaitNativeDashboard(other)
+            onMain {
+                val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
+                assertTrue(dashboard.onNavigationItemSelected(menu.findItem(R.id.nav_web_calendar)))
+            }
+            val reopened = resumed(sibling).also { opened.add(it) }
+            assertTrue(reopened.isHome)
+            assertEquals(taskId, reopened.taskId)
+            onMain { dashboard.finish() }
+        } finally {
+            onMain { opened.filterNot { it.isDestroyed }.forEach { it.finish() } }
+            instrumentation.waitForIdleSync()
+        }
     }
 
     internal fun replaceReminderAccount(row: ExactAccountIdentity) {
