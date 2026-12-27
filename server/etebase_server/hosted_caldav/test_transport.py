@@ -193,6 +193,7 @@ def test_calendar_get_bound(peer, chunked):
 @pytest.mark.parametrize("method", ["PROPFIND", "GET", "PUT", "DELETE"])
 @pytest.mark.parametrize("path", [
     "/cal/%C3%A9%20%21%24%26%27%28%29%2A%2B%2C%3A%3D%40.ics",
+    "/cal/M%c3%bcll.ics", "/cal/%7bguid%7d.ics", "/cal/%5b%c3%A9%5d.ics",
     "/cal/check%2bone.ics", "/cal/%40%2a%2B%2c%3a%3d.ics",
 ])
 def test_selected_member_wire_path(peer, method, path):
@@ -208,6 +209,7 @@ def test_selected_member_wire_path(peer, method, path):
 
 @pytest.mark.parametrize("value", [
     "/else/a%40b", "/cal/sub/a%40b", "/cal/%40/a", "/cal/a%40b/", "/cal/%2b/a",
+    "/cal/%2e", "/cal/%7e", "/cal/%c0%ae", "/cal/%ff", "/cal/%7bparent%7d/file.ics",
     "/cal/%2b%2f", "/cal/%3a%5c", "/cal/%2c%25", "/cal/%3d%3b", "/cal/%40%61", "/cal/%40%2E",
     "/cal/%40%2F", "/cal/%40%5C", "/cal/%40%25", "/cal/%2540", "/cal/%40%3B",
     "/cal/%40%3F", "/cal/%40%23", "/cal/%40%00", "/cal/%40%7F", "/cal/%40%FF",

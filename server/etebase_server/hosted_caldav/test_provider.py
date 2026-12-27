@@ -536,7 +536,7 @@ ESCAPED = URL + "item%40day%2B1%3A00.ics"
 LITERAL = URL + "item@day+1:00.ics"
 
 
-@pytest.mark.parametrize("href", [ESCAPED, URL + "check%2bone.ics"])
+@pytest.mark.parametrize("href", [ESCAPED, URL + "check%2bone.ics", URL + "%7bM%c3%bcll%7d.ics"])
 @pytest.mark.parametrize("proposal,method", [(UPDATE, "PUT"), (DELETE, "DELETE")])
 def test_escaped_member_keeps_wire_spelling_through_readback(wire, proposal, method, href):
     wire.listing = multi(row(URL, CAL), row(href[len(ORIGIN):], PROPS))
