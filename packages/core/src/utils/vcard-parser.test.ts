@@ -706,3 +706,20 @@ describe('large PHOTO preservation', () => {
     expect(generateVCard({ ...parsed, photoSourceLine: 'item1.NOTE:' + payload })).not.toContain('NOTE');
   });
 });
+
+it('normalizes each repeated category once per input label', () => {
+  const labels = Array.from({ length: 40 }, (_, i) => 'Label' + i);
+  const original = String.prototype.toLowerCase;
+  let calls = 0;
+  String.prototype.toLowerCase = function () {
+    if (this.toString().startsWith('Label')) calls++;
+    return original.call(this);
+  };
+  try {
+    const card = parseVCard(['BEGIN:VCARD', 'VERSION:4.0', 'FN:A', ...labels.map(l => 'CATEGORIES:' + l), 'END:VCARD'].join('\r\n'));
+    expect(card.categories).toEqual(labels);
+    expect(calls).toBeLessThanOrEqual(labels.length);
+  } finally {
+    String.prototype.toLowerCase = original;
+  }
+});

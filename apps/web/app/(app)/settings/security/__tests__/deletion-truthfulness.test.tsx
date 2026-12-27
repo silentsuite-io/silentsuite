@@ -357,14 +357,16 @@ describe('Security page account action on the hosted frontend with a self-hosted
     expect(billingAccountDeleteCalls()).toEqual([])
   }
 
-  it.each([
-    ['self-hosted marker', SELF_HOSTED_USER],
-    ['hosted-id', HOSTED_USER],
-  ])('routes a stored custom server URL with a %s user to device sign-out without the billing account DELETE', async (_label, user) => {
+  it('offers no account action when a hosted account sees a different server', () => {
     localStorage.setItem(SERVER_URL_KEY, CUSTOM_SERVER_URL)
-    authStore.setState({ user })
     renderWithIntl(<SecurityPage />)
+    expectNoAccountAction()
+  })
 
+  it('routes a custom server account to device sign-out', async () => {
+    localStorage.setItem(SERVER_URL_KEY, CUSTOM_SERVER_URL)
+    authStore.setState({ user: SELF_HOSTED_USER })
+    renderWithIntl(<SecurityPage />)
     await signOutThroughDangerZone()
   })
 
@@ -422,7 +424,7 @@ describe('Security page account action on the hosted frontend with a self-hosted
 
 // The session's login name differs from the Billing contact email on purpose:
 // re-authentication must use the login name (after a login email change they can differ).
-const LIVE_ACCOUNT = { fixture: 'live-etebase-account', user: { username: 'login@example.test' } }
+const LIVE_ACCOUNT = { serverUrl: 'https://server.silentsuite.io', fixture: 'live-etebase-account', user: { username: 'login@example.test' } }
 const TEST_ACCOUNT = { fixture: 'verification-session' }
 vi.mock('@/app/lib/etebase-auth', () => ({ issueBillingLinkProof: vi.fn(async () => 'fresh-proof') }))
 
@@ -492,7 +494,34 @@ describe('Security page password change billing boundary', () => {
     expect(screen.queryByText(BILLING_WARNING)).not.toBeInTheDocument()
   })
 
+  it.each([HOSTED_USER, SELF_HOSTED_USER])('stops when another tab selects a different server for $id', async user => {
+    if (user === SELF_HOSTED_USER) {
+      localStorage.setItem(SERVER_URL_KEY, CUSTOM_SERVER_URL)
+      mocks.etebaseState.account = { ...LIVE_ACCOUNT, serverUrl: CUSTOM_SERVER_URL }
+    }
+    authStore.setState({ user })
+    renderWithIntl(<SecurityPage />)
+    localStorage.setItem(SERVER_URL_KEY, 'https://other.example.test')
+    submitPasswordChange()
+    expect(await screen.findByText(SERVER_UNKNOWN)).toBeInTheDocument()
+    expectAbortedBeforeAnyChange()
+  })
+
+  it('uses only the live server when a legacy signup URL still has a bootstrap query', async () => {
+    localStorage.setItem(SERVER_URL_KEY, CUSTOM_SERVER_URL + '/?bootstrap_token=fixture')
+    mocks.etebaseState.account = { ...LIVE_ACCOUNT, serverUrl: CUSTOM_SERVER_URL + '/' }
+    authStore.setState({ user: SELF_HOSTED_USER })
+    renderWithIntl(<SecurityPage />)
+    submitPasswordChange()
+
+    expect(await screen.findByText(BILLING_WARNING)).toBeInTheDocument()
+    expect(mocks.core.logIn).toHaveBeenCalledExactlyOnceWith(CUSTOM_SERVER_URL + '/', 'login@example.test', 'OldPassw0rd')
+    expect(mocks.core.changePassword).toHaveBeenCalledWith(mocks.etebaseState.account, 'NewPassw0rd', undefined)
+    expect(passwordPatchCalls()).toEqual([])
+  })
+
   it('changes the password on the custom server without the billing password PATCH and keeps the sessions warning', async () => {
+    mocks.etebaseState.account = { ...LIVE_ACCOUNT, serverUrl: CUSTOM_SERVER_URL }
     localStorage.setItem(SERVER_URL_KEY, CUSTOM_SERVER_URL)
     authStore.setState({ user: SELF_HOSTED_USER })
     renderWithIntl(<SecurityPage />)
@@ -500,7 +529,7 @@ describe('Security page password change billing boundary', () => {
 
     expect(await screen.findByText(BILLING_WARNING)).toBeInTheDocument()
     expect(mocks.core.logIn).toHaveBeenCalledWith(CUSTOM_SERVER_URL, 'login@example.test', 'OldPassw0rd')
-    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd', undefined)
+    expect(mocks.core.changePassword).toHaveBeenCalledWith(mocks.etebaseState.account, 'NewPassw0rd', undefined)
     // A custom server always keeps the session on the device.
     expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: true, owner: null })
     expect(passwordPatchCalls()).toEqual([])
@@ -732,6 +761,26 @@ describe('Security page password change across account boundaries', () => {
   function switchAccount() {
     act(() => { bumpAccountEpoch(); authStore.setState({ user: OTHER_HOSTED_USER }) })
   }
+
+  it('checks for another tab signing out before reauthentication', async () => {
+    renderWithIntl(<SecurityPage />)
+    writeLogoutGeneration()
+    submitPasswordChange()
+    expect(await screen.findByText(ACCOUNT_CHANGED_PASSWORD)).toBeInTheDocument()
+    expect(mocks.core.logIn).not.toHaveBeenCalled()
+  })
+
+  it('stops if the live account is replaced during verification', async () => {
+    const pending = deferred<typeof TEST_ACCOUNT>()
+    mocks.core.logIn.mockReturnValue(pending.promise)
+    renderWithIntl(<SecurityPage />)
+    submitPasswordChange()
+    await waitFor(() => expect(mocks.core.logIn).toHaveBeenCalledTimes(1))
+    mocks.etebaseState.account = { ...LIVE_ACCOUNT, serverUrl: CUSTOM_SERVER_URL }
+    await act(async () => pending.resolve(TEST_ACCOUNT))
+    expect(await screen.findByText(ACCOUNT_CHANGED_PASSWORD)).toBeInTheDocument()
+    expect(mocks.core.changePassword).not.toHaveBeenCalled()
+  })
 
   it('does not change the live account password when the account changes during verification', async () => {
     const pendingLogIn = deferred<typeof TEST_ACCOUNT>()
