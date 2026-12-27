@@ -246,7 +246,9 @@ def _publish(source, profile, snapshot, now):
         row = previous[0] if previous else Resource(source=source)
         if previous is None or changed_rights or previous[1] != data:
             _put(source, row, data, now)
-        if not partial and (operation := pending_creates.get(data["href"])):
+        # Bind the row even on a partial poll. After reauthorization the
+        # read-back may run before another poll and must reuse this row.
+        if operation := pending_creates.get(data["href"]):
             operation.resource_id = row.pk
             operation.save(update_fields=["resource_id"])
     for row, _ in old.values():

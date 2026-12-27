@@ -31,7 +31,7 @@ In the Android web home, open **Settings → Extras**. If your version has a **C
 
 ## If some events are missing
 
-A connected calendar can hold up to 2,000 files. Each file can be up to 1 MiB. One file can contain a whole repeating series. If new files exceed these limits, SilentSuite may show the files it could read as a read-only copy. If it can’t safely update an existing event, it keeps the last copy instead.
+A connected calendar can hold up to 2,000 files. Each file can be up to 1 MiB. If the combined event data exceeds 32 MiB, the update stops. One file can contain a whole repeating series. If new files exceed these limits, SilentSuite may show the files it could read as a read-only copy. If it can’t safely update an existing event, it keeps the last copy instead.
 
 Open **Manage CalDAV connections** to check the affected calendar and any file name shown. Check the original calendar at your provider before relying on an empty time slot. Sharing and bookings that depend on this calendar pause until a complete sync succeeds.
 

@@ -175,7 +175,7 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
             <button type="button" className={primary} onClick={() => void load('disconnect', source)}>Confirm disconnect</button>
           </div>
         </div> : <div className="flex flex-wrap gap-2">
-          {status.enabled && (source.state === 'active' || source.state === 'initializing' || (paused && enabled)) &&
+          {status.enabled && (source.state === 'active' || source.state === 'initializing' || source.state === 'uncertain' || (paused && enabled)) &&
             <button type="button" className={button} disabled={busy} onClick={() => void load(paused ? 'resume' : 'pause', source)}>{paused ? 'Resume' : 'Pause'}</button>}
           {status.enabled && enabled && source.state !== 'disconnecting' && source.label && <button type="button" className={button} disabled={busy}
             onClick={() => setSetup(source)}>Reauthorize</button>}

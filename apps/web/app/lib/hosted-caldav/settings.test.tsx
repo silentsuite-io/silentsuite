@@ -148,6 +148,7 @@ it('explains partial and blocked calendars without treating an incomplete copy a
   expect(screen.getByText(/One file exceeds/)).toBeVisible()
   expect(screen.getByText(/5 files are over/)).toBeVisible()
   expect(screen.getByText(/Sharing is paused/)).toBeVisible()
+  expect(button('Pause')).toBeEnabled()
   fireEvent.click(button('Refresh'))
   await screen.findByText(/couldn’t update this calendar/)
   expect(screen.queryByText('large-file.ics')).toBeNull()

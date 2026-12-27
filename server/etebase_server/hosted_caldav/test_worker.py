@@ -351,7 +351,8 @@ def test_failed_preflight_cannot_dispatch(auth, monkeypatch, reason):
     assert op.phase == reason and op.dispatch_at is None
 
 
-def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
+@pytest.mark.parametrize("partial", [False, True])
+def test_unknown_create_read_back_after_poll(auth, monkeypatch, partial):
     source = test_control.active(auth)
     body = {
         "opId": str(uuid4()), "epoch": 1, "action": "create",
@@ -369,7 +370,10 @@ def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
 
     def snapshot(profile, previous, stage, *, guard):
         guard()
-        return {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
+        result = {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
+        if partial and not previous:
+            result["overflow"] = {"listed": 2, "oversized": 1, "excess": 0, "fileLabel": None, "blocked": False}
+        return result
 
     monkeypatch.setattr(provider, "prepare", prepare)
     monkeypatch.setattr(provider, "dispatch", fail("unknown"))
@@ -380,10 +384,24 @@ def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
     step()
     step()
     row = Resource.objects.get()
-    assert Operation.objects.get().resource_id == row.pk
+    op = Operation.objects.get()
+    assert op.phase == "unknown" and op.resource_id == row.pk
+    if partial:
+        source.refresh_from_db()
+        assert source.state == "uncertain"
+        ready = test_control.ready(auth)
+        query = {"epoch": 1, "discoveryId": ready["discoveryId"], **ready["selections"][0]}
+        assert dispatch("reauthorize", *auth, query, source.pk)["epoch"] == 2
     monkeypatch.setattr(provider, "reconcile", lambda *args, **kwargs: item)
     step()
     assert Resource.objects.count() == 1
+    if partial:
+        op.refresh_from_db()
+        assert op.phase == "applied" and op.resource_id == row.pk
+        step()
+        source.refresh_from_db()
+        assert source.state == "active" and Resource.objects.get().pk == row.pk
+        return
     assert dispatch("operations", *auth, body, source.pk)["result"] == {
         "resourceId": str(row.pk), "version": str(row.version),
     }
