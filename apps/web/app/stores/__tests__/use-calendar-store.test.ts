@@ -2204,11 +2204,11 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
     })
 
-    it.each(['cancelled', 'moved', 'hour', 'earlier edit'])('refuses to move the rule onto a fixed date: %s', async (kind) => {
+    it.each(['cancelled', 'moved', 'hour', 'earlier edit', 'rule only'])('refuses to move the rule onto a fixed date: %s', async (kind) => {
       const hour = kind === 'hour'
       const slot = hour ? '20270322T110000' : kind === 'moved' ? '20270316T100000' : '20270323T100000'
       let raw = item('Europe/Berlin')
-      if (kind === 'earlier edit') {
+      if (kind === 'earlier edit' || kind === 'rule only') {
         const daily = seedRemote(raw.replace('FREQ=WEEKLY;COUNT=5', 'FREQ=DAILY;COUNT=31').replaceAll('20270322T', '20270323T'))
         await useCalendarStore.getState().updateRecurringEvent(daily.id, { recurrenceRule: 'FREQ=WEEKLY;COUNT=5' }, 'all', daily.startDate)
         raw = lastUpdated()
@@ -2220,7 +2220,7 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       const event = seedRemote(raw)
       const before = serializeCalendarEvent(event)
       const startDate = new Date(hour ? '2027-03-08T10:00:00Z' : '2027-03-09T09:00:00Z')
-      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, kind === 'rule only' ? { recurrenceRule: 'FREQ=DAILY;COUNT=17' } : {
         startDate, endDate: new Date(+startDate + HOUR),
         ...(kind === 'earlier edit' ? { recurrenceRule: 'FREQ=WEEKLY;COUNT=3' } : {}),
       }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))

@@ -269,7 +269,7 @@ export {
   overridesAfter,
   hasMismatchedRecurrenceId,
   fixedOverrideDates,
-  ruleOverlapsFixedDates,
+  conflictsWithFixedDates,
   overridesInSeries,
   overridesBefore,
   overridesInForm,
