@@ -179,6 +179,8 @@ def grant_features(request: Request, kinds: Literal["1"] | None = None, availabi
 @router.get("/capability", dependencies=READ)
 def capability(request: Request, features=Depends(grant_features)):
     result = {"enabled": True}
+    if request.query_params.getlist("calendarNames") == ["1"]:
+        result["calendarNames"] = True
     if features["kinds"]:
         if features["availability"]:
             result["availabilityOnly"] = True
@@ -202,7 +204,7 @@ def list_grants(owner=Depends(owner_user), features=Depends(grant_features)):
 
 @router.post("/grants", dependencies=WRITE)
 async def create_grant(request: Request, owner=Depends(owner_user), features=Depends(grant_features)):
-    raw = await read_body(request, 4096)
+    raw = await read_body(request, 8192)
     return response(
         await run_in_threadpool(dispatch_body, control.create, CreateGrant, raw, owner.pk, **features), status=201
     )
@@ -315,7 +317,7 @@ def owner_action(operation, model, raw, address, owner):
 
 
 async def decision(request, owner, operation, model):
-    raw = await read_body(request, 4096)
+    raw = await read_body(request, 8192 if model is schema.PairPrepare else 4096)
     return await run_in_threadpool(owner_action, operation, model, raw, client_ip(request), owner)
 
 
@@ -353,7 +355,7 @@ def list_v2(owner=Depends(owner_user)):
 
 @router.post("/grants-v2", dependencies=WRITE)
 async def create_v2(request: Request, owner=Depends(owner_user)):
-    raw = await read_body(request, 4096)
+    raw = await read_body(request, 8192)
     return response(await run_in_threadpool(dispatch_body, grants_v2.create, schema.CreateV2, raw, owner.pk), 201)
 
 

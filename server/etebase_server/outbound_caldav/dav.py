@@ -388,6 +388,11 @@ def _properties(
     for name in names:
         ET.SubElement(ET.SubElement(privileges, D + "privilege"), name)
     display = DISPLAY.get(target.collection, representation.display_name if representation else "SilentSuite CalDAV")
+    if target.kind == "collection" and scope.snapshot["mode"] == "full" and representation.name == "events":
+        index, _ = scope.collections[target.collection]
+        calendar_names = scope.snapshot.get("calendarNames")
+        if isinstance(calendar_names, list) and len(calendar_names) == len(scope.collections):
+            display = calendar_names[index] or display
     values = {
         D + "resourcetype": resource_type,
         D + "current-user-principal": _element_with_href(D + "current-user-principal", scope.principal),

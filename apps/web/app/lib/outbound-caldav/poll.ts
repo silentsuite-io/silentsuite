@@ -26,6 +26,7 @@ export interface PublisherStatus {
   kinds?: readonly SourceKind[]
   agentPairing?: boolean
   availabilityOnly?: boolean
+  calendarNames?: boolean
   grantsV2?: boolean
   manageGrantsV2?: boolean
   calendarGrants?: ListedGrant[]
@@ -89,6 +90,7 @@ export function startPolling(
   let kinds: readonly SourceKind[] | undefined
   let agentPairing: boolean | undefined
   let availabilityOnly: boolean | undefined
+  let calendarNames = false
   let grantsV2 = false
   let manageGrantsV2 = false
   let calendarGrants: ListedGrant[] | undefined
@@ -96,7 +98,7 @@ export function startPolling(
   let publishingCalendars = false
   let ready = false
   function showLists() {
-    if (ready && !stopped && !signal.aborted) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+    if (ready && !stopped && !signal.aborted) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
   }
   async function calendars() {
     if (publishingCalendars || Date.now() < nextCalendarRead) return
@@ -246,6 +248,7 @@ export function startPolling(
     kinds = capability.kinds
     agentPairing = capability.agentPairing
     availabilityOnly = capability.availabilityOnly
+    calendarNames = !!capability.calendarNames
     grantsV2 = !!capability.grantsV2
     manageGrantsV2 = !!capability.manageGrantsV2
     capable = true
@@ -331,7 +334,7 @@ export function startPolling(
           retry = Math.min(retry * 2, MAX_RETRY_MS)
         }
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       }
     } finally {
       listing = false

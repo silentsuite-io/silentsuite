@@ -658,3 +658,15 @@ def test_bookings_wire_recognizes_embedded_scheduler_timezone():
         datetime(2026, 12, 8, 9, tzinfo=UTC),
         datetime(2026, 12, 8, 10, tzinfo=UTC),
     )
+
+
+@pytest.mark.parametrize("access", ["read_only", "read_write"])
+def test_scheduler_never_uses_stored_calendar_names(wire, access):
+    client, store = wire
+    store.snapshots[SCHEDULER_ID].update(accessLevel=access, calendarNames=["Forbidden scheduler name"])
+    home = f"{HOME}{SCHEDULER_ID}/"
+    result = rows(propfind(client, home, "<d:displayname/>", depth="1"))
+    expected = {home: "SilentSuite CalDAV", BUSY: "Busy"}
+    if access == "read_write":
+        expected[BOOKINGS] = "Bookings"
+    assert {href: property_values(row)[D + "displayname"].text for href, row in result.items()} == expected

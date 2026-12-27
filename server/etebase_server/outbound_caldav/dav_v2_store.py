@@ -119,7 +119,8 @@ def snapshot(grant_id):
                     groups[index] = (hosted_rows(grant, index, scope.sources[index])
                                      if origin == "hosted" else _stored(grant, index))
                 result["fresh"] = service.fresh(grant, service.grant_tokens(grant)[1], timezone.now())
-            return dict(result, kinds=["events"] * len(scope.keys), resourcesBySource=groups, resources=[])
+            return dict(result, kinds=["events"] * len(scope.keys), calendarNames=grant.calendar_names,
+                        resourcesBySource=groups, resources=[])
     except ShareError as error:
         if error.code == "access_unavailable":
             raise dav_store.AccessUnavailable from None

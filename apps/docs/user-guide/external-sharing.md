@@ -5,6 +5,8 @@ External sharing gives another app, a service or an AI agent access to calendars
 ::: warning Shared collections are not end-to-end encrypted
 SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Availability + bookings, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
 
+For **Full access** and **Read only**, check the calendar names shown before you confirm. The server and recipient can read those names. Each share keeps the names you approved, even if you rename a calendar later. Older shares keep their existing labels. Neither availability option sends calendar names to the recipient.
+
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
 

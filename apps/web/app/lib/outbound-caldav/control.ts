@@ -1,3 +1,4 @@
+import type { CalendarNames } from './calendar-names'
 import { calendarControl } from './grants-v2'
 import { z } from 'zod'
 import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
@@ -136,7 +137,7 @@ const preparedPairing = z.strictObject({
 
 export type PairingReview = z.infer<typeof pairingRequest> & { userCode: string }
 export type WaitingPairing = z.infer<typeof waitingPairing>
-export type PairingShare = Required<Extract<CreateGrant, { sources: unknown }>>
+export type PairingShare = Extract<CreateGrant, { sources: unknown }> & { accessLevel: Grant['accessLevel'] }
 
 export type Grant = z.infer<typeof grant>
 export type GrantState = z.infer<typeof grantState>
@@ -148,7 +149,7 @@ export type GrantSource = Grant['sources'][number]
 export type CreateGrant = Pick<Grant, 'label' | 'zone'> & (
   | { mode: 'full'; sourceUid: string; accessLevel?: never }
   | { mode: 'scheduler'; sourceUid: string; busySourceUids?: string[]; accessLevel?: Grant['accessLevel'] }
-  | { mode: 'full'; sources: Pick<GrantSource, 'uid' | 'kind'>[]; accessLevel?: Grant['accessLevel'] }
+  | CalendarNames & { mode: 'full'; sources: Pick<GrantSource, 'uid' | 'kind'>[]; accessLevel?: Grant['accessLevel'] }
 )
 export type GrantCredentials = z.infer<typeof createResult>
 export type Rejection = 'conflict' | 'unsupported' | 'unavailable'
@@ -221,14 +222,17 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     const timer = setTimeout(abort, 8_000)
     try {
       // Pairing and source discovery keep their original, strict query shape.
-      const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1'
+      const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1&calendarNames=1'
         : path.startsWith('/grants-v2') ? ''
         : !legacyScheduler && (path === '/grants' || path.startsWith('/grants/')) ? '?kinds=1&availability=1' : '?kinds=1'
+      const serialized = body === undefined ? undefined : JSON.stringify(body)
+      if (method === 'POST' && (path === '/grants' || path === '/pairings/prepare' || path === '/grants-v2')
+        && serialized && byteLength(serialized) > 8192) throw new ControlError(413)
       const response = await fetchWithSessionRenewal(scope.account as Parameters<typeof fetchWithSessionRenewal>[0], (current) => send(`${origin}${API}${path}${query}`, {
         method, signal: request.signal,
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         headers: { Authorization: `Token ${current}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        body: serialized,
       }))
       scope.assertCurrent()
       request.signal.throwIfAborted()
@@ -266,7 +270,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
   return {
     calendars: calendarControl(request),
     async capability() {
-      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), grantsV2: z.boolean().optional(), manageGrantsV2: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+      return request('/capability', 'GET', z.object({ enabled: z.literal(true), calendarNames: z.boolean().optional(), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), grantsV2: z.boolean().optional(), manageGrantsV2: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
     },
     async lookupPairing(userCode: string) {
       const code = pairingCode(userCode)

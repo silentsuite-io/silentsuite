@@ -306,6 +306,7 @@ def create(owner_id, request):
             owner=owner, contract_version=2, expected_count=len(selected), mode=request.mode,
             source=live[anchor.uid] if anchor.origin == "native" else None,
             hosted_source=hosted[anchor.uid] if anchor.origin == "hosted" else None,
+            calendar_names=request.calendarNames,
             access_level=request.accessLevel, zone=request.zone, label=request.label,
             username=service.issue_secret(), salt=salt, verifier=service.password_verifier(salt, password),
         )

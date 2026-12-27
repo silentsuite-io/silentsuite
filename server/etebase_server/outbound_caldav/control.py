@@ -141,6 +141,7 @@ def create_locked(owner_id, request, *, kinds, availability=False, password=None
         busy_source_uids=extras,
         source_kind=source_kind,
         extra_sources=[{"uid": value, "kind": kind} for value, kind in selected[1:]] if not extras else [],
+        calendar_names=request.calendarNames,
         access_level=request.accessLevel,
         mode=request.mode,
         label=request.label,
