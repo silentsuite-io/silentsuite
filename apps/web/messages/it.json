@@ -130,7 +130,7 @@
     "file": "Ho un file",
     "empty": "Inizia senza dati",
     "android": "Continua su Android",
-    "scan": "Scansiona il codice per installare SilentSuite. Accedi con lo stesso account. Sul telefono, apri Impostazioni → Account → Per iniziare e scegli cosa copiare.",
+    "scan": "Scansiona il codice, installa SilentSuite e accedi con lo stesso account. Apri Impostazioni → Importazione ed esportazione. Tocca Importa accanto al calendario o alla rubrica, poi scegli un account sul telefono. Se vedi il riepilogo della sincronizzazione, apri il calendario o la rubrica e tocca ⋮ → Importa.",
     "install": "Opzioni di installazione per Android",
     "back": "Indietro",
     "calendar": "Importa il calendario",

@@ -130,7 +130,7 @@
     "file": "I have a file",
     "empty": "Start empty",
     "android": "Continue on Android",
-    "scan": "Scan to install SilentSuite. Sign in with the same account. On your phone, open Settings → Account → Get started and choose what to copy.",
+    "scan": "Scan to install SilentSuite and sign in with the same account. Open Settings → Import and export. Tap Import beside your calendar or address book, then From an account on this phone. In Sync overview, open the calendar or address book and tap ⋮ → Import instead.",
     "install": "Android installation options",
     "back": "Back",
     "calendar": "Import your calendar",
