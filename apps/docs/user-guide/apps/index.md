@@ -41,7 +41,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 | App and version | Platform | Result and connection |
 |---|---|---|
-| [Etar](./android.md) | Android | Not tested · System calendar |
+| [Etar](./android.md) 13 (LineageOS) | Android | **Works** via the system calendar. An all-day event and a change to one date in a series synced. |
 | Fossify Calendar | Android | Not tested · System calendar |
 | KashCal | Android | Not tested · System calendar |
 | Google Calendar | Android | Not tested · System calendar |
@@ -57,7 +57,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 | Merkuro | Linux | Not tested · Connection unverified |
 | [Apple Calendar](./macos.md) | macOS | Not tested · Bridge |
 | [Thunderbird](./thunderbird.md) | macOS | Not tested · Bridge |
-| [Thunderbird](./thunderbird.md) | Windows | Not tested · Bridge |
+| [Thunderbird](./thunderbird.md) 162 | Windows | **Works** via Bridge 0.6.1-beta. An all-day event and a change to one date in a series synced. |
 | [Outlook (classic)](./windows.md) | Windows | Not tested · Bridge and CalDav Synchronizer |
 | Outlook (new) | Windows | Not tested · Connection unverified |
 
@@ -65,6 +65,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 
 | App and version | Platform | Result and connection |
 |---|---|---|
+| Android Contacts (AOSP) 1.7.34 | Android | **Works** via system contacts. Created, edited and deleted a contact. |
 | Fossify Contacts | Android | Not tested · System contacts |
 | Google Contacts | Android | Not tested · System contacts |
 | DAVx⁵ 4.5.24-ose | Android | **Read verified** via external sharing. Both contacts downloaded. |
@@ -75,7 +76,7 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 | Merkuro | Linux | Not tested · Connection unverified |
 | [Apple Contacts](./macos.md) | macOS | Not tested · Bridge |
 | [Thunderbird](./thunderbird.md) | macOS | Not tested · Bridge |
-| [Thunderbird](./thunderbird.md) | Windows | Not tested · Bridge |
+| [Thunderbird](./thunderbird.md) 162 | Windows | **Works** via Bridge 0.6.1-beta. Created, edited and deleted a vCard 4.0 contact. |
 | [Outlook (classic)](./windows.md) | Windows | Not tested · Bridge and CalDav Synchronizer |
 | Outlook (new) | Windows | Not tested · Connection unverified |
 
@@ -95,17 +96,19 @@ Jump to [Calendar](#calendar), [Contacts](#contacts) or [Tasks](#tasks).
 | Merkuro | Linux | Not tested · Connection unverified |
 | [Apple Reminders](./macos.md) | macOS | Not tested · Bridge |
 | [Thunderbird](./thunderbird.md) | macOS | Not tested · Bridge |
-| [Thunderbird](./thunderbird.md) | Windows | Not tested · Bridge |
+| [Thunderbird](./thunderbird.md) 162 | Windows | **Works** via Bridge 0.6.1-beta. Repeated sync kept one copy. |
 | [Outlook (classic)](./windows.md) | Windows | Not tested · Bridge and CalDav Synchronizer |
 | Outlook (new) | Windows | Not tested · Connection unverified |
 
 ### What the tests covered
 
-**Tasks.org 15.14.2** on Android 13 (Waydroid), SilentSuite 0.5.25-beta, 11 Dec 2026. Six tasks downloaded. A new task synced with its edited title. After deletion, only the original six remained. The dashboard still said “Sync queued” after sync finished.
+**Android 13** (Waydroid), SilentSuite 0.6.1-beta, 27 Dec 2026. We used the recommended setup and selected the SilentSuite calendar in Etar, the SilentSuite address book in Android Contacts and Personal Tasks in Tasks.org. After we tapped **Sync now**, the web app showed each new item once. Edits and deletions synced too. A second sync produced no duplicates and no deleted items returned.
 
-**Thunderbird 162** on Ubuntu 26.04.1, Bridge 0.6.1-beta, 27 Dec 2026. A hosted Free account connected through the Bridge. The test used Thunderbird’s built-in sync functions. An all-day event with a reminder, a vCard 4.0 contact and a task appeared in the web app. Edits and deletions reached the web app too. Syncing again produced no duplicates and no deleted items returned. The test also changed one occurrence of a weekly event in another time zone.
+In Etar, we also changed the title of one event in a weekly series set to Japan Standard Time. The web app showed the new title on that date and the original title on the surrounding dates. We checked the all-day event’s saved reminder in Etar but didn’t test notification delivery.
 
-**Earlier Thunderbird 162 results** on Ubuntu 26.04, Bridge 0.6.0-beta, 25 Dec 2026. The 27 Dec test didn’t repeat the import or vCard 3.0 checks below. Thunderbird synced events, contacts and tasks in both directions through its built-in sync functions. The test covered creating, reading, editing and deleting items, then syncing again without duplicates.
+**Thunderbird 162** on Ubuntu 26.04.1 and Windows 11 (build 26300), Bridge 0.6.1-beta, 27 Dec 2026. On both systems, we used a hosted Free account and Thunderbird’s built-in sync functions. We didn’t test the editor windows. An all-day event with a reminder, a vCard 4.0 contact and a task appeared in the web app. Edits and deletions reached the web app too. Syncing again produced no duplicates and no deleted items returned. The test also changed one occurrence of a weekly event in another time zone.
+
+**Earlier Thunderbird 162 results** on Ubuntu 26.04, Bridge 0.6.0-beta, 25 Dec 2026. The 27 Dec tests didn’t repeat the import or vCard 3.0 checks below. Thunderbird synced events, contacts and tasks in both directions through its built-in sync functions. The test covered creating, reading, editing and deleting items, then syncing again without duplicates.
 
 - **Calendar** checks included an all-day event, a change to one date in a repeating series, a different time zone, a saved reminder, accents and emoji. Notification delivery was outside the test. Bridge 0.6.0-beta cut some imported fields at the first comma, including the coordinates in Apple calendar locations.
 - **Contacts** checks included a vCard 3.0 contact. Editing it added an extra backslash before a semicolon in the notes.
