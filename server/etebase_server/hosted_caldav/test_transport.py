@@ -31,7 +31,7 @@ def test_bad_target(value):
 def test_one_bad_answer_blocks_all(monkeypatch, address):
     run = Mock(return_value=Mock(stdout=f"8.8.8.8\n{address}\n".encode()))
     monkeypatch.setattr(t.subprocess, "run", run)
-    with pytest.raises(t.ProviderError):
+    with pytest.raises(t.NonPublicAddress):
         t._resolve("dav.example.org")
     assert run.call_args.args[0][-1] == "dav.example.org."
     assert run.call_args.kwargs["timeout"] == 3

@@ -80,7 +80,8 @@ def test_discovery_budget_survives_consumption(client):
         Discovery.objects.all().delete()
     response = client.post(BASE + "/discover", json=LOGIN)
     assert response.status_code == 429
-    assert int(response.headers["retry-after"]) > 0
+    assert 3500 < int(response.headers["retry-after"]) <= 3600
+    assert response.json()["retryAfter"] == int(response.headers["retry-after"])
     assert len(RequestBudget.objects.get().discoveries) == 5
 
 
@@ -104,3 +105,12 @@ def test_source_routes_and_disabled_purge(client, monkeypatch):
     response = client.post(path + "/disconnect", json={"epoch": 1})
     assert response.json()["state"] == "disconnected"
     assert not type(source).objects.filter(pk=source.pk).exists()
+
+
+def test_bad_address_only_counts_towards_api_budget(client):
+    for address in ("http://example.org/", "https://127.0.0.1/", "https://example.org/a/../"):
+        assert client.post(BASE + "/discover", json=dict(LOGIN, endpoint=address)).status_code == 400
+    budget = RequestBudget.objects.get()
+    assert len(budget.requests) == 3 and budget.discoveries == []
+    assert client.post(BASE + "/discover", json=LOGIN).status_code == 202
+    assert len(RequestBudget.objects.get().discoveries) == 1

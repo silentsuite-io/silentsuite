@@ -122,7 +122,7 @@ def _rights(source, profile, now):
     return rights if profile["consent"] == "write" and not _stale(source, now) else ["read"]
 
 
-def _status(source, enabled, now):
+def _status(source, enabled, now, *, premium_required=False):
     operations = Operation.objects.filter(source=source)
     capacity = operations.count() >= MAX_RECEIPTS
     status = {
@@ -140,13 +140,17 @@ def _status(source, enabled, now):
         "capabilities": [],
         "rights": [],
     }
-    if enabled:
+    if enabled or premium_required:
         try:
             profile = keys.unseal(source)
         except keys.KeyUnavailable:
             status["state"] = "unavailable"
         else:
             candidate = _candidate(profile["candidate"])
+            if not enabled:
+                # The signed-in owner needs the name to choose what to disconnect.
+                status["label"] = candidate["label"]
+                return status
             rights = _rights(source, profile, now)
             status.update(
                 label=candidate["label"], capabilities=candidate["rights"], rights=rights[:1] if capacity else rights
@@ -314,7 +318,7 @@ def _transition(action, source, profile, request, token, now, enabled):
 
 
 @transaction.atomic
-def _dispatch(action, user, token, body, request, source_id):
+def _dispatch(action, user, token, body, request, source_id, decision):
     # Match worker lock order. Concurrent owners can share the gate, but a
     # rollback cannot commit between the admission check and the owner write.
     if connection.vendor == "postgresql":
@@ -331,14 +335,18 @@ def _dispatch(action, user, token, body, request, source_id):
         # Billing outages and an expired heartbeat are not deployment rollbacks.
         rolled_back = not deployed and DeploymentGate.objects.filter(pk=1, enabled=False).exists()
         sources = Source.objects.select_for_update().filter(owner=owner).order_by("id")
+        premium_required = deployed and not enabled and decision == "denied"
         statuses = []
         for row in sources:
             now = timezone.now()
             if row.state == "disconnecting" and (rolled_back or _drain_expired(row, now)):
                 row.delete()
             else:
-                statuses.append(_status(row, enabled, now))
-        return {"enabled": enabled, "sources": statuses}
+                statuses.append(_status(row, enabled, now, premium_required=premium_required))
+        result = {"enabled": enabled, "sources": statuses}
+        if premium_required:
+            result["premiumRequired"] = True
+        return result
     _require(enabled or action == "disconnect", 503)
     if action == "discover":
         row = Discovery(owner=owner, token=session, expires_at=timezone.now() + timedelta(minutes=5))
@@ -348,7 +356,10 @@ def _dispatch(action, user, token, body, request, source_id):
     if action == "discovery":
         row, data = _discovery(owner, session, request)
         choices = [_candidate(item) for item in data["candidates"]] if row.state == "ready" else []
-        return {"state": row.state, "candidates": choices}
+        result = {"state": row.state, "candidates": choices}
+        if row.state == "failed" and data.get("reason"):
+            result["reason"] = data["reason"]
+        return result
     if action == "connect":
         return _connect(owner, session, request, body)
 
@@ -376,16 +387,17 @@ def dispatch(action: str, user, token, body: dict, source_id: UUID | None = None
         request = validator.validate_python(body) if action == "operations" else validator.model_validate(body)
     except ValidationError:
         raise HTTPException(status_code=400) from None
+    decision = None
     if action != "disconnect" and settings.ETEBASE_SIGNUP_MODE == "hosted-pass":
         # The route authenticated the session. Recheck before any external
         # lookup, then validate the session and current lease under lock below.
         session = AuthToken.objects.filter(pk=token.pk, user=user, key=token.key).first()
         _require(session and (session.expiry is None or session.expiry > timezone.now()), 401)
-        access.refresh(user.pk)
+        decision = access.refresh(user.pk)
     if action in ("discover", "discovery", "connect", "reauthorize", "sources", "disconnect"):
         # A failed lookup must not roll back removal of expired credentials.
         Discovery.objects.filter(owner=user, expires_at__lte=timezone.now()).delete()
     try:
-        return _dispatch(action, user, token, body, request, source_id)
+        return _dispatch(action, user, token, body, request, source_id, decision)
     except keys.KeyUnavailable:
         raise HTTPException(status_code=503) from None

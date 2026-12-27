@@ -128,6 +128,7 @@ def _link(client, props, tag):
 
 
 def _principal(client, props):
+    _require(props is not None, "not_found")
     _require(props and D + "current-user-principal" in props)
     return _link(client, props, D + "current-user-principal")
 

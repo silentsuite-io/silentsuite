@@ -498,3 +498,26 @@ def test_only_the_selected_calendar_syncs_and_disconnect_stops_requests(auth, mo
     worker.cleanup()
     assert requests == ["discover", team, team]
     assert not any(model.objects.exists() for model in (Source, Resource, Job, Operation))
+
+
+@pytest.mark.parametrize("error,reason", [
+    ("unauthorized", "login"), ("not_found", "address"),
+    ("unsupported", "unsupported"), ("transient", "unavailable"), ("private provider message", "unavailable"),
+])
+def test_failed_discovery_returns_only_a_safe_reason(auth, monkeypatch, error, reason):
+    monkeypatch.setattr(provider, "discover", fail(error))
+    request = dispatch("discover", *auth, test_control.LOGIN)
+    step()
+    assert dispatch("discovery", *auth, request) == {"state": "failed", "candidates": [], "reason": reason}
+    assert keys.unseal(Discovery.objects.get()) == {"candidates": [], "reason": reason}
+
+
+def test_private_address_discovery_discloses_no_dns_results(auth, monkeypatch):
+    def private(*args, guard):
+        guard()
+        raise worker.NonPublicAddress("unsupported")
+
+    monkeypatch.setattr(provider, "discover", private)
+    request = dispatch("discover", *auth, test_control.LOGIN)
+    step()
+    assert dispatch("discovery", *auth, request) == {"state": "failed", "candidates": [], "reason": "private"}

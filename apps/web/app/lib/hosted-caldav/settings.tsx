@@ -18,7 +18,15 @@ const primary = button + ' bg-[rgb(var(--primary-strong))] text-white'
 const field = button + ' mt-1 block w-full min-w-0 bg-[rgb(var(--background))]'
 const muted = 'text-sm text-[rgb(var(--muted))]'
 const candidate = z.object({ candidateId: identifier, label: z.string().min(1).max(256), rights })
-const discovery = z.object({ state: z.enum(['pending', 'failed', 'ready']), candidates: z.array(candidate).max(64) })
+const discoveryMessages = {
+  login: 'The provider rejected your login. Check your username and app password.',
+  address: 'No CalDAV service found at this address. Check the address at your provider.',
+  private: 'Use a public CalDAV address. SilentSuite can’t connect to a private network.',
+  unsupported: 'This provider or address isn’t supported. Use a public HTTPS CalDAV address on port 443.',
+  unavailable: 'The provider didn’t return a usable response. Check the address or try again later.',
+  empty: 'No readable calendars found.',
+}
+const discovery = z.object({ reason: z.string().optional(), state: z.enum(['pending', 'failed', 'ready']), candidates: z.array(candidate).max(64) })
 const transition = z.object({ epoch: z.int().positive(), state: z.enum(['paused', 'initializing']) })
 type Choice = { candidateId: string; consent: 'read' | 'write' }
 type Review = { discoveryId: string; candidates: z.infer<typeof candidate>[]; selections: Choice[]; requestId: string }
@@ -82,7 +90,12 @@ function failure(error: unknown) {
   if (status === 403) return 'You don’t have access to make this change.'
   if (status === 409) return 'The connection changed or already exists. Refresh and check your calendars.'
   if (status === 413) return 'The calendar limit has been reached.'
+  if (status === 429 && error instanceof HostedError && error.retryAfter) {
+    const minutes = Math.ceil(error.retryAfter / 60)
+    return `Too many requests. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`
+  }
   if (status === 429) return 'Too many requests. Please try again later.'
+  if (status === 400) return 'Check the CalDAV address and login details.'
   return 'Could not confirm the result. Check your connection and refresh.'
 }
 
@@ -146,7 +159,9 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
     done={() => { notifyHostedChanges(); void load() }} cancel={cancel} />
 
   return <div className="space-y-3 text-sm">
-    {status && !status.enabled && <p>Server sync is disabled. You can still disconnect calendars.</p>}
+    {status && !status.enabled && <p>{status.premiumRequired
+      ? 'You need Premium to sync connected calendars.'
+      : 'Calendar sync is unavailable.'} You can still disconnect calendars.</p>}
     {status?.sources.map((source) => {
       const label = source.label || 'Calendar ' + source.sourceId.slice(0, 8)
       const paused = source.state === 'paused'
@@ -234,6 +249,16 @@ function Connect({ session, target, remaining, done, cancel }: {
         setError('Use an HTTPS CalDAV address without credentials or a query string.')
         return
       }
+      const { hostname, port } = new URL(url)
+      if (['www.google.com', 'calendar.google.com', 'apidata.googleusercontent.com'].includes(hostname)) {
+        setError('Google Calendar needs Google sign-in. SilentSuite doesn’t support it here.')
+        return
+      }
+      if (!hostname.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.endsWith('.local')) {
+        setError('Use a public CalDAV hostname. Private networks and IP addresses aren’t supported.')
+        return
+      }
+      if (port) { setError(discoveryMessages.unsupported); return }
       const pending = scope.post('/discover', {
         endpoint: url, username: username.current!.value, appPassword: password.current!.value, consent: true,
       }, z.object({ discoveryId: identifier }), 202)
@@ -243,7 +268,12 @@ function Connect({ session, target, remaining, done, cancel }: {
       const deadline = Date.now() + 300_000
       while (Date.now() < deadline) {
         const result = await scope.post('/discovery', { discoveryId }, discovery)
-        if (result.state === 'failed') break
+        if (result.state === 'failed') {
+          const reason = result.reason
+          if (!reason || !Object.hasOwn(discoveryMessages, reason)) break
+          setError(discoveryMessages[reason as keyof typeof discoveryMessages])
+          return
+        }
         if (result.state === 'ready') {
           const candidates = result.candidates.filter((item) => item.rights.includes('read'))
           if (!candidates.length) { setError('No readable calendars found.'); return }
@@ -289,6 +319,7 @@ function Connect({ session, target, remaining, done, cancel }: {
       </> : <>
         <p>{target ? 'Choose the same calendar to restart sync.' : 'Choose which calendars to sync.'} SilentSuite stores the login and selected calendars until you disconnect. Sync continues after sign-out.</p>
         {repeatedNames && <p>Some calendars have the same name. Numbers show their order in this list. If you’re unsure, rename them at your provider and try again.</p>}
+        {!target && review.selections.length >= remaining && <p role="status">You can connect up to 8 calendars. Deselect one to choose another.</p>}
         {review.candidates.map(({ candidateId, label, rights }, index) => {
           const chosen = review.selections.find((item) => item.candidateId === candidateId)
           return <label key={candidateId} className="block break-words">{repeatedNames && (index + 1) + '. '}<bdi>{label}</bdi>

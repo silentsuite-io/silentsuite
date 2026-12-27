@@ -40,7 +40,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-async function openSetup() {
+async function openSetup(address = 'https://provider.fixture.invalid/calendar/') {
   render(<ConnectedCalendarsSetting />)
   expect(screen.getByRole('switch')).not.toBeChecked()
   toggle()
@@ -50,7 +50,7 @@ async function openSetup() {
   const notice = screen.getByText(/Sync continues after sign-out/)
   expect(notice).toHaveTextContent(/Disconnecting leaves events at your provider/)
   expect(notice.compareDocumentPosition(screen.getByLabelText('CalDAV address')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
+  input('CalDAV address', address)
   input('Username', 'test-user')
   input('App password', 'fixture-secret')
   expect(button('Find calendars')).toBeDisabled()
@@ -203,4 +203,43 @@ it.each([
   } finally {
     useAuthStore.setState({ user: { id: 'user' } } as never)
   }
+})
+
+it.each([
+  ['login', /rejected your login/], ['private', /private network/], ['address', /No CalDAV service/],
+  ['unsupported', /isn’t supported/], ['unavailable', /usable response/], ['empty', /No readable/],
+  ['constructor', /Could not find calendars/],
+] as const)('shows a safe discovery failure for %s', async (reason, message) => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'failed', reason, candidates: [] }))
+  await openSetup()
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.queryByDisplayValue('fixture-secret')).toBeNull()
+})
+
+it('rounds the remaining discovery wait up to the next minute', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ retryAfter: 122 }, { status: 429 }))
+  await openSetup()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 3 minutes.')
+})
+
+it.each(['https://calendar.google.com/', 'https://127.0.0.1/', 'https://dav.example.org:8443/'])(
+  'keeps credentials local for %s', async (address) => {
+    send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    await openSetup(address)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Google sign-in|public CalDAV hostname|port 443/)
+    expect(send).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('keeps names for disconnect after an explicit Premium denial', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [{ ...source, capabilities: [], rights: [] }] }))
+  render(<ConnectedCalendarsSetting />)
+  fireEvent.click(button('Manage CalDAV connections'))
+  await screen.findByText(/You need Premium/)
+  expect(screen.getByText('Work')).toBeVisible()
+  expect(button('Disconnect')).toBeEnabled()
+  expect(screen.queryByText('Reauthorize')).toBeNull()
 })

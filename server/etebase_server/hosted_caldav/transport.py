@@ -57,6 +57,10 @@ for result in socket.getaddrinfo(sys.argv[1], 443, socket.AF_UNSPEC, socket.SOCK
 """
 
 
+class NonPublicAddress(ProviderError):
+    """Discovery can explain the refusal without changing sync error handling."""
+
+
 def _resolve(host):
     result = subprocess.run(
         [sys.executable, "-I", "-S", "-c", _LOOKUP, host + "."],
@@ -69,7 +73,7 @@ def _resolve(host):
         if (not ip.is_global or ip.is_multicast or ip.is_reserved or "%" in value
                 or (ip.version == 6 and ip.ipv4_mapped is not None)
                 or any(ip in block for block in _SPECIAL)):
-            raise ProviderError("unsupported")
+            raise NonPublicAddress("unsupported")
         if ip.version == 4 and chosen is None:
             chosen = str(ip)
     if chosen is None:
