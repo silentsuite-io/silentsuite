@@ -77,6 +77,8 @@ On Debian and Ubuntu, or if the native module is not available for your distribu
 5. Tick **"Look up for a CalDAV/CardDAV server"**, untick other options.
 6. Click **Look Up** and enter your Bridge DAV password.
 
+Refresh the account’s calendar and task lists to see new names, though Evolution may keep its own colors.
+
 ## Troubleshooting
 
 ### Module not found

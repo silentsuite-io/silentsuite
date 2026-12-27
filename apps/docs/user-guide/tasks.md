@@ -8,6 +8,8 @@ In the web app your tasks are at [app.silentsuite.io/tasks](https://app.silentsu
 
 Tasks are organized into task lists (also called collections). You can create multiple lists to separate work, personal, and other categories. Each list syncs independently across your devices.
 
+Click the three dots beside the list name and choose **Rename** or **Change color**.
+
 ## Create a Task
 
 1. Open the Tasks view.

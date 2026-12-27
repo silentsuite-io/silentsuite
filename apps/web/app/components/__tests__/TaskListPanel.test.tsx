@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const updateCollectionMeta = vi.fn()
@@ -39,6 +39,25 @@ describe('TaskListPanel', () => {
     updateCollectionMeta.mockClear()
     mockTaskListState.toggleVisibility.mockClear()
     mockTaskListState.setActiveList.mockClear()
+  })
+
+  it('discards a canceled color and lets Enter save a new preset', async () => {
+    mockEtebaseState.createCollection.mockResolvedValueOnce('new')
+    renderWithIntl(<TaskListPanel />)
+    const add = screen.getByRole('button', { name: 'Add task list' })
+    fireEvent.click(add)
+    const custom = screen.getByLabelText('Custom color')
+    fireEvent.change(custom, { target: { value: '#234567' } })
+    fireEvent.keyDown(custom, { key: 'Escape' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(add)
+    expect(screen.getByLabelText('Custom color')).toHaveValue('#10b981')
+    fireEvent.click(screen.getByLabelText('Select color #ef4444'))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Travel' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledWith('tasks', 'Travel', '#ef4444')
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
   })
 
   // WEB-14: on reload the store holds only the local "My Tasks" placeholder until the real lists load.

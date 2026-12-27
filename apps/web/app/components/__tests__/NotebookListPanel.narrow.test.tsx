@@ -163,14 +163,13 @@ describe('in the phone notebooks sheet', () => {
     expect(narrowed()).toEqual(['work'])
 
     // Kept in the field after a create that failed.
-    await act(async () => { field.blur() })
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }) })
     expect(field).toHaveValue('Travel')
     fireEvent.click(all())
     expect(close).not.toHaveBeenCalled()
     expect(narrowed()).toEqual([])
   })
 
-  // A tap blurs the field, which empties it and starts the create before the choice is read.
   it('stays open on a choice while a notebook is still being created', async () => {
     let refuse = (_error: Error) => {}
     etebase.createCollection.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject }))
@@ -178,14 +177,15 @@ describe('in the phone notebooks sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
     const field = screen.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(field, { target: { value: 'Travel' } })
-    act(() => field.blur())
-    expect(field).toHaveValue('')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(field).toHaveAttribute('readonly')
+    expect(field).toHaveValue('Travel')
 
     fireEvent.click(name('Work'))
     fireEvent.click(all())
     expect(close).not.toHaveBeenCalled()
 
-    // So a create that fails can still give the name back.
+    // A failed create leaves the name available for retry.
     await act(async () => { refuse(new Error('refused')) })
     expect(field).toHaveValue('Travel')
   })
