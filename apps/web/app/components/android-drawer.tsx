@@ -52,15 +52,16 @@ export function AndroidDrawer({ email, close, signOut }: {
 
   async function dismiss() {
     const node = dialog.current
-    if (!node || closing.current) return
+    if (!node || closing.current) return false
     closing.current = true
     node.classList.remove('drawer-visible')
     // Keep the modal (including its focus trap) mounted through the exit transition.
     const slide = node.getAnimations?.().find(animation => 'transitionProperty' in animation && animation.transitionProperty === 'transform')
     if (slide) await slide.finished.catch(() => {})
-    if (!node.isConnected) return
+    if (!node.isConnected) return false
     close()
     if (destination.current) router.push(destination.current)
+    return true
   }
   useAndroidOverlayBack(true, dismiss)
   useEffect(() => {
@@ -133,7 +134,7 @@ export function AndroidDrawer({ email, close, signOut }: {
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
         </a>
         <div className="mt-auto border-t border-[rgb(var(--border))] pt-2">
-          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={async () => { if (!closing.current) { await dismiss(); signOut() } }}>
+          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={async () => { if (!destination.current && await dismiss()) signOut() }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}
           </button>
         </div>
