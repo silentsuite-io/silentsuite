@@ -104,10 +104,10 @@ describe('Header route title', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('long.address@example.test')
   })
 
-  it('opens the native overview only in the Android header', async () => {
+  it('links the Android drawer to the bundled sync settings', async () => {
     const browser = renderHeader('en')
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-    expect(screen.queryByRole('menuitem', { name: en.Navigation.syncOverview })).toBeNull()
+    expect(screen.queryByText(en.Navigation.syncOverview)).toBeNull()
     browser.unmount()
 
     nav.android = true
@@ -132,13 +132,9 @@ describe('Header route title', () => {
       expect(tasks).toHaveAccessibleDescription('In app · Not synced yet, External app · Permission required')
       expect(tasks.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'attention')
       expect(screen.getByText('External app · Synced')).toHaveClass('sr-only')
-      fireEvent.click(screen.getByRole('button', { name: en.Navigation.syncOverview }))
-      const request = JSON.parse(port.postMessage.mock.calls[1]![0])
-      expect(request).toMatchObject({ operation: 'openSyncOverview', args: {} })
-      port.dispatchEvent(new MessageEvent('message', {
-        data: JSON.stringify({ version: 1, id: request.id, ok: true, result: null }),
-      }))
-      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('link', { name: en.Navigation.syncOverview }))
+        .toHaveAttribute('href', '/settings/android/#system-sync')
+      expect(port.postMessage).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()
     }

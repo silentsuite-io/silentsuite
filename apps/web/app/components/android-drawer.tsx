@@ -8,7 +8,6 @@ import { LogOut, RefreshCw, Settings, X } from 'lucide-react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { StatusDot, systemTone, useNavigationStatus, worseTone, type SyncTone } from './android-sync-status'
-import { openSyncOverview } from './android-tabs'
 import { androidNavItems, isAndroidNavItemActive } from './navigation-items'
 
 const row = 'flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
@@ -105,9 +104,9 @@ export function AndroidDrawer({ email, close, signOut }: {
             </a>
           </div>
         </nav>
-        <button type="button" className={row + ' mt-1'} onClick={() => { close(); void openSyncOverview(android('controlUnavailable')) }}>
+        <a href="/settings/android/#system-sync" onClick={navigate} className={row + ' mt-1'}>
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
-        </button>
+        </a>
         <div className="mt-auto border-t border-[rgb(var(--border))] pt-2">
           <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={() => { close(); signOut() }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}

@@ -230,7 +230,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           window.dispatchEvent(new Event('focus'))
         }
         // Launch acknowledgements precede Android's onResume snapshot.
-        if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
+        if (command.operation === 'openSyncOverview' || command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
           command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions' ||
           command.operation === 'openExactAlarms' || command.operation === 'openNotificationSettings') return
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())

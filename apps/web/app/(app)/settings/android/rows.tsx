@@ -1,8 +1,11 @@
 'use client'
 
-import { useId, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import Link from 'next/link'
-import { ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ChevronsUpDown, X } from 'lucide-react'
 
 const row = 'flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-sm text-[rgb(var(--foreground))]'
 const pressable = row + ' hover:bg-[rgb(var(--primary))]/5 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))]'
@@ -63,20 +66,77 @@ export function ChoiceRow<T extends string | number>({ label, value, options, la
   label: string; value?: T; options: readonly T[]; labels: Record<T, string>; placeholder?: string; disabled?: boolean
   onChange: (value: T) => void
 }) {
+  const t = useTranslations('Navigation')
+  const description = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [epoch, setEpoch] = useState<number | null>(null)
+  const close = () => setEpoch(null)
+  useAndroidOverlayBack(epoch !== null, close)
+
+  useLayoutEffect(() => {
+    if (epoch === null) return
+    const node = dialog.current!
+    const opener = trigger.current!
+    node.showModal()
+    node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+    return () => {
+      node.close()
+      opener.focus()
+    }
+  }, [epoch])
+
+  // Settings can disable the entire fieldset while refreshing the account.
+  useLayoutEffect(() => {
+    if (epoch !== null && (trigger.current?.matches(':disabled') || !isCurrentAccountEpoch(epoch))) close()
+  })
+
   return (
-    <label className={row + ' relative'}>
-      <span className="flex-1">{label}</span>
-      <select disabled={disabled} value={value ?? ''} onChange={event => {
-        const selected = options.find(option => String(option) === event.target.value)
-        if (selected !== undefined) onChange(selected)
-      }} className={`-my-2 min-h-12 min-w-0 max-w-[60%] appearance-none truncate rounded-xl bg-transparent pl-2 pr-6 text-right [text-align-last:right] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${muted}`}>
-        {value === undefined && <option value="" disabled>{placeholder}</option>}
-        {options.map(option => (
-          <option key={option} value={option} className="bg-[rgb(var(--background))] text-[rgb(var(--foreground))]">{labels[option]}</option>
-        ))}
-      </select>
-      <ChevronsUpDown aria-hidden="true" className={`pointer-events-none absolute right-4 h-4 w-4 ${muted}`} />
-    </label>
+    <>
+      <button ref={trigger} type="button" className={pressable} disabled={disabled}
+        aria-label={label} aria-describedby={description} aria-haspopup="dialog" aria-expanded={epoch !== null}
+        onClick={() => setEpoch(getAccountEpoch())}>
+        <span className="flex-1">{label}</span>
+        <span id={description} className={`min-w-0 max-w-[60%] truncate ${muted}`}>{value === undefined ? placeholder : labels[value]}</span>
+        <ChevronsUpDown aria-hidden="true" className={`h-4 w-4 shrink-0 ${muted}`} />
+      </button>
+      {epoch !== null && (
+        <dialog ref={dialog} aria-label={label} onCancel={close}
+          onClick={event => { if (event.target === event.currentTarget) close() }}
+          className="m-auto max-h-[92dvh] w-[min(26rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
+          <div className="flex max-h-[92dvh] flex-col gap-2 p-4">
+            <div className="flex items-center justify-between gap-2 pl-2">
+              <h2 className="font-semibold">{label}</h2>
+              <button type="button" aria-label={t('closeMenu')} onClick={close}
+                className="grid h-12 w-12 shrink-0 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]">
+                <X aria-hidden="true" size={20} />
+              </button>
+            </div>
+            <div className="divide-y divide-[rgb(var(--border))] overflow-y-auto overscroll-contain rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]">
+              {options.map((option, index) => (
+                <button key={option} type="button" aria-pressed={option === value}
+                  className={pressable + ' justify-between aria-pressed:font-medium aria-pressed:text-[rgb(var(--primary-text))]'}
+                  onKeyDown={event => {
+                    const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1
+                      : event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : null
+                    if (next === null) return
+                    event.preventDefault()
+                    const buttons = event.currentTarget.parentElement!.querySelectorAll('button')
+                    buttons[(next + options.length) % options.length]?.focus()
+                  }}
+                  onClick={() => {
+                    close()
+                    if (option !== value && !trigger.current?.matches(':disabled') && isCurrentAccountEpoch(epoch)) onChange(option)
+                  }}>
+                  {labels[option]}
+                  {option === value && <Check aria-hidden="true" size={18} className="shrink-0" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        </dialog>
+      )}
+    </>
   )
 }
 
