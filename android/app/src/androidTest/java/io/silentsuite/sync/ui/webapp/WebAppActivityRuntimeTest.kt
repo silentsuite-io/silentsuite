@@ -20,6 +20,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslCertificate
@@ -46,7 +47,9 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.SwitchPreferenceCompat
@@ -1806,31 +1809,53 @@ class WebAppActivityRuntimeTest {
                 scenario.moveToState(Lifecycle.State.STARTED)
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 awaitWebBars(scenario, dark = false)
+
+                evaluate(scenario, "document.documentElement.dataset.androidInsets = '1'")
+                awaitWebBars(scenario, dark = false, overlay = true)
+                evaluate(scenario, "document.documentElement.classList.add('dark'); true")
+                awaitWebBars(scenario, dark = true, overlay = true)
+                evaluate(scenario, "delete document.documentElement.dataset.androidInsets")
+                awaitWebBars(scenario, dark = true)
             }
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun awaitWebBars(scenario: ActivityScenario<WebAppActivity>, dark: Boolean) {
-        await("web status and navigation colors and icons, dark=$dark") {
+    private fun awaitWebBars(scenario: ActivityScenario<WebAppActivity>, dark: Boolean, overlay: Boolean = false) {
+        await("web bars, icons and bottom inset, dark=$dark overlay=$overlay") {
             var matches = false
+            var overlap = 0
             scenario.onActivity { activity ->
                 val window = activity.window
                 val decor = window.decorView
                 val icons = WindowCompat.getInsetsController(window, decor)
                 val color = activity.pageColors(dark).getColor(R.color.semantic_background)
+                val navColor = if (overlay) Color.TRANSPARENT else color
+                val insets = ViewCompat.getRootWindowInsets(decor) ?: return@onActivity
+                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val content = checkNotNull(decor.findViewById<View>(android.R.id.content))
+                if (overlay && insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0) {
+                    overlap = (insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom -
+                        insets.getInsets(WindowInsetsCompat.Type.displayCutout()).bottom).coerceAtLeast(0)
+                }
+                if (content.paddingBottom != safe.bottom - overlap) return@onActivity
                 val colorsMatch = if (Build.VERSION.SDK_INT >= 35) {
                     listOf(BaseActivity.STATUS_BAR_SCRIM_TAG, BaseActivity.NAVIGATION_BAR_SCRIM_TAG).all { tag ->
                         BaseActivity.SCRIM_EDGES.all { (_, edge) ->
                             val scrim = decor.findViewWithTag<View>("$tag-$edge")
-                            (scrim?.background as? ColorDrawable)?.color == color
+                            val expected = if (tag == BaseActivity.NAVIGATION_BAR_SCRIM_TAG && edge == "bottom")
+                                navColor else color
+                            (scrim?.background as? ColorDrawable)?.color == expected
                         }
                     }
-                } else window.statusBarColor == color && window.navigationBarColor == color
+                } else window.statusBarColor == color && window.navigationBarColor == navColor
                 matches = colorsMatch && icons.isAppearanceLightStatusBars == !dark &&
                     icons.isAppearanceLightNavigationBars == !dark
             }
-            if (matches) Unit else null
+            if (!matches) return@await null
+            val css = "document.documentElement.style.getPropertyValue('--android-bottom')"
+            val check = if (overlay) "Math.round(parseFloat($css) * devicePixelRatio) === $overlap" else "$css === ''"
+            if (evaluate(scenario, check) == true) Unit else null
         }
     }
 

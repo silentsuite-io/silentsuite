@@ -2,6 +2,7 @@ package io.silentsuite.sync.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -64,6 +65,17 @@ open class BaseActivity : AppCompatActivity() {
             applyReadableSystemBars()
         }
 
+    // Only pages that reserve their own scroll tail and floating controls can draw under navigation.
+    protected var webHandlesBottomBar = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyReadableSystemBars()
+            ViewCompat.requestApplyInsets(window.decorView)
+        }
+
+    protected open fun onWebBottomInset(pixels: Int) = Unit
+
     /** First-run screens have no navy bar: their status bar takes the page colour. */
     protected open val statusBarMatchesPage: Boolean get() = false
 
@@ -80,7 +92,6 @@ open class BaseActivity : AppCompatActivity() {
         val pageColor = ContextCompat.getColor(webDark?.let(::pageColors) ?: this, R.color.semantic_background)
         val statusColor = if (webDark != null || statusBarMatchesPage) pageColor
             else ContextCompat.getColor(this, R.color.semantic_system_bar)
-        val navigationColor = pageColor
         val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
@@ -89,14 +100,14 @@ open class BaseActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
+        if (webDark != null) window.navigationBarDividerColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 35) {
             window.setNavigationBarContrastEnforced(false)
-            installSystemBarScrims(statusColor, navigationColor)
+            installSystemBarScrims(statusColor, pageColor)
         } else if (webDark != null) {
-            // Before API 35 AndroidX can draw both opaque bars directly.
-            val style = if (webDark) SystemBarStyle.dark(statusColor)
-                else SystemBarStyle.light(statusColor, statusColor)
-            enableEdgeToEdge(style, style)
+            fun style(color: Int) = if (webDark) SystemBarStyle.dark(color)
+                else SystemBarStyle.light(color, color)
+            enableEdgeToEdge(style(statusColor), style(if (webHandlesBottomBar) Color.TRANSPARENT else pageColor))
         }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             if (webDark == null) {
@@ -125,6 +136,7 @@ open class BaseActivity : AppCompatActivity() {
             }
         statusBarScrims = scrims(statusBarScrims, STATUS_BAR_SCRIM_TAG, statusColor)
         navigationBarScrims = scrims(navigationBarScrims, NAVIGATION_BAR_SCRIM_TAG, navigationColor)
+        if (webHandlesBottomBar) navigationBarScrims.getValue(Gravity.BOTTOM).setBackgroundColor(Color.TRANSPARENT)
         ViewCompat.setOnApplyWindowInsetsListener(overlay) { view, insets ->
             val status = insets.getInsets(WindowInsetsCompat.Type.statusBars())
             val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -142,18 +154,25 @@ open class BaseActivity : AppCompatActivity() {
     }
 
     /**
-     * Keep every edge-to-edge [BaseActivity] content tree
-     * outside the system bars, then dispatch only the unclaimed inset space to descendants.
+     * Claim the system bars once, either as native padding or as a web scroll inset.
      * Descendants can therefore add IME padding without double-claiming the navigation bar.
      */
     private fun applyContentInsets() {
         val content = window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
         content.clipToPadding = false
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-            val safeDrawing = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-            )
-            view.setPadding(safeDrawing.left, safeDrawing.top, safeDrawing.right, safeDrawing.bottom)
+            val safeTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            val safeDrawing = insets.getInsets(safeTypes)
+            var bottom = safeDrawing.bottom
+            if (webHandlesBottomBar) {
+                // With the IME up, keep the normal native bar + residual keyboard padding.
+                // Always consume the full safe area so WebView cannot apply it again.
+                if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0) {
+                    bottom = insets.getInsets(safeTypes and WindowInsetsCompat.Type.navigationBars().inv()).bottom
+                }
+                onWebBottomInset(safeDrawing.bottom - bottom)
+            }
+            view.setPadding(safeDrawing.left, safeDrawing.top, safeDrawing.right, bottom)
             ViewCompat.onApplyWindowInsets(view, insets.inset(safeDrawing))
         }
         ViewCompat.requestApplyInsets(content)
