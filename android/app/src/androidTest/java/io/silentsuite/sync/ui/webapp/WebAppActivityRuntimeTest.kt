@@ -594,6 +594,27 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
 
+                // A sign-out started after recovery opened must win over Retry and a fresh launch.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val pending = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                val beforeRetry = launches()
+                assertNull(DeviceSignOut.readMarker(context))
+                try {
+                    assertTrue(DeviceSignOut.writeMarker(context, DeviceSignOut.Marker(row, profile.name, profile.generation)))
+                    WebAppActivity.assetsOverride = instrumentation.context.assets
+                    tapRetry(pending)
+                    finishExactOverview(account)
+                    WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                    launchHomeEntry()
+                    finishExactOverview(account, launchedFromPackage = true)
+                    assertEquals(beforeRetry, launches())
+                    assertEquals(row, DeviceSignOut.readMarker(context)?.row)
+                    assertEquals(true, WebHome.choice(context, row))
+                } finally {
+                    DeviceSignOut.deleteMarker(context, row)
+                }
+
                 // (e) The recovery screen can switch web home off for this row only and open the native overview;
                 // with the choice off, the same failure keeps the native overview from the launcher.
                 WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets

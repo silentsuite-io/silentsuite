@@ -250,16 +250,14 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             return
         }
 
+        // A pending sign-out review must stay reachable even when web home needs recovery.
         if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
-            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) &&
-            WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
-                intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
-            finish()
-            return
-        }
-        // A row that chose web home but cannot run it on this device gets the recovery screen.
-        if (savedInstanceState == null && webDestination == null &&
             (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false))) {
+            if (WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
+                    intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
+                finish()
+                return
+            }
             WebHome.recoveryReason(this, selectedRow)?.let { reason ->
                 startActivity(WebRecoveryActivity.newIntent(this, selectedRow, reason))
                 finish()
