@@ -109,6 +109,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
   const t = useTranslations('Notifications')
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('unsupported')
   const pending = useRef(new Map<string, PendingReminder>())
+  const snoozeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const itemsRef = useRef<(CalendarEvent | Task)[]>([])
   const lifecycle = useRef(0)
   const revision = useRef(0)
@@ -179,6 +180,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
     // A timer may be queued by the browser but waiting to run. Keep it if the
     // same alarm still exists. Only previously pending alarms can fire overdue.
     const timers = pending.current
+    const activeSnoozeTimers = snoozeTimers.current
     for (const [id, entry] of timers) {
       if (entry.reminder.triggerAt <= now && !desired.has(id)) {
         const item = currentItems.get(entry.reminder.item.id)
@@ -219,6 +221,7 @@ export function NotificationProvider({ children, disabled = false }: { children:
               actions: reminderNotificationActions(actionLabelsRef.current, snoozeMinutesRef.current, (Notification as typeof Notification & { maxActions?: number }).maxActions ?? 2),
               data: { alarmId: tag },
             } as NotificationOptions)
+            navigator.serviceWorker?.controller?.postMessage({ type: 'MARK_ALARM_FIRED', alarmId: tag })
             return
           } catch {
             // Fall back to the basic browser notification.
@@ -240,13 +243,30 @@ export function NotificationProvider({ children, disabled = false }: { children:
   useEffect(() => {
     if (disabled || permission !== 'granted') return
     const timers = pending.current
+    const activeSnoozeTimers = snoozeTimers.current
     const interval = setInterval(schedule, REMINDER_REFRESH_MS)
     const onVisible = () => { if (document.visibilityState === 'visible') schedule() }
     document.addEventListener('visibilitychange', onVisible)
 
-    navigator.serviceWorker?.addEventListener?.('controllerchange', schedule)
+    const onWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'ALARM_SNOOZED') return
+      const { alarmId, snoozeUntil } = event.data as { alarmId?: string; snoozeUntil?: number }
+      if (typeof alarmId !== 'string' || typeof snoozeUntil !== 'number' || !Number.isSafeInteger(snoozeUntil)) return
+      const existing = snoozeTimers.current.get(alarmId)
+      if (existing) clearTimeout(existing)
+      const generation = lifecycle.current
+      const handle = setTimeout(() => {
+        snoozeTimers.current.delete(alarmId)
+        if (lifecycle.current !== generation || Notification.permission !== 'granted') return
+        navigator.serviceWorker?.controller?.postMessage({ type: 'CHECK_ALARMS' })
+      }, Math.max(0, snoozeUntil - Date.now()))
+      snoozeTimers.current.set(alarmId, handle)
+    }
+    const sw = navigator.serviceWorker
+    sw?.addEventListener?.('controllerchange', schedule)
+    sw?.addEventListener?.('message', onWorkerMessage)
     let active = true
-    void navigator.serviceWorker?.ready.then(async (registration) => {
+    void sw?.ready.then(async (registration) => {
       if (!active || !('periodicSync' in registration)) return
       await (registration as any).periodicSync.register('check-alarms', { minInterval: MS_PER_MINUTE })
     }).catch(() => {
@@ -255,7 +275,8 @@ export function NotificationProvider({ children, disabled = false }: { children:
 
     return () => {
       active = false
-      navigator.serviceWorker?.removeEventListener?.('controllerchange', schedule)
+      sw?.removeEventListener?.('controllerchange', schedule)
+      sw?.removeEventListener?.('message', onWorkerMessage)
       lifecycle.current++
       revision.current++
       handles.current.clear()
@@ -263,6 +284,8 @@ export function NotificationProvider({ children, disabled = false }: { children:
       document.removeEventListener('visibilitychange', onVisible)
       for (const { handle } of timers.values()) clearTimeout(handle)
       timers.clear()
+      for (const handle of activeSnoozeTimers.values()) clearTimeout(handle)
+      activeSnoozeTimers.clear()
     }
   }, [disabled, permission, schedule])
 

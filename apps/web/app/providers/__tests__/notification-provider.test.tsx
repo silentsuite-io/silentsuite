@@ -462,4 +462,39 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(showNotification).not.toHaveBeenCalled()
     view.unmount()
   })
+
+  it('posts MARK_ALARM_FIRED when showing a notification and schedules a page timer on ALARM_SNOOZED', async () => {
+    vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
+    let swMessageHandler: ((event: MessageEvent) => void) | undefined
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: { postMessage },
+        ready: Promise.resolve({ showNotification }),
+        addEventListener: (type: string, fn: (event: MessageEvent) => void) => {
+          if (type === 'message') swMessageHandler = fn
+        },
+        removeEventListener: () => {},
+      },
+    })
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60 * 1000) })
+    await flushAsync()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'MARK_ALARM_FIRED',
+      alarmId: expect.any(String),
+    }))
+
+    postMessage.mockClear()
+    const snoozeUntil = Date.now() + 10 * 60 * 1000
+    swMessageHandler?.({ data: { type: 'ALARM_SNOOZED', alarmId: '11111111-1111-4111-8111-111111111111', snoozeUntil } } as MessageEvent)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1) })
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
+    view.unmount()
+  })
 })

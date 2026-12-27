@@ -10,6 +10,7 @@
   }
   let writes = Promise.resolve()
   let cleared = 0
+  const snoozes = new Map()
 
   function alarms(mode, operation) {
     return new Promise((resolve, reject) => {
@@ -102,10 +103,19 @@
       await alarms('readwrite', store => {
         const old = store.getAll()
         old.onsuccess = () => {
+          const now = Date.now()
+          const incomingIds = new Set(batch.map(row => row.id))
           store.clear()
-          // Keep the sealed row briefly so a click can resolve its opaque handle.
+          // Keep fired rows briefly for click resolution, and preserve missed
+          // unfired reminders or snoozes still within the 1 hour recovery window.
           if (!clear) for (const row of old.result) {
-            if (row.fired && Math.max(row.triggerAt, row.snoozeUntil ?? 0) > Date.now() - 86400000) store.put(row)
+            const snoozed = Number.isSafeInteger(row.snoozeUntil)
+            const keepFired = row.fired && Math.max(row.triggerAt, row.snoozeUntil ?? 0) > now - 86400000
+            const keepMissed = !incomingIds.has(row.id) && (
+              snoozed ? row.snoozeUntil > now - 3600000
+                : !row.fired && row.triggerAt <= now && row.triggerAt > now - 3600000
+            )
+            if (keepFired || keepMissed) store.put(row)
           }
           const previous = new Map(old.result.map(row => [row.id, row]))
           for (const row of batch) {
@@ -130,8 +140,26 @@
     }
   }
 
+  async function markFired(id) {
+    if (!uuid.test(id)) return
+    const generation = cleared
+    await alarms('readwrite', store => {
+      const req = store.get(id)
+      req.onsuccess = () => {
+        if (generation !== cleared || !req.result) return
+        const { snoozeUntil, ...shown } = req.result
+        store.put({ ...shown, fired: true })
+      }
+    }).catch(() => {})
+  }
+
   async function clearAll() {
     cleared++
+    for (const [timer, resolve] of snoozes) {
+      clearTimeout(timer)
+      snoozes.delete(timer)
+      resolve()
+    }
     await Promise.all([schedule([], true), closeShown().catch(() => {})])
   }
 
@@ -233,6 +261,12 @@
     } else if (event.data?.type === 'CLEAR_ALARMS') {
       const done = clearAll()
       event.waitUntil?.(done)
+    } else if (event.data?.type === 'MARK_ALARM_FIRED' && uuid.test(event.data.alarmId)) {
+      const done = markFired(event.data.alarmId)
+      event.waitUntil?.(done)
+    } else if (event.data?.type === 'CHECK_ALARMS') {
+      const done = check().catch(() => {})
+      event.waitUntil?.(done)
     }
   })
 
@@ -250,22 +284,45 @@
     if (Object.hasOwn(snoozeDurations, event.action)) {
       if (!uuid.test(id)) return
       const generation = cleared
-      // Persist the choice on the sealed alarm row. A service worker timer is
-      // not reliable for an hour, and changing triggerAt would break the
-      // sealed title authentication, which binds the original trigger time.
+      const delay = snoozeDurations[event.action]
+      const snoozeUntil = Date.now() + delay
+      // Persist the choice on the sealed alarm row for restarts. For 5 minutes,
+      // keep the waitUntil timer so Chromium does not sleep past it; for 10 min
+      // and 1 hour, also notify any open window so it holds a real timer.
       event.waitUntil((async () => {
         const row = await alarms('readonly', store => store.get(id)).catch(() => null)
         if (!row || generation !== cleared) return
         if (row.generation && !authorized(row, await readAuthority())) return
         await alarms('readwrite', store => store.put({
-          ...row, fired: true, snoozeUntil: Date.now() + snoozeDurations[event.action],
+          ...row, fired: true, snoozeUntil,
         })).catch(() => {})
+        if (generation !== cleared) return
+        if (delay <= 300000) {
+          await new Promise(resolve => {
+            const timer = setTimeout(async () => {
+              snoozes.delete(timer)
+              if (generation === cleared) await check().catch(() => {})
+              resolve()
+            }, delay)
+            snoozes.set(timer, resolve)
+          })
+        } else {
+          const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+          for (const client of clients) {
+            client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: id, snoozeUntil })
+          }
+        }
       })())
-    } else if (event.action !== 'dismiss') {
-      event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
-        const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]
-        return client ? client.focus() : self.clients.openWindow('/calendar')
-      }))
+    } else if (event.action === 'dismiss') {
+      event.waitUntil(markFired(id))
+    } else {
+      event.waitUntil(Promise.all([
+        markFired(id),
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+          const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]
+          return client ? client.focus() : self.clients.openWindow('/calendar')
+        }),
+      ]))
     }
   })
 

@@ -33,10 +33,7 @@ export default function AppearancePage() {
           />
         </label>
         <label className="flex flex-col gap-2 cursor-pointer sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <span>
-            <span className="block text-sm text-[rgb(var(--foreground))]">{t('snoozeDuration')}</span>
-            <span className="block text-xs text-[rgb(var(--muted))]">{t('snoozeDurationDescription')}</span>
-          </span>
+          <span className="text-sm text-[rgb(var(--foreground))]">{t('snoozeDuration')}</span>
           <select
             aria-label={t('snoozeDuration')}
             value={snoozeMinutes}
@@ -48,22 +45,23 @@ export default function AppearancePage() {
             <option value={60}>{t('hour1')}</option>
           </select>
         </label>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <p className="text-xs text-[rgb(var(--muted))]" role="status">
-            {t(permission === 'granted' ? 'permissionGranted'
-              : permission === 'denied' ? 'permissionDenied'
-              : permission === 'unsupported' ? 'permissionUnsupported' : 'permissionDefault')}
-          </p>
-          {permission === 'default' && (
-            <button
-              type="button"
-              onClick={() => void requestPermission()}
-              className="min-h-12 shrink-0 rounded-lg border border-[rgb(var(--border))] px-4 text-sm text-[rgb(var(--foreground))]"
-            >
-              {t('enableNotifications')}
-            </button>
-          )}
-        </div>
+        {permission !== 'granted' && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <p className="text-xs text-[rgb(var(--muted))]" role="status">
+              {t(permission === 'denied' ? 'permissionDenied'
+                : permission === 'unsupported' ? 'permissionUnsupported' : 'permissionDefault')}
+            </p>
+            {permission === 'default' && (
+              <button
+                type="button"
+                onClick={() => void requestPermission()}
+                className="min-h-12 shrink-0 rounded-lg border border-[rgb(var(--border))] px-4 text-sm text-[rgb(var(--foreground))]"
+              >
+                {t('enableNotifications')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

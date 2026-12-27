@@ -198,7 +198,7 @@
     "permissionGranted": "Reminder notifications are on.",
     "permissionDefault": "Turn on reminder notifications so reminders can reach you.",
     "permissionDenied": "Reminder notifications are blocked in this browser. Allow notifications for this site in your browser settings, then reopen this page.",
-    "permissionUnsupported": "This browser does not support reminder notifications. Reminders still show inside the app.",
+    "permissionUnsupported": "This browser does not support reminder notifications.",
     "enableNotifications": "Enable notifications"
   },
   "AppError": {

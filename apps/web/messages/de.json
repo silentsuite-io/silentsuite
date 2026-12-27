@@ -198,7 +198,7 @@
     "permissionGranted": "Erinnerungsbenachrichtigungen sind aktiv.",
     "permissionDefault": "Aktivieren Sie Erinnerungsbenachrichtigungen, damit Erinnerungen Sie erreichen.",
     "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlauben Sie Benachrichtigungen für diese Website in den Browsereinstellungen und öffnen Sie diese Seite erneut.",
-    "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen. Erinnerungen werden weiterhin in der App angezeigt.",
+    "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen.",
     "enableNotifications": "Benachrichtigungen aktivieren"
   },
   "AppError": {

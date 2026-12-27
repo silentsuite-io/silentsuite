@@ -198,7 +198,7 @@
     "permissionGranted": "Le notifiche dei promemoria sono attive.",
     "permissionDefault": "Attiva le notifiche dei promemoria per riceverli.",
     "permissionDenied": "Le notifiche dei promemoria sono bloccate in questo browser. Consenti le notifiche per questo sito nelle impostazioni del browser, poi riapri questa pagina.",
-    "permissionUnsupported": "Questo browser non supporta le notifiche dei promemoria. I promemoria restano visibili nell’app.",
+    "permissionUnsupported": "Questo browser non supporta le notifiche dei promemoria.",
     "enableNotifications": "Attiva le notifiche"
   },
   "AppError": {

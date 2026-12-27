@@ -300,8 +300,17 @@ describe('logout clears service-worker reminders', () => {
     const now = Date.parse('2026-03-08T06:55:00.000Z')
     vi.useFakeTimers({ toFake: ['Date'], now })
     const row = await scheduleOne(worker, now, { locale: 'en', snoozeMinutes: minutes })
-    await clickSnooze(worker, action, row.id)
+    worker.listeners.notificationclick!({
+      action,
+      notification: { data: { alarmId: row.id }, close: () => {} },
+      waitUntil: () => {},
+    })
+    await waitFor(async () => (await readAlarmDb())[0]?.snoozeUntil === now + minutes * 60 * 1000)
     expect((await readAlarmDb())[0]?.snoozeUntil).toBe(now + minutes * 60 * 1000)
+    worker.listeners.message!({ data: { type: 'CLEAR_ALARMS' } })
+    await waitFor(async () => (await readAlarmDb()).length === 0)
+    // Restore the snoozed row to simulate the persisted state seen by a restarted worker.
+    await withAlarmStore('readwrite', store => store.put({ ...row, fired: true, snoozeUntil: now + minutes * 60 * 1000 }))
 
     // A fresh worker over the same IndexedDB is a worker restart.
     const restarted = loadWorker()
@@ -618,5 +627,117 @@ describe('reminder storage migration', () => {
       expect(db.objectStoreNames.length).toBe(0)
       db.close()
     }
+  })
+
+  it('uses a worker timer for 5 minute snooze and notifies open windows for 10 min and 1 hour snooze', async () => {
+    const timers: Array<{ delay: number; fn: () => void }> = []
+    const worker = loadWorker({
+      setTimeout: (fn: () => void, delay: number) => {
+        timers.push({ fn, delay })
+        return timers.length
+      },
+      clearTimeout: () => {},
+    })
+    const clientPostMessage = vi.fn()
+    const matchAll = vi.fn(async () => [{ url: '/calendar', postMessage: clientPostMessage, focus: vi.fn() }])
+    const row5 = await scheduleOne(worker, Date.now() - 1000)
+    await withAlarmStore('readwrite', store => store.put({ ...row5, fired: true }))
+
+    let done5!: Promise<unknown>
+    worker.listeners.notificationclick!({
+      action: 'snooze-5',
+      notification: { data: { alarmId: row5.id }, close: () => {} },
+      waitUntil: (p: Promise<unknown>) => { done5 = p },
+    })
+    await waitFor(async () => timers.length === 1)
+    expect(timers[0]!.delay).toBe(300000)
+    expect((await readAlarmDb()).find(a => a.id === row5.id)?.snoozeUntil).toBeTypeOf('number')
+    worker.listeners.message!({ data: { type: 'CLEAR_ALARMS' } })
+    await done5
+
+    // Re-load a fresh worker with window client stub for 10 min and 1 hour snoozes.
+    const listeners: Record<string, Listener> = {}
+    const src = readFileSync(path.resolve(__dirname, '../../../public/notification-worker.js'), 'utf8')
+    const self2 = {
+      addEventListener: (type: string, fn: Listener) => { listeners[type] = fn },
+      registration: { showNotification: vi.fn(async () => {}), getNotifications: vi.fn(async () => []) },
+      clients: { matchAll, openWindow: async () => null },
+      Notification: { maxActions: 2 },
+    }
+    new Function('self', 'indexedDB', 'setInterval', 'setTimeout', 'clearTimeout', src)(
+      self2, indexedDB, () => 0, setTimeout, clearTimeout,
+    )
+    const row60 = { id: crypto.randomUUID(), triggerAt: Date.now() - 1000, fired: true }
+    await withAlarmStore('readwrite', store => store.put(row60))
+    let done60!: Promise<unknown>
+    listeners.notificationclick!({
+      action: 'snooze-60',
+      notification: { data: { alarmId: row60.id }, close: () => {} },
+      waitUntil: (p: Promise<unknown>) => { done60 = p },
+    })
+    await done60
+    expect(clientPostMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'ALARM_SNOOZED',
+      alarmId: row60.id,
+      snoozeUntil: expect.any(Number),
+    }))
+    expect((await readAlarmDb()).find(a => a.id === row60.id)?.snoozeUntil).toBeTypeOf('number')
+  })
+
+  it('preserves and displays a missed reminder within 1 hour when a reopened page sends a new schedule', async () => {
+    const worker = loadWorker()
+    const missed = { id: crypto.randomUUID(), triggerAt: Date.now() - 10 * 60000 }
+    await withAlarmStore('readwrite', store => store.put(missed))
+
+    const future = { id: crypto.randomUUID(), triggerAt: Date.now() + 3600000 }
+    let scheduled!: Promise<unknown>
+    worker.listeners.message!({
+      data: { type: 'SCHEDULE_ALARMS_V2', alarms: [future] },
+      waitUntil: (p: Promise<unknown>) => { scheduled = p },
+    })
+    await scheduled
+    expect((await readAlarmDb()).some(a => a.id === missed.id)).toBe(true)
+    expect((await readAlarmDb()).some(a => a.id === future.id)).toBe(true)
+    await runPeriodicCheck(worker)
+    await waitFor(async () => worker.showNotification.mock.calls.length === 1)
+    const rows = await readAlarmDb()
+    expect(rows.find(a => a.id === missed.id)?.fired).toBe(true)
+    expect(rows.find(a => a.id === future.id)).toBeDefined()
+  })
+
+  it('marks reminder rows as fired on MARK_ALARM_FIRED, dismiss, and default open click', async () => {
+    const worker = loadWorker()
+
+    const shownRow = await scheduleOne(worker, Date.now() - 5000)
+    let markDone!: Promise<unknown>
+    worker.listeners.message!({
+      data: { type: 'MARK_ALARM_FIRED', alarmId: shownRow.id },
+      waitUntil: (p: Promise<unknown>) => { markDone = p },
+    })
+    await markDone
+    expect((await readAlarmDb()).find(a => a.id === shownRow.id)?.fired).toBe(true)
+
+    const dismissRow = await scheduleOne(worker, Date.now() - 5000)
+    let dismissDone!: Promise<unknown>
+    worker.listeners.notificationclick!({
+      action: 'dismiss',
+      notification: { data: { alarmId: dismissRow.id }, close: () => {} },
+      waitUntil: (p: Promise<unknown>) => { dismissDone = p },
+    })
+    await dismissDone
+    expect((await readAlarmDb()).find(a => a.id === dismissRow.id)?.fired).toBe(true)
+
+    const openRow = await scheduleOne(worker, Date.now() - 5000)
+    let openDone!: Promise<unknown>
+    worker.listeners.notificationclick!({
+      action: '',
+      notification: { data: { alarmId: openRow.id }, close: () => {} },
+      waitUntil: (p: Promise<unknown>) => { openDone = p },
+    })
+    await openDone
+    expect((await readAlarmDb()).find(a => a.id === openRow.id)?.fired).toBe(true)
+
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).not.toHaveBeenCalled()
   })
 })
