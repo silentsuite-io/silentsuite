@@ -250,16 +250,14 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             return
         }
 
+        // A pending sign-out review must stay reachable even when web home needs recovery.
         if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
-            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) &&
-            WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
-                intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
-            finish()
-            return
-        }
-        // A row that chose web home but cannot run it on this device gets the recovery screen.
-        if (savedInstanceState == null && webDestination == null &&
             (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false))) {
+            if (WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
+                    intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
+                finish()
+                return
+            }
             WebHome.recoveryReason(this, selectedRow)?.let { reason ->
                 startActivity(WebRecoveryActivity.newIntent(this, selectedRow, reason))
                 finish()
@@ -326,7 +324,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         // Setup nav header with account switcher
-        if (webDestination == WebSettingsDestination.PICKER) accountListExpanded = true
         setupNavHeader(navigationView)
         // Notes is an experimental per-account opt-in; its route only exists while enabled.
         navigationView.menu.findItem(R.id.nav_notes)?.isVisible = AccountSettings.notesEnabled(accountManager, account)
@@ -401,7 +398,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         when (webDestination) {
-            WebSettingsDestination.PICKER -> findViewById<DrawerLayout>(R.id.drawer_layout).openDrawer(GravityCompat.START)
             WebSettingsDestination.REMOVAL -> confirmLogout()
             WebSettingsDestination.DEVICE_SIGN_OUT -> confirmDeviceSignOut()
             null -> if (deviceSignOut) confirmDeviceSignOut() else requestStartupPermissions()
@@ -2208,7 +2204,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
-    internal enum class WebSettingsDestination { PICKER, REMOVAL, DEVICE_SIGN_OUT }
+    internal enum class WebSettingsDestination { REMOVAL, DEVICE_SIGN_OUT }
 
     private data class WebSettingsLaunch(
         val token: String,

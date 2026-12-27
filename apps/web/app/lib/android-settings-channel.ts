@@ -109,18 +109,23 @@ export type AndroidSettingsRequest<O extends AndroidSettingsOperation = AndroidS
 
 const notesEditor = z.enum(['native', 'web', 'transition'])
 const birthdaysBlockCodes = ['contactsSyncPaused', 'contactsSyncEnabling'] as const
-const integration = z.object({
-  mode: z.enum(integrationModes),
-  availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
-  automatic: z.boolean(),
-}).strict()
-
 const systemLabel = z.enum([
   'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED', 'MANUAL',
   'INTERRUPTED', 'NETWORK', 'AUTHENTICATION', 'CONFIGURATION', 'PROVIDER', 'STORAGE',
   'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'SYNC_PAUSED', 'PERMISSION_NEEDED',
   'TASK_APP_NEEDED', 'SETUP_NEEDED',
 ])
+
+const integration = z.object({
+  mode: z.enum(integrationModes),
+  availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
+  automatic: z.boolean(),
+  status: z.object({
+    label: systemLabel,
+    lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
+  }).strict().optional(),
+}).strict()
+
 const navigationEntry = z.object({ mode: z.enum(integrationModes), label: systemLabel.optional() }).strict()
 
 export const androidSettingsReadResults = {

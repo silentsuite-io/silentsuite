@@ -153,7 +153,7 @@ internal object WebCalendarPrompts {
         return dialog
     }
 
-    private fun dialogBuilder(activity: AppCompatActivity): MaterialAlertDialogBuilder {
+    fun dialogBuilder(activity: AppCompatActivity): MaterialAlertDialogBuilder {
         // Settings still uses the legacy theme. Start with the same Material 3 theme on every host.
         val theme = activity.resources.newTheme().apply { applyStyle(R.style.AppTheme_Material3, true) }
         return MaterialAlertDialogBuilder(ContextThemeWrapper(activity, theme))

@@ -1,11 +1,12 @@
 'use client'
 
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
@@ -60,6 +61,10 @@ async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnap
 export function AndroidSettingsControls({ topic, plan }: {
   topic: Exclude<AndroidSettingsTopic, 'calendar' | 'date-time'> | 'account' | 'experimental'; plan?: string
 }) {
+  const system = useTranslations('SystemSync')
+  const shared = useTranslations('SharedSync')
+  const locale = useLocale()
+  const syncStatus = useSyncStore(state => state.syncStatus)
   const experimental = topic === 'experimental'
   const appearance = topic === 'appearance'
   const extras = topic === 'extras'
@@ -156,14 +161,16 @@ export function AndroidSettingsControls({ topic, plan }: {
       }
     }
     void refresh()
+    if (topic === 'sync') window.addEventListener('systemsyncchange', refresh)
     window.addEventListener('focus', refresh)
     return () => {
       clientRef.current = null
       pendingRefresh.current = null
+      window.removeEventListener('systemsyncchange', refresh)
       window.removeEventListener('focus', refresh)
       client.close()
     }
-  }, [appearance, extras])
+  }, [appearance, extras, topic])
 
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
@@ -186,6 +193,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
+      if (command.operation === 'syncAll') useSyncStore.getState().simulateSyncCycle()
       if (command.operation === 'readTransfers') {
         const page = await client.request(command)
         if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
@@ -340,14 +348,23 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           {integrationTypes.map(type => {
             const current = account?.integrations[type]
+            const status = current?.status
             const onAndroid = !!current && current.mode !== 'webOnly'
             return (
               <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined}>
-                <ChoiceRow label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
+                <ChoiceRow title={t('useWhere', { type: integrationLabels[type] })} label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
                   value={current?.mode} placeholder={placeholder}
                   // Existing dual-mode selections must always show their real saved value.
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                {onAndroid && status && current.availability === 'ready' && (
+                  <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
+                    {system(`status.${status.label}`)}
+                    {status.lastSuccessAt && <span className="block">{system('lastSuccess', {
+                      time: new Date(status.lastSuccessAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+                    })}</span>}
+                  </p>
+                )}
                 {type === 'tasks' && missingTaskApp ? (
                   <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
                     {repairs?.taskReminder ? t('taskAppNeeded') : t('unavailable')}
@@ -367,6 +384,8 @@ export function AndroidSettingsControls({ topic, plan }: {
             onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
           <SwitchRow label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
+          <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
+            onClick={open({ operation: 'syncAll', args: {} })} />
           <Row label={t('syncOverview')} onClick={open({ operation: 'openSyncOverview', args: {} })} />
         </Group>
         <Group>

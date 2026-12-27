@@ -14,6 +14,7 @@ import {
   type AndroidSettingsRequest,
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { publishAndroidNotesOwner, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 
@@ -138,8 +139,37 @@ describe('Android Settings', () => {
     repairBridge(() => healthy)
     expect(await screen.findByRole('button', { name: 'Tasks · Tasks.org' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Sync interval' })).toHaveAccessibleDescription('Manually')
-    for (const text of ['Automatic sync off', 'Automatic sync on', 'Review', 'Turn on', 'Battery settings', 'Reset choices'])
+    for (const text of ['Automatic sync off', 'Automatic sync on', 'Fix', 'Turn on', 'Battery settings', 'Reset choices'])
       expect(screen.queryByText(text)).toBeNull()
+  })
+
+  it('shows the last device sync and clears it after switching to app only', async () => {
+    let phone = true
+    repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations, calendar: {
+      ...integration, mode: phone ? 'androidOnly' : 'webOnly',
+      status: { label: 'NETWORK', lastSuccessAt: 1740000000000 },
+    } } }))
+    expect(await screen.findByText('Check your connection')).toBeVisible()
+    expect(screen.getByText(/Last synced ·/)).toBeVisible()
+    phone = false
+    window.dispatchEvent(new Event('systemsyncchange'))
+    await waitFor(() => expect(screen.queryByText(/Last synced ·/)).toBeNull())
+    expect(screen.queryByText('Check your connection')).toBeNull()
+  })
+
+  it('requests one device sync alongside the app refresh', async () => {
+    const refresh = vi.spyOn(useSyncStore.getState(), 'simulateSyncCycle').mockReturnValue(true)
+    try {
+      const bridge = repairBridge(() => healthy)
+      const button = screen.getByRole('button', { name: 'Sync now' })
+      await waitFor(() => expect(button).toBeEnabled())
+      fireEvent.click(button)
+      fireEvent.click(button)
+      expect(refresh).toHaveBeenCalledTimes(1)
+      expect(bridge.commands.filter(c => c.operation === 'syncAll')).toHaveLength(1)
+    } finally {
+      refresh.mockRestore()
+    }
   })
 
   it('uses Android Back to dismiss the chooser and restore focus without leaving Settings', async () => {
@@ -254,7 +284,7 @@ describe('Android Settings', () => {
         tasks: { ...integration, mode: 'webOnly', availability: 'unavailable' },
       },
     }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix' }))
     expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openIntegrationPermissions', args: { type: 'calendar' } })
     expect(screen.queryByText('Install Tasks.org')).toBeNull()
     expect(screen.getByText('Waiting for Android')).toBeInTheDocument()

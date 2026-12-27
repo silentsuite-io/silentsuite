@@ -594,6 +594,27 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
 
+                // A sign-out started after recovery opened must win over Retry and a fresh launch.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val pending = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                val beforeRetry = launches()
+                assertNull(DeviceSignOut.readMarker(context))
+                try {
+                    assertTrue(DeviceSignOut.writeMarker(context, DeviceSignOut.Marker(row, profile.name, profile.generation)))
+                    WebAppActivity.assetsOverride = instrumentation.context.assets
+                    tapRetry(pending)
+                    finishExactOverview(account)
+                    WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                    launchHomeEntry()
+                    finishExactOverview(account, launchedFromPackage = true)
+                    assertEquals(beforeRetry, launches())
+                    assertEquals(row, DeviceSignOut.readMarker(context)?.row)
+                    assertEquals(true, WebHome.choice(context, row))
+                } finally {
+                    DeviceSignOut.deleteMarker(context, row)
+                }
+
                 // (e) The recovery screen can switch web home off for this row only and open the native overview;
                 // with the choice off, the same failure keeps the native overview from the launcher.
                 WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
@@ -792,6 +813,23 @@ class WebAppActivityRuntimeTest {
                 snapshot(scenario, useHome = false, canRecover = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
+                val picker = postSettings(scenario, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+                pressDialog(android.R.string.cancel)
+                assertEquals("cancelled", awaitSettingsReply(scenario, picker).getString("error"))
+                scenario.onActivity { assertTrue(it.matchesBoundRow(row)) }
+
+                val original = identity(sibling)
+                val stale = postSettings(scenario, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+                try {
+                    assertTrue(AccountSettings.writeVerified(manager, sibling, AccountSettings.KEY_CREATION_ID, "replacement"))
+                    onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+                    assertEquals("unavailable", awaitSettingsReply(scenario, stale).getString("error"))
+                    scenario.onActivity { assertTrue(it.matchesBoundRow(row)) }
+                } finally {
+                    check(AccountSettings.writeVerified(manager, sibling, AccountSettings.KEY_CREATION_ID, original.creationId))
+                }
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOn).getString("error"))
@@ -830,6 +868,23 @@ class WebAppActivityRuntimeTest {
                 assertStored(reopened, "retained-after-home-disabled")
                 loadSettings(reopened)
                 snapshot(reopened, useHome = false, canRecover = true)
+                val target = identity(sibling)
+                assertTrue(onMain { WebHome.setChoice(context, target, true) })
+                postSettings(reopened, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+                val home = await("the selected account’s web home") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(target) }
+                    }
+                }
+                try {
+                    assertEquals(target, ActiveAccountManager.getActiveIdentity(context))
+                    assertTrue(home.isHome)
+                } finally {
+                    onMain { home.finish() }
+                    instrumentation.waitForIdleSync()
+                }
             }
             assertSyncRepairCapabilities()
         }
@@ -925,6 +980,10 @@ class WebAppActivityRuntimeTest {
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 awaitSettings(scenario)
                 assertTrue(repairs().getBoolean("masterPaused"))
+                val status = settings().getJSONObject("integrations").getJSONObject("calendar").getJSONObject("status")
+                assertTrue(status.getString("label").isNotBlank())
+                assertTrue(status.has("lastSuccessAt"))
+                assertEquals(2, status.length())
                 assertEquals("cancelled", answer("enableMasterSync", false).getString("error"))
                 assertEquals(0, enableCalls)
                 // The stand-in records the call without flipping the global switch. Readback must catch that.
