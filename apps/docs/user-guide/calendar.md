@@ -10,6 +10,8 @@ The view switcher in the calendar header offers **Week** and **Month** views. On
 
 You can create multiple calendars. Each calendar is a separate encrypted collection with its own name, color, items, and DAV collection URL.
 
+Click the three dots beside the calendar name and choose **Rename** or **Change color**.
+
 ## Create an Event
 
 1. Open the Calendar view.

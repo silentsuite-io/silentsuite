@@ -2,6 +2,7 @@
 
 import { useGuidePicker } from './GuidePicker'
 import { useState } from 'react'
+import { CollectionColorPicker, PRESET_COLORS } from '../CollectionColorPicker'
 import { Plus, Check } from 'lucide-react'
 
 interface ListItem {
@@ -17,11 +18,6 @@ interface ImportListSelectorProps {
   onCreateNew: (name: string, color: string) => void | Promise<void>
   label: string
 }
-
-const PRESET_COLORS = [
-  '#10b981', '#3b82f6', '#f59e0b', '#ef4444',
-  '#8b5cf6', '#ec4899', '#06b6d4', '#f97316',
-]
 
 export default function ImportListSelector({
   lists,
@@ -98,20 +94,7 @@ export default function ImportListSelector({
               autoFocus
               className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-[rgb(var(--focus-ring))] focus:outline-none"
             />
-            <div className={picker ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1.5"}>
-              {PRESET_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => setNewColor(color)}
-                  className={`h-5 w-5 rounded-full transition-all ${
-                    newColor === color ? 'ring-2 ring-offset-1 ring-offset-[rgb(var(--surface))] ring-[rgb(var(--accent-line-500))] dark:ring-[rgb(var(--accent-line-400))]' : ''
-                  }`}
-                  style={{ backgroundColor: color }}
-                  aria-label={picker?.('selectColor', { color }) ?? `Select color ${color}`}
-                />
-              ))}
-            </div>
+            <CollectionColorPicker value={newColor} onChange={setNewColor} />
             <div className={picker ? "flex flex-wrap items-center gap-2" : "flex items-center gap-2"}>
               <button
                 type="button"

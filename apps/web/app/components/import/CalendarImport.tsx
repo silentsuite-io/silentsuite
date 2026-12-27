@@ -11,6 +11,7 @@ import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent } from '.
 import { useImportChoice } from './use-import-choice'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
+import { CollectionColorPicker } from '../CollectionColorPicker'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
@@ -704,15 +705,8 @@ function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destina
               <div className="space-y-2">
                 {groups.map((group) => (
                   <div key={group.id} className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3">
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="color"
-                        value={group.color}
-                        onChange={(event) => updateGroup(group.id, { color: event.target.value })}
-                        aria-label={picker?.('colorFor', { name: group.name }) ?? `Color for ${group.name}`}
-                        className="mt-1 h-8 w-8 shrink-0 rounded border border-[rgb(var(--border))] bg-transparent p-0"
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
+                    <div className="space-y-2">
+                      <div className="space-y-1">
                         <input
                           type="text"
                           value={group.name}
@@ -724,6 +718,11 @@ function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destina
                           {group.fileName} {'->'} {picker?.('events', { count: group.events.length }) ?? `${group.events.length} event${group.events.length !== 1 ? 's' : ''}`}
                         </p>
                       </div>
+                      <CollectionColorPicker
+                        value={group.color}
+                        onChange={color => updateGroup(group.id, { color })}
+                        label={picker?.('colorFor', { name: group.name }) ?? `Color for ${group.name}`}
+                      />
                     </div>
                   </div>
                 ))}
