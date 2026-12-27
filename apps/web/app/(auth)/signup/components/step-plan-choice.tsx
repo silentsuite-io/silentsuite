@@ -8,12 +8,14 @@ const FREE_FEATURES = [
   'One calendar, one address book and one task list',
   'One notebook with up to 10 notes',
   'Accept one encrypted share',
+  'Sync desktop apps through Bridge',
   'Import within your limits and export anytime',
 ]
 const PREMIUM_FEATURES = [
   'Multiple collections and more notes',
   'Create encrypted shares',
   'External sharing with compatible apps',
+  'Connect external calendars',
   'Birthday calendar, map and links',
 ]
 

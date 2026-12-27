@@ -2,7 +2,7 @@
 
 You can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline.
 
-Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need active access. If **Manage CalDAV connections** says server sync is disabled, you can still disconnect existing calendars.
+Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need Premium. If **Manage CalDAV connections** says server sync is disabled, you can still disconnect existing calendars.
 
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.

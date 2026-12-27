@@ -4,6 +4,8 @@ Local E2EE CalDAV/CardDAV sync daemon for SilentSuite.
 
 Connects to `server.silentsuite.io` by default, or your configured self-hosted server, via the Etebase protocol. It decrypts/encrypts data locally and exposes CalDAV/CardDAV endpoints on `localhost:37358` by default for supported desktop clients, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows. The unauthenticated dashboard is served only on a bound loopback listener; see the [DAV bridge guide](https://docs.silentsuite.io/user-guide/apps/dav-bridge) for mixed loopback + remote `SILENTSUITE_SERVER_HOSTS` recipes and the requested-vs-bound distinction.
 
+The Bridge works with Free, Premium and self-hosted accounts. On Free, you can edit one calendar, one address book and one task list. You can also accept one encrypted share.
+
 ## Account Commands
 
 The local dashboard at `http://localhost:37358/` is the normal place to set up and manage bridge accounts. `--login` is still available as a fallback or advanced path; it adds a new account or re-authenticates an existing account without removing other configured accounts.
@@ -30,6 +32,8 @@ The dashboard covers sign-in, log out and account removal without terminal comma
 - **Remove account** signs the account out and clears its ordinary Bridge cache.
 
 ## Connect a work calendar through CalDAV
+
+On the hosted service, connecting a work calendar requires Premium.
 
 On the computer that will sync the work calendar, sign in to your SilentSuite account in Bridge. Run the following command on its own in a terminal on that computer.
 
