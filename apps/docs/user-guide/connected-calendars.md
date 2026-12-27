@@ -14,7 +14,7 @@ The server encrypts this data with keys it holds. Connected calendars have no en
 
 Get the CalDAV address from your provider and create a separate app password you can revoke. Use the narrowest permissions your provider offers. The password may grant access to more calendars than you choose here.
 
-Use a direct HTTPS address on a public host that supports password sign-in. A link to a web calendar, an iCalendar feed, a private network address or a sign-in page that redirects to another host won't work.
+Use an HTTPS address on a public host that supports password sign-in. You can paste the Nextcloud CalDAV address with or without the final slash. If the server root returns 404 or 405, SilentSuite also checks `/.well-known/caldav` on that host. That address can redirect once on the same HTTPS host. A link to a web calendar, an iCalendar feed, a private network address or a sign-in page that redirects to another host won't work.
 
 Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge.md)? There is no automatic transfer. Check that your edits have reached the provider and stop the old sync before connecting the same calendar here. If you're unsure which calendar Bridge uses or whether it still has edits to send, keep using that setup.
 

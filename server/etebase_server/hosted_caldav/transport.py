@@ -124,7 +124,7 @@ class Transport:
         self.guard = guard
         self.credentials = credentials
 
-    def request(self, method, url, *, headers=None, body=None):
+    def request(self, method, url, *, headers=None, body=None, discovery=False):
         target = urlsplit(absolute(url, self.origin)).path
         self.guard()
         try:
@@ -157,6 +157,10 @@ class Transport:
                                     raise ProviderError("unauthorized")
                                 if response.status in (429, 503):
                                     raise ProviderError("transient", _retry_after(response.getheader("Retry-After")))
+                                # Return only the discovery hint. Never replay a request here.
+                                if (discovery and method == "PROPFIND" and target == "/.well-known/caldav"
+                                        and response.status in (301, 302, 307, 308) and not response.headers.defects):
+                                    return response.status, response.headers, b""
                                 if 300 <= response.status < 400:
                                     raise ProviderError("transient")
                                 return _receive(response, ICS_LIMIT if method == "GET" else XML_LIMIT, method=method)

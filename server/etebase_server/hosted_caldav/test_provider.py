@@ -65,7 +65,7 @@ def wire(monkeypatch):
         reports = []
         requests = []
 
-        def request(self, method, url, *, headers=None, body=None):
+        def request(self, method, url, *, headers=None, body=None, discovery=False):
             self.requests.append((method, url, headers, body))
             if method == "REPORT":
                 return self.reports.pop(0)
@@ -398,3 +398,62 @@ def test_etag_only_report_uses_complete_listing_instead_of_guessing_access(wire)
     result = p.snapshot(wire.profile, [BASE])
     assert result["done"] and result["token"] is None
     assert result["resources"] == [dict(BASE, rights=["read"])]
+
+
+@pytest.mark.parametrize("endpoint", ["/remote.php/dav", "/cloud/remote.php/dav", "/remote.php/dav/"])
+def test_nextcloud_service_address(monkeypatch, endpoint):
+    canonical = ORIGIN + endpoint.rstrip("/") + "/"
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append((method, url))
+        return multi(row(url, CAL))
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    choice, = p.discover(dict(CREDENTIALS, endpoint=ORIGIN + endpoint))
+    assert calls == [("PROPFIND", canonical)]
+    assert choice["collection"] == canonical
+
+
+@pytest.mark.parametrize("root_status", [None, 404, 405])
+@pytest.mark.parametrize("location", ["/remote.php/dav", ORIGIN + "/remote.php/dav/"])
+def test_discovery_hint(monkeypatch, root_status, location):
+    known = ORIGIN + "/.well-known/caldav"
+    service = ORIGIN + "/remote.php/dav/"
+    calls = []
+
+    def request(self, method, url, *, discovery, headers, body):
+        assert method == "PROPFIND" and headers["Depth"] == "0"
+        calls.append((url, discovery))
+        if url == ORIGIN + "/":
+            return reply(root_status)
+        if url == known:
+            return reply(301, Location=location)
+        return multi(row(service, CAL))
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    choice, = p.discover(dict(CREDENTIALS, endpoint=ORIGIN if root_status else known))
+    assert choice["collection"] == service
+    assert calls == ([(ORIGIN + "/", True)] if root_status else []) + [(known, True), (service, False)]
+
+
+@pytest.mark.parametrize("locations", [
+    [], ["/cal/", "/cal/"], ["/.well-known/caldav"], ["https://other.example.org/cal/"],
+    ["//dav.example.org/cal/"], ["http://dav.example.org/cal/"], [ORIGIN + ":8443/cal/"],
+    ["/cal/../"], ["/cal/?query"], ["/cal/%2F"], ["cal/"],
+])
+def test_bad_discovery_hint_stops_before_second_request(monkeypatch, locations):
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        result = reply(302)
+        for location in locations:
+            result[1]["Location"] = location
+        return result
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    known = ORIGIN + "/.well-known/caldav"
+    with pytest.raises(p.ProviderError):
+        p.discover(dict(CREDENTIALS, endpoint=known))
+    assert calls == [known]
