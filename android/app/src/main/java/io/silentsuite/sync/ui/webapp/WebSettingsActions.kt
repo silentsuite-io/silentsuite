@@ -410,9 +410,35 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.openSyncOverview ->
                     done(open(AccountActivity.newIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openAccountPicker -> {
-                    val opened = open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.PICKER))
-                    done(opened)
-                    if (opened) activity.closeProfile()
+                    if (dialog != null) return unavailable()
+                    // Other account names stay on the device side of the settings channel.
+                    val choices = manager.getAccountsByType(App.accountType).mapNotNull { candidate ->
+                        manager.getUserData(candidate, AccountSettings.KEY_CREATION_ID)?.takeIf(String::isNotBlank)?.let {
+                            ExactAccountIdentity(candidate.type, candidate.name, it)
+                        }
+                    }.sortedBy { it.name }
+                    val current = choices.indexOf(row)
+                    if (current < 0) return unavailable()
+                    fun cancel() = complete(null, WebSettingsProtocol.Error.CANCELLED)
+                    dialog = WebCalendarPrompts.dialogBuilder(activity)
+                        .setTitle(activity.getString(R.string.account_switcher_description, row.name))
+                        .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), current) { picker, index ->
+                            picker.dismiss()
+                            if (!allowed()) return@setSingleChoiceItems
+                            val selected = choices[index]
+                            if (selected == row) return@setSingleChoiceItems cancel()
+                            if (!WebCalendar.get().current(selected))
+                                return@setSingleChoiceItems unavailable()
+                            val target = Account(selected.name, selected.type)
+                            val opened = open(AccountActivity.newHomeIntent(activity, target, selected.creationId))
+                            done(opened)
+                            if (opened) activity.closeProfile()
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
+                        .setOnCancelListener { cancel() }
+                        .show().also { shown ->
+                            shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                        }
                 }
                 WebSettingsProtocol.Operation.addAccount -> done(open(Intent(activity, LoginActivity::class.java)))
                 WebSettingsProtocol.Operation.openSubscription ->

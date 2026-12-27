@@ -258,7 +258,7 @@ internal class WebSettingsChannel(
         val androidSettings = route == "/settings/android/"
         val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
-            request.operation == Operation.readAccountSettings
+            request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
             (!pinned || (route == path(view.url) && revision == routeRevision)) &&

@@ -792,6 +792,23 @@ class WebAppActivityRuntimeTest {
                 snapshot(scenario, useHome = false, canRecover = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
+                val picker = postSettings(scenario, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+                pressDialog(android.R.string.cancel)
+                assertEquals("cancelled", awaitSettingsReply(scenario, picker).getString("error"))
+                scenario.onActivity { assertTrue(it.matchesBoundRow(row)) }
+
+                val original = identity(sibling)
+                val stale = postSettings(scenario, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+                try {
+                    assertTrue(AccountSettings.writeVerified(manager, sibling, AccountSettings.KEY_CREATION_ID, "replacement"))
+                    onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+                    assertEquals("unavailable", awaitSettingsReply(scenario, stale).getString("error"))
+                    scenario.onActivity { assertTrue(it.matchesBoundRow(row)) }
+                } finally {
+                    check(AccountSettings.writeVerified(manager, sibling, AccountSettings.KEY_CREATION_ID, original.creationId))
+                }
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOn).getString("error"))
@@ -830,6 +847,23 @@ class WebAppActivityRuntimeTest {
                 assertStored(reopened, "retained-after-home-disabled")
                 loadSettings(reopened)
                 snapshot(reopened, useHome = false, canRecover = true)
+                val target = identity(sibling)
+                assertTrue(onMain { WebHome.setChoice(context, target, true) })
+                postSettings(reopened, "openAccountPicker")
+                onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+                val home = await("the selected account’s web home") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(target) }
+                    }
+                }
+                try {
+                    assertEquals(target, ActiveAccountManager.getActiveIdentity(context))
+                    assertTrue(home.isHome)
+                } finally {
+                    onMain { home.finish() }
+                    instrumentation.waitForIdleSync()
+                }
             }
             assertSyncRepairCapabilities()
         }
