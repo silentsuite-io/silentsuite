@@ -1,0 +1,179 @@
+name: CI Backup Round Trip
+
+# Fills throwaway accounts on a real server through the app's own library, has the server write their
+# backup files and restores those with the offline restore tool, item by item and in the built page.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/ci-cloud-backup-roundtrip.yml
+      - server/**
+      - apps/web/restore-tool/**
+      - apps/web/scripts/build-restore-tool.mjs
+      - apps/web/app/lib/account-epoch.ts
+      - apps/web/app/lib/export-files.ts
+      - apps/web/app/lib/notes-export.ts
+      - apps/web/app/lib/outbound-caldav/note-frontmatter.ts
+      - apps/web/app/lib/privacy-safe-errors.ts
+      - packages/core/**
+      - patches/etebase@0.43.1.patch
+      - pnpm-lock.yaml
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ci-cloud-backup-roundtrip.yml
+      - server/**
+      - apps/web/restore-tool/**
+      - apps/web/scripts/build-restore-tool.mjs
+      - apps/web/app/lib/account-epoch.ts
+      - apps/web/app/lib/export-files.ts
+      - apps/web/app/lib/notes-export.ts
+      - apps/web/app/lib/outbound-caldav/note-frontmatter.ts
+      - apps/web/app/lib/privacy-safe-errors.ts
+      - packages/core/**
+      - patches/etebase@0.43.1.patch
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  roundtrip:
+    name: Server to Restore Tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # The same throwaway PostgreSQL as in ci-server.yml, with a fixed password for this job only.
+    services:
+      postgres:
+        image: postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e
+        env:
+          POSTGRES_DB: etebase_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      # Shared by the server and the script that writes the backup files.
+      DJANGO_SETTINGS_MODULE: etebase_server.settings
+      ETEBASE_EASY_CONFIG_PATH: ${{ github.workspace }}/roundtrip/etebase-server.ini
+      # The 100 MiB item goes up in one request, above the default limit of 64 MiB.
+      ETEBASE_MAX_REQUEST_BYTES: "268435456"
+      ROUNDTRIP_SERVER: http://127.0.0.1:3735
+      ROUNDTRIP_OUT: ${{ github.workspace }}/roundtrip/files
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes --only-binary=:all: -r server/requirements.txt
+          pnpm install --frozen-lockfile
+
+      - name: Start the server
+        working-directory: server
+        run: |
+          # The server mounts its static folder at start; nothing here needs what is in it.
+          mkdir -p static "$ROUNDTRIP_OUT"
+          cat > "$ETEBASE_EASY_CONFIG_PATH" <<EOF
+          [global]
+          media_root = $GITHUB_WORKSPACE/roundtrip/media
+          [allowed_hosts]
+          allowed_host1 = 127.0.0.1
+          [database]
+          engine = django.db.backends.postgresql
+          name = etebase_test
+          user = postgres
+          password = ci-test-only
+          host = 127.0.0.1
+          EOF
+          python manage.py migrate --verbosity 0
+          uvicorn etebase_server.asgi:application --host 127.0.0.1 --port 3735 --no-access-log > ../roundtrip/server.log 2>&1 &
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused "$ROUNDTRIP_SERVER/api/v1/authentication/is_etebase/"
+
+      - name: Fill accounts, back them up and compare every item
+        run: pnpm --filter @silentsuite/web exec vitest run restore-tool/roundtrip
+
+      - name: Build the restore page and its Chrome check
+        run: |
+          pnpm --filter @silentsuite/web build:restore-tool
+          cp apps/web/public/silentsuite-restore.html "$ROUNDTRIP_OUT"
+          pnpm --filter @silentsuite/web exec esbuild restore-tool/roundtrip/chrome.mjs --bundle --platform=node --outfile="$ROUNDTRIP_OUT/chrome.cjs"
+
+      - name: Restore in the page
+        working-directory: roundtrip/files
+        run: node chrome.cjs silentsuite-restore.html .
+
+      - name: Restore a file close to the size limit in the page
+        working-directory: roundtrip/files
+        run: node chrome.cjs silentsuite-restore.html large
+
+      - name: Hand the small files to the other systems
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backup-roundtrip
+          path: |
+            roundtrip/files
+            !roundtrip/files/large
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Show the server log
+        if: failure()
+        run: tail -n 200 roundtrip/server.log
+
+  page:
+    name: Restore Page (${{ matrix.os }})
+    needs: roundtrip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+
+      - name: Get the backup files and the page
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: backup-roundtrip
+
+      - name: Restore in the page
+        run: node chrome.cjs silentsuite-restore.html .
