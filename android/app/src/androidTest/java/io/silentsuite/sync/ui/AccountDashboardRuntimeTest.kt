@@ -205,11 +205,11 @@ class AccountDashboardRuntimeTest {
 
     @Test fun requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention() {
         val phase = AtomicInteger(0)
-        AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
+        AccountInfoViewModel.lifecycleWindowsOverride =
             SyncLifecycleWindows(interruptionAfterMillis = Long.MAX_VALUE)
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR)).also {
                     it.pending = phase.get() == 1
                     it.refreshing = phase.get() == 2
@@ -291,11 +291,11 @@ class AccountDashboardRuntimeTest {
         assertMaintenanceDoesNotBackdateNewerRequests()
         assertMaintenancePreservesRollbackInterruptionWindow()
         val phase = AtomicInteger(0)
-        AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
+        AccountInfoViewModel.lifecycleWindowsOverride =
             SyncLifecycleWindows(interruptionAfterMillis = Long.MAX_VALUE)
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS)).also {
@@ -437,7 +437,7 @@ class AccountDashboardRuntimeTest {
         // evidence here: that lets every non-Tasks service reach success through the real dashboard.
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -573,7 +573,7 @@ class AccountDashboardRuntimeTest {
     @Test fun freshContactsGenerationFinishesBeforeChildDispatchOrCompletion() {
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -598,7 +598,7 @@ class AccountDashboardRuntimeTest {
         val calendarRefreshing = AtomicBoolean(false)
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                     .also { it.refreshing = calendarRefreshing.get() }
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
@@ -673,8 +673,8 @@ class AccountDashboardRuntimeTest {
         // A slow launch can outlast the interruption window before we observe the rebase.
         val clock = AtomicLong(System.currentTimeMillis())
         val windowMillis = 1_000L
-        AccountActivity.AccountInfoViewModel.lifecycleNowOverride = clock::get
-        AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
+        AccountInfoViewModel.lifecycleNowOverride = clock::get
+        AccountInfoViewModel.lifecycleWindowsOverride =
             io.silentsuite.sync.ui.account.SyncLifecycleWindows(interruptionAfterMillis = windowMillis)
         try {
             withDashboardAccount(beforeLaunch = { context, account ->
@@ -705,8 +705,8 @@ class AccountDashboardRuntimeTest {
                 }
             }
         } finally {
-            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = null
-            AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride = null
+            AccountInfoViewModel.lifecycleNowOverride = null
+            AccountInfoViewModel.lifecycleWindowsOverride = null
         }
     }
 
@@ -1004,7 +1004,7 @@ class AccountDashboardRuntimeTest {
             val loaderStarted = CountDownLatch(1)
             val releaseLoader = CountDownLatch(1)
             val blockLoader = AtomicBoolean(false)
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = { loaderContext, exact, creationId ->
+            AccountInfoViewModel.accountLoaderOverride = { loaderContext, exact, creationId ->
                 check(exact == account)
                 check(creationId == generation)
                 if (blockLoader.get()) {
@@ -1012,7 +1012,7 @@ class AccountDashboardRuntimeTest {
                     check(releaseLoader.await(10, TimeUnit.SECONDS))
                 }
                 val store = SyncStatusStore(loaderContext)
-                AccountActivity.AccountInfo().apply {
+                AccountInfo().apply {
                     caldav = service(CollectionInfo.Type.CALENDAR,
                         store.status(exact, SyncStatusStore.Service.CALENDAR))
                 }
@@ -1050,7 +1050,7 @@ class AccountDashboardRuntimeTest {
             check(creationId == generation)
             if (fail.get()) throw IllegalStateException("deterministic initial failure")
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -1098,7 +1098,7 @@ class AccountDashboardRuntimeTest {
             AccountActivity.accountRouteLauncherOverride = { routes += Intent(it) }
             AccountActivity.exportDocumentLauncherOverride = { exportDocuments += Intent(it) }
             AccountActivity.exportWriterOverride = { _, _, _, _, _ -> exports += 1; true }
-            AccountActivity.billingStatusOverride = { _, _, _ ->
+            AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
                 billingReads += 1
                 io.silentsuite.sync.billing.BillingManager.SubscriptionStatus(
                     "past_due", null, null, null, null)
@@ -1172,7 +1172,7 @@ class AccountDashboardRuntimeTest {
                 AccountActivity.accountRouteLauncherOverride = null
                 AccountActivity.exportDocumentLauncherOverride = null
                 AccountActivity.exportWriterOverride = null
-                AccountActivity.billingStatusOverride = null
+                AccountInfoViewModel.billingStatusOverride = null
                 AccountActivity.permissionRequestOverride = null
                 AccountActivity.permissionRemediationLauncherOverride = null
                 AccountActivity.masterSyncEnableOverride = null
@@ -1232,7 +1232,7 @@ class AccountDashboardRuntimeTest {
         val expected = AtomicReference<Map<SyncStatusStore.Service, SyncStatusStore.Status>>()
         val writeSucceeded = AtomicBoolean(false)
         val heldPass = HeldPass()
-        AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
+        AccountInfoViewModel.lifecycleWindowsOverride =
             SyncLifecycleWindows(interruptionAfterMillis = Long.MAX_VALUE)
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             // doLoad invokes this seam only after its production maintenance pass.
@@ -1242,7 +1242,7 @@ class AccountDashboardRuntimeTest {
                 maintenanceFinished.countDown()
             }
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -1250,7 +1250,7 @@ class AccountDashboardRuntimeTest {
         }) { context, account, scenario ->
             val store = SyncStatusStore(context)
             val services = SyncStatusStore.Service.values().toSet()
-            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = {
+            AccountInfoViewModel.lifecycleNowOverride = {
                 val observed = clock.get()
                 if (holdsStoreLock()) {
                     heldPass.onCallUnderLock()
@@ -1292,7 +1292,7 @@ class AccountDashboardRuntimeTest {
                 maintenanceFinished.countDown()
             }
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -1301,7 +1301,7 @@ class AccountDashboardRuntimeTest {
             val store = SyncStatusStore(context)
             assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.NOTES),
                 "after-clock-rollback", clock.get() - 1))
-            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = {
+            AccountInfoViewModel.lifecycleNowOverride = {
                 val observed = clock.get()
                 if (holdsStoreLock()) {
                     heldPass.onCallUnderLock()
@@ -1387,7 +1387,7 @@ class AccountDashboardRuntimeTest {
     }
 
     private fun withDashboardAccount(
-        loaderOverride: ((Context, Account, String) -> AccountActivity.AccountInfo)? = null,
+        loaderOverride: ((Context, Account, String) -> AccountInfo)? = null,
         beforeLaunch: ((Context, Account) -> Unit)? = null,
         block: (android.content.Context, Account, ActivityScenario<AccountActivity>) -> Unit,
     ) {
@@ -1413,17 +1413,17 @@ class AccountDashboardRuntimeTest {
         AccountActivity.syncRequestOverride = { _, exact ->
             syncRequests += exact to manager.getUserData(exact, AccountSettings.KEY_CREATION_ID)
         }
-        val defaultLoader: (Context, Account, String) -> AccountActivity.AccountInfo = { loaderContext, exact, creationId ->
+        val defaultLoader: (Context, Account, String) -> AccountInfo = { loaderContext, exact, creationId ->
             check(exact == account)
             check(creationId == generation)
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
             }
         }
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = loaderOverride ?: defaultLoader
+        AccountInfoViewModel.accountLoaderOverride = loaderOverride ?: defaultLoader
         beforeLaunch?.invoke(context, account)
         try {
             ActivityScenario.launch<AccountActivity>(AccountActivity.newIntent(context, account)).use { scenario ->
@@ -1431,16 +1431,16 @@ class AccountDashboardRuntimeTest {
                 block(context, account, scenario)
             }
         } finally {
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
-            AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride = null
-            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.lifecycleWindowsOverride = null
+            AccountInfoViewModel.lifecycleNowOverride = null
             AccountActivity.collectionIntentLauncherOverride = null
             AccountActivity.syncRequestOverride = null
             AccountActivity.syncActiveOverride = null
             AccountActivity.fingerprintLoaderOverride = null
             AccountActivity.exportDocumentLauncherOverride = null
             AccountActivity.exportWriterOverride = null
-            AccountActivity.billingStatusOverride = null
+            AccountInfoViewModel.billingStatusOverride = null
             AccountActivity.accountRouteLauncherOverride = null
             App.postLoginBootstrapSucceeded = previousBootstrap
             android.content.ContentResolver.setMasterSyncAutomatically(false)
@@ -1497,9 +1497,9 @@ class AccountDashboardRuntimeTest {
     }
 
     private fun service(type: CollectionInfo.Type, status: SyncStatusStore.Status) =
-        AccountActivity.AccountInfo.ServiceInfo().apply {
+        AccountInfo.ServiceInfo().apply {
             this.status = status
-            infos = listOf(AccountActivity.CollectionListItemInfo(
+            infos = listOf(CollectionListItemInfo(
                 "uid-${type.name}", type,
                 if (type == CollectionInfo.Type.CALENDAR) "Private calendar" else type.name,
                 if (type == CollectionInfo.Type.CALENDAR) "Personal events" else "",

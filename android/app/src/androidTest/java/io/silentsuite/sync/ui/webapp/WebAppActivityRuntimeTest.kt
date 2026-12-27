@@ -91,6 +91,9 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.AccountInfo
+import io.silentsuite.sync.ui.AccountInfoViewModel
+import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
 import io.silentsuite.sync.ui.AppSettingsActivity
@@ -197,8 +200,8 @@ class WebAppActivityRuntimeTest {
         val notifications = context.getSharedPreferences("notification_permissions", Context.MODE_PRIVATE)
         val requested = "post_notifications_requested"
         val previousNotificationMarker = notifications.all[requested] as? Boolean
-        val billing = AccountActivity.billingStatusOverride
-        AccountActivity.billingStatusOverride = { _, _, _ ->
+        val billing = AccountInfoViewModel.billingStatusOverride
+        AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
             io.silentsuite.sync.billing.BillingManager.SubscriptionStatus("active", null, null, null, null)
         }
         try {
@@ -275,7 +278,7 @@ class WebAppActivityRuntimeTest {
             assertEquals(true, WebHome.choice(context, row))
         } finally {
             WebHomeGateOverride.forceOff = false
-            AccountActivity.billingStatusOverride = billing
+            AccountInfoViewModel.billingStatusOverride = billing
             notifications.edit().apply {
                 if (previousNotificationMarker == null) remove(requested)
                 else putBoolean(requested, previousNotificationMarker)
@@ -290,7 +293,7 @@ class WebAppActivityRuntimeTest {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("home-status")
         val row = identity(account)
-        val model = AtomicReference(AccountActivity.AccountInfo())
+        val model = AtomicReference(AccountInfo())
         val billing = AtomicReference("active")
         val granted = AtomicBoolean(true)
         val permissionRequests = CopyOnWriteArrayList<Pair<Activity, List<String>>>()
@@ -313,7 +316,7 @@ class WebAppActivityRuntimeTest {
                 pauseHomeType(account, SystemSyncPolicy.Type.CONTACTS)
                 pauseHomeType(account, SystemSyncPolicy.Type.TASKS)
                 fun calendarState(failure: SyncStatusStore.FailureCategory? = null) {
-                    model.set(AccountActivity.AccountInfo().apply {
+                    model.set(AccountInfo().apply {
                         caldav = homeService(CollectionInfo.Type.CALENDAR, failure)
                     })
                 }
@@ -323,10 +326,10 @@ class WebAppActivityRuntimeTest {
                 // The next attempt is ordinary progress, which only the page's header shows.
                 launchWebHome(account).use { scenario ->
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
-                    model.set(AccountActivity.AccountInfo().apply {
+                    model.set(AccountInfo().apply {
                         caldav = homeService(CollectionInfo.Type.CALENDAR).apply { refreshing = true }
                     })
-                    scenario.onActivity { ViewModelProvider(it)[AccountActivity.AccountInfoViewModel::class.java].loadAccount() }
+                    scenario.onActivity { ViewModelProvider(it)[AccountInfoViewModel::class.java].loadAccount() }
                     await("sync progress to leave the native bar") {
                         var hidden = false
                         scenario.onActivity { activity ->
@@ -368,7 +371,7 @@ class WebAppActivityRuntimeTest {
                 billing.set("active")
 
                 val taskAdvisory = R.string.dashboard_status_task_app_needed
-                model.set(AccountActivity.AccountInfo().apply {
+                model.set(AccountInfo().apply {
                     caldav = homeService(CollectionInfo.Type.CALENDAR, SyncStatusStore.FailureCategory.NETWORK)
                     taskdav = homeService(CollectionInfo.Type.TASKS)
                 })
@@ -1356,8 +1359,8 @@ class WebAppActivityRuntimeTest {
     }
 
     private fun homeService(type: CollectionInfo.Type, failure: SyncStatusStore.FailureCategory? = null) =
-        AccountActivity.AccountInfo.ServiceInfo().apply {
-            infos = listOf(AccountActivity.CollectionListItemInfo("fixture-${type.name}", type, "Fixture collection",
+        AccountInfo.ServiceInfo().apply {
+            infos = listOf(CollectionListItemInfo("fixture-${type.name}", type, "Fixture collection",
                 "", null, isReadOnly = false, isAdmin = true))
             status = if (failure == null) SyncStatusStore.Status(lastSuccessAt = System.currentTimeMillis()) else
                 SyncStatusStore.Status(lastFailureAt = System.currentTimeMillis(), lastFailureCategory = failure,
@@ -1434,19 +1437,19 @@ class WebAppActivityRuntimeTest {
     }
 
     private fun withHomeFixture(
-        load: () -> AccountActivity.AccountInfo = { AccountActivity.AccountInfo() },
+        load: () -> AccountInfo = { AccountInfo() },
         billing: () -> String = { "active" },
         test: () -> Unit,
     ) {
-        val previousLoad = AccountActivity.AccountInfoViewModel.accountLoaderOverride
-        val previousBilling = AccountActivity.billingStatusOverride
+        val previousLoad = AccountInfoViewModel.accountLoaderOverride
+        val previousBilling = AccountInfoViewModel.billingStatusOverride
         val previousActive = ActiveAccountManager.getActiveIdentity(context)
         val notifications = context.getSharedPreferences("notification_permissions", Context.MODE_PRIVATE)
         val requested = "post_notifications_requested"
         val previousMarker = notifications.all[requested] as? Boolean
         try {
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> load() }
-            AccountActivity.billingStatusOverride = { _, _, _ ->
+            AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> load() }
+            AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
                 BillingManager.SubscriptionStatus(billing(), null, null, null, null)
             }
             NotificationUtils.markPermissionRequested(context)
@@ -1455,8 +1458,8 @@ class WebAppActivityRuntimeTest {
             notifications.edit().apply {
                 if (previousMarker == null) remove(requested) else putBoolean(requested, previousMarker)
             }.commit()
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = previousLoad
-            AccountActivity.billingStatusOverride = previousBilling
+            AccountInfoViewModel.accountLoaderOverride = previousLoad
+            AccountInfoViewModel.billingStatusOverride = previousBilling
             if (previousActive == null) ActiveAccountManager.clearActiveAccount(context)
             else ActiveAccountManager.setActiveAccount(context, previousActive)
         }
@@ -2430,7 +2433,7 @@ class WebAppActivityRuntimeTest {
             assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"contacts"}""").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "openSystemApp", """{"type":"tasks"}""").getString("error"))
             withHomeFixture(load = {
-                AccountActivity.AccountInfo().apply {
+                AccountInfo().apply {
                     caldav = homeService(CollectionInfo.Type.CALENDAR).apply {
                         val sample = requireNotNull(infos).single()
                         infos = List(5) {

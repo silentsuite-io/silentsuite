@@ -122,7 +122,7 @@ class BirthdayCollectionActionsTest {
         assertEquals("both exception queries are scoped to this calendar", 2,
             exceptions.lineSequence().count { it.contains("\${Events.CALENDAR_ID}=? AND ") })
 
-        val account = source("ui/AccountActivity.kt")
+        val account = source("ui/AccountInfoViewModel.kt")
         assertTrue(account.contains(".filterNot { type == CollectionInfo.Type.CALENDAR && BirthdayCollections.isRetired(it.col) }"))
     }
 }

@@ -89,10 +89,10 @@ class AccountActivityRecreationTest {
 
             // A model cleared before its connection arrives still releases the binding.
             val earlyStore = ViewModelStore()
-            lateinit var earlyModel: AccountActivity.AccountInfoViewModel
+            lateinit var earlyModel: AccountInfoViewModel
             instrumentation.runOnMainSync {
                 earlyModel = ViewModelProvider(earlyStore, ViewModelProvider.NewInstanceFactory())
-                    .get(AccountActivity.AccountInfoViewModel::class.java)
+                    .get(AccountInfoViewModel::class.java)
                 earlyModel.initialize(context, account, "test-generation")
                 assertFalse(earlyModel.serviceConnectedForTesting)
                 earlyStore.clear()
@@ -103,10 +103,10 @@ class AccountActivityRecreationTest {
 
             // A connection that drops before the model is cleared still releases the binding.
             val droppedStore = ViewModelStore()
-            lateinit var droppedModel: AccountActivity.AccountInfoViewModel
+            lateinit var droppedModel: AccountInfoViewModel
             instrumentation.runOnMainSync {
                 droppedModel = ViewModelProvider(droppedStore, ViewModelProvider.NewInstanceFactory())
-                    .get(AccountActivity.AccountInfoViewModel::class.java)
+                    .get(AccountInfoViewModel::class.java)
                 droppedModel.initialize(context, account, "test-generation")
             }
             var connected = false
@@ -200,7 +200,7 @@ class AccountActivityRecreationTest {
     }
 
     /** onCleared unbound exactly once: a further unbind finds no registration. */
-    private fun assertUnbindingAgainIsRefused(context: Context, model: AccountActivity.AccountInfoViewModel) {
+    private fun assertUnbindingAgainIsRefused(context: Context, model: AccountInfoViewModel) {
         var refused = false
         try {
             context.applicationContext.unbindService(model)

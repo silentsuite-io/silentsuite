@@ -15,6 +15,7 @@ REQUEST = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/Requ
 ADAPTER = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/SyncAdapterService.kt"
 ADDRESS_BOOKS = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/AddressBooksSyncAdapterService.kt"
 ACTIVITY = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt"
+ACCOUNT_MODEL = ACTIVITY.with_name("AccountInfoViewModel.kt")
 REDUCER = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/AccountDashboardState.kt"
 WINDOWS = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/SyncLifecycleWindows.kt"
 WORKFLOW = ROOT / ".github/workflows/build-android.yml"
@@ -253,17 +254,17 @@ def test_compile_and_contacts_evidence_failures_do_not_block_real_children():
 def test_contacts_parent_precedes_admission_and_identity_maintenance_is_snapshot_bound():
     adapter = ADAPTER.read_text(encoding="utf-8")
     address_books = ADDRESS_BOOKS.read_text(encoding="utf-8")
-    activity = ACTIVITY.read_text(encoding="utf-8")
+    model = ACCOUNT_MODEL.read_text(encoding="utf-8")
 
     assert "service == SyncStatusStore.Service.CONTACTS" in adapter
     assert "putContactsParent(extras, admittedIdentity, attemptId)" in adapter
     assert "attachContactsChildren" in address_books
-    assert activity.index("for (addrBookAccount") < activity.index("lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS")
-    assert "statusIdentity = SyncStatusStore(context).identity(account, creationId)" in activity
-    assert "store.rebaseFutureLifecycle(statusIdentity" in activity
-    assert "saturatingAdd" in activity
-    assert activity.index("maintainLifecycle()") < activity.index("accountLoaderOverride?.let")
-    assert "scheduleLifecycleDeadlineFromStore" in activity
+    assert model.index("for (addrBookAccount") < model.index("lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS")
+    assert "statusIdentity = SyncStatusStore(context).identity(account, creationId)" in model
+    assert "store.rebaseFutureLifecycle(statusIdentity" in model
+    assert "saturatingAdd" in model
+    assert model.index("maintainLifecycle()") < model.index("accountLoaderOverride?.let")
+    assert "scheduleLifecycleDeadlineFromStore" in model
 
 
 def test_failed_contacts_admission_is_repaired_before_real_children_complete():
@@ -941,7 +942,7 @@ def test_no_event_runtime_boundary_uses_viewmodel_maintenance_not_direct_expiry(
     assert ".refresh()" not in method
     assert "rebaseFutureLifecycle" not in method
     assert "expireStale" not in method
-    assert ACTIVITY.read_text(encoding="utf-8").index("maintainLifecycle()") < ACTIVITY.read_text(encoding="utf-8").index("accountLoaderOverride?.let")
+    assert ACCOUNT_MODEL.read_text(encoding="utf-8").index("maintainLifecycle()") < ACCOUNT_MODEL.read_text(encoding="utf-8").index("accountLoaderOverride?.let")
 
 
 def test_runtime_ledgers_cover_review3_lifecycle_and_provider_evidence():
@@ -982,7 +983,7 @@ def test_android_bundle_correlation_evidence_runs_only_on_android_runtime():
 def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     store = STORE.read_text(encoding="utf-8")
     adapter = ADAPTER.read_text(encoding="utf-8")
-    activity = ACTIVITY.read_text(encoding="utf-8")
+    model = ACCOUNT_MODEL.read_text(encoding="utf-8")
     reducer = REDUCER.read_text(encoding="utf-8")
     strings = (ROOT / "android/app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
     runtime = (ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").read_text(encoding="utf-8")
@@ -996,8 +997,8 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert request_guard
     assert "if (input.permissionReady && input.pending)" in before_request
     assert "activeRequestId != null" not in before_request
-    assert "runDueLifecycleMaintenance(deadline)" in activity
-    assert "lastImmediateLifecycleDeadline" in activity
+    assert "runDueLifecycleMaintenance(deadline)" in model
+    assert "lastImmediateLifecycleDeadline" in model
     for text in (
         "Open account settings and choose Sign in again.",
         "Android sync configuration is incomplete for this service.",

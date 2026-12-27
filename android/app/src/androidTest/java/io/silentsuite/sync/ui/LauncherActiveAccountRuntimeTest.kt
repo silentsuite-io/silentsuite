@@ -244,8 +244,8 @@ class LauncherActiveAccountRuntimeTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             instrumentation.uiAutomation
                 .executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}").close()
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountActivity.AccountInfo() }
-        AccountActivity.billingStatusOverride = { _, _, _ ->
+        AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountInfo() }
+        AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
             io.silentsuite.sync.billing.BillingManager.SubscriptionStatus("active", null, null, null, null)
         }
         AccountActivity.syncRequestOverride = { _, _ -> }
@@ -257,8 +257,8 @@ class LauncherActiveAccountRuntimeTest {
             block(rows)
         } finally {
             ActiveAccountManager.afterExactSetCommitForTest = null
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
-            AccountActivity.billingStatusOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.billingStatusOverride = null
             AccountActivity.syncRequestOverride = null
             AccountActivity.syncActiveOverride = null
             AccountActivity.fingerprintLoaderOverride = null

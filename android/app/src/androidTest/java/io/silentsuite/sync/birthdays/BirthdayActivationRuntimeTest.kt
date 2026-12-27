@@ -48,6 +48,8 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.syncMainIdentity
 import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.AccountInfoViewModel
+import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.etebase.AddMemberFragment
 import io.silentsuite.sync.ui.etebase.CollectionActivity
@@ -1282,7 +1284,7 @@ class BirthdayActivationRuntimeTest {
         var uids = emptySet<String>()
         scenario.onActivity { activity ->
             val adapter = activity.listCalDAV?.adapter ?: return@onActivity
-            uids = (0 until adapter.count).map { (adapter.getItem(it) as AccountActivity.CollectionListItemInfo).uid }.toSet()
+            uids = (0 until adapter.count).map { (adapter.getItem(it) as CollectionListItemInfo).uid }.toSet()
         }
         return uids
     }
@@ -1314,7 +1316,7 @@ class BirthdayActivationRuntimeTest {
                     activity.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
                 val adapter = activity.listCalDAV!!.adapter
                 assertEquals("PREREQUISITE: the dashboard decoded every shown cached calendar through the stored session",
-                    shown, (0 until adapter.count).map { (adapter.getItem(it) as AccountActivity.CollectionListItemInfo).uid }.toSet())
+                    shown, (0 until adapter.count).map { (adapter.getItem(it) as CollectionListItemInfo).uid }.toSet())
                 val menu = activity.findViewById<Toolbar>(R.id.caldav_menu).menu
                 assertNotNull("PREREQUISITE: the Calendars menu is rendered with Create calendar", menu.findItem(R.id.create_calendar))
                 assertTrue("FEATURE_SETTINGS_ONLY: the Calendars menu offers no Birthdays action",
@@ -1387,12 +1389,12 @@ class BirthdayActivationRuntimeTest {
                     all[key]?.let { value -> value as? String ?: error("PREREQUISITE: the active-account preference $key is not a string") }
                 }
             }
-        val previousLoader = AccountActivity.AccountInfoViewModel.accountLoaderOverride
+        val previousLoader = AccountInfoViewModel.accountLoaderOverride
         val previousSyncActive = AccountActivity.syncActiveOverride
         val previousSyncRequest = AccountActivity.syncRequestOverride
         val previousCollectionLauncher = AccountActivity.collectionIntentLauncherOverride
         val previousPermissionRequest = AccountActivity.permissionRequestOverride
-        val previousBilling = AccountActivity.billingStatusOverride
+        val previousBilling = AccountInfoViewModel.billingStatusOverride
         var primary: Throwable? = null
         try {
             ContentResolver.setMasterSyncAutomatically(false)
@@ -1415,12 +1417,12 @@ class BirthdayActivationRuntimeTest {
             val cache = EtebaseLocalCache.getInstance(context, account.name)
             synchronized(cache) { published.sorted().map { colMgr.fetch(it) }.forEach { cache.collectionSet(colMgr, it) } }
             App.postLoginBootstrapSucceeded = true
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
             AccountActivity.syncActiveOverride = { false }
             AccountActivity.syncRequestOverride = { _, exact -> syncRequests += exact }
             AccountActivity.collectionIntentLauncherOverride = { }
             AccountActivity.permissionRequestOverride = { }
-            AccountActivity.billingStatusOverride = { _, _, _ -> BillingManager.SubscriptionStatus.unreachable() }
+            AccountInfoViewModel.billingStatusOverride = { _, _, _ -> BillingManager.SubscriptionStatus.unreachable() }
             assertEquals("PREREQUISITE: the account's stored username is the SDK user", username, AccountSettings(context, account).username())
             assertEquals("PREREQUISITE: the account holds the SDK user's session", session, AccountSettings(context, account).etebaseSession)
             assertTrue("PREREQUISITE: this exact account row is present", account in manager.getAccountsByType(account.type))
@@ -1449,12 +1451,12 @@ class BirthdayActivationRuntimeTest {
         }
         attempt { fake.releaseAll() }
         attempt {
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = previousLoader
+            AccountInfoViewModel.accountLoaderOverride = previousLoader
             AccountActivity.syncActiveOverride = previousSyncActive
             AccountActivity.syncRequestOverride = previousSyncRequest
             AccountActivity.collectionIntentLauncherOverride = previousCollectionLauncher
             AccountActivity.permissionRequestOverride = previousPermissionRequest
-            AccountActivity.billingStatusOverride = previousBilling
+            AccountInfoViewModel.billingStatusOverride = previousBilling
         }
         attempt { removeAccount(account) }
         attempt { removeAccount(other) }

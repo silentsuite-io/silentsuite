@@ -302,10 +302,10 @@ class PostLoginSetupRuntimeTest {
         check(ActiveAccountManager.setActiveAccount(context, sibling))
         val previousBootstrap=App.postLoginBootstrapSucceeded
         App.postLoginBootstrapSucceeded=true
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
+        AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
             check(exact == target)
             check(creationId == "target-generation")
-            AccountActivity.AccountInfo()
+            AccountInfo()
         }
         PostLoginSetupViewModel.inventoryOverride={ candidate ->
             check(candidate==target)
@@ -450,7 +450,7 @@ class PostLoginSetupRuntimeTest {
             restoreRegistry()
             runCatching { scenario?.close() }
             AccountActivity.permissionRequestOverride = previousPermissionRequestOverride
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
             PostLoginSetupViewModel.inventoryOverride=null
             App.postLoginBootstrapSucceeded=previousBootstrap
             val notificationRestore = notificationPreferences.edit()
