@@ -1,4 +1,62 @@
 {
+  "GuideChoice": {
+    "all": "All into one calendar",
+    "one": "Only one",
+    "source": "Source calendar",
+    "changed": "{count, plural, one {# matching event has different details.} other {# matching events have different details.}} Choose Add copies to keep both versions.",
+    "into": "Import into {name}",
+    "unavailable": "Sync your account and make sure you have an editable calendar before importing."
+  },
+  "GuidePicker": {
+    "matches": "{count, plural, one {# match} other {# matches}}",
+    "matchHelp": "Choose what to do with matching items.",
+    "question": "What should happen to the matches?",
+    "skip": "Skip",
+    "skipHelp": "Keep the existing items and import only new ones.",
+    "add": "Add copies",
+    "addHelp": "Keep both versions of each match.",
+    "update": "Update",
+    "updateHelp": "Replace matching items. Changes you made in SilentSuite will be lost.",
+    "replace": "Update and import",
+    "continue": "Continue",
+    "targets": "Updates will go to {names}.",
+    "choose": "Choose files",
+    "provider": "Import from {provider}",
+    "reading": "Reading from {provider}…",
+    "access": "SilentSuite keeps no access after import. You can remove the permission under <settings>third-party connections</settings>.",
+    "microsoft": "For Outlook.com and Microsoft 365. Work or school accounts may need admin approval. SilentSuite keeps no access after import. Remove the permission in <personal>app permissions</personal> (personal) or <work>My Apps</work> (work or school).",
+    "cancel": "Cancel",
+    "busy": "Importing…",
+    "progress": "Importing {saved} of {total}…",
+    "more": "…and {count} more",
+    "due": "Due {date}",
+    "noTitle": "Untitled",
+    "noName": "Unnamed contact",
+    "calendar": "Import into calendar",
+    "newCalendar": "Create new calendar",
+    "calendarName": "Calendar name",
+    "create": "Create",
+    "selectColor": "Select color {color}",
+    "colorFor": "Color for {name}",
+    "nameFor": "Calendar name for {name}",
+    "separate": "Create a calendar for each source",
+    "single": "Import all into one calendar",
+    "calendars": "Import into {count} calendars",
+    "events": "{count, plural, one {# event} other {# events}}",
+    "eventsFound": "{count, plural, one {# event found} other {# events found}}",
+    "eventsImport": "{count, plural, one {Import # event} other {Import # events}}",
+    "eventsDone": "{count, plural, one {# event imported} other {# events imported}}",
+    "contactsFound": "{count, plural, one {# contact found} other {# contacts found}}",
+    "contactsImport": "{count, plural, one {Import # contact} other {Import # contacts}}",
+    "contactsDone": "{count, plural, one {# contact imported} other {# contacts imported}}",
+    "tasksFound": "{count, plural, one {# task found} other {# tasks found}}",
+    "tasksImport": "{count, plural, one {Import # task} other {Import # tasks}}",
+    "tasksDone": "{count, plural, one {# task imported} other {# tasks imported}}"
+  },
+  "GuideLists": {
+    "destination": "Import into",
+    "unavailable": "Sync your lists and make one of your own lists editable, then try again."
+  },
   "ReleaseNotes": {
     "title": "What's new in {version}",
     "description": "Changes in this web release.",
@@ -57,6 +115,64 @@
     "failed": "Reload the page to try again.",
     "offline": "You're offline. Reconnect to load this list.",
     "retry": "Try again"
+  },
+  "ImportGuide": {
+    "title": "Get started",
+    "later": "Not now",
+    "close": "Close guide",
+    "start": "Guide me through importing my data",
+    "source": "Where is your calendar now?",
+    "intro": "Start with your events. Contacts and tasks come next.",
+    "phone": "On my Android phone",
+    "google": "Google",
+    "apple": "Apple",
+    "outlook": "Outlook",
+    "file": "I have a file",
+    "empty": "Start empty",
+    "android": "Continue on Android",
+    "scan": "Scan to install SilentSuite. Sign in with the same account. On your phone, open Settings → Account → Get started and choose what to copy.",
+    "install": "Android installation options",
+    "back": "Back",
+    "calendar": "Import your calendar",
+    "contacts": "Import your contacts",
+    "tasks": "Import your tasks",
+    "apps": "Your apps",
+    "copy": "This is a one-time copy. Your originals stay where they are.",
+    "calendarHelp": {
+      "google": "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below.",
+      "apple": "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
+      "outlook": "Use the Microsoft import option if available, or save your Outlook calendar as an .ics file and choose it below.",
+      "file": "Select the .ics files from your old calendar app."
+    },
+    "contactsHelp": {
+      "google": "In Google Contacts, export as vCard and choose the .vcf file below.",
+      "apple": "In Contacts on your Mac, select contacts and choose File → Export → Export vCard. Choose the .vcf file below.",
+      "outlook": "Use Microsoft import if available, or choose a vCard (.vcf). Outlook CSV files won’t work here.",
+      "file": "Choose a vCard (.vcf) from your contacts app."
+    },
+    "taskHelp": "Choose an .ics file containing tasks (VTODO) or a Todoist CSV export. Google Tasks JSON files aren’t supported.",
+    "saved": {
+      "calendar": "Events imported. Open your calendar and check the original dates.",
+      "contacts": "Contacts imported.",
+      "tasks": "Tasks imported."
+    },
+    "view": "Open calendar",
+    "continue": {
+      "calendar": "Continue to contacts",
+      "contacts": "Continue to tasks",
+      "tasks": "Set up your apps"
+    },
+    "skip": {
+      "calendar": "Skip to contacts",
+      "contacts": "Skip to tasks",
+      "tasks": "Skip to apps"
+    },
+    "appsHelp": "Use the same account on each device. Save new entries in SilentSuite to sync them.",
+    "phoneApps": "Android · Use your calendar and contacts apps",
+    "taskApps": "Tasks on Android · Set up Tasks.org",
+    "computer": "On your computer",
+    "bridge": "Use the browser or connect Thunderbird or Apple Calendar with SilentSuite Bridge.",
+    "finish": "Finish"
   },
   "Onboarding": {
     "connect": "Connect your phone or computer"

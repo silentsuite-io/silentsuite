@@ -1,3 +1,4 @@
+import { saveGuide, readGuide } from '@/app/lib/import-guide'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { recordImport } from '@/app/lib/onboarding-import'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -44,6 +45,18 @@ describe('OnboardingChecklist', () => {
     state.contacts = []
     state.tasks = []
     state.readOnly = false
+  })
+
+  it('resumes outstanding imports and closes only this account’s guide', () => {
+    saveGuide('sample-a', 'pending')
+    saveGuide('sample-b', 'pending')
+    render(<OnboardingChecklist />)
+    act(() => recordImport(1, 'calendar', 1))
+    expect(screen.queryByText('Import your calendar')).toBeNull()
+    expect(screen.getByText('Import your tasks')).toHaveAttribute('href', '/settings/import#guide-tasks')
+    fireEvent.click(screen.getByRole('button', { name: 'Close guide' }))
+    expect(readGuide('sample-a')).toBe('closed')
+    expect(readGuide('sample-b')).toBe('pending')
   })
 
   it('keeps optional mobile setup out of onboarding completion', () => {

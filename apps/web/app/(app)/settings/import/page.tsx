@@ -1,5 +1,6 @@
 'use client'
 
+import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { useState, useCallback } from 'react'
 import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
@@ -190,6 +191,10 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
 }
 
 export default function ImportPage() {
+  return <ImportGuideEntry manual><ImportForm /></ImportGuideEntry>
+}
+
+function ImportForm() {
   const epoch = getAccountEpoch()
   const [toasts, setToasts] = useState<Toast[]>([])
 

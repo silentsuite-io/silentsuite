@@ -1,5 +1,6 @@
 'use client'
 
+import { saveGuide, useGuideStatus } from '@/app/lib/import-guide'
 import { useState, useEffect } from 'react'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import {
@@ -53,6 +54,8 @@ export function OnboardingChecklist() {
   const [isOpen, setIsOpen] = useState(true)
   const [dismissed, setDismissed] = useState(false)
   const owner = useEtebaseStore((s) => s.accountFingerprint)
+  const guide = useGuideStatus(owner)
+  const g = useTranslations('ImportGuide')
   const [progress, setProgress] = useState<{ owner: typeof owner; items: Set<string> }>()
   const completedItems = progress?.owner === owner ? progress?.items : undefined
 
@@ -80,7 +83,25 @@ export function OnboardingChecklist() {
     } catch {}
   }
 
-  if (dismissed || readOnly) return null
+  if (readOnly || guide === 'closed') return null
+  if (guide === 'pending' && owner) {
+    return (
+      <section className="[body:has(#guide-title)_&]:hidden space-y-1 rounded-lg border border-[rgb(var(--border))] p-3 text-sm">
+        <div className="flex items-center justify-between">
+          <strong>{g('title')}</strong>
+          <button type="button" className="p-2" aria-label={g('close')} onClick={() => saveGuide(owner, 'closed')}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+        {(['calendar', 'contacts', 'tasks', 'apps'] as const).map(item =>
+          completedItems?.has('import-' + item) ? null : (
+            <a key={item} className="block py-2 text-[rgb(var(--primary-text))] underline"
+              href={'/settings/import#guide-' + (item === 'calendar' ? 'source' : item)}>{g(item)}</a>
+          ))}
+      </section>
+    )
+  }
+  if (dismissed) return null
 
   const items: ChecklistItem[] = [
     {

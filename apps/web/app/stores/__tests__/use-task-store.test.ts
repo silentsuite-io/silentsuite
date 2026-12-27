@@ -775,6 +775,15 @@ describe('C3a import-store contract: importTasks', () => {
     EtebaseRequest.default = originalRequest
   })
 
+  it('stops guided task uploads after a pause without queueing the remaining tasks', async () => {
+    const { collection, batches } = await installReferenceAccount('etebase.vtodo')
+    const inputs = Array.from({ length: 21 }, (_, i) => ({ title: String(i), listId: collection.uid }))
+    await expect(useTaskStore.getState().importTasks(inputs, undefined, undefined, () => batches.length === 0))
+      .rejects.toMatchObject({ saved: 20, unsaved: [20], uncertain: false })
+    expect(batches).toHaveLength(1)
+    expect(await getAll(queueGuard())).toEqual([])
+  })
+
   it('updates the matched revision in place and refuses a stale retry without queueing it', async () => {
     const { collection, serverItems } = await installReferenceAccount('etebase.vtodo')
     const listId = collection.uid

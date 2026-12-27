@@ -4,7 +4,7 @@ type Identified = Parameters<typeof itemKey>[0]
 
 const UNSAFE_UID = /[\u0000-\u001f\u007f]/
 
-async function sha256Hex(text: string): Promise<string> {
+export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }

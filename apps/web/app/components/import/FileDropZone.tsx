@@ -1,5 +1,6 @@
 'use client'
 
+import { useGuidePicker } from './GuidePicker'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useCallback, useRef, useState } from 'react'
 import { Upload, File as FileIcon } from 'lucide-react'
@@ -13,6 +14,7 @@ interface FileDropZoneProps {
 }
 
 export default function FileDropZone({ accept, onFiles, multiple = true, disabled = false }: FileDropZoneProps) {
+  const picker = useGuidePicker()
   const [isDragOver, setIsDragOver] = useState(false)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
@@ -74,10 +76,10 @@ export default function FileDropZone({ accept, onFiles, multiple = true, disable
         />
         <div className="text-center">
           <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-            {isIOSStore ? 'Choose files' : 'Drop files here or click to browse'}
+            {picker?.('choose') ?? (isIOSStore ? 'Choose files' : 'Drop files here or click to browse')}
           </p>
           <p className="mt-1 text-xs text-[rgb(var(--muted))]">
-            Accepted: {acceptExtensions}
+            {!picker && 'Accepted: '}{acceptExtensions}
           </p>
         </div>
       </button>

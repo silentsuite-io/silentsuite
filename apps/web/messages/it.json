@@ -1,4 +1,62 @@
 {
+  "GuideChoice": {
+    "all": "Tutti in un solo calendario",
+    "one": "Solo uno",
+    "source": "Calendario di origine",
+    "changed": "{count, plural, one {# evento corrispondente ha dettagli diversi.} other {# eventi corrispondenti hanno dettagli diversi.}} Aggiungi copie per conservare entrambe le versioni.",
+    "into": "Importa in {name}",
+    "unavailable": "Sincronizza il tuo account e verifica di avere un calendario modificabile prima di importare."
+  },
+  "GuidePicker": {
+    "matches": "{count, plural, one {# corrispondenza} other {# corrispondenze}}",
+    "matchHelp": "Questi elementi esistono già.",
+    "question": "Cosa vuoi fare con questi elementi?",
+    "skip": "Salta",
+    "skipHelp": "Importa solo gli elementi nuovi.",
+    "add": "Aggiungi copie",
+    "addHelp": "Conserva entrambe le versioni.",
+    "update": "Aggiorna",
+    "updateHelp": "Sostituisci gli elementi esistenti. Perderai le modifiche apportate in SilentSuite.",
+    "replace": "Aggiorna e importa",
+    "continue": "Continua",
+    "targets": "Gli aggiornamenti verranno salvati in {names}.",
+    "choose": "Scegli file",
+    "provider": "Importa da {provider}",
+    "reading": "Lettura da {provider}…",
+    "access": "Dopo l’importazione SilentSuite non mantiene l’accesso. Puoi revocare l’autorizzazione in <settings>Connessioni di terze parti</settings>.",
+    "microsoft": "Per Outlook.com e Microsoft 365. Per gli account aziendali o scolastici può servire l’approvazione di un amministratore. Dopo l’importazione SilentSuite non mantiene l’accesso. Puoi revocare il permesso in <personal>Autorizzazioni delle app</personal> (account personale) o <work>Le mie app</work> (lavoro o scuola).",
+    "cancel": "Annulla",
+    "busy": "Importazione…",
+    "progress": "Importazione ({saved} di {total})…",
+    "more": "…e altri {count}",
+    "due": "Scadenza {date}",
+    "noTitle": "Senza titolo",
+    "noName": "Contatto senza nome",
+    "calendar": "Calendario di destinazione",
+    "newCalendar": "Crea calendario",
+    "calendarName": "Nome del calendario",
+    "create": "Crea",
+    "selectColor": "Scegli il colore {color}",
+    "colorFor": "Colore per {name}",
+    "nameFor": "Nome del calendario per {name}",
+    "separate": "Crea un calendario per ogni origine",
+    "single": "Importa tutto in un calendario",
+    "calendars": "Importa in {count} calendari",
+    "events": "{count, plural, one {# evento} other {# eventi}}",
+    "eventsFound": "{count, plural, one {# evento trovato} other {# eventi trovati}}",
+    "eventsImport": "{count, plural, one {Importa # evento} other {Importa # eventi}}",
+    "eventsDone": "{count, plural, one {# evento importato} other {# eventi importati}}",
+    "contactsFound": "{count, plural, one {# contatto trovato} other {# contatti trovati}}",
+    "contactsImport": "{count, plural, one {Importa # contatto} other {Importa # contatti}}",
+    "contactsDone": "{count, plural, one {# contatto importato} other {# contatti importati}}",
+    "tasksFound": "{count, plural, one {# attività trovata} other {# attività trovate}}",
+    "tasksImport": "Importa {count} attività",
+    "tasksDone": "{count, plural, one {# attività importata} other {# attività importate}}"
+  },
+  "GuideLists": {
+    "destination": "Importa in",
+    "unavailable": "Sincronizza le liste e rendi modificabile una delle tue liste, poi riprova."
+  },
   "ReleaseNotes": {
     "title": "Novità della versione {version}",
     "description": "Novità della versione web.",
@@ -57,6 +115,64 @@
     "failed": "Ricarica la pagina per riprovare.",
     "offline": "Sei offline. Riconnettiti per caricare questo elenco.",
     "retry": "Riprova"
+  },
+  "ImportGuide": {
+    "title": "Primi passi",
+    "later": "Non ora",
+    "close": "Chiudi guida",
+    "start": "Guidami nell’importazione",
+    "source": "Dove si trova il tuo calendario?",
+    "intro": "Inizia dagli eventi. Poi passerai ai contatti e alle attività.",
+    "phone": "Sul mio telefono Android",
+    "google": "Google",
+    "apple": "Apple",
+    "outlook": "Outlook",
+    "file": "Ho un file",
+    "empty": "Inizia senza dati",
+    "android": "Continua su Android",
+    "scan": "Scansiona il codice per installare SilentSuite. Accedi con lo stesso account. Sul telefono, apri Impostazioni → Account → Per iniziare e scegli cosa copiare.",
+    "install": "Opzioni di installazione per Android",
+    "back": "Indietro",
+    "calendar": "Importa il calendario",
+    "contacts": "Importa i contatti",
+    "tasks": "Importa le attività",
+    "apps": "Le tue app",
+    "copy": "È una copia unica. Gli originali rimangono dove sono.",
+    "calendarHelp": {
+      "google": "In Google Calendar, apri Impostazioni → Importazione ed esportazione → Esporta. Estrai i file .ics dallo ZIP e selezionali qui sotto.",
+      "apple": "Sul Mac, seleziona un calendario in Calendario, scegli File → Esporta → Esporta e seleziona il file .ics qui sotto.",
+      "outlook": "Usa l’importazione da Microsoft se disponibile, oppure salva il calendario di Outlook come file .ics e selezionalo qui sotto.",
+      "file": "Seleziona i file .ics della tua vecchia app di calendario."
+    },
+    "contactsHelp": {
+      "google": "Esporta i contatti da Contatti Google come vCard e seleziona il file .vcf qui sotto.",
+      "apple": "In Contatti sul Mac, scegli i contatti e poi File → Esporta → Esporta vCard. Seleziona il file .vcf qui sotto.",
+      "outlook": "Usa l’importazione da Microsoft se disponibile o scegli una vCard (.vcf). I file CSV di Outlook non sono supportati.",
+      "file": "Scegli una vCard (.vcf) dalla tua app dei contatti."
+    },
+    "taskHelp": "Scegli un file .ics con attività (VTODO) o un CSV esportato da Todoist. I file JSON di Google Tasks non sono supportati.",
+    "saved": {
+      "calendar": "Eventi importati. Controlla le date originali nel calendario.",
+      "contacts": "Contatti importati.",
+      "tasks": "Attività importate."
+    },
+    "view": "Apri calendario",
+    "continue": {
+      "calendar": "Continua con i contatti",
+      "contacts": "Continua con le attività",
+      "tasks": "Configura le app"
+    },
+    "skip": {
+      "calendar": "Passa ai contatti",
+      "contacts": "Passa alle attività",
+      "tasks": "Passa alle app"
+    },
+    "appsHelp": "Usa lo stesso account su ogni dispositivo. Salva le nuove voci in SilentSuite per sincronizzarle.",
+    "phoneApps": "Android · Usa le tue app di calendario e contatti",
+    "taskApps": "Attività su Android · Configura Tasks.org",
+    "computer": "Sul computer",
+    "bridge": "Usa il browser o collega Thunderbird o Calendario di Apple con SilentSuite Bridge.",
+    "finish": "Fine"
   },
   "Onboarding": {
     "connect": "Collega il telefono o il computer"

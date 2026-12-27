@@ -26,6 +26,7 @@ import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
 import { clearIOSReminders } from '@/app/lib/ios-reminders'
 import { isIOSStore } from '@/app/lib/ios-store'
+import { markNewSignup } from '@/app/lib/import-guide'
 import { iosOfflinePrefix, offlineGeneration } from '@/app/lib/offline-generation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import {
@@ -177,7 +178,7 @@ function tupleForIdentity(previous: User | null, nextId: string | undefined) {
 }
 
 /** The informational notice, its expiry claim and the ended wording belong to one account generation. */
-const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null, freeOffer: null }
+const clearedAccountNotice = { legacyPlanConfirmed: false, hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null, freeOffer: null }
 
 /**
  * One expiry refresh for an account generation and trial-end instant. `readSequence` is the
@@ -217,6 +218,7 @@ interface AuthState {
   signupRecoveryDurability: 'none' | 'memory-only' | 'persisted'
   /** Published together with hostedAccess as one tuple. */
   hostedPlan: HostedPlan
+  legacyPlanConfirmed: boolean
   subscriptionStatus: string | null
   hostedAccess: HostedAccess | null
   /** Informational only; published by an owned read and cleared on every reset or owned failure. */
@@ -247,7 +249,7 @@ interface AuthState {
   /** Restore only session authority for an already completed signup receipt. */
   recoverCompletedSignupSession: (password?: string) => Promise<void>
   /** Call after the entire signup flow (including payment + vault) to finalize authentication. */
-  completeSignup: () => void
+  completeSignup: (openWorkspace?: boolean) => void
   login: (
     email: string, password: string, serverUrl?: string, rememberDevice?: boolean,
     /** A session the Android account handed to its empty web home, instead of signing in. */
@@ -2418,6 +2420,7 @@ async function readSubscription(
       set({
         subscriptionStatus: data.status,
         hostedPlan: parseHostedPlan(data.hostedPlan),
+        legacyPlanConfirmed: data.hostedPlan == null && (data.status === 'active' || data.status === 'trialing'),
         hostedAccess: parseHostedAccess(data.hostedAccess),
         accountNotice: data.hostedPlan === 'free' ? null : parseAccountNotice(data.accountNotice),
         accountNoticeCheckedAt: Date.now(),
@@ -3372,7 +3375,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   }),
 
-  completeSignup: () => {
+  completeSignup: (openWorkspace = false) => {
     const pending = get().pendingSignup
     if (!pending?.provisionedUser) {
       logger.warn('completeSignup called without provisioned data')
@@ -3404,6 +3407,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     // A restore whose reset failed before this signup can have left the names held: its choices are saved from here on.
     releaseOwnedPreferences(pending.provisionedUser.id)
+    if (openWorkspace && !isAndroidBundle && !isIOSStore && !isDesktopBundle) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
     set({
       user: {
         id: pending.provisionedUser.id,
@@ -4288,6 +4292,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isAuthenticated: true,
         subscriptionStatus: subData.status,
         hostedPlan: parseHostedPlan(subData.hostedPlan),
+        legacyPlanConfirmed: subData.hostedPlan == null && (subData.status === 'active' || subData.status === 'trialing'),
         hostedAccess: parseHostedAccess(subData.hostedAccess),
         accountNotice: subData.hostedPlan === 'free' ? null : parseAccountNotice(subData.accountNotice),
         accountNoticeCheckedAt: Date.now(),
