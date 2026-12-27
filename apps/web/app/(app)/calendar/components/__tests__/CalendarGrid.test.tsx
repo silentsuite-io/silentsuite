@@ -792,6 +792,26 @@ describe('CalendarGrid timed-event integration', () => {
     }
   })
 
+  it('prevents native scrolling only while a long-press move is active', () => {
+    vi.useFakeTimers()
+    try {
+      const { target } = renderGestureHarness(false)
+      const finger = (clientY: number) => ({ clientX: 20, clientY, target })
+      const move = (y: number) => fireEvent.touchMove(target, { cancelable: true, touches: [finger(y)] })
+
+      fireEvent.touchStart(target, { touches: [finger(400)] })
+      expect(move(398)).toBe(true)
+      act(() => vi.advanceTimersByTime(500))
+      expect(move(300)).toBe(false)
+      expect(move(500)).toBe(false)
+      fireEvent.touchCancel(target, { changedTouches: [finger(500)] })
+      expect(move(400)).toBe(true)
+      expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a slow scroll that starts on an event never arms the long-press drag', () => {
     vi.useFakeTimers()
     try {
