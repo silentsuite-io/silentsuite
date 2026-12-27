@@ -136,7 +136,7 @@ describe('BottomNav', () => {
     renderWithIntl(<>{drawer}<AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/', '/settings/android/#system-sync'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
     expect(nav.replace).not.toHaveBeenCalled()
   })

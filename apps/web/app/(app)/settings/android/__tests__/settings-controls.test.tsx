@@ -276,7 +276,9 @@ describe('Android Settings', () => {
 
   it('waits for resume before refreshing after opening the sync overview', async () => {
     const bridge = repairBridge(() => healthy)
-    fireEvent.click(await screen.findByRole('button', { name: 'Sync overview' }))
+    const overview = await screen.findByRole('button', { name: 'Sync overview' })
+    await waitFor(() => expect(overview).toBeEnabled())
+    fireEvent.click(overview)
     const request = bridge.commands.at(-1)!
     expect(request.operation).toBe('openSyncOverview')
     const count = bridge.commands.length
