@@ -22,7 +22,8 @@ _SPECIAL = tuple(map(ipaddress.ip_network, (
     "192.0.0.0/24", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48",
     "2001::/23", "2002::/16", "3fff::/20", "fec0::/10",
 )))
-_RESERVED_ESCAPE = re.compile(r"%(?:21|24|26|27|28|29|2A|2B|2C|3A|3D|40)")
+# Nextcloud can list a plus as %2b. Match either hex case and keep the original leaf.
+_RESERVED_ESCAPE = re.compile(r"%(?:21|24|26|27|28|29|2A|2B|2C|3A|3D|40)", re.I | re.ASCII)
 
 
 def member_url(value, origin, collection, *, allow_collection=False):
