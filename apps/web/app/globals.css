@@ -837,6 +837,29 @@
 /* ---------------------------------------------------------------------------
    17. MOBILE MULTI-DAY GRID – readable swipeable columns
    --------------------------------------------------------------------------- */
+/* Schedule-X draws a second frame inside the wrapper, plus a rule on every week. */
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__calendar {
+  border: 0;
+  border-radius: 0;
+  --sx-color-outline: rgb(var(--border) / max(0.35, var(--line-alpha-floor)));
+}
+
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__month-grid-week {
+  border-top: 0;
+}
+
+:root :is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx-silentsuite-calendar .sx__month-grid-day {
+  border-width: 0;
+}
+
+:root :is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx-silentsuite-calendar .sx__month-grid-day + .sx__month-grid-day {
+  border-inline-start-width: 1px;
+}
+
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__month-grid-week + .sx__month-grid-week {
+  border-top: 1px solid var(--sx-color-outline);
+}
+
 @media (max-width: 767px) {
   /* A phone month cell has room for a title or a time. Tapping the event shows both. */
   .mobile-calendar-grid-scroll .sx__month-grid-event-time {
@@ -1017,6 +1040,28 @@ body.is-drag-moving * {
   }
 }
 
+html[data-android-insets] {
+  --bottom-nav-height: var(--android-bottom, 0px);
+}
+
+@media (min-width: 768px) {
+  main[data-android-shell] {
+    padding-bottom: max(1rem, var(--android-bottom, 0px));
+  }
+}
+
+/* Let rows scroll under the system controls, with space after the last row.
+   Detail panes and editors still use the shell's own bottom padding. */
+@media (max-width: 767px) {
+  main[data-android-shell]:has(.android-scroll-tail:not(.hidden, .hidden *)) {
+    padding-bottom: 0;
+  }
+
+  [data-android-shell] .android-scroll-tail {
+    padding-bottom: max(0.5rem, var(--android-bottom, env(safe-area-inset-bottom)));
+  }
+}
+
 /* Below md the calendar's add button (h-14, FloatingAddButton.tsx) sits just above
    the nav, so the toast stack goes above the button instead of over it. */
 @media not all and (min-width: 768px) {
@@ -1024,7 +1069,7 @@ body.is-drag-moving * {
     bottom: max(9rem, calc(var(--bottom-nav-height, 0px) + 5rem));
   }
   body:has([data-android-shell] [data-floating-add]) [data-toast-stack] {
-    bottom: calc(5rem + env(safe-area-inset-bottom));
+    bottom: calc(5rem + var(--android-bottom, env(safe-area-inset-bottom)));
   }
 }
 
@@ -1096,5 +1141,25 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
   [data-android-settings] input[role="switch"],
   [data-android-settings] input[role="switch"]::before {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .android-drawer {
+    transform: translateX(-110%);
+    transition: transform 200ms ease-out;
+  }
+
+  .android-drawer.drawer-visible {
+    transform: translateX(0);
+  }
+
+  .android-drawer::backdrop {
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+  }
+
+  .android-drawer.drawer-visible::backdrop {
+    opacity: 1;
   }
 }

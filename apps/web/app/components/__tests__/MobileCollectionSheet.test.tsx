@@ -100,9 +100,9 @@ describe('MobileCollectionSheet', () => {
     expect(backdrop.className).toContain('z-[60]')
     // The safe-area padding sits on the scrolling body, so the last row clears the home indicator.
     const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')
-    expect(scroller?.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    expect(scroller?.className).toContain('pb-[var(--android-bottom,env(safe-area-inset-bottom))]')
     // ...and only there: the sheet itself no longer scrolls, so it carries no bottom padding of its own.
-    expect(sheet.className).not.toContain('pb-[env(safe-area-inset-bottom)]')
+    expect(sheet.className).not.toContain('pb-[var(--android-bottom,env(safe-area-inset-bottom))]')
     // vh is the baseline; dvh only where the engine supports it, so older engines still get a height cap.
     expect(sheet.className).toContain('max-h-[80vh]')
     expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[80dvh]')

@@ -289,7 +289,7 @@ export function TaskDatePicker({
             role="dialog"
             aria-label={`${t('openCalendar')}: ${fieldLabel}`}
             style={panelStyle}
-            className="fixed z-[71] max-h-[calc(100dvh-1rem)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+            className="fixed z-[71] max-h-[calc(100dvh-1rem)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,var(--android-bottom,env(safe-area-inset-bottom)))]"
           >
             <div className="flex items-center gap-1.5">
               <button

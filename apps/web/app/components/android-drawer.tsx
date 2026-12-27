@@ -47,32 +47,57 @@ export function AndroidDrawer({ email, close, signOut }: {
   const dialog = useRef<HTMLDialogElement>(null)
   // Rewind the drawer's history entry before navigating, just like Android search.
   const destination = useRef<string | null>(null)
-  useAndroidOverlayBack(true, () => {
+  const closing = useRef(false)
+  const touch = useRef<{ x: number, y: number } | null>(null)
+
+  async function dismiss() {
+    const node = dialog.current
+    if (!node || closing.current) return
+    closing.current = true
+    node.classList.remove('drawer-visible')
+    // Keep the modal (including its focus trap) mounted through the exit transition.
+    const slide = node.getAnimations?.().find(animation => 'transitionProperty' in animation && animation.transitionProperty === 'transform')
+    if (slide) await slide.finished.catch(() => {})
+    if (!node.isConnected) return
     close()
     if (destination.current) router.push(destination.current)
-  })
+  }
+  useAndroidOverlayBack(true, dismiss)
   useEffect(() => {
     const node = dialog.current!
     if (node.showModal) node.showModal()
     else node.open = true
+    // Establish the offscreen position before starting the transition.
+    node.getBoundingClientRect()
+    node.classList.add('drawer-visible')
     return () => node.close?.()
   }, [])
 
   function navigate(event: React.MouseEvent<HTMLAnchorElement>) {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    if (destination.current) return
+    if (closing.current || destination.current) return
     destination.current = event.currentTarget.getAttribute('href')
     window.history.back()
   }
 
-  // The backdrop fades to the page color, not black: Android's system bars lie outside the web
-  // page and keep that color, so a dark backdrop would leave a band above and below it.
   return (
-    <dialog ref={dialog} onCancel={close} aria-label={t('mobileNavigation')}
-      onClick={event => { if (event.target === event.currentTarget) close() }}
-      className="m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
-      <div className="flex min-h-full flex-col px-3 pb-4 pt-2">
+    <dialog ref={dialog} onCancel={event => { event.preventDefault(); void dismiss() }}
+      onTouchStart={event => {
+        const point = event.touches[0]
+        touch.current = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null
+      }}
+      onTouchEnd={event => {
+        const start = touch.current
+        const end = event.changedTouches[0]
+        touch.current = null
+        if (!start || !end) return
+        const distance = start.x - end.clientX
+        if (distance > 56 && distance > Math.abs(start.y - end.clientY) * 2) void dismiss()
+      }} aria-label={t('mobileNavigation')}
+      onClick={event => { if (event.target === event.currentTarget) void dismiss() }}
+      className="android-drawer m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
+      <div className="flex min-h-full flex-col px-3 pb-[calc(1rem+var(--android-bottom,0px))] pt-2">
         <div className="mb-3 flex items-center gap-3 border-b border-[rgb(var(--border))] pb-3 pl-2 pt-1">
           <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[rgb(var(--primary))]/35 bg-[rgb(var(--primary))]/15 text-base font-bold text-[rgb(var(--primary-text))]">
             {email?.trim().charAt(0).toUpperCase() || 'S'}
@@ -81,7 +106,7 @@ export function AndroidDrawer({ email, close, signOut }: {
             <div className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">SilentSuite.io</div>
             {email && <bdi className="block truncate text-xs text-[rgb(var(--muted))]">{email}</bdi>}
           </div>
-          <button type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" aria-label={t('closeMenu')} onClick={close}>
+          <button type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" aria-label={t('closeMenu')} onClick={dismiss}>
             <X size={18} />
           </button>
         </div>
@@ -108,7 +133,7 @@ export function AndroidDrawer({ email, close, signOut }: {
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
         </a>
         <div className="mt-auto border-t border-[rgb(var(--border))] pt-2">
-          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={() => { close(); signOut() }}>
+          <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={() => { void dismiss(); signOut() }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}
           </button>
         </div>
