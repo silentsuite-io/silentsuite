@@ -163,7 +163,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
             key={event.id}
             type="button"
             onClick={() => onEventClick?.(event.masterId, event.instanceDate)}
-            className={`w-full text-left rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 transition-colors hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+            className={`w-full min-h-[48px] text-left rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5 transition-colors motion-reduce:transition-none hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
               mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
             }`}
           >
@@ -175,18 +175,18 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-sm font-medium text-[rgb(var(--foreground))] truncate">
+                  <p className="text-sm font-medium text-[rgb(var(--foreground))] break-words">
                     {event.title}
                   </p>
                   {typeof mode === 'number' && (
-                    <span className="shrink-0 text-xs text-[rgb(var(--muted))]">
+                    <span className="shrink-0 text-xs font-medium tabular-nums text-[rgb(var(--muted))]">
                       {event.startDate.toLocaleDateString(formatLocale(locale), {
                         weekday: 'short', month: 'short', day: 'numeric', timeZone: event.allDay ? undefined : userTz,
                       })}
                     </span>
                   )}
                   {mode === 'upcoming' && (
-                    <span className="shrink-0 text-xs text-[rgb(var(--muted))]">
+                    <span className="shrink-0 text-xs font-medium tabular-nums text-[rgb(var(--muted))]">
                       {formatAgendaDate(event.startDate, currentDate, userTz, event.allDay, locale, { today: t('today'), tomorrow: t('tomorrow') })}
                     </span>
                   )}

@@ -1455,15 +1455,15 @@ export function EventDialog({
 
   const canSave = title.trim().length > 0 && !startDateError && !endDateError
   const datePlaceholder = dateFormatExample(dateFormat)
-  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
   // Buttons ring for keyboard focus only; fields keep their ring on any focus.
-  const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
-  const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
-  const compactFieldClass = `min-h-10 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
+  const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
+  const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
+  const compactFieldClass = `min-h-10 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`
   const disabledClass = !canWrite ? 'opacity-60 cursor-not-allowed' : ''
   const sectionClass = 'rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/55 p-4 shadow-sm shadow-black/5 dark:bg-white/[0.03]'
   const sectionTitleClass = 'text-[11px] font-semibold uppercase tracking-[0.16em] text-[rgb(var(--muted))]'
-  const iconClass = 'h-4 w-4 shrink-0 text-emerald-500/80'
+  const iconClass = 'h-4 w-4 shrink-0 text-[rgb(var(--primary-text))]'
 
   if (typeof document === 'undefined') return null
 
@@ -1518,7 +1518,7 @@ export function EventDialog({
               <button
                 onClick={() => void handleSave()}
                 disabled={!canSave || saving || !canWrite}
-                className={`shrink-0 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-emerald-950/20 transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
+                className={`shrink-0 rounded-full bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-black/15 transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
                 title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable ? te('calendarReadOnly') : undefined}
               >
                 {saving ? te('saving') : te('done')}
@@ -1667,7 +1667,7 @@ export function EventDialog({
                           className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${buttonFocusRing} ${
                             selectedCalendarId === cal.id
                               ? 'border-transparent text-white shadow-sm shadow-black/10'
-                              : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--muted))] hover:border-emerald-500/40 hover:text-[rgb(var(--foreground))]'
+                              : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 hover:text-[rgb(var(--foreground))]'
                           }`}
                           style={selectedCalendarId === cal.id ? { backgroundColor: cal.color } : undefined}
                         >
@@ -1690,13 +1690,13 @@ export function EventDialog({
                     <Clock className={iconClass} />
                     <span className={sectionTitleClass}>{te('schedule')}</span>
                   </div>
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[rgb(var(--border))] bg-[rgb(var(--background))]/70 px-3 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:border-emerald-500/40">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[rgb(var(--border))] bg-[rgb(var(--background))]/70 px-3 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:border-[rgb(var(--primary))]/50">
                     <input
                       type="checkbox"
                       checked={allDay}
                       onChange={handleAllDayToggle}
                       disabled={!canWrite || isConnected}
-                      className={`h-4 w-4 rounded border-[rgb(var(--border))] accent-emerald-500 ${disabledClass}`}
+                      className={`h-4 w-4 rounded border-[rgb(var(--border))] accent-[rgb(var(--primary-strong))] ${disabledClass}`}
                     />
                     {te('allDay')}
                   </label>
@@ -1851,7 +1851,7 @@ export function EventDialog({
                         const value = allDay ? switchAllDay('15', true) : '15'
                         setAlarms((prev) => [...prev, { value, initial: value }])
                       }}
-                      className={`rounded-full border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 ${buttonFocusRing}`}
+                      className={`rounded-full border border-[rgb(var(--primary))]/40 px-3 py-1.5 text-xs font-semibold text-[rgb(var(--primary-text))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary))]/10 ${buttonFocusRing}`}
                     >
                       {tr('add')}
                     </button>
