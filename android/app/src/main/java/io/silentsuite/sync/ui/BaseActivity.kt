@@ -16,6 +16,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -65,6 +66,13 @@ open class BaseActivity : AppCompatActivity() {
             applyReadableSystemBars()
         }
 
+    protected var webSearchOpen = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyReadableSystemBars()
+        }
+
     // Only pages that reserve their own scroll tail and floating controls can draw under navigation.
     protected var webHandlesBottomBar = false
         set(value) {
@@ -89,7 +97,11 @@ open class BaseActivity : AppCompatActivity() {
     private fun applyReadableSystemBars() {
         val webDark = webDarkTheme
         // The bars take the page's exact colour: plain white beside the off-white page shows as a band.
-        val pageColor = ContextCompat.getColor(webDark?.let(::pageColors) ?: this, R.color.semantic_background)
+        val background = ContextCompat.getColor(webDark?.let(::pageColors) ?: this, R.color.semantic_background)
+        // Continue the search dialog's 60% black backdrop across the native margins.
+        val pageColor = if (webSearchOpen) ColorUtils.compositeColors(Color.argb(153, 0, 0, 0), background)
+            else background
+        val useLightIcons = webDark == true || webSearchOpen
         val statusColor = if (webDark != null || statusBarMatchesPage) pageColor
             else ContextCompat.getColor(this, R.color.semantic_system_bar)
         val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -100,12 +112,11 @@ open class BaseActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        if (webDark != null) window.navigationBarDividerColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 35) {
             window.setNavigationBarContrastEnforced(false)
             installSystemBarScrims(statusColor, pageColor)
         } else if (webDark != null) {
-            fun style(color: Int) = if (webDark) SystemBarStyle.dark(color)
+            fun style(color: Int) = if (useLightIcons) SystemBarStyle.dark(color)
                 else SystemBarStyle.light(color, color)
             enableEdgeToEdge(style(statusColor), style(if (webHandlesBottomBar) Color.TRANSPARENT else pageColor))
         }
@@ -116,8 +127,8 @@ open class BaseActivity : AppCompatActivity() {
                 else isAppearanceLightStatusBars = false
                 isAppearanceLightNavigationBars = !nightMode
             } else {
-                isAppearanceLightStatusBars = !webDark
-                isAppearanceLightNavigationBars = !webDark
+                isAppearanceLightStatusBars = !useLightIcons
+                isAppearanceLightNavigationBars = !useLightIcons
             }
         }
     }

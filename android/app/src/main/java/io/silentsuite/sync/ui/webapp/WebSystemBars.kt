@@ -15,6 +15,7 @@ internal object WebSystemBars {
         view: WebView,
         bundle: WebAppBundle,
         onInsets: (Boolean) -> Unit = {},
+        onSearch: (Boolean) -> Unit = {},
         onTheme: (Boolean) -> Unit,
     ) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
@@ -26,6 +27,8 @@ internal object WebSystemBars {
                     "light" -> onTheme(false)
                     "insets:1" -> onInsets(true)
                     "insets:0" -> onInsets(false)
+                    "search:1" -> onSearch(true)
+                    "search:0" -> onSearch(false)
                 }
             }
         }
@@ -55,7 +58,10 @@ internal object WebSystemBars {
                     bars.postMessage(enabled ? 'insets:1' : 'insets:0');
                 };
                 new MutationObserver(updateInsets).observe(root, {attributeFilter: ['data-android-insets']});
+                const updateSearch = () => bars.postMessage(root.dataset.androidSearch === '1' ? 'search:1' : 'search:0');
+                new MutationObserver(updateSearch).observe(root, {attributeFilter: ['data-android-search']});
                 bars.observing = true;
+                updateSearch();
                 updateInsets();
                 update();
             })();

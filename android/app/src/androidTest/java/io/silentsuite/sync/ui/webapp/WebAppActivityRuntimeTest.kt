@@ -1812,6 +1812,10 @@ class WebAppActivityRuntimeTest {
 
                 evaluate(scenario, "document.documentElement.dataset.androidInsets = '1'")
                 awaitWebBars(scenario, dark = false, overlay = true)
+                evaluate(scenario, "document.documentElement.dataset.androidSearch = '1'")
+                awaitWebBars(scenario, dark = false, overlay = true, search = true)
+                evaluate(scenario, "delete document.documentElement.dataset.androidSearch")
+                awaitWebBars(scenario, dark = false, overlay = true)
                 evaluate(scenario, "document.documentElement.classList.add('dark'); true")
                 awaitWebBars(scenario, dark = true, overlay = true)
                 evaluate(scenario, "delete document.documentElement.dataset.androidInsets")
@@ -1821,15 +1825,23 @@ class WebAppActivityRuntimeTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun awaitWebBars(scenario: ActivityScenario<WebAppActivity>, dark: Boolean, overlay: Boolean = false) {
-        await("web bars, icons and bottom inset, dark=$dark overlay=$overlay") {
+    private fun awaitWebBars(
+        scenario: ActivityScenario<WebAppActivity>,
+        dark: Boolean,
+        overlay: Boolean = false,
+        search: Boolean = false,
+    ) {
+        await("web bars, icons and bottom inset, dark=$dark overlay=$overlay search=$search") {
             var matches = false
             var overlap = 0
             scenario.onActivity { activity ->
                 val window = activity.window
                 val decor = window.decorView
                 val icons = WindowCompat.getInsetsController(window, decor)
-                val color = activity.pageColors(dark).getColor(R.color.semantic_background)
+                val page = activity.pageColors(dark).getColor(R.color.semantic_background)
+                val color = if (search) Color.rgb(
+                    Color.red(page) * 2 / 5, Color.green(page) * 2 / 5, Color.blue(page) * 2 / 5,
+                ) else page
                 val navColor = if (overlay) Color.TRANSPARENT else color
                 val insets = ViewCompat.getRootWindowInsets(decor) ?: return@onActivity
                 val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -1849,8 +1861,9 @@ class WebAppActivityRuntimeTest {
                         }
                     }
                 } else window.statusBarColor == color && window.navigationBarColor == navColor
-                matches = colorsMatch && icons.isAppearanceLightStatusBars == !dark &&
-                    icons.isAppearanceLightNavigationBars == !dark
+                val darkIcons = !dark && !search
+                matches = colorsMatch && icons.isAppearanceLightStatusBars == darkIcons &&
+                    icons.isAppearanceLightNavigationBars == darkIcons
             }
             if (!matches) return@await null
             val css = "document.documentElement.style.getPropertyValue('--android-bottom')"

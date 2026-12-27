@@ -333,6 +333,8 @@ class WebAppActivity : BaseActivity() {
                     if (!enabled) lastBottomInset = null
                     webHandlesBottomBar = enabled
                 }
+            }, onSearch = { open ->
+                if (webView === view) webSearchOpen = open
             }) { dark ->
                 if (webView === view) applyPageTheme(dark)
             }
@@ -413,6 +415,7 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                webSearchOpen = false
                 webHandlesBottomBar = false
                 lastBottomInset = null
                 pageFailed = false
