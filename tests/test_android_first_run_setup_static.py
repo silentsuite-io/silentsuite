@@ -64,13 +64,17 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
         launch,
     )
     assert "val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)" in launch
+    # Neither the web home nor recovery may cover an interrupted sign-out review.
     assert re.search(
         r"if \(savedInstanceState == null && webDestination == null && !deviceSignOut &&\s*"
-        r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\) &&\s*"
-        r"WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
+        r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\)\)\s*\{\s*"
+        r"if \(WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
         r"intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) && "
         r"intent\.data == null\)\)"
-        r"\s*\{\s*finish\(\)\s*return\s*\}",
+        r"\s*\{\s*finish\(\)\s*return\s*\}\s*"
+        r"WebHome\.recoveryReason\(this, selectedRow\)\?\.let\s*\{\s*reason ->\s*"
+        r"startActivity\(WebRecoveryActivity\.newIntent\(this, selectedRow, reason\)\)\s*"
+        r"finish\(\)\s*return\s*\}\s*\}",
         launch,
     )
     web = source(JAVA / "ui/webapp/WebAppActivity.kt")
