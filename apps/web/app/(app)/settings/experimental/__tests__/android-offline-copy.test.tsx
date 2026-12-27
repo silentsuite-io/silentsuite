@@ -6,6 +6,7 @@ import { AndroidHomePolicy } from '@/app/components/android-home-policy'
 import { ProtectedRoute } from '@/app/components/protected-route'
 import { establishLogoutGeneration } from '@/app/lib/account-epoch'
 import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
+import { androidCalendarsEnabled } from '@/app/lib/hosted-caldav/android'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import * as cache from '@/app/lib/data-cache'
 import { admitOfflineCopy, canOfferOfflineCopy } from '@/app/lib/offline-admission'
@@ -61,6 +62,15 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   await secureClear()
+})
+
+it('admits provider connections only for the bound account without a system calendar opt-in', async () => {
+  const view = start()
+  await screen.findByRole('switch', { name: 'Keep an offline copy on this device' })
+  expect(androidCalendarsEnabled('fingerprint')).toBe(true)
+  expect(androidCalendarsEnabled('another-account')).toBe(false)
+  view.unmount()
+  expect(androidCalendarsEnabled('fingerprint')).toBe(false)
 })
 
 it('requires a current native web home and a remembered session', async () => {

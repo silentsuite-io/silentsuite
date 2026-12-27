@@ -24,6 +24,10 @@ const setTheme = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 vi.mock('next-themes', () => ({ useTheme: () => ({ theme: 'system', setTheme }) }))
 
+vi.mock('@/app/lib/hosted-caldav/settings', () => ({
+  ConnectedCalendarsSetting: () => <h2>Connected calendars</h2>,
+}))
+
 const build = vi.hoisted(() => ({ android: true }))
 vi.mock('@/app/lib/android-bundle', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
@@ -276,6 +280,23 @@ describe('Android Settings', () => {
     expect(bridge.commands.filter(c => c.operation === 'installTasksOrg')).toHaveLength(1)
   })
 
+  it.each([false, true])('preserves device sync choice %s when calendar permission is missing', async enabled => {
+    const bridge = repairBridge(() => ({
+      ...healthy, connectedCalendarsEnabled: enabled,
+      integrations: { ...healthy.integrations, calendar: { ...integration, availability: 'permissionRequired' } },
+    }))
+    await screen.findByRole('button', { name: 'Fix' })
+    const toggle = screen.getByRole('switch', { name: 'Sync connected calendars to Android' })
+    if (enabled) {
+      expect(toggle).toBeChecked()
+      expect(toggle).toBeEnabled()
+    } else {
+      expect(toggle).not.toBeChecked()
+      expect(toggle).toBeDisabled()
+    }
+    expect(bridge.commands.every(command => command.operation.startsWith('read'))).toBe(true)
+  })
+
   it('limits permission repair to the blocked Android integration', async () => {
     const bridge = repairBridge(() => ({
       ...missingApp,
@@ -455,7 +476,15 @@ describe('Android Settings', () => {
     expect(bridge.commands[2].args).toEqual({})
   })
 
-  it('uses the bound Android calendar preference and verifies the updated snapshot', async () => {
+  it('offers provider setup in Import without enabling Android calendar access', async () => {
+    const bridge = installTransfers([])
+    expect(await screen.findByRole('heading', { name: 'Connected calendars' })).toBeVisible()
+    await waitFor(() => expect(bridge.commands.some(command => command.operation === 'readTransfers')).toBe(true))
+    expect(screen.queryByRole('switch', { name: /connected calendars/i })).toBeNull()
+    expect(bridge.commands.every(command => command.operation.startsWith('read'))).toBe(true)
+  })
+
+  it('keeps the Android calendar opt-in separate in Sync and verifies the updated snapshot', async () => {
     let enabled = false
     const bridge = new FakeBridge(command => {
       if (command.operation === 'setConnectedCalendarsEnabled') enabled = command.args.enabled
@@ -465,8 +494,11 @@ describe('Android Settings', () => {
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    renderSettings('extras')
-    const toggle = screen.getByRole('switch', { name: 'Connected calendars' })
+    const extras = renderSettings('extras')
+    expect(screen.queryByRole('switch', { name: 'Connected calendars' })).toBeNull()
+    extras.unmount()
+    renderSettings('sync')
+    const toggle = screen.getByRole('switch', { name: 'Sync connected calendars to Android' })
     await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).not.toBeChecked()
     fireEvent.click(toggle)
@@ -499,8 +531,9 @@ describe('Android Settings', () => {
     expect(bridge.commands.find(command => command.operation === 'setTheme')?.args).toEqual({ mode: 'dark' })
   })
 
-  it('opens Extras from the connected calendars fragment', () => {
-    expect(androidSettingsTopic('#caldav-connections')).toBe('extras')
+  it('opens Import from connected calendar links', () => {
+    expect(androidSettingsTopic('#caldav-connections')).toBe('transfers')
+    expect(androidSettingsTopic('#connected-calendars')).toBe('transfers')
     expect(androidSettingsTopic('#extras')).toBe('extras')
   })
 
@@ -524,7 +557,7 @@ describe('Android Settings', () => {
       open('#appearance')
       await waitFor(() => expect(screen.getByRole('switch', { name: 'Notify about changes' })).toBeEnabled())
       expect(bridge.commands.some(command => command.operation === 'readReminders')).toBe(true)
-      open('#caldav-connections')
+      open('#extras')
       await waitFor(() => expect(birthdays()).toBeEnabled())
       expect(bridge.commands.filter(command => command.operation === 'readBirthdaysState')).toHaveLength(2)
     } finally {

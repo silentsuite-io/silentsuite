@@ -26,7 +26,7 @@ If the page says External sharing is disabled on this server, the server your ac
 
 ## Share connected calendars
 
-This option requires a server that supports calendar shares after sign-out. It is off by default.
+Your server operator must enable calendar shares that work after sign-out. [Connecting a calendar](./connected-calendars.md) alone gives nobody else access.
 
 1. Under **Settings → Sharing → Apps and people**, choose **Share connected or always-on calendars**.
 2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Availability + bookings** only if you also want it to create bookings. Select one writable destination for those bookings.

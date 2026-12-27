@@ -173,6 +173,13 @@ describe('settings navigation', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/')
   })
 
+  it.each(['#caldav-connections', '#connected-calendars'])('keeps Extras bookmarks for %s', (hash) => {
+    window.history.replaceState(null, '', '/settings/extras' + hash)
+    onTestFinished(() => { window.history.replaceState(null, '', '/') })
+    renderDetail('/settings/extras')
+    expect(state.replace).toHaveBeenCalledWith('/settings/import#caldav-connections')
+  })
+
   it.each(['#birthdays-calendar', '#enable-contacts-map'])('keeps Account bookmarks for %s', (hash) => {
     window.history.replaceState(null, '', '/settings/account' + hash)
     onTestFinished(() => { window.history.replaceState(null, '', '/') })

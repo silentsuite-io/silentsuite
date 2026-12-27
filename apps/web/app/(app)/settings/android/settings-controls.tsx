@@ -11,7 +11,6 @@ import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
-import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -183,7 +182,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     const client = clientRef.current
     if (!client || !snapshot || changing.current) return
     if (command.operation === 'setBirthdaysEnabled' && (free || birthdays?.enabled == null || birthdays.blockedBy !== null)) return
-    if (command.operation === 'setConnectedCalendarsEnabled' && !command.args.enabled) publishAndroidCalendars()
     changing.current = true
     readSequence.current++
     setBusy(true)
@@ -251,7 +249,6 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
-        if (command.operation === 'setConnectedCalendarsEnabled' && stillCurrent()) window.dispatchEvent(new Event('focus'))
       }
     } catch (failure) {
       if (!stillCurrent()) return
@@ -364,6 +361,12 @@ export function AndroidSettingsControls({ topic, plan }: {
                   // Existing dual-mode selections must always show their real saved value.
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                {type === 'calendar' && (
+                  <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
+                    checked={account?.connectedCalendarsEnabled}
+                    disabled={account?.connectedCalendarsEnabled === undefined || (!account.connectedCalendarsEnabled && (!onAndroid || current?.availability !== 'ready'))}
+                    onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
+                )}
                 {onAndroid && status && current.availability === 'ready' && (
                   <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
                     {system(`status.${status.label}`)}
@@ -605,12 +608,6 @@ export function AndroidSettingsControls({ topic, plan }: {
           <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
             checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
         </Group>
-        <Group id="connected-calendars">
-          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
-            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
-            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-        </Group>
-        <ConnectedCalendarsSetting />
       </>
     )
   }
@@ -649,6 +646,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Row label={t('source')} href="https://github.com/silentsuite-io/silentsuite" />
         </Group>
       )}
+      {topic === 'transfers' && <ConnectedCalendarsSetting />}
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {rows()}
       </fieldset>

@@ -98,7 +98,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
           setFailed(true)
           return
         }
-        publishAndroidCalendars(presentation.connectedCalendarsEnabled ? readFingerprint : undefined)
+        publishAndroidCalendars(readFingerprint)
         if (presentation.notesEditor === 'web') {
           setAndroidNotesUnverified(false)
           publishAndroidNotesOwner('web', readFingerprint, notesVersion)

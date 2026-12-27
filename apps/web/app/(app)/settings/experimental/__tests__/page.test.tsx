@@ -73,7 +73,8 @@ it('keeps the language preference off the Experimental page', () => {
 })
 
 it.each([
-  ['#caldav-connections', '/settings/extras#caldav-connections'],
+  ['#caldav-connections', '/settings/import#caldav-connections'],
+  ['#connected-calendars', '/settings/import#caldav-connections'],
   ['#external-calendar-sharing', '/settings/external-sharing?mode=dav'],
   ['#enable-planning', '/settings/extras#enable-planning'],
   ['#appearance-title', '/settings/appearance#appearance-title'],
@@ -92,7 +93,7 @@ it.each([
   }
 })
 
-it('forwards the old Android management bookmark to the packaged Extras topic', () => {
+it('forwards the old Android management bookmark to the packaged settings page', () => {
   calls.android = true
   calls.router.replace.mockReset()
   window.history.replaceState(null, '', '/settings/experimental/#caldav-connections')
@@ -199,7 +200,7 @@ describe('Birthdays calendar is no longer experimental', () => {
 it.each([false, true])('puts calendar extras in one place (desktop = %s)', desktop => {
   calls.desktop = desktop
   renderWithIntl(<ExtrasPage />)
-  expect(screen.getByText('Connected calendars')).toBeVisible()
+  expect(!!screen.queryByText('Connected calendars')).toBe(desktop)
   expect(screen.getByText('Planning view')).toBeVisible()
   expect(screen.getByText('Custom calendar views')).toBeVisible()
   expect(!!screen.queryByText('Contacts map')).toBe(!desktop)

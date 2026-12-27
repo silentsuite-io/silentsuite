@@ -18,14 +18,14 @@ End-to-end encryption by default
 Your devices encrypt your SilentSuite collections before syncing them. The keys stay on your devices. Invitations to other SilentSuite users keep that protection. External sharing and connected calendars use separate copies that the server can read.
 
 External sharing
-You can set up external sharing in the web app. If you create a share, the server keeps a readable copy so the app, service or AI agent you choose can sign in with its own login. The server also stores the recipient label and time zone you enter. An agent may send what it reads to its AI provider.
+If your server supports external sharing, open Settings → Sharing in the web app. Hosted accounts need Premium. If you create a share, the server keeps a readable copy so the app, service or AI agent you choose can sign in with its own login. The server also stores the recipient label and time zone you enter. An agent may send what it reads to its AI provider.
 
 Read only and Full access both reveal all details in the collections you select. Full access also lets the recipient add, edit and delete items. Scheduling shares show busy times and bookings. The booking service can add bookings without seeing details of your other events.
 
 Signing out leaves existing logins active. Deleting your account does not revoke shares. Before deleting your account, revoke each share to delete its login and readable copy from the server. Recipients can keep copies they already downloaded.
 
 Connected calendars
-If your server supports it, you can turn on this experimental feature in the web app. The server uses your CalDAV provider’s address, your username and an app password to find calendars. The list expires after five minutes.
+To sync a calendar from another provider, open Settings → Import or use the calendar list in the web app. Your server must support connected calendars. Hosted accounts need Premium. The server uses your CalDAV provider’s address, your username and an app password to find calendars. The list expires after five minutes.
 
 The server stores your login, a copy of the calendars you select and a record of changes. It can read this data, fetch updates and send edits you allow, even while you’re signed out. Routine cleanup can remove the full text of settled edits after 48 hours. Sharing requires a separate step. If you sync a copy to Android, apps with calendar access can read it.
 

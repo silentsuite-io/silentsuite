@@ -22,7 +22,7 @@ Accounts created before the Free plan opened on December 23, 2026 keep their ear
 
 ### What happens when Premium ends?
 
-New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. You can still export or delete your data.
+New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. Connected calendars also stop syncing. You can still export or delete your data.
 
 ### What platforms are supported?
 
@@ -37,7 +37,7 @@ SilentSuite currently supports the web, Android, and compatible desktop clients.
 
 ### Can SilentSuite read my data?
 
-Not by default. Even if compelled by a court order, SilentSuite cannot produce the plaintext of records you haven't shared through External sharing because it does not have the encryption keys. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
+Your devices hold the keys to your encrypted SilentSuite collections. If you [connect a calendar](./connected-calendars.md), the server can read your provider login and the events in that calendar. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
 
 ### What encryption does SilentSuite use?
 

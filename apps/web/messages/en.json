@@ -871,6 +871,8 @@
     "manual": "Manually",
     "minutes": "{count, plural, one {# minute} other {# minutes}}",
     "hours": "{count, plural, one {# hour} other {# hours}}",
+    "connectedCalendarSync": "Sync connected calendars to Android",
+    "connectedCalendarSyncNote": "Requires Android calendar access. Turning this off removes Android copies and unsent edits. Your provider stays connected.",
     "syncWifiOnly": "Wi-Fi only",
     "removeSavedWifi": "Remove saved Wi-Fi network",
     "preferTasksOrg": "Prefer Tasks.org",
@@ -1197,6 +1199,7 @@
     }
   },
   "CalendarViewsCalendarList": {
+    "connect": "Connect an external calendar",
     "title": "Calendars",
     "add": "Add calendar",
     "defaultLabel": "Default calendar",

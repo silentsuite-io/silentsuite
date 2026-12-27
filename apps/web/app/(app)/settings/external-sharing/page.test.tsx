@@ -1490,7 +1490,6 @@ it('polls waiting shares every five seconds until pickup and clears the review a
 
 
 it.each(['accepted', 'named', 'widened', 'failed approval'])('requires the exact connected calendar scope before activation (%s)', async (result) => {
-  localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
   const id = 'b243d2b8-2bf3-4f30-9ec8-294203523838'
   const uid = '19e6cb58-8112-46bb-8d72-724ca1ea3331'
   const selection = {
