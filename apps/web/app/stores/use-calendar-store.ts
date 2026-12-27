@@ -139,7 +139,7 @@ interface CalendarActions {
   navigateToday: () => void
   /** Resolves the requested count only when every event was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
-  importEvents: (newEvents: NewCalendarEvent[], report?: ImportFacts) => Promise<number>
+  importEvents: (newEvents: NewCalendarEvent[], report?: ImportFacts, current?: () => boolean) => Promise<number>
   syncFromRemote: (events: StoredCalendarEvent[]) => void
   setSearchQuery: (q: string) => void
   getFilteredEvents: () => CalendarEvent[]
@@ -1157,7 +1157,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
   navigateToday: () => set({ currentDate: new Date() }),
 
-  importEvents: async (newEvents: NewCalendarEvent[], facts?: ImportFacts) => {
+  importEvents: async (newEvents: NewCalendarEvent[], facts?: ImportFacts, current?: () => boolean) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
     if (newEvents.length === 0) return 0
     const importEpoch = getAccountEpoch()
@@ -1236,7 +1236,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             uids = await etebase.createItemsBatch('calendar', contents, targetCollectionUid, (tempId, item) => {
               const revision = savedRevisionOf(item)
               if (revision) revisions.set(tempId, revision)
-            }, { report: facts })
+            }, { report: facts, current })
           } catch {
             uncertain = true
             continue

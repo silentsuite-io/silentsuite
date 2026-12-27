@@ -1,4 +1,62 @@
 {
+  "GuideChoice": {
+    "all": "Alle in einen Kalender",
+    "one": "Nur einen",
+    "source": "Quellkalender",
+    "changed": "{count, plural, one {# übereinstimmender Termin hat andere Details.} other {# übereinstimmende Termine haben andere Details.}} Füge Kopien hinzu, um beide Versionen zu behalten.",
+    "into": "Import in {name}",
+    "unavailable": "Synchronisiere dein Konto und stelle sicher, dass du einen Kalender bearbeiten kannst."
+  },
+  "GuidePicker": {
+    "matches": "{count, plural, one {# Treffer} other {# Treffer}}",
+    "matchHelp": "Diese Einträge sind schon vorhanden.",
+    "question": "Was soll mit diesen Einträgen geschehen?",
+    "skip": "Überspringen",
+    "skipHelp": "Nur neue Einträge importieren.",
+    "add": "Kopien hinzufügen",
+    "addHelp": "Beide Versionen behalten.",
+    "update": "Aktualisieren",
+    "updateHelp": "Vorhandene Einträge ersetzen. Deine Änderungen in SilentSuite gehen verloren.",
+    "replace": "Aktualisieren und importieren",
+    "continue": "Weiter",
+    "targets": "Die Änderungen werden hier gespeichert: {names}.",
+    "choose": "Dateien auswählen",
+    "provider": "Aus {provider} importieren",
+    "reading": "Daten von {provider} werden gelesen…",
+    "access": "Nach dem Import hat SilentSuite keinen Zugriff mehr. Du kannst die Berechtigung unter <settings>Verbindungen zu Drittanbietern</settings> entfernen.",
+    "microsoft": "Für Outlook.com und Microsoft 365. Geschäfts- oder Schulkonten benötigen eventuell eine Freigabe durch die IT. Nach dem Import hat SilentSuite keinen Zugriff mehr. Du kannst die Berechtigung unter <personal>App-Berechtigungen</personal> (privat) oder <work>Meine Apps</work> (Arbeit oder Schule) entfernen.",
+    "cancel": "Abbrechen",
+    "busy": "Import läuft…",
+    "progress": "Import läuft ({saved} von {total})…",
+    "more": "…und {count} weitere",
+    "due": "Fällig am {date}",
+    "noTitle": "Ohne Titel",
+    "noName": "Kontakt ohne Namen",
+    "calendar": "Zielkalender",
+    "newCalendar": "Kalender erstellen",
+    "calendarName": "Kalendername",
+    "create": "Erstellen",
+    "selectColor": "Farbe {color} auswählen",
+    "colorFor": "Farbe für {name}",
+    "nameFor": "Kalendername für {name}",
+    "separate": "Für jede Quelle einen Kalender erstellen",
+    "single": "Alle in einen Kalender importieren",
+    "calendars": "In {count} Kalender importieren",
+    "events": "{count, plural, one {# Termin} other {# Termine}}",
+    "eventsFound": "{count, plural, one {# Termin gefunden} other {# Termine gefunden}}",
+    "eventsImport": "{count, plural, one {# Termin importieren} other {# Termine importieren}}",
+    "eventsDone": "{count, plural, one {# Termin importiert} other {# Termine importiert}}",
+    "contactsFound": "{count, plural, one {# Kontakt gefunden} other {# Kontakte gefunden}}",
+    "contactsImport": "{count, plural, one {# Kontakt importieren} other {# Kontakte importieren}}",
+    "contactsDone": "{count, plural, one {# Kontakt importiert} other {# Kontakte importiert}}",
+    "tasksFound": "{count, plural, one {# Aufgabe gefunden} other {# Aufgaben gefunden}}",
+    "tasksImport": "{count, plural, one {# Aufgabe importieren} other {# Aufgaben importieren}}",
+    "tasksDone": "{count, plural, one {# Aufgabe importiert} other {# Aufgaben importiert}}"
+  },
+  "GuideLists": {
+    "destination": "Importieren in",
+    "unavailable": "Synchronisiere deine Listen und mache eine deiner eigenen Listen bearbeitbar. Versuche es dann erneut."
+  },
   "ReleaseNotes": {
     "title": "Neu in {version}",
     "description": "Änderungen in dieser Webversion.",
@@ -57,6 +115,64 @@
     "failed": "Lade die Seite neu und versuche es erneut.",
     "offline": "Du bist offline. Stelle die Verbindung wieder her, um diese Liste zu laden.",
     "retry": "Erneut versuchen"
+  },
+  "ImportGuide": {
+    "title": "Erste Schritte",
+    "later": "Jetzt nicht",
+    "close": "Anleitung schließen",
+    "start": "Daten Schritt für Schritt importieren",
+    "source": "Wo ist dein Kalender jetzt?",
+    "intro": "Beginne mit deinen Terminen. Danach kommen Kontakte und Aufgaben.",
+    "phone": "Auf meinem Android-Handy",
+    "google": "Google",
+    "apple": "Apple",
+    "outlook": "Outlook",
+    "file": "Ich habe eine Datei",
+    "empty": "Ohne Daten starten",
+    "android": "Auf Android fortfahren",
+    "scan": "Scanne den Code, installiere SilentSuite und melde dich mit demselben Konto an. Öffne Einstellungen → Import und Export. Tippe neben deinem Kalender oder Adressbuch auf Importieren und dann auf „Aus einem Konto auf diesem Smartphone“. In der Synchronisierungsübersicht öffnest du den Kalender oder das Adressbuch und wählst ⋮ → Importieren.",
+    "install": "Installation auf Android",
+    "back": "Zurück",
+    "calendar": "Kalender importieren",
+    "contacts": "Kontakte importieren",
+    "tasks": "Aufgaben importieren",
+    "apps": "Deine Apps",
+    "copy": "Dies ist eine einmalige Kopie. Die Originale bleiben erhalten.",
+    "calendarHelp": {
+      "google": "Öffne in Google Kalender Einstellungen → Importieren & Exportieren → Exportieren. Entpacke die ZIP-Datei und wähle unten die .ics-Dateien aus.",
+      "apple": "Wähle auf dem Mac in Kalender einen Kalender aus. Gehe zu Ablage → Exportieren → Exportieren und wähle unten die .ics-Datei aus.",
+      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder speichere deinen Outlook-Kalender als .ics-Datei und wähle sie unten aus.",
+      "file": "Wähle die .ics-Dateien aus deiner bisherigen Kalender-App aus."
+    },
+    "contactsHelp": {
+      "google": "Exportiere deine Google Kontakte als vCard und wähle unten die .vcf-Datei aus.",
+      "apple": "Wähle in Kontakte auf dem Mac die Kontakte und dann Ablage → Exportieren → vCard exportieren. Wähle unten die .vcf-Datei aus.",
+      "outlook": "Nutze den Microsoft-Import, falls verfügbar, oder wähle eine vCard (.vcf). CSV-Dateien aus Outlook funktionieren hier nicht.",
+      "file": "Wähle eine vCard (.vcf) aus deiner Kontakte-App aus."
+    },
+    "taskHelp": "Wähle eine .ics-Datei mit Aufgaben (VTODO) oder eine CSV-Datei aus Todoist. JSON-Dateien aus Google Tasks werden nicht unterstützt.",
+    "saved": {
+      "calendar": "Termine importiert. Prüfe sie im Kalender an den ursprünglichen Tagen.",
+      "contacts": "Kontakte importiert.",
+      "tasks": "Aufgaben importiert."
+    },
+    "view": "Kalender öffnen",
+    "continue": {
+      "calendar": "Weiter zu Kontakten",
+      "contacts": "Weiter zu Aufgaben",
+      "tasks": "Apps einrichten"
+    },
+    "skip": {
+      "calendar": "Direkt zu Kontakten",
+      "contacts": "Direkt zu Aufgaben",
+      "tasks": "Direkt zu Apps"
+    },
+    "appsHelp": "Melde dich überall mit demselben Konto an. Speichere neue Einträge in SilentSuite, damit sie synchronisiert werden.",
+    "phoneApps": "Android · Kalender und Kontakte auf dem Handy nutzen",
+    "taskApps": "Aufgaben auf Android · Tasks.org einrichten",
+    "computer": "Auf deinem Computer",
+    "bridge": "Nutze den Browser oder verbinde Thunderbird oder Apple Kalender über die SilentSuite Bridge.",
+    "finish": "Fertig"
   },
   "Onboarding": {
     "connect": "Handy oder Computer verbinden"

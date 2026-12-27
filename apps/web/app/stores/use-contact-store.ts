@@ -75,7 +75,7 @@ interface ContactActions {
   /** Publishes only a server-confirmed create, in its origin account. */
   createContact: (contact: NewContact) => Promise<CreateContactResult>
   /** Resolves true once the edit is saved remotely or sealed into custody. */
-  updateContact: (id: string, patch: Partial<Contact>, mode?: 'import') => Promise<boolean>
+  updateContact: (id: string, patch: Partial<Contact>, mode?: 'import', current?: () => boolean) => Promise<boolean>
   canWriteContact: (contact: Contact) => boolean
   setContactFavorite: (id: string, value: boolean) => Promise<boolean>
   /** Removes the contact only after the server delete is accepted; resolves false otherwise. */
@@ -186,6 +186,7 @@ const pendingCreates = new Map<string, { accountEpoch: number; record: StoredCon
 
 /** File and provider imports share the destination lock and position-based retry handling. */
 export interface FileImportOptions {
+  current?: () => boolean
   ask?: (count: number) => Promise<ImportChoice | null>
   onCopy?: (position: number, uid: string) => void
   onUnavailable?: (count: number) => void
@@ -434,7 +435,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
           const choice = matches.size && options.ask ? await options.ask(matches.size) : 'skip'
           if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
           if (choice === null) throw Object.assign(new Error('Import cancelled'), { name: 'ContactImportCancelledError' })
-          if (!useAuthStore.getState().canWrite()) return incomplete()
+          if (!useAuthStore.getState().canWrite() || (options.current && !options.current())) return incomplete()
           const copies = new Map<number, string>()
           let skipped = 0
           let unavailable = 0
@@ -480,10 +481,11 @@ export const useContactStore = create<ContactState & ContactActions>()(
                   replacement.unknownProperties = [...(replacement.unknownProperties ?? []), importSourceLine(source)]
                 }
                 // Clear optional fields absent from the replacement, including an old photo.
+                if (options.current && !options.current()) return incomplete()
                 const saved = await get().updateContact(base.id, {
                   departments: undefined, unknownProperties: undefined, birthdayIsText: false,
                   photoSourceLine: undefined, photoIsUri: undefined, ...replacement,
-                }, 'import')
+                }, 'import', options.current)
                 if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
                 if (!saved) {
                   outcomes[position] = 'uncertain'
@@ -534,6 +536,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
                 },
                 {
                   fileImport: {
+                    current: options.current,
                     replay,
                     onProgress: (saved) => {
                       if (isCurrentAccountEpoch(accountEpoch)) set({ fileImport: { saved: savedBefore + saved, total } })
@@ -678,7 +681,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
        * photo fields are never sealed; a favorite alone may be. Saves of one
        * contact dispatch in order.
        */
-      const saveContact = async (id: string, patch: Partial<Contact>, mode?: 'favorite' | 'import'): Promise<boolean> => {
+      const saveContact = async (id: string, patch: Partial<Contact>, mode?: 'favorite' | 'import', current?: () => boolean): Promise<boolean> => {
         const sealIntent = mode === 'favorite' ? mode : undefined
         const accountEpoch = getAccountEpoch()
         const guard = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
@@ -723,6 +726,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
             content = serializeContact(draft)
             outcome = await useEtebaseStore.getState().updateItem('contacts', id, content, {
               contactBase: { revision: proof.revision, witness },
+              importCurrent: current,
               sealIntent,
               collectionUid: base.listId,
               suppressErrorToast: true,
@@ -813,9 +817,9 @@ export const useContactStore = create<ContactState & ContactActions>()(
         return persist()
       },
 
-      updateContact: async (id, patch, mode) => {
+      updateContact: async (id, patch, mode, current) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
-        return saveContact(id, patch, mode)
+        return saveContact(id, patch, mode, current)
       },
 
       canWriteContact: (contact: Contact) => {

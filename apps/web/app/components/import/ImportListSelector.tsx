@@ -1,5 +1,6 @@
 'use client'
 
+import { useGuidePicker } from './GuidePicker'
 import { useState } from 'react'
 import { Plus, Check } from 'lucide-react'
 
@@ -29,6 +30,7 @@ export default function ImportListSelector({
   onCreateNew,
   label,
 }: ImportListSelectorProps) {
+  const picker = useGuidePicker()
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(() => {
@@ -47,7 +49,7 @@ export default function ImportListSelector({
   return (
     <div className="space-y-2">
       <label className="text-xs font-medium text-[rgb(var(--muted))]">
-        Import into {label}
+        {picker?.('calendar') ?? `Import into ${label}`}
       </label>
 
       <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
@@ -80,7 +82,7 @@ export default function ImportListSelector({
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))]/50 hover:text-[rgb(var(--foreground))]"
           >
             <Plus className="h-3 w-3" />
-            <span>Create new</span>
+            <span>{picker?.('newCalendar') ?? 'Create new'}</span>
           </button>
         ) : (
           <div className="space-y-2 rounded-md bg-[rgb(var(--surface))] p-3">
@@ -92,11 +94,11 @@ export default function ImportListSelector({
                 if (e.key === 'Enter') handleCreate()
                 if (e.key === 'Escape') setShowCreate(false)
               }}
-              placeholder={`New ${label.toLowerCase()} name`}
+              placeholder={picker?.('calendarName') ?? `New ${label.toLowerCase()} name`}
               autoFocus
               className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-[rgb(var(--focus-ring))] focus:outline-none"
             />
-            <div className="flex items-center gap-1.5">
+            <div className={picker ? "flex flex-wrap items-center gap-1.5" : "flex items-center gap-1.5"}>
               {PRESET_COLORS.map((color) => (
                 <button
                   key={color}
@@ -106,25 +108,25 @@ export default function ImportListSelector({
                     newColor === color ? 'ring-2 ring-offset-1 ring-offset-[rgb(var(--surface))] ring-[rgb(var(--accent-line-500))] dark:ring-[rgb(var(--accent-line-400))]' : ''
                   }`}
                   style={{ backgroundColor: color }}
-                  aria-label={`Select color ${color}`}
+                  aria-label={picker?.('selectColor', { color }) ?? `Select color ${color}`}
                 />
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            <div className={picker ? "flex flex-wrap items-center gap-2" : "flex items-center gap-2"}>
               <button
                 type="button"
                 onClick={handleCreate}
                 disabled={!newName.trim()}
                 className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[rgb(var(--primary-strong-hover))] disabled:opacity-50"
               >
-                Create
+                {picker?.('create') ?? 'Create'}
               </button>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
                 className="text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]"
               >
-                Cancel
+                {picker?.('cancel') ?? 'Cancel'}
               </button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -8,6 +9,7 @@ import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser
 import type { VCard } from '@silentsuite/core/utils/vcard-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
+import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
 import { assignImportUids } from './import-identity'
@@ -71,6 +73,7 @@ function incompleteImportMessage(saved: number, unsaved: number, uncertain: bool
 }
 
 interface ContactImportProps {
+  guided?: boolean
   onImportComplete: (count: number) => void
   heading?: string
 }
@@ -94,7 +97,20 @@ const PLATFORM_INSTRUCTIONS = [
   },
 ]
 
-export default function ContactImport({ onImportComplete, heading }: ContactImportProps) {
+export default function ContactImport({ guided, ...props }: ContactImportProps) {
+  const lists = useContactListStore(s => s.lists)
+  if (!guided) return <ImportForm {...props} />
+  return (
+    <GuidePicker>
+      <GuidedList lists={lists} readLists={() => useContactListStore.getState().lists}>
+        {destination => <ImportForm {...props} destination={destination} />}
+      </GuidedList>
+    </GuidePicker>
+  )
+}
+
+function ImportForm({ onImportComplete, heading, destination }: ContactImportProps & { destination?: Destination }) {
+  const picker = useGuidePicker()
   const { ask, dialog } = useImportChoice('contacts')
   const [contacts, setContacts] = useState<VCard[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -137,7 +153,8 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
   const contactLists = useContactListStore((s) => s.lists)
   const activeListId = useContactListStore((s) => s.activeListId)
   const initialListId = activeListId !== 'all' ? activeListId : 'default'
-  const [selectedListId, setSelectedListId] = useState(initialListId)
+  const [listId, setSelectedListId] = useState(initialListId)
+  const selectedListId = destination?.id ?? listId
   const createCollection = useEtebaseStore((s) => s.createCollection)
 
   useEffect(() => {
@@ -206,6 +223,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
   }, [])
 
   const handleImport = useCallback(async () => {
+    if (destination && !destination.current()) return
     setIsImporting(true)
     setError(null)
     setProviderNotice(null)
@@ -253,6 +271,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
       }))
       const count = await importContacts(newContacts, {
         fileImport: {
+          current: destination?.current,
           ask,
           onCopy: (position, uid) => copies.set(position, uid),
           onSkipped: (skipped) => setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`),
@@ -261,6 +280,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
         report: report.facts,
       })
       report.finish('saved')
+      if (destination && !destination.current()) return
       if (count === 0) {
         // Everything was already on the server; the skipped notice says so.
         setContacts([])
@@ -293,7 +313,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
     } finally {
       setIsImporting(false)
     }
-  }, [ask, contacts, importContacts, onImportComplete, selectedListId, failSave])
+  }, [ask, contacts, importContacts, onImportComplete, selectedListId, failSave, destination])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('contacts', name, color)
@@ -317,7 +337,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           {heading}
         </h2>
       )}
-      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!destination && !isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -341,13 +361,13 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
         ))}
       </div>}
 
-      <ImportListSelector
+      {destination ? <fieldset disabled={busy}>{destination.selector}</fieldset> : <ImportListSelector
         lists={contactLists}
         selectedId={selectedListId}
         onSelect={setSelectedListId}
         onCreateNew={handleCreateList}
         label="contact list"
-      />
+      />}
 
       <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />
 
@@ -362,7 +382,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           disabled
           className="inline-flex items-center gap-2 rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-medium text-white opacity-50"
         >
-          {`Importing ${runningImport.saved} of ${runningImport.total}…`}
+          {picker?.('progress', { saved: runningImport.saved, total: runningImport.total }) ?? `Importing ${runningImport.saved} of ${runningImport.total}…`}
         </button>
       )}
 
@@ -388,7 +408,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
       {contacts.length > 0 && (
         <ImportPreview
           items={contacts.map((c) => ({
-            title: c.fn || 'Unnamed Contact',
+            title: c.fn || picker?.('noName') || 'Unnamed Contact',
             subtitle: c.email?.[0]?.value ?? c.tel?.[0]?.value,
           }))}
           type="contacts"

@@ -617,3 +617,12 @@ describe('file contact import: account switch', () => {
     void pending
   })
 })
+
+it('stops guided contact uploads when the list pauses after the first batch', async () => {
+  const cards = Array.from({ length: 21 }, (_, i) => card(String(i), String(i)))
+  const error = await outcomeOf(useContactStore.getState().importContacts(cards, {
+    fileImport: { current: () => server.attempts.length === 0 },
+  }))
+  expect(server.attempts).toHaveLength(1)
+  expect(error).toMatchObject({ saved: 20, unsaved: [20], uncertain: false })
+})

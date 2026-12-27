@@ -1,5 +1,6 @@
 'use client'
 
+import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -7,6 +8,7 @@ import { itemKey } from '@silentsuite/core/utils/ical-parser'
 import type { VTodo } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
 import ImportPreview from './ImportPreview'
+import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
 import { assignImportUids } from './import-identity'
@@ -45,6 +47,7 @@ function notKeptMessage(separated: number, incomplete: number): string | null {
 }
 
 interface TaskImportProps {
+  guided?: boolean
   onImportComplete: (count: number) => void
   heading?: string
 }
@@ -199,7 +202,20 @@ function copyTask(task: Task): Task {
   return { ...task, uid, overrides }
 }
 
-export default function TaskImport({ onImportComplete, heading }: TaskImportProps) {
+export default function TaskImport({ guided, ...props }: TaskImportProps) {
+  const lists = useTaskListStore(s => s.lists)
+  if (!guided) return <ImportForm {...props} />
+  return (
+    <GuidePicker>
+      <GuidedList lists={lists} readLists={() => useTaskListStore.getState().lists}>
+        {destination => <ImportForm {...props} destination={destination} />}
+      </GuidedList>
+    </GuidePicker>
+  )
+}
+
+function ImportForm({ onImportComplete, heading, destination }: TaskImportProps & { destination?: Destination }) {
+  const picker = useGuidePicker()
   const { ask, dialog } = useImportChoice('tasks')
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -218,7 +234,8 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
   const taskLists = useTaskListStore((s) => s.lists)
   const activeListId = useTaskListStore((s) => s.activeListId)
   const initialListId = activeListId !== 'all' ? activeListId : 'default'
-  const [selectedListId, setSelectedListId] = useState(initialListId)
+  const [listId, setSelectedListId] = useState(initialListId)
+  const selectedListId = destination?.id ?? listId
   const createCollection = useEtebaseStore((s) => s.createCollection)
 
   useEffect(() => {
@@ -269,6 +286,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
   }, [])
 
   const handleImport = useCallback(async () => {
+    if (destination && !destination.current()) return
     setIsImporting(true)
     setError(null)
     setSkippedNotice(null)
@@ -284,6 +302,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         targets.set(key, targets.has(key) || !id || !etag ? null : { id, etag })
       })
       const current = () => isCurrentAccountEpoch(epoch)
+        && (!destination || (listId === selectedListId && destination.current()))
         && useEtebaseStore.getState().account === etebase.account
         && useEtebaseStore.getState().resolveCollectionUid('tasks', selectedListId) === listId
       if (!listId || !stored || !current()) {
@@ -324,8 +343,9 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
         setTasks([])
         return
       }
-      const count = await importTasks(pending.map(task => taskToImportTask(task, listId)), report.facts, updates)
+      const count = await importTasks(pending.map(task => taskToImportTask(task, listId)), report.facts, updates, destination?.current)
       report.finish('saved')
+      if (destination && !destination.current()) return
       setImportedCount(count)
       onImportComplete(count)
     } catch (err) {
@@ -341,7 +361,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
     } finally {
       setIsImporting(false)
     }
-  }, [ask, tasks, importTasks, onImportComplete, selectedListId, failSave])
+  }, [ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('tasks', name, color)
@@ -363,7 +383,7 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
           {heading}
         </h2>
       )}
-      <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!destination && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -385,17 +405,17 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
             )}
           </div>
         ))}
-      </div>
+      </div>}
 
       {dialog}
       <fieldset disabled={isImporting}>
-        <ImportListSelector
+        {destination?.selector ?? <ImportListSelector
           lists={taskLists}
           selectedId={selectedListId}
           onSelect={setSelectedListId}
           onCreateNew={handleCreateList}
           label="task list"
-        />
+        />}
       </fieldset>
 
       <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />
@@ -414,8 +434,8 @@ export default function TaskImport({ onImportComplete, heading }: TaskImportProp
       {tasks.length > 0 && (
         <ImportPreview
           items={tasks.map((t) => ({
-            title: t.title || 'Untitled Task',
-            subtitle: t.due_ical ? `Due: ${t.due_ical.value}` : undefined,
+            title: t.title || picker?.('noTitle') || 'Untitled Task',
+            subtitle: t.due_ical ? picker?.('due', { date: t.due_ical.value }) ?? `Due: ${t.due_ical.value}` : undefined,
           }))}
           type="tasks"
           onImport={handleImport}

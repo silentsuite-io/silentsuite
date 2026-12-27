@@ -1,5 +1,6 @@
 'use client'
 
+import { useGuidePicker } from './GuidePicker'
 import { MICROSOFT_IMPORT_CLIENT_ID } from '@/app/lib/config'
 import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
 
@@ -11,6 +12,7 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 
 /** "Import from Microsoft": hidden unless the build has a Microsoft client ID (see ProviderImportButton). */
 export default function MicrosoftImportButton(props: ProviderImportButtonProps) {
+  const picker = useGuidePicker()
   const provider: ProviderDescriptor = {
     label: 'Microsoft',
     clientId: MICROSOFT_IMPORT_CLIENT_ID ?? '',
@@ -24,7 +26,10 @@ export default function MicrosoftImportButton(props: ProviderImportButtonProps) 
     },
     knownErrors: ['MicrosoftAuthError', 'GraphApiError', 'MicrosoftImportError'],
     failedMessage: 'The Microsoft import failed. Please try again.',
-    notice: (
+    notice: picker ? picker.rich('microsoft', {
+      personal: text => <a href={MICROSOFT_PERSONAL_CONSENT_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
+      work: text => <a href={MICROSOFT_WORK_APPS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
+    }) : (
       <>
         For Outlook.com and Microsoft 365. A work or school account may need your organization&apos;s administrator to approve SilentSuite first.
         After the import, SilentSuite keeps no access to your Microsoft account. Microsoft still lists the permission until you remove it under{' '}

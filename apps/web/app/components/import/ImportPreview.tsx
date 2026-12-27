@@ -1,5 +1,6 @@
 'use client'
 
+import { useGuidePicker } from './GuidePicker'
 import { CheckCircle2, Loader2 } from 'lucide-react'
 
 interface PreviewItem {
@@ -27,12 +28,13 @@ export default function ImportPreview({
   importedCount,
   progress,
 }: ImportPreviewProps) {
+  const picker = useGuidePicker()
   if (importedCount !== null) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-lg bg-[rgb(var(--success))]/10 p-6">
         <CheckCircle2 className="h-10 w-10 text-[rgb(var(--success-text))]" />
         <p className="text-sm font-medium text-[rgb(var(--success-text))]">
-          {importedCount} {type} imported
+          {picker?.(`${type}Done`, { count: importedCount }) ?? `${importedCount} ${type} imported`}
         </p>
       </div>
     )
@@ -41,7 +43,7 @@ export default function ImportPreview({
   return (
     <div className="space-y-4">
       <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-        {items.length} {type} found
+        {picker?.(`${type}Found`, { count: items.length }) ?? `${items.length} ${type} found`}
       </p>
 
       <div className="max-h-60 space-y-1 overflow-y-auto rounded-lg bg-[rgb(var(--surface))]/50 p-2">
@@ -58,12 +60,12 @@ export default function ImportPreview({
         ))}
         {items.length > 10 && (
           <p className="px-3 py-2 text-xs text-[rgb(var(--muted))]">
-            …and {items.length - 10} more
+            {picker?.('more', { count: items.length - 10 }) ?? `…and ${items.length - 10} more`}
           </p>
         )}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className={picker ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
         <button
           onClick={onImport}
           disabled={isImporting}
@@ -71,15 +73,17 @@ export default function ImportPreview({
         >
           {isImporting && <Loader2 className="h-4 w-4 animate-spin" />}
           {isImporting
-            ? progress ? `Importing ${progress.saved} of ${progress.total}…` : 'Importing…'
-            : `Import ${items.length} ${type}`}
+            ? progress
+              ? picker?.('progress', progress) ?? `Importing ${progress.saved} of ${progress.total}…`
+              : picker?.('busy') ?? 'Importing…'
+            : picker?.(`${type}Import`, { count: items.length }) ?? `Import ${items.length} ${type}`}
         </button>
         <button
           onClick={onCancel}
           disabled={isImporting}
           className="text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50"
         >
-          Cancel
+          {picker?.('cancel') ?? 'Cancel'}
         </button>
       </div>
     </div>
