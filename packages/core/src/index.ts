@@ -250,7 +250,7 @@ export { isKnownTimeZone, resolveTimeZone, decodeTimeZone, zoneOffsetMs } from '
 export { parseICalDurationSeconds } from './utils/ical-duration.js';
 
 // Recurrence expansion
-export { canClassifyRecurrence, untilDateBefore, untilTimeBefore, occurrenceWallClock } from './utils/recurrence.js';
+export { untilDateBefore, untilTimeBefore, occurrenceWallClock } from './utils/recurrence.js';
 export type { RecurrenceOptions } from './utils/recurrence.js';
 export {
   isFloatingICalDateTime,
@@ -268,7 +268,7 @@ export {
   overridesWithout,
   overridesAfter,
   hasMismatchedRecurrenceId,
-  unmatchedOverrideDates,
+  fixedOverrideDates,
   overridesInSeries,
   overridesBefore,
   overridesInForm,

@@ -673,7 +673,7 @@ function hostDateExists(civil: number): boolean {
   return Math.floor(HOST_ZONE.toCivil(HOST_ZONE.fromCivil(day * DAY_MS)) / DAY_MS) === day;
 }
 
-export function canClassifyRecurrence(rrule: string): boolean {
+function canClassifyRecurrence(rrule: string): boolean {
   const supported = /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTH|BYMONTHDAY|BYSETPOS|WKST)=/i;
   return rrule.replace(/^RRULE:/i, '').split(';').every((part) => supported.test(part))
     && /^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(parseRRule(rrule).freq);
