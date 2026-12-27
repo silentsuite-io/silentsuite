@@ -653,7 +653,12 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
  * With `move` (one of the series' days moved) each date follows its own day. When two of them fall
  * together the one that stayed keeps its changes, and a cancelled date cancels no other.
  */
-export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, move?: RecurrenceMove): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
+export function overridesMovedWith(
+  before: CalendarEvent,
+  after: CalendarEvent,
+  move?: RecurrenceMove,
+  fixedDates?: ReadonlySet<number>,
+): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
   if (!before.overrides?.length) return undefined;
   if (before.allDay !== after.allDay) return undefined;
   let moved = false;
@@ -663,6 +668,12 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, 
   const overrides = before.overrides.map((block, blockIndex) => {
     const at = overrideRecurrenceId(before, block);
     if (!at) return block;
+    // Explicit RDATE lines stay at their own times when the continuation moves.
+    // Keep their changes attached to those same instants.
+    if (fixedDates?.has(at.getTime())) {
+      moved = true;
+      return overrideAt(block, at, after);
+    }
     let shifted: Date;
     if (move) {
       const slot = movedOccurrence(before, after, at, move);

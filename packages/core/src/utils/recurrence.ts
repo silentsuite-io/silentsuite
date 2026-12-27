@@ -673,12 +673,45 @@ function hostDateExists(civil: number): boolean {
   return Math.floor(HOST_ZONE.toCivil(HOST_ZONE.fromCivil(day * DAY_MS)) / DAY_MS) === day;
 }
 
+function canClassifyRecurrence(rrule: string): boolean {
+  const supported = /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTH|BYMONTHDAY|BYSETPOS|WKST)=/i;
+  return rrule.replace(/^RRULE:/i, '').split(';').every((part) => supported.test(part))
+    && /^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(parseRRule(rrule).freq);
+}
+
+/**
+ * When saving a split, discard only slots we can rule out. Never use a partial
+ * display expansion as proof that a changed occurrence no longer exists.
+ */
+export function recurrenceSlots(
+  rrule: string,
+  start: Date,
+  slots: ReadonlySet<number>,
+  options: RecurrenceOptions,
+  mode: 'confirmed' | 'possible',
+): Set<number> {
+  const retained = new Set<number>();
+  if (!slots.size) return retained;
+  if (!canClassifyRecurrence(rrule)) {
+    const rule = parseRRule(rrule);
+    if (mode === 'confirmed') return retained;
+    const end = rule.until ? parseUntil(rule.until, resolveZone(options.timeZone)) : Infinity;
+    for (const at of slots) if (!Number.isFinite(end) || at <= end) retained.add(at);
+    return retained;
+  }
+  let last = start.getTime();
+  for (const at of slots) last = Math.max(last, at);
+  expandWithCivil(rrule, start, { start, end: new Date(last) }, [], options, { slots, retained, mode });
+  return retained;
+}
+
 function expandWithCivil(
   rrule: string,
   dtstart: Date,
   range: DateRange,
   exdates?: Date[],
   options?: RecurrenceOptions,
+  check?: { slots: ReadonlySet<number>; retained: Set<number>; mode: 'confirmed' | 'possible' },
 ): CivilOccurrence[] {
   const zone = resolveZone(options?.timeZone);
   const rule = parseRRule(rrule);
@@ -709,8 +742,8 @@ function expandWithCivil(
 
   for (let period = 0; period < (supportedFrequency ? MAX_ITERATIONS : 1); period++) {
     const first = periodStart(rule, civilDtstart, period);
-    if (!Number.isFinite(first) || first > rangeEndCivil + CIVIL_MARGIN_MS) break;
-    if (untilCivil !== undefined && first > untilCivil + CIVIL_MARGIN_MS) break;
+    if (!Number.isFinite(first) || first > rangeEndCivil + CIVIL_MARGIN_MS) return results;
+    if (untilCivil !== undefined && first > untilCivil + CIVIL_MARGIN_MS) return results;
     // Preserve the seed-only fallback for frequencies this engine does not expand.
     const candidates = supportedFrequency ? periodCandidates(rule, civilDtstart, first, zone).filter(civil => civil >= firstCivil) : [firstCivil];
     // DTSTART always counts first, even when an imported rule does not match its seed.
@@ -730,9 +763,21 @@ function expandWithCivil(
       count++;
       if (civil >= rangeStartCivil - CIVIL_MARGIN_MS) {
         const at = instantOf();
-        if (at >= rangeStartMs && !exdateSet.has(at)) results.push({ at, civil });
+        if (at >= rangeStartMs && !exdateSet.has(at)) {
+          if (!check) results.push({ at, civil });
+          else if (check.slots.has(at)) check.retained.add(at);
+        }
       }
       if (rule.count !== undefined && count >= rule.count) return results;
+    }
+  }
+  if (check?.mode === 'possible') {
+    // COUNT, UNTIL and the requested range return above. Reaching the safety cap
+    // leaves later periods undecided, though an explicit UNTIL still applies.
+    const unchecked = periodStart(rule, civilDtstart, MAX_ITERATIONS);
+    for (const at of check.slots) {
+      if (untilMs !== undefined && at > untilMs) continue;
+      if (zone.toCivil(at) >= unchecked) check.retained.add(at);
     }
   }
   return results;

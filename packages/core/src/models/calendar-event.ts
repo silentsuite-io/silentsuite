@@ -1,7 +1,7 @@
-import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
+import { parseVEvent, generateVEvent, partitionRetainedRDates, recurrenceIdMatchesStart, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil, untilLastDay } from '../utils/recurrence.js';
+import { expandRecurrence, recurrenceSlots, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil, untilLastDay } from '../utils/recurrence.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -662,13 +662,17 @@ export function shiftRecurrenceExclusions(
 export function splitRetainedRecurrenceDates(
   event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'unknownProperties'>,
   cutoff: Date,
-): { before?: string[]; from?: string[] } {
+): { before?: string[]; from?: string[]; fromInstants: Set<number> } {
+  const fromInstants = new Set<number>();
   const { rest, from } = partitionRetainedRDates(event.unknownProperties ?? [], (value, params) => {
     const isDate = (params['VALUE'] ?? '').toUpperCase() === 'DATE' || /^\d{8}$/.test(value);
     const tzid = params['TZID'] ?? (isDate || event.allDay ? undefined : event.timezone);
-    return parseICalDateValue(value, tzid).date.getTime() >= cutoff.getTime();
+    const at = parseICalDateValue(value, tzid).date.getTime();
+    if (at >= cutoff.getTime()) fromInstants.add(at);
+    return at >= cutoff.getTime();
   });
   return {
+    fromInstants,
     ...(rest.length > 0 ? { before: rest } : {}),
     ...(from.length > 0 ? { from } : {}),
   };
@@ -779,6 +783,86 @@ export function overridesWithout(event: CalendarEvent, instance: Date): Override
  */
 export function overridesBefore(event: CalendarEvent, cutoff: Date): OverrideFields {
   return keepOverrides(event, (at) => at === null || at < cutoff.getTime());
+}
+
+/** Reject ambiguous IDs before interpreting them in the browser’s local time zone. */
+export function hasMismatchedRecurrenceId(event: CalendarEvent): boolean {
+  const expected = event.allDay ? 'DATE' : 'DATE-TIME';
+  return (event.overrides ?? []).some((block) => {
+    const id = topLevelProperty(block, 'RECURRENCE-ID');
+    if (!id) return true;
+    const declared = id.params['VALUE']?.toUpperCase();
+    if (declared !== undefined && declared !== expected) return true;
+    if (/^\d{8}$/.test(id.value) !== event.allDay) return true;
+    return !recurrenceIdMatchesStart(id.value, id.params, { date: event.allDay, floating: startForm(event) === 'floating' });
+  });
+}
+
+/**
+ * An earlier edit or another client may have left changes outside the original
+ * rule. A split cannot remove a date it cannot prove belonged to that rule.
+ */
+export function fixedOverrideDates(
+  event: CalendarEvent,
+  cutoff: Date,
+  added: ReadonlySet<number>,
+  editingRule: boolean,
+): Set<number> {
+  const fixed = new Set<number>();
+  if (!editingRule && !added.size) return fixed;
+  const zone = overrideZone(event);
+  for (const block of event.overrides ?? []) {
+    const at = overrideInstant(block, zone);
+    if (at !== null && at > cutoff.getTime() && (editingRule || added.has(at))) fixed.add(at);
+  }
+  if (!event.recurrenceRule || !fixed.size) return fixed;
+  const timing = { timeZone: recurrenceTimeZone(event), startWallClock: validStartWallClock(event) };
+  if (editingRule) {
+    for (const at of recurrenceSlots(event.recurrenceRule, event.startDate, fixed, timing, 'confirmed')) {
+      if (!added.has(at)) fixed.delete(at);
+    }
+  }
+  return fixed;
+}
+
+/** A fixed cancellation or edit must neither leave its old slot nor mask a new one. */
+export function conflictsWithFixedDates(
+  before: CalendarEvent,
+  after: CalendarEvent,
+  cutoff: Date,
+  fixed: ReadonlySet<number>,
+): boolean {
+  if (!fixed.size) return false;
+  const slots = (event: CalendarEvent) => event.recurrenceRule
+    ? recurrenceSlots(event.recurrenceRule, event.startDate, fixed, {
+      timeZone: recurrenceTimeZone(event),
+      startWallClock: validStartWallClock(event),
+    }, 'possible')
+    : new Set<number>();
+  const original = slots(before);
+  const edited = slots(after);
+  // A time change can separate an override from its occurrence. Even without
+  // a time change, a new pattern can put a live appointment under an old cancellation.
+  if (+after.startDate !== +cutoff || after.timezone !== before.timezone) return original.size > 0 || edited.size > 0;
+  for (const at of edited) if (!original.has(at)) return true;
+  return false;
+}
+
+/** Keep changes to dates generated by the edited rule or explicitly added to the continuation. */
+export function overridesInSeries(event: CalendarEvent, added: ReadonlySet<number>): OverrideFields {
+  // Check the final RECURRENCE-ID. The replacement itself may start beyond the new end.
+  const blocks = writtenOverrides(event);
+  const zone = overrideZone(event);
+  const slots = blocks.map((block) => overrideInstant(block, zone));
+  const candidates = new Set(slots.filter((at): at is number => at !== null && !added.has(at)));
+  const retained = event.recurrenceRule ? recurrenceSlots(event.recurrenceRule, event.startDate, candidates, {
+    timeZone: recurrenceTimeZone(event),
+    startWallClock: validStartWallClock(event),
+  }, 'possible') : new Set<number>();
+  return overrideFields(blocks.filter((_, index) => {
+    const at = slots[index];
+    return at == null || added.has(at) || retained.has(at);
+  }), event);
 }
 
 /**
@@ -904,7 +988,7 @@ export function inUtcForm(event: CalendarEvent): CalendarEvent {
  * against the series' occurrences: a changed start or RRULE keeps them as they are, since losing
  * another client's changes is worse than an override that names no occurrence. Web actions that
  * remove occurrences drop the matching overrides themselves ({@link overridesWithout},
- * {@link overridesBefore}). Only a changed DTSTART form rewrites or drops them (see
+ * {@link overridesBefore}, {@link overridesInSeries}). Only a changed DTSTART form rewrites or drops them (see
  * `overrideInForm`).
  */
 export function serializeCalendarEvent(source: CalendarEvent): string {

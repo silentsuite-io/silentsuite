@@ -1727,11 +1727,11 @@ describe('saving a scoped recurring edit', () => {
     mocks.onClose.mockReset()
   })
 
-  async function chooseScope() {
+  async function chooseScope(name = /^This event/) {
     fireEvent.change(screen.getByDisplayValue('Existing event'), { target: { value: 'Draft title' } })
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit recurring event' })
-    const choice = within(dialog).getByRole('button', { name: /^This event/ })
+    const choice = within(dialog).getByRole('button', { name })
     fireEvent.click(choice)
     return choice
   }
@@ -1747,6 +1747,15 @@ describe('saving a scoped recurring edit', () => {
 
     expect(mocks.updateRecurringEvent).toHaveBeenCalledWith(opened.id, { title: 'Draft title' }, 'this', opened.startDate, withRevision('opened'))
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByDisplayValue('Draft title')).toBeInTheDocument()
+    expect(mocks.onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps the draft and explains an unsafe split without suggesting a retry', async () => {
+    mocks.updateRecurringEvent.mockResolvedValue('unsafe-split')
+    renderWithIntl(<EventDialog mode="edit" event={opened} onClose={mocks.onClose} />)
+    await chooseScope(/^This and all future events/)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was saved. Splitting this series could change or hide an appointment. Edit individual events instead, or cancel to keep the series as it is.')
     expect(screen.getByDisplayValue('Draft title')).toBeInTheDocument()
     expect(mocks.onClose).not.toHaveBeenCalled()
   })

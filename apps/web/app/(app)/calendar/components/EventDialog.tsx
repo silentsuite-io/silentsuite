@@ -1270,6 +1270,8 @@ export function EventDialog({
               showErrorToast(te('moveUnconfirmed'), { stay: true })
             }
             onClose()
+          } else if (result === 'unsafe-split') {
+            setSaveError(te('unsafeSplit'))
           } else if (result === 'retry-online') {
             setSaveError(te('connectBeforeSaving'))
           } else {
@@ -1529,7 +1531,7 @@ export function EventDialog({
                   {saveError}
                 </p>
                 {/* Being offline, or another device's change, is not a failure to report. */}
-                {!(['connectBeforeSaving', 'changedElsewhere', 'deletedElsewhere'] as const).some((key) => saveError === te(key)) && (
+                {!(['connectBeforeSaving', 'changedElsewhere', 'deletedElsewhere', 'unsafeSplit'] as const).some((key) => saveError === te(key)) && (
                   <div className="text-center"><ReportFailureLink code="event_save_failed" newTab /></div>
                 )}
               </>

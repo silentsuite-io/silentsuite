@@ -905,6 +905,7 @@
     "deleteEventHeading": "Delete event",
     "deleteEventDescription": "Remove this event from the selected calendar.",
     "deleteEvent": "Delete event",
+    "unsafeSplit": "Nothing was saved. Splitting this series could change or hide an appointment. Edit individual events instead, or cancel to keep the series as it is.",
     "reopenToEdit": "Event not saved. Copy your changes, then close and reopen the event before editing again.",
     "unconfirmedSave": "Couldn't confirm this event was saved. If it appears in your calendar after the next sync, don't add it again.",
     "notSaved": "Event not saved. Please try again.",
