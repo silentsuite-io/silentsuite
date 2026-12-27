@@ -37,7 +37,7 @@ describe('Android import guide', () => {
     click('Import tasks')
     expect(screen.getByRole('link', { name: 'Task file instructions' })).toHaveAttribute('href',
       'https://docs.silentsuite.io/user-guide/tasks#import')
-    expect(screen.getAllByRole('link').some(link => link.getAttribute('href')?.includes('app.silentsuite.io'))).toBe(false)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
   it('only reads a chosen domain and cancels on Not now before reopening', async () => {
