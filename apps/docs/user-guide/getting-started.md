@@ -44,12 +44,18 @@ Use the same account on every device. Use the browser or Android app directly. F
 
 ::: details Browser · Import or create events
 1. Open [SilentSuite Calendar](https://app.silentsuite.io/calendar) and sign in.
-2. To bring over an existing calendar, export it as an `.ics` file from your old app. Open [Settings → Import](https://app.silentsuite.io/settings/import) and [import the file](./calendar.md#import) once.
-3. Starting fresh? Click a date and time, give your event a title and save it.
+2. New, empty accounts start with a guide. To open it at any time, go to [Settings → Import](https://app.silentsuite.io/settings/import) and choose **Guide me through importing my data**.
+3. For a file, choose the [`.ics` export](./calendar.md#import) from your calendar app. Check the dates, confirm the import and choose **Open calendar** to see your events on those dates.
+4. You can also import contacts from a `.vcf` file and [tasks](./tasks.md#import) from an `.ics` file or Todoist CSV.
+5. Starting fresh? Click a date and time, give your event a title and save it.
+:::
+
+::: details Importing more than one calendar on Free?
+In the guide, choose **All into one calendar** to copy events from the selected calendars into your one SilentSuite calendar. To copy just one, choose **Only one** and pick the calendar. Your originals stay where they are. Import is a one-time copy.
 :::
 
 ## Check that your calendar syncs
 
-Save an event in your SilentSuite calendar on your phone or computer. After sync, look for it on the same date in the [web calendar](https://app.silentsuite.io/calendar). If it's missing, check that you used the same account and saved the event in a SilentSuite calendar.
+Save an event in your SilentSuite calendar on your phone or computer. After sync, look for it on the same date in the [web calendar](https://app.silentsuite.io/calendar). If events appear twice on your phone, check the copies on another device before hiding the old calendar. If the event is missing, check that you used the same account and saved the event in a SilentSuite calendar.
 
 [More apps and setup guides](./apps/index.md) · [FAQ](./faq.md)

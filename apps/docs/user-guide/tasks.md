@@ -100,7 +100,7 @@ With the default settings:
 
 ## Import
 
-**Settings → Import** accepts `.ics` files with `VTODO` entries and Todoist `.csv` exports. Your browser parses the file and encrypts the imported items for sync.
+[Settings → Import](https://app.silentsuite.io/settings/import) accepts `.ics` files with `VTODO` entries and Todoist `.csv` exports. Your browser parses the file and encrypts the imported items for sync.
 
 If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear a task list's tasks or delete an extra task list and everything inside it.
 

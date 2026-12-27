@@ -77,7 +77,7 @@ On Debian and Ubuntu, or if the native module is not available for your distribu
 5. Tick **"Look up for a CalDAV/CardDAV server"**, untick other options.
 6. Click **Look Up** and enter your Bridge DAV password.
 
-Refresh the account’s calendar and task lists to see new names, though Evolution may keep its own colors.
+To see new names and colors, refresh the account’s calendar and task lists. Evolution may keep its own color if none was set in SilentSuite when you subscribed, and name or color changes made in Evolution stay local.
 
 ## Troubleshooting
 

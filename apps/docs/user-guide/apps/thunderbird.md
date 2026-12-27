@@ -20,7 +20,7 @@ Mozilla Thunderbird supports CalDAV and CardDAV natively (since version 91). Con
 6. When prompted for a password, enter your **Bridge DAV password**.
 7. Select the calendars you want and click **Subscribe**.
 
-Thunderbird keeps its own names and colors after you subscribe, so if you change them in SilentSuite, update them in Thunderbird too.
+If a calendar or task list still shows its old name or color, unsubscribe from it, restart Thunderbird, then subscribe again. Changes to names and colors in Thunderbird stay in Thunderbird.
 
 ## Add Address Books
 
