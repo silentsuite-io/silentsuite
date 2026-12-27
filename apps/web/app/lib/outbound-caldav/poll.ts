@@ -80,7 +80,7 @@ export function startPolling(
   const queued = new Map<string, Grant>()
   let group = 0
   const refreshing = new Set<string>()
-  const latestAttempt = new Map<string, number>()
+  const latestAttempt = new Map<string, { token: string; at: number }>()
   const latestCopy = new Map<string, { attempt: string; at: number }>()
   const forceRefresh = new Set<string>()
   // The approval key each share was last checked at, and when a check last started.
@@ -169,7 +169,10 @@ export function startPolling(
     const due = forceRefresh.has(g.id) || !currentCopy
       || (scheduler && Date.parse(g.coverageEnd ?? '') <= now + SCHEDULER_RENEW_BEFORE_MS)
       || (!scheduler && (!Number.isFinite(published) || published > now || now - published >= RENEW_AFTER_MS))
-    return due && !refreshing.has(g.id) && now - (latestAttempt.get(g.id) ?? -Infinity) >= REFRESH_RETRY_MS
+    // A write through another share can invalidate a copy we just published.
+    // Back off retries of the same version, not the next calendar change.
+    const last = latestAttempt.get(g.id)
+    return due && !refreshing.has(g.id) && (!last || last.token !== g.sourceToken || now - last.at >= REFRESH_RETRY_MS)
   }
 
   // Stagger starts only. A slow read or commit must never occupy a slot needed
@@ -223,7 +226,7 @@ export function startPolling(
         return
       }
       if (!needsSnapshot(state.grant, now) || refreshing.size >= MAX_SNAPSHOT_READS) return
-      latestAttempt.set(g.id, now)
+      latestAttempt.set(g.id, { token: state.grant.sourceToken, at: now })
       forceRefresh.delete(g.id)
       refreshing.add(g.id)
       void refreshSnapshot(context, state).catch(() => undefined).finally(() => refreshing.delete(g.id))

@@ -1287,3 +1287,37 @@ it('handles a recipient write and republishes on worker ticks while page timers 
     vi.useRealTimers()
   }
 })
+
+it('refreshes a newly changed source without retrying the same stale snapshot in a loop', async () => {
+  vi.useFakeTimers({ now: now() })
+  const { collection, items } = native
+  vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item], done: true, stoken: 'cursor' })
+  const state = view(collection.uid, 'full')
+  state.grant.phase = 'stale'
+  await native.approve(state.grant)
+  const published: string[] = []
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    const endpoint = path(url)
+    if (endpoint === '/capability') return Response.json({ enabled: true })
+    if (endpoint === '/grants') return Response.json({ grants: [legacyGrant(state.grant)] })
+    if (endpoint.endsWith('/state')) return Response.json(legacyState(state))
+    if (endpoint.endsWith('/publish')) published.push(state.grant.sourceToken!)
+    return Response.json({ grant: legacyGrant(state.grant) })
+  })
+  const poller = startPolling(publisherContext(send), new AbortController().signal, release, { viewed: () => false, approved: () => false })
+  try {
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(published).toEqual([sourceToken])
+    // A write via another share invalidates this publication before its retry timer expires.
+    const token = 'changed-through-another-share'
+    Object.assign(collection.encryptedCollection, { stoken: token })
+    state.grant = { ...state.grant, sourceToken: token, sources: [{ uid: collection.uid, token, kind: 'events' }] }
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(published).toEqual([sourceToken, token])
+    await vi.advanceTimersByTimeAsync(7_000)
+    expect(published).toHaveLength(2)
+  } finally {
+    poller.stop()
+    vi.useRealTimers()
+  }
+})
