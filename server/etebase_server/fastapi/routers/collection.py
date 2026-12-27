@@ -263,9 +263,6 @@ class ItemDepIn(BaseModel):
 # written while the collection row is locked, so this bounds how long one
 # request holds that lock. Shipped clients send at most 50 per request.
 MAX_BULK_ITEMS = 200
-# A default 64 MiB request at the SDK's 16 KiB minimum needs at most
-# 4096 full chunks, plus a tail and mapping header per item.
-MAX_WRITE_CHUNKS = 4608
 
 # How long after the server received a deletion the item's older revisions can be purged.
 DELETED_ITEM_RETENTION = timedelta(days=30)
@@ -523,7 +520,11 @@ def process_revisions_for_item(
 
 
 def check_chunk_count(items: t.Sequence[CollectionItemIn]):
-    if sum(len(item.content.chunks) for item in items) > MAX_WRITE_CHUNKS:
+    # Keep the default allowance for existing references. Larger uploads need one
+    # reference per 16 KiB SDK chunk plus a tail and mapping header per item.
+    full_chunks = settings.ETEBASE_MAX_REQUEST_BYTES // (16 * 1024)
+    limit = max(4608, full_chunks + 2 * MAX_BULK_ITEMS)
+    if sum(len(item.content.chunks) for item in items) > limit:
         raise HttpError("too_many_chunks", "Request has too many chunks.", status_code=status.HTTP_400_BAD_REQUEST)
 
 
