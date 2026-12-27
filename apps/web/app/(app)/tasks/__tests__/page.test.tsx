@@ -276,6 +276,47 @@ describe('C3b task drafts survive an unsaved or unconfirmed create', () => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
   })
 
+  it.each(['Start date', 'Due date'])('Escape, backdrop and Tab in the %s picker close only the calendar and keep the draft', (field) => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    fireEvent.change(screen.getByPlaceholderText('Task title'), { target: { value: 'Draft title' } })
+    fireEvent.change(screen.getByPlaceholderText('Add notes...'), { target: { value: 'Draft notes' } })
+    const expectDraftKept = () => {
+      expect(dialog()).not.toBeNull()
+      expect(screen.getByPlaceholderText('Task title')).toHaveValue('Draft title')
+      expect(screen.getByPlaceholderText('Add notes...')).toHaveValue('Draft notes')
+      expect(storeMock.taskState.createTask).not.toHaveBeenCalled()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('grid')).toBeNull()
+    expectDraftKept()
+
+    // A tap on the dimmed area above Cancel: pointer down keeps the backdrop
+    // in place, then the click closes only the calendar.
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    const pickerBackdrop = screen.getByTestId('task-date-picker-backdrop')
+    fireEvent.pointerDown(pickerBackdrop)
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.click(pickerBackdrop)
+    expect(screen.queryByRole('grid')).toBeNull()
+    expectDraftKept()
+
+    // Tab wraps inside the picker, so Enter can never land on Cancel behind it.
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    const clear = screen.getByRole('button', { name: 'Clear date' })
+    clear.focus()
+    fireEvent.keyDown(clear, { key: 'Tab' })
+    expect(screen.getByRole('button', { name: 'Previous month' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true })
+    expect(clear).toHaveFocus()
+    expectDraftKept()
+  })
+
   it('C3b-R12 dialog control: an acknowledged create closes the dialog without an outcome message', async () => {
     const create = deferCreate()
     await openDraft()
