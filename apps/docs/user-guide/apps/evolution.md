@@ -1,6 +1,6 @@
 # GNOME Evolution
 
-GNOME Evolution has native Etebase support, allowing you to sync your SilentSuite calendar, contacts, and tasks directly -- no DAV bridge required. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead.
+GNOME Evolution has native Etebase support, allowing you to sync your SilentSuite calendar, contacts, and tasks directly -- no DAV bridge required. On Debian and Ubuntu, we recommend the [SilentSuite Bridge](#alternative-via-dav-bridge).
 
 Once configured in Evolution, your calendars and contacts also appear in **GNOME Calendar** and **GNOME Contacts**.
 
@@ -26,17 +26,17 @@ sudo dnf install evolution-etesync
 
 Use the [SilentSuite Bridge](#alternative-via-dav-bridge). SilentSuite maintains it, and it also works on newer releases such as Ubuntu 26.04. On the hosted service it needs Premium.
 
-::: warning Outdated packages
-A volunteer's OBS repository, `home:fawz:libetebase`, offers `evolution-etesync` for Ubuntu 24.04 and earlier. It ships libetebase 0.5.3, which lacks the security fixes in libetebase 0.6.0. SilentSuite does not maintain these packages.
+On **Ubuntu 24.04** only, you can also install the native Evolution module from the [EteSync PPA](https://launchpad.net/~silentetefan/+archive/ubuntu/etesync). It provides `evolution-etesync` 1.1.2 and `libetebase` 0.6.0.
+
+::: warning Third-party packages
+An independent user runs this PPA. SilentSuite does not maintain or check these packages.
 :::
 
-To use the native module anyway, add that repository and install:
-
 ```bash
+sudo add-apt-repository ppa:silentetefan/etesync
+sudo apt update
 sudo apt install evolution-etesync
 ```
-
-Check the [EteSync downloads page](https://www.etesync.com/downloads/) for the latest package links.
 
 ### Other Distributions
 
