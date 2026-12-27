@@ -4,12 +4,13 @@ import re
 import uuid
 from datetime import datetime, timezone
 from functools import wraps
+from urllib.parse import unquote_to_bytes
 from xml.etree import ElementTree as ET
 
 from vobject.base import backslashEscape
 
 from .parsing import external_dav_parse as dav, external_ical as ical
-from .transport import ICS_LIMIT, EventTooLarge, ReadLimit, Transport, absolute
+from .transport import ICS_LIMIT, EventTooLarge, ReadLimit, Transport, absolute, member_url
 
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
@@ -95,12 +96,24 @@ def _multi(client, url, names, depth=0, *, report=None, selected=False):
     return root
 
 
+def _member_href(client, row, *, allow_collection=False):
+    try:
+        href = dav._text(row, D + "href")
+    except ProviderError:
+        raise ProviderError("uncertain") from None
+    return member_url(href, client.origin, client.collection, allow_collection=allow_collection)
+
+
 def _one(client, url, names, *, selected=False):
     root = _multi(client, url, names, selected=selected)
     if root is None:
         return None
     rows = root.findall(D + "response")
-    _require(len(rows) == 1 and absolute(dav._text(rows[0], D + "href"), client.origin) == url)
+    _require(len(rows) == 1, "uncertain" if names == _MEMBER else "transient")
+    if names == _MEMBER:
+        _require(_member_href(client, rows[0]) == url, "uncertain")
+    else:
+        _require(absolute(dav._text(rows[0], D + "href"), client.origin) == url)
     if rows[0].find(D + "status") is not None:
         _require(rows[0].find(D + "propstat") is None)
         status = dav._status(rows[0])
@@ -198,6 +211,7 @@ def _bind(profile, guard):
     url = absolute(old["collection"], client.origin)
     props = _one(client, url, _COLLECTION, selected=True)
     candidate = _candidate(client, url, props, old["principal"], old["candidateId"])
+    client.collection = url
     reports = props.get(D + "supported-report-set")
     sync = reports is not None and reports.find(".//" + D + "sync-collection") is not None
     return client, candidate, sync
@@ -213,7 +227,13 @@ def _member_info(props):
     return {"etag": etag, "scheduled": C + "schedule-tag" in props, "rights": rights}
 
 
-def _listing(client, url, stage, sync):
+def check_spelling(spellings, href):
+    # Decoded bytes are only a collision detector. Never use them as a target.
+    key = unquote_to_bytes(href.rsplit("/", 1)[-1])
+    _require(spellings.setdefault(key, href) == href, "uncertain")
+
+
+def _listing(client, url, stage, sync, spellings):
     root = None
     if sync:
         report = ET.Element(D + "sync-collection")
@@ -233,8 +253,9 @@ def _listing(client, url, stage, sync):
         stage["token"] = token
     seen_self = False
     listed = stage["listed"]
+    fallback = False
     for row in root.findall(D + "response"):
-        href = absolute(dav._text(row, D + "href"), client.origin)
+        href = _member_href(client, row, allow_collection=True)
         if href == url:
             _require(not seen_self)
             seen_self = True
@@ -243,10 +264,10 @@ def _listing(client, url, stage, sync):
             else:
                 _require(dav._status(row) == 507 and row.find(D + "propstat") is None)
             continue
-        _child(client, url, href)
         if len(listed) >= 2 * _MAX_MEMBERS:
             raise ReadLimit()
-        _require(href not in listed)
+        check_spelling(spellings, href)
+        _require(href not in listed, "uncertain")
         if row.find(D + "status") is not None:
             _require(not full and dav._status(row) == 404 and row.find(D + "propstat") is None)
             listed[href] = False
@@ -255,8 +276,13 @@ def _listing(client, url, stage, sync):
             # Some REPORT implementations return only validators. Fall back
             # to a complete ACL listing without advancing the incomplete token.
             if not full and not {D + "resourcetype", D + "current-user-privilege-set"} <= props.keys():
-                return _listing(client, url, stage, False)
-            listed[href] = _member_info(props)
+                fallback = True
+                listed[href] = None
+            else:
+                listed[href] = _member_info(props)
+    if fallback:
+        # Keep every reported spelling, even those after the incomplete row.
+        return _listing(client, url, stage, False, spellings)
     stage["pages"] += 1
     _require(not full or seen_self)
     if not full and seen_self:
@@ -291,7 +317,7 @@ def _member_rights(candidate, info):
 
 
 def _read(client, candidate, href, info=None):
-    _child(client, candidate["collection"], href)
+    _require(member_url(href, client.origin, candidate["collection"]) == href, "uncertain")
     if info is None:
         props = _one(client, href, _MEMBER)
         if props is not None:
@@ -337,7 +363,14 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
     if "pending" not in stage:
         # A failed page must leave the worker's previous checkpoint retryable.
         stage = dict(stage, seen=stage["seen"].copy(), listed=stage["listed"].copy())
-        if not _listing(client, candidate["collection"], stage, sync):
+        spellings = {}
+        for item in previous:
+            check_spelling(spellings, item["href"])
+        for href in profile.get("intentHrefs", ()):
+            check_spelling(spellings, href)
+        for href in stage["listed"]:
+            check_spelling(spellings, href)
+        if not _listing(client, candidate["collection"], stage, sync, spellings):
             return stage
         old = {item["href"]: item for item in previous}
         _require(len(old) == len(previous) <= _MAX_MEMBERS)
@@ -345,7 +378,7 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
             # A sync token covers content, not necessarily ACL changes. Refresh
             # omitted members together without advancing past the report token.
             token, delta = stage["token"], stage["listed"]
-            _listing(client, candidate["collection"], stage, False)
+            _listing(client, candidate["collection"], stage, False, spellings)
             # Never advance past a new member omitted by a partial listing,
             # or let an older listing undo a reported deletion.
             _require(all(bool(info) == (href in stage["listed"]) for href, info in delta.items()), "uncertain")
@@ -504,11 +537,13 @@ def dispatch(profile, intent, *, guard=lambda: None):
     """One already-recorded intent. Never retry even if the outcome is unknown."""
     action, base, href = intent["action"], intent["base"], intent["href"]
     client, candidate = _writable(profile, action, base, guard)
-    _child(client, candidate["collection"], href)
     if action == "create":
+        _child(client, candidate["collection"], href)
         headers = {"If-None-Match": "*"}
     else:
-        _require((href, intent["etag"]) == (base["href"], base["etag"]), "conflict")
+        # _writable validated the exact member target during its fresh read.
+        _require(href == base["href"], "uncertain")
+        _require(intent["etag"] == base["etag"], "conflict")
         headers = {"If-Match": base["etag"]}
     method, body = "DELETE", None
     if action != "delete":
@@ -539,6 +574,8 @@ def _postcondition(expected, actual):
 @_boundary
 def reconcile(profile, intent, *, guard=lambda: None, expired=False):
     client, candidate, _ = _bind(profile, guard)
+    if intent["base"] is not None:
+        _require(intent["href"] == intent["base"]["href"], "uncertain")
     item = _read(client, candidate, intent["href"])
     if item is None:
         _bind(profile, guard)

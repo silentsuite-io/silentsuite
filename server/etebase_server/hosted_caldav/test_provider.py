@@ -451,3 +451,77 @@ def test_over_capacity_preserves_known_members_and_confirms_removal(wire):
 @pytest.mark.parametrize("leaf", ["a@b.ics", "a%20b.ics", "x" * 61 + ".ics", "private"])
 def test_overflow_label_excludes_provider_paths_and_unsafe_names(leaf):
     assert p._file_label(URL + leaf) is None
+
+
+ESCAPED = URL + "item%40day%2B1%3A00.ics"
+LITERAL = URL + "item@day+1:00.ics"
+
+
+@pytest.mark.parametrize("proposal,method", [(UPDATE, "PUT"), (DELETE, "DELETE")])
+def test_escaped_member_keeps_wire_spelling_through_readback(wire, proposal, method):
+    wire.listing = multi(row(URL, CAL), row(ESCAPED[len(ORIGIN):], PROPS))
+    stage = p.snapshot(wire.profile, [])
+    item, = p.snapshot(wire.profile, [], stage)["resources"]
+    assert item == dict(BASE, href=ESCAPED)
+    intent = p.prepare(wire.profile, proposal, item)
+    p.dispatch(wire.profile, intent)
+    write, = wire.writes
+    assert write[:2] == (method, ESCAPED) and write[2]["If-Match"] == BASE["etag"]
+    wire.body = intent["ics"]
+    if method == "DELETE":
+        wire.props = None
+        assert p.reconcile(wire.profile, intent) is None
+    else:
+        assert p.reconcile(wire.profile, intent)["href"] == ESCAPED
+    assert {req[1] for req in wire.requests} == {URL, ESCAPED}
+
+
+@pytest.mark.parametrize("where", ["previous", "intent", "page", "fallback", "same"])
+def test_member_alias_suspends_before_reuse_or_absence_probe(wire, where):
+    previous = []
+    stage = None
+    wire.listing = multi(row(URL, CAL), row(ESCAPED, PROPS))
+    if where == "previous":
+        previous = [dict(BASE, href=LITERAL)]
+    elif where == "intent":
+        wire.profile["intentHrefs"] = [LITERAL]
+    elif where == "same":
+        wire.listing = multi(row(URL, CAL), row(ESCAPED, PROPS), row(LITERAL, PROPS))
+    elif where == "page":
+        wire.cal += SYNC
+        wire.reports = [
+            multi(row(LITERAL, PROPS), "<response><href>/cal/</href><status>HTTP/1.1 507 Limit</status></response>",
+                  "<sync-token>middle</sync-token>"),
+            multi(row(ESCAPED, PROPS), "<sync-token>next</sync-token>"),
+        ]
+        stage = p.snapshot(wire.profile, [])
+    else:
+        wire.cal += SYNC
+        wire.reports = [multi(row(MEMBER, '<getetag>"one"</getetag>'), row(LITERAL, PROPS),
+                              "<sync-token>new</sync-token>")]
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, previous, stage)
+    assert all(req[1] == URL for req in wire.requests)
+
+
+def test_member_alias_in_propfind_blocks_dispatch_and_readback(wire, monkeypatch):
+    intent = p.prepare(wire.profile, UPDATE, dict(BASE, href=ESCAPED))
+
+    def renamed(method, url, **kwargs):
+        if url == ESCAPED and method == "PROPFIND":
+            return multi(row(LITERAL, PROPS))
+        return wire.request(method, url, **kwargs)
+
+    monkeypatch.setattr(p.Transport, "request", staticmethod(renamed))
+    for operation in (p.dispatch, p.reconcile):
+        with pytest.raises(p.ProviderError, match="uncertain"):
+            operation(wire.profile, intent)
+    assert not wire.writes
+
+
+def test_intent_cannot_retarget_an_edit_to_alias(wire):
+    intent = p.prepare(wire.profile, DELETE, dict(BASE, href=ESCAPED))
+    for operation in (p.dispatch, p.reconcile):
+        with pytest.raises(p.ProviderError, match="uncertain"):
+            operation(wire.profile, dict(intent, href=LITERAL))
+    assert not wire.writes and all(req[1] != LITERAL for req in wire.requests)

@@ -22,6 +22,28 @@ _SPECIAL = tuple(map(ipaddress.ip_network, (
     "192.0.0.0/24", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48",
     "2001::/23", "2002::/16", "3fff::/20", "fec0::/10",
 )))
+_RESERVED_ESCAPE = re.compile(r"%(?:21|24|26|27|28|29|2A|2B|2C|3A|3D|40)")
+
+
+def member_url(value, origin, collection, *, allow_collection=False):
+    """Validate one member without changing the provider's wire spelling."""
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ProviderError("uncertain")
+    prefix, slash, leaf = value.rpartition("/")
+    if not slash or not collection.endswith("/"):
+        raise ProviderError("uncertain")
+    # A same-width canonical escape preserves the length limit and lets the
+    # strict parser check every other byte, including the complete parent.
+    masked = _RESERVED_ESCAPE.sub("%20", leaf)
+    try:
+        checked = absolute(prefix + "/" + masked, origin)
+    except ProviderError:
+        raise ProviderError("uncertain") from None
+    if allow_collection and checked == collection and masked == leaf:
+        return collection
+    if not leaf or len(checked) > 4096 or checked != collection + masked:
+        raise ProviderError("uncertain")
+    return collection + leaf
 
 
 def absolute(value, origin=None):
@@ -137,11 +159,15 @@ class Transport:
         self.endpoint = absolute(credentials["endpoint"])
         self.host = urlsplit(self.endpoint).hostname
         self.origin = "https://" + self.host
+        self.collection = None
         self.guard = guard
         self.credentials = credentials
 
     def request(self, method, url, *, headers=None, body=None):
-        target = urlsplit(absolute(url, self.origin)).path
+        if self.collection and url != self.collection:
+            target = urlsplit(member_url(url, self.origin, self.collection)).path
+        else:
+            target = urlsplit(absolute(url, self.origin)).path
         self.guard()
         try:
             with _deadline():

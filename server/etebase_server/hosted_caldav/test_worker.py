@@ -580,3 +580,30 @@ def test_partial_checkpoint_cannot_drop_a_known_row(auth, monkeypatch):
     source.refresh_from_db()
     assert source.state == "uncertain" and source.revision == 2
     assert Resource.objects.get(removed_at=None).version == row.version
+
+
+def test_unknown_write_blocks_alias_after_row_disappears(auth, monkeypatch):
+    source, row, _ = queue(auth, monkeypatch)
+    target = "item%40day.ics"
+    worker._save(row, dict(keys.unseal(row), href=target))
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    step()
+    monkeypatch.setattr(provider, "dispatch", lambda *args, **kwargs: pytest.fail("resent"))
+    monkeypatch.setattr(provider, "reconcile", fail("unknown"))
+    step()
+    row.removed_at = timezone.now()
+    row.save()
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        assert previous == [] and profile["intentHrefs"] == [target]
+        return {"done": True, "resources": [dict(resource(), href="item@day.ics")],
+                "candidate": profile["candidate"], "token": "new"}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and source.revision == 2
+    assert "token" not in keys.unseal(source) and "intentHrefs" not in keys.unseal(source)
+    assert Operation.objects.get().phase == "unknown"
+    assert Resource.objects.get().removed_at is not None

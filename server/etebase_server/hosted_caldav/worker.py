@@ -194,6 +194,13 @@ def _live(source):
     return members
 
 
+def _pending_targets(source):
+    # An unresolved write can outlive the live row for its exact target.
+    for op in Operation.objects.filter(source=source, phase__in=("dispatched", "unknown")).iterator(chunk_size=32):
+        op.source = source
+        yield keys.unseal(op)["intent"]["href"], op
+
+
 def _put(source, row, data, now):
     row.version = uuid4()
     row.revision = source.revision
@@ -223,9 +230,15 @@ def _publish(source, profile, snapshot, now):
     # A full poll may see an uncertain create before the dedicated read-back succeeds.
     # Bind that href once so subsequent edits and retries refer to the same target.
     pending_creates = {}
-    for operation in Operation.objects.filter(source=source, phase="unknown", resource_id=None):
-        operation.source = source
-        pending_creates[keys.unseal(operation)["intent"]["href"]] = operation
+    spellings = {}
+    for href in old:
+        provider.check_spelling(spellings, href)
+    for href, operation in _pending_targets(source):
+        provider.check_spelling(spellings, href)
+        if operation.phase == "unknown" and operation.resource_id is None:
+            pending_creates[href] = operation
+    for data in entries:
+        provider.check_spelling(spellings, data["href"])
     changed_rights = candidate["rights"] != profile["candidate"]["rights"]
     source.revision += 1
     for data in entries:
@@ -287,7 +300,7 @@ def _checkpoint(profile, ticket, started_at, stage):
                     "startedAt": started_at.isoformat(), "data": stage}
 
 
-def _poll(ticket, profile, previous):
+def _poll(ticket, profile, previous, intent_hrefs):
     progress = profile.pop("stage", None)
     progress = profile.pop("partialStage", progress)
     stage = None
@@ -307,7 +320,9 @@ def _poll(ticket, profile, previous):
         # sharing only immutable member records with the last completed step.
         cursor = {k: v.copy() if isinstance(v, (list, dict)) else v for k, v in stage.items()} if stage else None
         try:
-            result = provider.snapshot(profile, previous, cursor, guard=lambda: guard(ticket))
+            result = provider.snapshot(
+                dict(profile, intentHrefs=intent_hrefs), previous, cursor, guard=lambda: guard(ticket),
+            )
         except provider.ProviderError as error:
             if error.code != "transient" or not stage:
                 raise
@@ -402,8 +417,14 @@ def _dispatch(ticket, profile, operation, data, base):
         _check(op.phase == "queued" and _base(source, profile, op, proposal) == base)
         _authorize(source, op, data)
         _check(intent["action"] == proposal["action"])
+        current = _live(source)
+        spellings = {}
+        for href in current:
+            provider.check_spelling(spellings, href)
+        for href, _ in _pending_targets(source):
+            provider.check_spelling(spellings, href)
+        provider.check_spelling(spellings, intent["href"])
         if intent["ics"] is not None:
-            current = _live(source)
             size = sum(len(item["ics"].encode()) for _, item in current.values())
             replaced = len(base["ics"].encode()) if base else 0
             if size - replaced + len(intent["ics"].encode()) > 32 << 20:
@@ -503,8 +524,9 @@ def _step(ticket):
             stage = profile.get("partialStage") or profile.get("stage", {})
             continuing = _continuing(stage, ticket) and "pending" in stage["data"]
             previous = [] if continuing else [entry for _, entry in _live(source).values()]
+            intent_hrefs = [] if continuing else [href for href, _ in _pending_targets(source)]
     if not op:
-        return _poll(ticket, profile, previous)
+        return _poll(ticket, profile, previous, intent_hrefs)
     if op.phase == "queued":
         try:
             _dispatch(ticket, profile, op, data, base)
