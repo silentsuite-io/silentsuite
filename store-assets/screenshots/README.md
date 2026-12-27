@@ -1,9 +1,9 @@
-# Screenshot Asset Policy
+# Android store screenshots
 
-SilentSuite uses the same approved Android screenshot content across app-store surfaces, with store-specific formatting.
+Keep the original approved June device captures in `source/` for reference.
+The current store artwork lives in the Fastlane metadata directories.
 
-- `source/` contains the original approved device captures used to derive store assets.
-- `play-fdroid/` contains opaque rectangular PNGs for Google Play and F-Droid/Fastlane metadata. These are padded to a 544x968 portrait canvas to avoid transparent corners and keep the aspect ratio store-friendly.
-- `../../zapstore/screenshots/` contains transparent rounded PNGs for Zapstore.
+- Google Play and the Zapstore release template use [the Android screenshots](../../android/fastlane/metadata/android/en-US/images/phoneScreenshots/).
+- The [root Fastlane metadata](../../fastlane/metadata/android/) includes the matching English screenshots and the Italian set.
 
-Do not replace Zapstore screenshots with the older stylized Fastlane mockups. If screenshots change, regenerate both the opaque Play/F-Droid set and the transparent Zapstore set from the same approved source captures.
+Keep the English sets in sync when updating the artwork.
