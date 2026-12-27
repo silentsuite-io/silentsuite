@@ -252,6 +252,11 @@ def _next(source, profile, delay):
 def _retry(source, profile, error):
     failures = min(profile.get("failures", 0) + 1, 8)
     profile["failures"] = failures
+    if source.state == "initializing":
+        profile["syncFailure"] = {
+            "epoch": source.epoch,
+            "reason": "unsupported" if error.code == "unsupported" else "retry",
+        }
     if error.code != "transient":
         profile.pop("stage", None)
     if error.code == "uncertain":
@@ -301,6 +306,7 @@ def _poll(ticket, profile, previous):
             break
         stage, previous = result, []
     with locked(ticket) as source:
+        profile.pop("syncFailure", None)
         if result["done"]:
             now = timezone.now()
             _publish(source, profile, result, now)

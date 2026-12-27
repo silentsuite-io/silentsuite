@@ -128,7 +128,7 @@ function controller(session: HostedSession) {
         if (expired(listed) || listed.state === 'expired') continue
         const id = calendarId(listed)
         const old = entries.get(id)
-        // Disabled listings still give authoritative membership and expiry, but omit profile rights and labels.
+        // Disabled listings still give authoritative membership and expiry, but omit rights and may omit labels.
         const listedForRead = listed.state === 'active' || listed.state === 'uncertain'
         const retainSnapshot = !result.enabled && listedForRead && old && readable(old.source)
         const source = workspaceSource(retainSnapshot

@@ -155,6 +155,17 @@ def _status(source, enabled, now, *, premium_required=False):
             status.update(
                 label=candidate["label"], capabilities=candidate["rights"], rights=rights[:1] if capacity else rights
             )
+            if status["state"] == "initializing":
+                checkpoint = profile.get("stage", {})
+                if (checkpoint.get("epoch") == source.epoch and checkpoint.get("revision") == source.revision
+                        and checkpoint.get("startedAt") and "pending" in checkpoint["data"]):
+                    cursor = checkpoint["data"]
+                    # Only counts may leave the unpublished checkpoint.
+                    done = len(cursor["resources"])
+                    status["progress"] = {"done": done, "total": done + len(cursor["pending"])}
+                failure = profile.get("syncFailure", {})
+                if failure.get("epoch") == source.epoch:
+                    status["syncIssue"] = failure["reason"]
     return status
 
 

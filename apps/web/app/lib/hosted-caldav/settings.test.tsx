@@ -243,3 +243,29 @@ it('keeps names for disconnect after an explicit Premium denial', async () => {
   expect(button('Disconnect')).toBeEnabled()
   expect(screen.queryByText('Reauthorize')).toBeNull()
 })
+
+it('shows checkpoint counts and an interrupted first sync on refresh', async () => {
+  const initial = { ...source, lastSuccess: null, state: 'initializing', rights: [] }
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [{ ...initial, progress: { done: 375, total: 1000 } }] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [{ ...initial, syncIssue: 'unsupported' }] }))
+  render(<ConnectedCalendarsSetting />)
+  fireEvent.click(button('Manage CalDAV connections'))
+  await screen.findByText(/375 of 1000 calendar files checked/)
+  fireEvent.click(button('Refresh'))
+  await screen.findByText(/Sync interrupted/)
+  expect(screen.getByText(/too large or contains unsupported data/)).toBeVisible()
+  expect(screen.queryByText(/375 of 1000/)).toBeNull()
+})
+
+it('does not promise disconnect when a legacy account is read-only', async () => {
+  const canWrite = useAuthStore.getState().canWrite
+  useAuthStore.setState({ canWrite: () => false })
+  try {
+    send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [{ ...source, capabilities: [], rights: [] }] }))
+    render(<ConnectedCalendarsSetting />)
+    fireEvent.click(button('Manage CalDAV connections'))
+    await screen.findByText(/This account is read-only/)
+    expect(screen.queryByText(/You can still disconnect/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+  } finally { useAuthStore.setState({ canWrite }) }
+})

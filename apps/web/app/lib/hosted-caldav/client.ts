@@ -77,6 +77,8 @@ const source = z.object({
   state: z.string().max(24), validUntil: timestamp, lastSuccess: timestamp, nextPoll: timestamp,
   stale: z.boolean(), pending: z.int().nonnegative(), atCapacity: z.boolean(),
   label: z.string().max(256).nullable(), capabilities: rights, rights,
+  progress: z.object({ done: z.int().nonnegative(), total: z.int().nonnegative() }).optional(),
+  syncIssue: z.string().optional(),
 })
 export type HostedSource = z.infer<typeof source>
 export type HostedRight = HostedSource['rights'][number]

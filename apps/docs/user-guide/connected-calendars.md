@@ -53,6 +53,7 @@ Under **Manage CalDAV connections**, choose the action for the affected calendar
 | What you see or want | What to do |
 | --- | --- |
 | Stop sync temporarily | Choose **Pause**. The server keeps the login and stored calendar. **Resume** starts a fresh sync. |
+| First sync in progress | Choose **Refresh** to check the status. If the server reports progress, you’ll see how many calendar files it has checked. Older servers may show **Starting sync** until the first sync finishes. |
 | Out of date or checking calendar | Treat the displayed events as the last known copy. Check the provider and refresh later. Changes are blocked until sync succeeds. |
 | Sign in again | Choose **Reauthorize**, enter a valid app password, select the same calendar and choose **Restart sync**. A different account or calendar needs its own connection. |
 | Change history is full | The connection becomes read-only at 100,000 recorded change requests. Check for pending or uncertain edits at the provider before disconnecting and connecting again. Reauthorizing alone keeps the history. |

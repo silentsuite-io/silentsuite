@@ -161,16 +161,27 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
   return <div className="space-y-3 text-sm">
     {status && !status.enabled && <p>{status.premiumRequired
       ? 'You need Premium to sync connected calendars.'
-      : 'Calendar sync is unavailable.'} You can still disconnect calendars.</p>}
+      : 'Calendar sync is unavailable.'}{canWrite ? ' You can still disconnect calendars.' : ' This account is read-only.'}</p>}
     {status?.sources.map((source) => {
       const label = source.label || 'Calendar ' + source.sourceId.slice(0, 8)
       const paused = source.state === 'paused'
+      let state = stateNames[source.state] ?? 'Needs attention'
+      if (source.state === 'initializing' && source.progress) state = 'First sync in progress'
+      if (source.state === 'initializing' && source.syncIssue) state = 'Sync interrupted'
       return <div key={source.sourceId} className="space-y-2 border-t border-[rgb(var(--border))] pt-3">
         <p className="break-words font-medium"><bdi>{label}</bdi></p>
-        <p className={muted}>{!status.enabled ? 'Unavailable' : source.state === 'active' && source.stale ? 'Out of date' : stateNames[source.state] ?? 'Needs attention'}
+        <p className={muted}>{!status.enabled ? 'Unavailable' : source.state === 'active' && source.stale ? 'Out of date' : state}
           {source.lastSuccess && ' · Last synced ' + new Date(source.lastSuccess).toLocaleString()}
           {source.pending > 0 && ' · ' + source.pending + ' pending'}
         </p>
+        {status.enabled && source.state === 'initializing' && <>
+          {source.progress && <p role="status">{source.progress.done} of {source.progress.total} calendar files checked. Refresh to see progress.</p>}
+          {source.syncIssue && <p>{source.syncIssue === 'unsupported'
+            ? 'Sync stopped because the calendar is too large or contains unsupported data.'
+            : 'Couldn’t finish syncing with the provider.'}
+            {source.nextPoll && ' Next attempt after ' + new Date(source.nextPoll).toLocaleString() + '.'}
+          </p>}
+        </>}
         {source.atCapacity && <p>Change history is full. Disconnect and reconnect to make edits again.</p>}
         {canWrite && (confirm === source ? <div className="space-y-2">
           <p>Disconnect <bdi>{label}</bdi>? SilentSuite deletes this connection, its credentials and stored events. Events at your provider stay there. Pending edits may be lost.</p>
@@ -249,7 +260,12 @@ function Connect({ session, target, remaining, done, cancel }: {
         setError('Use an HTTPS CalDAV address without credentials or a query string.')
         return
       }
-      const { hostname, port } = new URL(url)
+      let parsed: URL
+      try { parsed = new URL(url) } catch {
+        setError('Check the CalDAV address and port.')
+        return
+      }
+      const { hostname, port } = parsed
       if (['www.google.com', 'calendar.google.com', 'apidata.googleusercontent.com'].includes(hostname)) {
         setError('Google Calendar needs Google sign-in. SilentSuite doesn’t support it here.')
         return
