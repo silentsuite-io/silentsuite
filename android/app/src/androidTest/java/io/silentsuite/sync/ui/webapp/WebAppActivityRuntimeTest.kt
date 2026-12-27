@@ -925,6 +925,10 @@ class WebAppActivityRuntimeTest {
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 awaitSettings(scenario)
                 assertTrue(repairs().getBoolean("masterPaused"))
+                val status = settings().getJSONObject("integrations").getJSONObject("calendar").getJSONObject("status")
+                assertTrue(status.getString("label").isNotBlank())
+                assertTrue(status.has("lastSuccessAt"))
+                assertEquals(2, status.length())
                 assertEquals("cancelled", answer("enableMasterSync", false).getString("error"))
                 assertEquals(0, enableCalls)
                 // The stand-in records the call without flipping the global switch. Readback must catch that.

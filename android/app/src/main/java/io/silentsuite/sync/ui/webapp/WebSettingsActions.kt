@@ -344,7 +344,7 @@ internal class WebSettingsActions(
                         val entry = JSONObject().put("mode", (if (inApp) SystemSyncPolicy.Mode.WEB_ONLY else state.mode).wireName())
                         if (!inApp) {
                             val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
-                            entry.put("label", page.label(type, state))
+                            page.writeStatus(entry, type, state, includeTime = false)
                         }
                         summary.put(type.name.lowercase(), entry)
                     }
@@ -859,7 +859,12 @@ internal class WebSettingsActions(
                     !state.manual -> "waiting"
                     else -> "ready"
                 })
-                .put("automatic", state.automatic))
+                .put("automatic", state.automatic).apply {
+                    if (androidSettings && active && sync.readable && state.mode.allowsAndroid) {
+                        val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                        put("status", JSONObject().also { page.writeStatus(it, type, state, includeTime = true) })
+                    }
+                })
         }
         val interval = if (policy.hasManagedModes(account)) sync.interval else integrations.values.filterNotNull()
             .firstNotNullOfOrNull { settings.getSyncInterval(it.authority) }

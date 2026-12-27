@@ -62,8 +62,8 @@ export function SwitchRow({ label, note, checked, disabled, describedBy, onChang
   )
 }
 
-export function ChoiceRow<T extends string | number>({ label, value, options, labels, placeholder, disabled, onChange }: {
-  label: string; value?: T; options: readonly T[]; labels: Record<T, string>; placeholder?: string; disabled?: boolean
+export function ChoiceRow<T extends string | number>({ label, title, value, options, labels, placeholder, disabled, onChange }: {
+  label: string; title?: string; value?: T; options: readonly T[]; labels: Record<T, string>; placeholder?: string; disabled?: boolean
   onChange: (value: T) => void
 }) {
   const t = useTranslations('Navigation')
@@ -101,12 +101,12 @@ export function ChoiceRow<T extends string | number>({ label, value, options, la
         <ChevronsUpDown aria-hidden="true" className={`h-4 w-4 shrink-0 ${muted}`} />
       </button>
       {epoch !== null && (
-        <dialog ref={dialog} aria-label={label} onCancel={close}
+        <dialog ref={dialog} aria-label={title ?? label} onCancel={close}
           onClick={event => { if (event.target === event.currentTarget) close() }}
           className="m-auto max-h-[92dvh] w-[min(26rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
           <div className="flex max-h-[92dvh] flex-col gap-2 p-4">
             <div className="flex items-center justify-between gap-2 pl-2">
-              <h2 className="font-semibold">{label}</h2>
+              <h2 className="font-semibold">{title ?? label}</h2>
               <button type="button" aria-label={t('closeMenu')} onClick={close}
                 className="grid h-12 w-12 shrink-0 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]">
                 <X aria-hidden="true" size={20} />

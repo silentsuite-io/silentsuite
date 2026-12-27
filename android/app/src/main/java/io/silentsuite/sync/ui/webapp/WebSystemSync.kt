@@ -31,7 +31,7 @@ internal class WebSystemSync(private val activity: WebAppActivity, private val r
     fun refresh() = model.loadAccount()
 
     // The drawer can see status across types, never another page’s collection data.
-    fun label(type: SystemSyncPolicy.Type, state: SystemSyncPolicy.Effective): String {
+    fun writeStatus(target: JSONObject, type: SystemSyncPolicy.Type, state: SystemSyncPolicy.Effective, includeTime: Boolean) {
         val info = model.value
         val service = when (type) {
             SystemSyncPolicy.Type.CALENDAR -> info?.caldav
@@ -39,7 +39,8 @@ internal class WebSystemSync(private val activity: WebAppActivity, private val r
             SystemSyncPolicy.Type.TASKS -> info?.taskdav
         }
         val status = systemDashboardState(service, state, ContentResolver.getMasterSyncAutomatically(), info?.loadFailed == true)
-        return presentAccountDashboard(status, null).label.name
+        target.put("label", presentAccountDashboard(status, null).label.name)
+        if (includeTime) target.put("lastSuccessAt", service?.status?.lastSuccessAt ?: JSONObject.NULL)
     }
 
     fun snapshot(request: WebSettingsProtocol.Request): JSONObject {
