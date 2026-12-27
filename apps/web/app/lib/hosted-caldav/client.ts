@@ -73,6 +73,10 @@ export function notifyHostedChanges(sourceId?: string) {
 
 const timestamp = z.iso.datetime({ offset: true }).nullable()
 const source = z.object({
+  overflow: z.object({
+    listed: z.int().nonnegative().nullable(), oversized: z.int().nonnegative(), excess: z.int().nonnegative(),
+    fileLabel: z.string().max(64).nullable(), blocked: z.boolean(),
+  }).optional(),
   sourceId: identifier, epoch: z.int().positive(), revision: z.int().nonnegative(),
   state: z.string().max(24), validUntil: timestamp, lastSuccess: timestamp, nextPoll: timestamp,
   stale: z.boolean(), pending: z.int().nonnegative(), atCapacity: z.boolean(),

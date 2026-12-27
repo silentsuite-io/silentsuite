@@ -164,3 +164,57 @@ def test_only_initial_well_known_propfind_returns_redirect_hint(peer, status):
     ]:
         with pytest.raises(t.ProviderError):
             client.request(method, url, discovery=discovery)
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_calendar_get_bound(peer, chunked):
+    response = peer[-1]
+    response.headers["Content-Type"] = "text/calendar"
+    if chunked:
+        del response.headers["Content-Length"]
+        response.headers["Transfer-Encoding"] = "chunked"
+    else:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT))
+    response.read.return_value = b"x" * t.ICS_LIMIT
+    assert len(t._receive(response, t.ICS_LIMIT, method="GET")[2]) == t.ICS_LIMIT
+    response.read.reset_mock()
+    if not chunked:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT + 1))
+    response.read.return_value += b"x"
+    with pytest.raises(t.EventTooLarge, match="uncertain"):
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert response.read.call_count == int(chunked)
+    response.status = 404
+    with pytest.raises(t.ReadLimit) as caught:
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert not isinstance(caught.value, t.EventTooLarge)
+
+
+@pytest.mark.parametrize("method", ["PROPFIND", "GET", "PUT", "DELETE"])
+def test_selected_member_wire_path(peer, method):
+    client = t.Transport(INPUT, Mock())
+    path = "/cal/%C3%A9%20%21%24%26%27%28%29%2A%2B%2C%3A%3D%40.ics"
+    with pytest.raises(t.ProviderError):
+        client.request(method, path)
+    client.collection = INPUT["endpoint"]
+    client.request(method, client.origin + path)
+    conn = peer[4]
+    assert conn.request.call_count == 1
+    assert conn.request.call_args.args == (method, path)
+
+
+@pytest.mark.parametrize("value", [
+    "/else/a%40b", "/cal/sub/a%40b", "/cal/%40/a", "/cal/a%40b/", "/cal/%40%2b",
+    "/cal/%3a", "/cal/%2c", "/cal/%2a", "/cal/%3d", "/cal/%40%61", "/cal/%40%2E",
+    "/cal/%40%2F", "/cal/%40%5C", "/cal/%40%25", "/cal/%2540", "/cal/%40%3B",
+    "/cal/%40%3F", "/cal/%40%23", "/cal/%40%00", "/cal/%40%7F", "/cal/%40%FF",
+    "/cal/%40%a", "/cal/%40?x", "/cal/%40#x", "/cal/%40;param", "/cal/%40\\folder",
+    "/cal/%40" + "x" * 4089, "https://other.example.org/cal/%40",
+    "https://dav.example.org:8443/cal/%40", "https://user@dav.example.org/cal/%40",
+])
+def test_bad_selected_member_never_dials(peer, value):
+    client = t.Transport(INPUT, Mock())
+    client.collection = INPUT["endpoint"]
+    with pytest.raises(t.ProviderError, match="uncertain"):
+        client.request("PUT", value)
+    peer[0].assert_not_called()

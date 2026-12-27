@@ -22,6 +22,28 @@ _SPECIAL = tuple(map(ipaddress.ip_network, (
     "192.0.0.0/24", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48",
     "2001::/23", "2002::/16", "3fff::/20", "fec0::/10",
 )))
+_RESERVED_ESCAPE = re.compile(r"%(?:21|24|26|27|28|29|2A|2B|2C|3A|3D|40)")
+
+
+def member_url(value, origin, collection, *, allow_collection=False):
+    """Validate one member without changing the provider's wire spelling."""
+    if not isinstance(value, str) or len(value) > 4096:
+        raise ProviderError("uncertain")
+    prefix, slash, leaf = value.rpartition("/")
+    if not slash or not collection.endswith("/"):
+        raise ProviderError("uncertain")
+    # A same-width canonical escape preserves the length limit and lets the
+    # strict parser check every other byte, including the complete parent.
+    masked = _RESERVED_ESCAPE.sub("%20", leaf)
+    try:
+        checked = absolute(prefix + "/" + masked, origin)
+    except ProviderError:
+        raise ProviderError("uncertain") from None
+    if allow_collection and checked == collection and masked == leaf:
+        return collection
+    if not leaf or len(checked) > 4096 or checked != collection + masked:
+        raise ProviderError("uncertain")
+    return collection + leaf
 
 
 def absolute(value, origin=None):
@@ -98,6 +120,16 @@ def _deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
+class ReadLimit(ProviderError):
+    def __init__(self):
+        super().__init__("uncertain")
+        self.overflow = {"listed": None, "oversized": 0, "excess": 0, "fileLabel": None, "blocked": True}
+
+
+class EventTooLarge(ReadLimit):
+    """Only a successful calendar GET may be skipped on a new import."""
+
+
 def _receive(response, limit, *, method=None):
     headers = response.headers
     lengths = headers.get_all("Content-Length", [])
@@ -106,14 +138,20 @@ def _receive(response, limit, *, method=None):
             or any(len(headers.get_all(key, [])) > 1 for key in (
                 "Content-Type", "Content-Encoding", "ETag", "Schedule-Tag", "Retry-After"))
             or (transfers and (lengths or len(transfers) != 1 or transfers[0].lower() != "chunked"))
-            or (lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])
-                             or int(lengths[0]) > limit))
+            or (lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])))
             or (not lengths and not transfers and response.status != 204
                 and not (method in ("PUT", "DELETE") and response.status in (200, 201)
                          and response.will_close))):
         raise ProviderError("transient")
-    data = response.read(limit + 1)
-    if len(data) > limit or (lengths and len(data) != int(lengths[0])):
+    data = None if lengths and int(lengths[0]) > limit else response.read(limit + 1)
+    if data is None or len(data) > limit:
+        if (method == "GET" and response.status == 200 and headers.get_content_type() == "text/calendar"
+                and "Content-Range" not in headers):
+            raise EventTooLarge()
+        if method in ("GET", "PROPFIND", "REPORT"):
+            raise ReadLimit()
+        raise ProviderError("transient")
+    if lengths and len(data) != int(lengths[0]):
         raise ProviderError("transient")
     return response.status, headers, data
 
@@ -125,11 +163,15 @@ class Transport:
         self.endpoint = absolute(credentials["endpoint"])
         self.host = urlsplit(self.endpoint).hostname
         self.origin = "https://" + self.host
+        self.collection = None
         self.guard = guard
         self.credentials = credentials
 
     def request(self, method, url, *, headers=None, body=None, discovery=False):
-        target = urlsplit(absolute(url, self.origin)).path
+        if self.collection and url != self.collection:
+            target = urlsplit(member_url(url, self.origin, self.collection)).path
+        else:
+            target = urlsplit(absolute(url, self.origin)).path
         self.guard()
         try:
             with _deadline():

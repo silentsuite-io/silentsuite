@@ -152,7 +152,8 @@ def test_only_complete_poll_recovers_current_share(owner, monkeypatch, case):
         assert [row["start"] for row in snapshot["busy"]] == ["2099-01-01T12:00:00Z"]
 
 
-def test_uncertain_provider_retries_dav_and_discovery_with_same_login(owner, monkeypatch):
+@pytest.mark.parametrize("case", ["uncertain", "checkpoint", "partial"])
+def test_uncertain_provider_retries_dav_and_discovery_with_same_login(owner, monkeypatch, case):
     source = test_control.active(owner)
     grant, password = grant_for(owner[0], hosted=source)
     owner[1].delete()
@@ -166,7 +167,11 @@ def test_uncertain_provider_retries_dav_and_discovery_with_same_login(owner, mon
 
     def uncertain(profile, previous, stage, *, guard):
         guard()
-        raise provider.ProviderError("uncertain")
+        if case == "uncertain":
+            raise provider.ProviderError("uncertain")
+        issue = {"listed": 1, "oversized": 1, "excess": 0, "fileLabel": "big.ics", "blocked": False}
+        return {"done": case == "partial", "resources": previous, "candidate": profile["candidate"],
+                "overflow": issue, "pending": []}
 
     monkeypatch.setattr(dav.rate_limit, "take", allow)
     app = FastAPI()
