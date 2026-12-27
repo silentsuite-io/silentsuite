@@ -147,3 +147,20 @@ def test_other_responses_still_need_explicit_framing(peer, method, status):
     response.will_close = True
     with pytest.raises(t.ProviderError):
         t.Transport(INPUT, Mock()).request(method, "/cal/e.ics")
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_only_initial_well_known_propfind_returns_redirect_hint(peer, status):
+    *_, conn, response = peer
+    response.status = status
+    response.headers["Location"] = "/cal/"
+    client = t.Transport(INPUT, Mock())
+    path = "/.well-known/caldav"
+    assert client.request("PROPFIND", path, discovery=True) == (status, response.headers, b"")
+    conn.request.assert_called_once()
+    response.read.assert_not_called()
+    for method, url, discovery in [
+        ("PROPFIND", path, False), ("PROPFIND", "/cal/", True), ("PUT", path, True), ("GET", path, True),
+    ]:
+        with pytest.raises(t.ProviderError):
+            client.request(method, url, discovery=discovery)

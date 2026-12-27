@@ -51,16 +51,22 @@ def _child(client, parent, href, *, calendar=False):
     return url
 
 
-def _multi(client, url, names, depth=0, *, report=None, selected=False):
+def _query(client, url, names, depth=0, *, report=None, discovery=False):
     request = report if report is not None else ET.Element(D + "propfind")
     prop = ET.SubElement(request, D + "prop")
     for name in names:
         ET.SubElement(prop, name)
-    status, headers, body = client.request(
+    return client.request(
         "REPORT" if report is not None else "PROPFIND", url,
         headers={"Depth": str(depth), "Content-Type": "application/xml"},
-        body=ET.tostring(request, encoding="utf-8"),
+        body=ET.tostring(request, encoding="utf-8"), discovery=discovery,
     )
+
+
+def _multi(client, url, names, depth=0, *, report=None, selected=False, response=None):
+    if response is None:
+        response = _query(client, url, names, depth, report=report)
+    status, headers, body = response
     if report is not None and status in (405, 501):
         return None
     if report is not None and status == 403:
@@ -91,8 +97,8 @@ def _multi(client, url, names, depth=0, *, report=None, selected=False):
     return root
 
 
-def _one(client, url, names, *, selected=False):
-    root = _multi(client, url, names, selected=selected)
+def _one(client, url, names, *, selected=False, response=None):
+    root = _multi(client, url, names, selected=selected, response=response)
     if root is None:
         return None
     rows = root.findall(D + "response")
@@ -157,13 +163,35 @@ def _candidate(client, url, props, principal, identifier=None):
     }
 
 
+def _service_url(url):
+    # Nextcloud displays the service path without the collection slash.
+    return url + "/" if url.endswith("/remote.php/dav") else url
+
+
+def _entry(client):
+    url = _service_url(client.endpoint)
+    well_known = client.origin + "/.well-known/caldav"
+    response = _query(client, url, _COLLECTION, discovery=True)
+    if url == client.origin + "/" and response[0] in (404, 405):
+        url = well_known
+        response = _query(client, url, _COLLECTION, discovery=True)
+    if url == well_known and response[0] in (301, 302, 307, 308):
+        locations = response[1].get_all("Location", [])
+        _require(len(locations) == 1, "unsupported")
+        url = _service_url(absolute(locations[0], client.origin))
+        _require(url != well_known, "unsupported")
+        # A fresh guarded exchange checks DNS and TLS again. No second hop.
+        response = None
+    return url, _one(client, url, _COLLECTION, response=response)
+
+
 @_boundary
 def discover(credentials, *, guard=lambda: None):
     client = Transport(credentials, guard)
-    props = _one(client, client.endpoint, _COLLECTION)
+    url, props = _entry(client)
     principal = _principal(client, props)
     if _calendar(props):
-        return [_candidate(client, client.endpoint, props, principal)]
+        return [_candidate(client, url, props, principal)]
     homes = _one(client, principal, (C + "calendar-home-set",))
     _require(homes and C + "calendar-home-set" in homes)
     home = _link(client, homes, C + "calendar-home-set")
