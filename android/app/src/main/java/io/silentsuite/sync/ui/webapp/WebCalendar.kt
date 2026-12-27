@@ -229,7 +229,7 @@ internal class WebCalendar private constructor(private val context: Context) {
                 group.any { it !== existing && it.isInternalView() && it.taskId == existing.taskId }
             }
             if (shared) {
-                if (!existing.isHome || !home) return false
+                if (existing.isSetup) return false
                 existing.closeProfile()
             } else {
                 val reopen = Intent(existing.intent).apply { flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT }
@@ -245,7 +245,7 @@ internal class WebCalendar private constructor(private val context: Context) {
                 return true
             }
         }
-        val intent = if (home) WebAppActivity.homeIntent(context, row.account(), row.creationId)
+        val intent = if (home || existing?.isHome == true) WebAppActivity.homeIntent(context, row.account(), row.creationId)
             else WebAppActivity.newIntent(context, row.account(), row.creationId)
         if (upgrade) intent.putExtra(WebAppActivity.EXTRA_UPGRADE, true)
         // Keep the launcher and web home together in Recents. claimView still owns writer exclusion.

@@ -2101,7 +2101,18 @@ class WebAppActivityRuntimeTest {
             val returned = resumed(owner.row).also { opened.add(it) }
             assertEquals(taskId, returned.taskId)
             switchFrom(returned)
-            assertEquals(taskId, resumed(sibling).also { opened.add(it) }.taskId)
+            val second = resumed(sibling).also { opened.add(it) }
+            assertEquals(taskId, second.taskId)
+            onMain { second.openNativeDashboard(sibling, leaveWeb = false) }
+            val dashboard = awaitNativeDashboard(other)
+            onMain {
+                val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
+                assertTrue(dashboard.onNavigationItemSelected(menu.findItem(R.id.nav_web_calendar)))
+            }
+            val reopened = resumed(sibling).also { opened.add(it) }
+            assertTrue(reopened.isHome)
+            assertEquals(taskId, reopened.taskId)
+            onMain { dashboard.finish() }
         } finally {
             onMain { opened.filterNot { it.isDestroyed }.forEach { it.finish() } }
             instrumentation.waitForIdleSync()
