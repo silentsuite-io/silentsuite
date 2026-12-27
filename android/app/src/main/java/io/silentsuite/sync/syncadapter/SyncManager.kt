@@ -219,11 +219,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val sharedToken = synchronized(etebaseLocalCache) {
                 etebaseLocalCache.collectionLoadStoken(cachedCollection.col.uid)
             }
-            blocked = when (serviceType) {
-                CollectionInfo.Type.CALENDAR, CollectionInfo.Type.ADDRESS_BOOK ->
-                    synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
-                else -> emptySet()
-            }
+            blocked = synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
             unresolved.clear()
             unresolved.addAll(blocked)
             val rebuild = replayFromStart(sharedToken)
@@ -558,12 +554,11 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
     }
 
-    /** Stores and caches [item]. False for a calendar or contact item that cannot be stored; other failures throw. */
+    /** Stores and caches [item]. False for an item that cannot be stored; other failures throw. */
     private fun applyRemoteItem(item: Item): Boolean {
         try {
             processItem(item)
         } catch (e: Exception) {
-            if (serviceType != CollectionInfo.Type.CALENDAR && serviceType != CollectionInfo.Type.ADDRESS_BOOK) throw e
             if (e !is InvalidRemoteItem && e !is at.bitfire.ical4android.ProviderRowTooLargeException &&
                 e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
             return false

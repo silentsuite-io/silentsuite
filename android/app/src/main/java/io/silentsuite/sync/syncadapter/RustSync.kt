@@ -128,9 +128,7 @@ internal object RustSync {
                         answer = (number(response.stoken) shl 1) or (if (response.isDone) 1L else 0L)
                     }
                     3 -> listed(argument).let { listed ->
-                        // The task manager has no such check of its own to call.
-                        val pending = if (tasks == null) sync.hasPendingChange(listed)
-                            else tasks.findByFilename(listed.uid)?.id?.let(tasks::hasPendingChange) == true
+                        val pending = sync.hasPendingChange(listed)
                         val contact = if (pending && contacts != null) local.findByFilename(listed.uid) as? LocalContact else null
                         if (pending) answer = (number(contact?.eTag) shl 1) or 1
                     }

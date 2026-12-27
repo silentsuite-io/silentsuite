@@ -277,14 +277,11 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         if (!event.canEmailAttendees() || event.organizer?.value?.replace("mailto:", "") != account.name) {
             return
         }
+        val eventId = local.id ?: return
         local.prepareOutgoingSequence()
-        createInviteAttendeesNotification(event, local.content)
-    }
-
-    private fun createInviteAttendeesNotification(event: Event, icsContent: String) {
-        val intent = EventEmailInvitation(context, account).createIntent(event, icsContent)
+        val intent = EventEmailInvitation(context, account).createIntent(event, local.content)
         if (intent != null) {
-            val notificationHelper = SyncNotification(context, icsContent, event.hashCode())
+            val notificationHelper = SyncNotification(context, "invitation-$eventId", eventId.hashCode())
             notificationHelper.notify(
                     context.getString(
                             R.string.sync_calendar_attendees_notification_title, event.summary),
