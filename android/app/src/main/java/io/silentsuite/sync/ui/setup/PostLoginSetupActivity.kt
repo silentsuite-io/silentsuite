@@ -32,7 +32,7 @@ import io.silentsuite.sync.resource.LocalTaskList
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.TaskProviderHandling
-import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
