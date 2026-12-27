@@ -546,7 +546,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         if (signOutOnly) return
         // A runtime grant resumes the overview without necessarily firing a sync settings event.
         lifecycleScope.launch(Dispatchers.IO) {
-            SystemSyncPolicy(applicationContext).resumeCalendarActivation(account, accountCreationId)
+            SystemSyncPolicy(applicationContext).resumePendingActivations(account, accountCreationId)
         }
         onStatusChanged(SYNC_OBSERVER_TYPE_SETTINGS)
         syncStatusObserver = ContentResolver.addStatusChangeListener(SYNC_OBSERVER_TYPE_SETTINGS, this)
@@ -1109,6 +1109,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         class ServiceInfo {
             internal var refreshing: Boolean = false
             internal var pending: Boolean = false
+            internal var scheduled: Boolean = true
             internal var status: SyncStatusStore.Status? = null
 
             internal var infos: List<CollectionListItemInfo>? = null
@@ -1242,6 +1243,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 collectionsAvailable = collectionsAvailable,
                 status = service?.status,
                 pending = service?.pending == true,
+                scheduled = service?.scheduled == true,
                 now = System.currentTimeMillis(),
             ))
 
@@ -1421,7 +1423,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         AccountDashboardLabel.PROVIDER -> getString(R.string.dashboard_detail_provider, dashboardServiceName(fallback))
         AccountDashboardLabel.PERMISSION_NEEDED -> getString(R.string.dashboard_detail_permission, dashboardServiceName(fallback))
         AccountDashboardLabel.SETUP_NEEDED -> getString(R.string.dashboard_detail_setup)
-        AccountDashboardLabel.SYNC_PAUSED -> getString(R.string.dashboard_detail_paused)
+        AccountDashboardLabel.SYNC_PAUSED -> getString(if (presentation.action == AccountDashboardAction.ENABLE_SYNC)
+            R.string.dashboard_detail_paused else R.string.dashboard_detail_setup)
         AccountDashboardLabel.TASK_APP_NEEDED -> getString(R.string.dashboard_detail_task_provider)
         AccountDashboardLabel.STORAGE -> getString(R.string.dashboard_detail_storage)
         AccountDashboardLabel.PARENT_REFRESH -> getString(R.string.dashboard_detail_parent_refresh)
@@ -1794,7 +1797,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             // Revalidate immediately before status and collection reads from this session/cache.
             if (!exactGenerationStillCurrent()) return null
             val statusStore = SyncStatusStore(context)
-            info.carddav = AccountInfo.ServiceInfo()
+            val scheduledTypes = SystemSyncPolicy(context).scheduledTypes(account, accountCreationId)
+            info.carddav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.CONTACTS in scheduledTypes }
             info.carddav!!.refreshing = ContentResolver.isSyncActive(account, App.addressBooksAuthority)
             info.carddav!!.pending = ContentResolver.isSyncPending(account, App.addressBooksAuthority)
             if (!exactGenerationStillCurrent()) return null
@@ -1816,7 +1820,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             info.carddav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS,
                 info.carddav!!.refreshing, info.carddav!!.pending)
 
-            info.caldav = AccountInfo.ServiceInfo()
+            info.caldav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.CALENDAR in scheduledTypes }
             info.caldav!!.refreshing = ContentResolver.isSyncActive(account, CalendarContract.AUTHORITY)
             info.caldav!!.pending = ContentResolver.isSyncPending(account, CalendarContract.AUTHORITY)
             if (!exactGenerationStillCurrent()) return null
@@ -1836,7 +1840,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                     uid, null, true, false, removed = true)
             }
 
-            info.taskdav = AccountInfo.ServiceInfo()
+            info.taskdav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.TASKS in scheduledTypes }
             info.taskdav!!.refreshing = TASK_PROVIDERS.any {
                 ContentResolver.isSyncActive(account, it.authority)
             }

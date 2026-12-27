@@ -6,7 +6,7 @@ enum class AccountDashboardState {
     LOADING, RUNNING, SETTLING, QUEUED, REQUESTED, NEVER_SYNCED, SUCCESS, FAILURE,
     TRANSIENT, INTERRUPTED, ACTION_REQUIRED, BLOCKED, SETUP_REQUIRED,
 }
-enum class AccountDashboardBlock { MASTER_SYNC, PERMISSION, PROVIDER }
+enum class AccountDashboardBlock { MASTER_SYNC, PERMISSION, PROVIDER, SCHEDULE }
 data class DashboardSecondaryIssue(
     val category: SyncStatusStore.FailureCategory? = null,
     val state: AccountDashboardState,
@@ -34,6 +34,7 @@ data class AccountDashboardInput(
     val pending: Boolean = false,
     val now: Long = 0,
     val windows: SyncLifecycleWindows = SyncLifecycleWindows(),
+    val scheduled: Boolean = true,
 )
 
 enum class AccountDashboardLabel {
@@ -97,6 +98,7 @@ fun reduceAccountDashboardState(input: AccountDashboardInput): AccountDashboardM
         failure = SyncStatusStore.FailureCategory.INTERRUPTED)
     if (status == null || (status.lastSuccessAt == null && status.lastFailureAt == null)) return AccountDashboardModel(AccountDashboardState.NEVER_SYNCED)
     if (latestIsFailure(status)) return failureModel(status.lastFailureCategory ?: SyncStatusStore.FailureCategory.UNKNOWN)
+    if (!input.scheduled) return AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.SCHEDULE)
     return AccountDashboardModel(AccountDashboardState.SUCCESS)
 }
 
@@ -161,7 +163,7 @@ private fun issueRank(issue: DashboardSecondaryIssue) = when (issue.state) {
         else -> 6
     }
     AccountDashboardState.BLOCKED -> when (issue.blockedBy) {
-        AccountDashboardBlock.MASTER_SYNC -> 2
+        AccountDashboardBlock.MASTER_SYNC, AccountDashboardBlock.SCHEDULE -> 2
         AccountDashboardBlock.PERMISSION -> 3
         AccountDashboardBlock.PROVIDER -> 5
         null -> 6
@@ -195,6 +197,7 @@ fun presentAccountDashboard(model: AccountDashboardModel, lastMeaningfulAt: Long
         AccountDashboardState.SUCCESS -> Semantics(AccountDashboardLabel.SYNCED, AccountDashboardIcon.SUCCESS, AccountDashboardTone.SUCCESS, AccountDashboardAction.SYNC_NOW)
         AccountDashboardState.SETUP_REQUIRED -> Semantics(AccountDashboardLabel.SETUP_NEEDED, AccountDashboardIcon.WARNING, AccountDashboardTone.WARNING, AccountDashboardAction.REVIEW_SETUP)
         AccountDashboardState.BLOCKED -> when (model.blockedBy) {
+            AccountDashboardBlock.SCHEDULE -> Semantics(AccountDashboardLabel.SYNC_PAUSED, AccountDashboardIcon.PAUSED, AccountDashboardTone.NEUTRAL, AccountDashboardAction.OPEN_ACCOUNT_SETTINGS)
             AccountDashboardBlock.MASTER_SYNC -> Semantics(AccountDashboardLabel.SYNC_PAUSED, AccountDashboardIcon.PAUSED, AccountDashboardTone.WARNING, AccountDashboardAction.ENABLE_SYNC)
             AccountDashboardBlock.PERMISSION -> Semantics(AccountDashboardLabel.PERMISSION_NEEDED, AccountDashboardIcon.PERMISSION, AccountDashboardTone.WARNING, AccountDashboardAction.FIX_PERMISSIONS)
             AccountDashboardBlock.PROVIDER -> Semantics(AccountDashboardLabel.TASK_APP_NEEDED, AccountDashboardIcon.PROVIDER, AccountDashboardTone.WARNING, AccountDashboardAction.INSTALL_TASK_APP)

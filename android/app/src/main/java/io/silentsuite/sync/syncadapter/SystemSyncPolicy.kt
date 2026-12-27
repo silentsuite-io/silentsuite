@@ -314,12 +314,28 @@ internal class SystemSyncPolicy(
             targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
     }
 
-    internal fun resumeCalendarActivation(account: Account, creationId: String) {
+    internal fun resumePendingActivations(account: Account, creationId: String) {
         mutate(account, creationId) { row ->
             val record = load(row) ?: return@mutate Result.APPLIED
-            if (record.settings.getValue(Type.CALENDAR).change != Change.ENABLE) return@mutate Result.APPLIED
-            apply(row, record, setOf(Type.CALENDAR))
+            val pending = record.settings.filter { (type, setting) ->
+                setting.change == Change.ENABLE && providerAvailable(type) && hasPermissions(type)
+            }
+            apply(row, record, pending.keys)
         }
+    }
+
+    /** Loaded off the UI thread. A successful past run does not prove a periodic job still exists. */
+    internal fun scheduledTypes(account: Account, creationId: String): Set<Type> = synchronized(lock) {
+        runCatching {
+            val row = current(account, creationId) ?: return@synchronized emptySet()
+            val record = load(row) ?: initial(row)
+            Type.entries.filterTo(mutableSetOf()) { type ->
+                val setting = record.settings.getValue(type)
+                val target = primary(row, type)
+                setting.mode.allowsAndroid && setting.change == null && record.interval > 0 &&
+                    target != null && target.syncable() && target.automatic() && hasSchedule(target, record.interval)
+            }
+        }.getOrDefault(emptySet())
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */
@@ -372,6 +388,20 @@ internal class SystemSyncPolicy(
                 record = record.copy(settings = record.settings + (type to setting.copy(change = null)),
                     taskAuthority = taskAuthority)
                 if (!persist(row, record)) return Result.UNAVAILABLE
+                // The observer can finish activation before onResume. Only the writer clearing
+                // ENABLE requests the first automatic run. Setup has its own initial sync.
+                if (setting.change == Change.ENABLE && record.interval > 0 &&
+                    AccountSettings.setupState(manager, row.account, true) == PostLoginSetupState.COMPLETE) {
+                    val authority = primary(row, type)?.authority ?: continue
+                    val extras = Bundle().apply {
+                        putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                        putBoolean(EXTRA_FORCE_COLLECTION_REFRESH, true)
+                        putSyncMainIdentity(this, SyncStatusStore(app).identity(row.account, requireNotNull(row.generation)))
+                    }
+                    dispatch(row.account, authority, extras, userInitiated = false) {
+                        dispatchSync(row.account, authority, extras)
+                    }
+                }
             }
         }
         return if (waiting) Result.WAITING else Result.APPLIED

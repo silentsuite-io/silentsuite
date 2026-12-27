@@ -130,6 +130,9 @@ class AccountDashboardStateTest {
             lastTerminalResult = SyncStatusStore.TerminalResult.SUCCESS,
         )
         assertEquals(AccountDashboardState.SUCCESS, reduceAccountDashboardState(input(status = successAtMaximum)).state)
+        val unscheduled = reduceAccountDashboardState(input(status = successAtMaximum).copy(scheduled = false))
+        assertEquals(AccountDashboardBlock.SCHEDULE, unscheduled.blockedBy)
+        assertEquals(AccountDashboardLabel.SYNC_PAUSED, presentAccountDashboard(unscheduled, null).label)
         assertTrue(latestMeaningfulResult(listOf(successAtMaximum))!!.success)
 
         val malformed = successAtMaximum.copy(structuralStorageFailure = true)
