@@ -190,6 +190,8 @@ describe('SyncIndicator', () => {
       expect(JSON.parse(port.postMessage.mock.calls[0]![0]).operation).toBe('readNavigation')
       port.postMessage.mockClear()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync now' })) })
+      const arrows = screen.getByRole('button', { name: 'Sync now' }).querySelector('svg')!
+      expect(arrows).toHaveClass('android-sync-turn')
       expect(port.postMessage).toHaveBeenCalledTimes(1)
       expect(mockSyncState.simulateSyncCycle).toHaveBeenCalledTimes(1)
       fireEvent.touchStart(list, { touches: [{ clientX: 10, clientY: 10 }] })

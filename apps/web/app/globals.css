@@ -1058,10 +1058,12 @@ html[data-android-insets] {
 /* Let rows scroll under the system controls, with space after the last row.
    Detail panes and editors still use the shell's own bottom padding. */
 @media (max-width: 767px) {
-  main[data-android-shell]:has(.android-scroll-tail:not(.hidden, .hidden *)) {
+  main[data-android-shell]:has(.android-scroll-tail:not(.hidden, .hidden *)),
+  main[data-android-shell]:has(.mobile-calendar-grid-scroll .sx__week-wrapper) {
     padding-bottom: 0;
   }
 
+  [data-android-shell] .mobile-calendar-grid-scroll .sx__view-container:has(.sx__week-wrapper),
   [data-android-shell] .android-scroll-tail {
     padding-bottom: max(0.5rem, var(--android-bottom, env(safe-area-inset-bottom)));
   }
@@ -1166,5 +1168,29 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
 
   .android-drawer.drawer-visible::backdrop {
     opacity: 1;
+  }
+}
+
+/* WebView otherwise paints a persistent thumb over narrow calendar and list rows. */
+[data-android-shell] :is(.android-scroll-tail, .sx__week-grid, .sx__view-container, .mobile-calendar-grid-scroll) {
+  scrollbar-width: none;
+}
+
+[data-android-shell] :is(.android-scroll-tail, .sx__week-grid, .sx__view-container, .mobile-calendar-grid-scroll)::-webkit-scrollbar {
+  display: none;
+}
+
+/* A touch picker can leave the select matching :focus-visible after it closes. */
+[data-android-shell] select[data-touch="true"]:focus {
+  outline: none;
+}
+
+@keyframes android-sync-turn {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .android-sync-turn {
+    animation: android-sync-turn 800ms ease-in-out infinite;
   }
 }

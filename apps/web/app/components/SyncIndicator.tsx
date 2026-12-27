@@ -84,11 +84,13 @@ export function SyncIndicator() {
   const isError = syncStatus === 'error'
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
-  // Android shows sync in progress here and nowhere else: this dot pulses, in the app or on the device.
+  const [turning, setTurning] = useState(false)
+  // Keep the status dot independent of manual sync feedback.
   // The app's own problem stays visible meanwhile.
   const pulsing = isAndroidBundle && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
   const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
+    if (isAndroidBundle && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTurning(true)
     simulateSyncCycle()
     if (!isAndroidBundle) return
     const epoch = getAccountEpoch()
@@ -229,7 +231,13 @@ export function SyncIndicator() {
         aria-label={t('syncNow')}
         title={t('syncNow')}
       >
-        <RefreshCw className={`h-3.5 w-3.5 transition-transform duration-300 ${isSyncing && !isAndroidBundle ? 'animate-spin' : ''}`} />
+        <RefreshCw
+          className={`h-3.5 w-3.5 transition-transform duration-300 ${isAndroidBundle ? (turning ? 'android-sync-turn' : '') : isSyncing ? 'animate-spin' : ''}`}
+          onAnimationIteration={() => {
+            // Finish a full turn even when the request completes immediately.
+            if (!isSyncing && !systemProgress) setTurning(false)
+          }}
+        />
       </button>
 
       {showTooltip && (

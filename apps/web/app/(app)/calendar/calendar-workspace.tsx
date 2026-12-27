@@ -671,6 +671,9 @@ function CalendarPageBody() {
           {isAndroidBundle ? (
             <select
               aria-label={calendarText('mobileView')}
+              onPointerDown={event => { event.currentTarget.dataset.touch = String(event.pointerType === 'touch') }}
+              onBlur={event => { delete event.currentTarget.dataset.touch }}
+              onKeyDown={event => { delete event.currentTarget.dataset.touch }}
               value={custom ? `custom:${custom.name}` : mobileCalendarMode}
               onChange={event => {
                 const value = event.target.value
@@ -834,7 +837,7 @@ function CalendarPageBody() {
                 )}
               </PullToRefresh>
             ) : (
-              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[520px]'} overflow-x-auto overflow-y-hidden pb-1`}>
+              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[520px] pb-1'} overflow-x-auto overflow-y-hidden`}>
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}
