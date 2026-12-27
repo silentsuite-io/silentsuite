@@ -837,6 +837,11 @@
 /* ---------------------------------------------------------------------------
    17. MOBILE MULTI-DAY GRID – readable swipeable columns
    --------------------------------------------------------------------------- */
+/* Schedule-X resolves --sx-border at the root before it inherits our theme. */
+.sx-silentsuite-calendar .sx__calendar {
+  --sx-border: 1px solid rgb(var(--border) / max(0.4, var(--line-alpha-floor)));
+}
+
 /* Schedule-X draws a second frame inside the wrapper, plus a rule on every week. */
 :is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__calendar {
   border: 0;
