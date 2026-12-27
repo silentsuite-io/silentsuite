@@ -80,7 +80,7 @@ describe('Android sign-in screen', () => {
     const { container } = renderWithIntl(<LoginPage />)
     await screen.findByText('This device stays signed in.')
     fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'user@example.com' } })
-    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret' } })
+    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'secret' } })
     const form = container.querySelector('form')!
     await act(async () => { fireEvent.submit(form) })
     await waitFor(() => expect(screen.getByRole('button', { name: /log|sign/i })).toBeDisabled())
