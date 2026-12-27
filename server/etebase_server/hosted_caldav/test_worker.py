@@ -351,8 +351,9 @@ def test_failed_preflight_cannot_dispatch(auth, monkeypatch, reason):
     assert op.phase == reason and op.dispatch_at is None
 
 
-@pytest.mark.parametrize("partial", [False, True])
-def test_unknown_create_read_back_after_poll(auth, monkeypatch, partial):
+@pytest.mark.parametrize("case", ["complete", "partial", "full"])
+def test_unknown_create_read_back_after_poll(auth, monkeypatch, case):
+    partial = case != "complete"
     source = test_control.active(auth)
     body = {
         "opId": str(uuid4()), "epoch": 1, "action": "create",
@@ -371,7 +372,10 @@ def test_unknown_create_read_back_after_poll(auth, monkeypatch, partial):
     def snapshot(profile, previous, stage, *, guard):
         guard()
         result = {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
-        if partial and not previous:
+        if case == "full" and not previous:
+            result["resources"] = [dict(item, href="other.ics")]
+            result["overflow"] = {"listed": 2, "oversized": 0, "excess": 1, "fileLabel": None, "blocked": False}
+        elif partial and not previous:
             result["overflow"] = {"listed": 2, "oversized": 1, "excess": 0, "fileLabel": None, "blocked": False}
         return result
 
@@ -385,7 +389,13 @@ def test_unknown_create_read_back_after_poll(auth, monkeypatch, partial):
     step()
     row = Resource.objects.get()
     op = Operation.objects.get()
-    assert op.phase == "unknown" and op.resource_id == row.pk
+    assert op.phase == "unknown"
+    if case == "full":
+        # Model a full calendar with one slot so the pending file did not fit.
+        monkeypatch.setattr(provider, "_MAX_MEMBERS", 1)
+        assert op.resource_id is None
+    else:
+        assert op.resource_id == row.pk
     if partial:
         source.refresh_from_db()
         assert source.state == "uncertain"
@@ -395,6 +405,17 @@ def test_unknown_create_read_back_after_poll(auth, monkeypatch, partial):
     monkeypatch.setattr(provider, "reconcile", lambda *args, **kwargs: item)
     step()
     assert Resource.objects.count() == 1
+    if case == "full":
+        op.refresh_from_db()
+        source.refresh_from_db()
+        assert op.phase == "unknown" and source.state == "uncertain"
+        step()  # A complete listing now replaces the other file.
+        step()  # Confirm the write against its newly bound row.
+        op.refresh_from_db()
+        source.refresh_from_db()
+        assert source.state == "active" and op.phase == "applied"
+        assert Resource.objects.get(removed_at=None).pk == op.resource_id
+        return
     if partial:
         op.refresh_from_db()
         assert op.phase == "applied" and op.resource_id == row.pk

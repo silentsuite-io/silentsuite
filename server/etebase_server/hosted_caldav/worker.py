@@ -488,6 +488,11 @@ def _reconcile(ticket, profile, operation, data):
         else:
             row = Resource(source=source)
             op.resource_id = row.pk
+        # A partial poll can fill every slot while a write is unresolved.
+        # Let the next listing free space before adding a new or restored row.
+        if (result is not None and (not operation.resource_id or row.removed_at)
+                and Resource.objects.filter(source=source, removed_at=None).count() >= provider._MAX_MEMBERS):
+            raise provider.ReadLimit()
         source.revision += 1
         if not operation.resource_id or row.removed_at or keys.unseal(row) != result:
             _put(source, row, result, now)
