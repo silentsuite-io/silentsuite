@@ -113,7 +113,7 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
         if (calendar.hosted) continue
         val url = calendar.name
         val collection = remote[url]
-        if (collection == null && calendar.linked) {
+        if (collection == null && (calendar.linked || calendar.keepUnsentChanges(context))) {
             // Access loss or disconnect is not a request to discard an unsent native edit.
             calendar.update(ContentValues().apply {
                 put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_READ)
@@ -143,4 +143,4 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
 
 internal fun calendarsToSync(account: Account, provider: ContentProviderClient, inventory: CalendarInventory): List<LocalCalendar> =
     AndroidCalendar.find(account, provider, LocalCalendar.Factory, CalendarContract.Calendars.SYNC_EVENTS + "!=0", null)
-        .filter { !it.hosted && it.name !in inventory.retired && (!it.linked || it.name in inventory.synced) }
+        .filter { !it.hosted && it.name !in inventory.retired && it.name in inventory.synced }

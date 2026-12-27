@@ -60,7 +60,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
             if (!extras.containsKey(ContentResolver.SYNC_EXTRAS_MANUAL) && !checkSyncConditions(settings))
                 return Completion.SKIPPED
 
-            try {
+            val synced = try {
                 RefreshCollections(
                     account,
                     CollectionInfo.Type.ADDRESS_BOOK,
@@ -79,7 +79,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
             SystemSyncPolicy.checkRun()
             BirthdayMaintenance.run(context, account, contactsMainIdentity(extras), "address-book refresh")
 
-            val childAccounts = LocalAddressBook.find(context, null, account).map { it.androidAccount }.toSet()
+            val childAccounts = LocalAddressBook.find(context, null, account).filter { it.url in synced }.map { it.androidAccount }.toSet()
             val attemptId = contactsAttempt(extras)
             val statusStore = SyncStatusStore(context)
             val mainIdentity = contactsMainIdentity(extras)
@@ -136,7 +136,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 mainIdentity, SyncStatusStore.Service.CONTACTS, attemptId)
         }
 
-        private fun updateLocalAddressBooks(provider: ContentProviderClient, account: Account, settings: AccountSettings) {
+        private fun updateLocalAddressBooks(provider: ContentProviderClient, account: Account, settings: AccountSettings): Set<String> {
             val remote = HashMap<String, CachedCollection>()
             val etebaseLocalCache = EtebaseLocalCache.getInstance(context, account.name)
             val collections: List<CachedCollection>
@@ -161,6 +161,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 val url = addressBook.url
                 val collection = remote[url]
                 if (collection == null) {
+                    if (addressBook.keepUnsentChanges(context)) continue
                     Logger.log.fine("Deleting obsolete local address book")
                     addressBook.delete()
                 } else {
@@ -179,6 +180,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 Logger.log.info("Adding local address book")
                 LocalAddressBook.create(context, provider, account, cachedCollection)
             }
+            return collections.mapTo(mutableSetOf()) { it.col.uid }
         }
     }
 
