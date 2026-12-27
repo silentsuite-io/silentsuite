@@ -831,6 +831,12 @@ def log_sync_event(event_type, message):
     })
 
 
+def get_sync_state():
+    """Return only the aggregate state, without account details or error text."""
+    with _bridge_status_lock:
+        return _bridge_status["state"]
+
+
 def update_status(state, error=None, collections=None, account=None, scope=None, sync_failure=None):
     """Update the bridge status."""
     with _bridge_status_lock:

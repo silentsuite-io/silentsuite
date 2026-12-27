@@ -379,3 +379,59 @@ def test_tray_registry_changes_request_menu_refresh_on_the_changing_thread(monke
     icon.update_menu.side_effect = RuntimeError("backend gone")
     fresh_registry.reset()  # must not raise
     assert fresh_registry.is_started
+
+
+def test_running_tray_follows_sync_and_saved_accounts(monkeypatch, tmp_path):
+    from silentsuite_bridge import web
+
+    monkeypatch.setattr(web, "_bridge_status", {"state": "starting"})
+    monkeypatch.setattr(web, "_report_failures", {})
+    path = tmp_path / "credentials.json"
+    monkeypatch.setattr(config, "CREDS_FILE", str(path))
+    monkeypatch.setattr(tray, "TRAY_AVAILABLE", True)
+    monkeypatch.setattr(tray, "_create_icon_image", lambda color: color)
+    icon = MagicMock()
+    monkeypatch.setattr(tray, "pystray", SimpleNamespace(
+        Menu=FakeMenu, MenuItem=FakeMenuItem, Icon=lambda *args, **kwargs: icon,
+    ))
+    manager = tray.BridgeTray()
+
+    def changes():
+        assert icon.visible
+        _menu_item(icon.menu, "Status: Disconnected")
+        _menu_item(icon.menu, "No accounts configured")
+        path.write_text('{"users":{"alice@example.com":{}}}')
+        web.update_status("syncing", account="alice@example.com")
+        yield False
+        _menu_item(icon.menu, "Status: Syncing")
+        _menu_item(icon.menu, "alice@example.com")
+        assert icon.icon == tray.COLOR_YELLOW
+        web.update_status("connected", account="alice@example.com")
+        yield False
+        assert icon.icon == tray.COLOR_GREEN
+        _menu_item(icon.menu, "Status: Connected")
+        previous = icon.menu
+        yield False
+        assert icon.menu is previous
+
+        # A separate CLI can replace the accounts without changing the sync state.
+        replacement = tmp_path / "new.json"
+        replacement.write_text('{"users":{"bob@example.com":{}}}')
+        replacement.replace(path)
+        yield False
+        _menu_item(icon.menu, "bob@example.com")
+        assert not any(isinstance(i, FakeMenuItem) and i.text == "alice@example.com" for i in icon.menu.items)
+        web.update_status("error", account="bob@example.com", error="private details")
+        yield False
+        assert icon.icon == tray.COLOR_RED
+        _menu_item(icon.menu, "Status: Error")
+        path.unlink()
+        yield False
+        assert icon.icon == tray.COLOR_GRAY
+        _menu_item(icon.menu, "Accounts: 0 configured")
+        yield True
+
+    icon.run.side_effect = lambda setup: setup(icon)
+    monkeypatch.setattr(manager._stopped, "wait", MagicMock(side_effect=changes()))
+    manager.run()
+    assert manager._stopped.is_set()
