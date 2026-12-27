@@ -2,8 +2,9 @@
 
 Shows a system tray icon with status colors:
 - Green: connected, syncing normally
-- Yellow: warning (auth expiring, temporary error)
-- Red: error (disconnected, auth expired)
+- Yellow: starting or syncing
+- Red: error
+- Gray: disconnected
 
 Menu actions:
 - Status text
@@ -149,12 +150,11 @@ class BridgeTray:
         self._state = bridge_state or "starting"
         self._error = None
         self._icon = None
-        self._running = False
+        self._stopped = threading.Event()
         # The tray starts before the server binds (run_server starts it
         # first), so the menu must follow the listener registry: every bind,
         # bind failure, or stop asks pystray to re-render the menu. The hook
-        # runs synchronously on the thread that changed the registry; no
-        # thread is owned by the tray for this.
+        # runs synchronously on the thread that changed the registry.
         from .radicale.server import get_registry
 
         get_registry().add_listener(self._on_registry_change)
@@ -175,7 +175,7 @@ class BridgeTray:
         except Exception as e:
             logger.debug("Tray menu refresh failed (%s)", bounded_exception_class(e))
 
-    def _build_menu(self):
+    def _build_menu(self, accounts=None):
         """Build the tray menu.
 
         Dashboard and DAV URLs are resolved at click time, not at menu-build
@@ -188,11 +188,13 @@ class BridgeTray:
         re-render on every registry change, so the label and availability
         follow the bound state instead of a pre-start snapshot.
         """
-        accounts = _get_accounts()
+        if accounts is None:
+            accounts = _get_accounts()
 
         status_text = {
             "connected": "Connected",
             "starting": "Starting...",
+            "syncing": "Syncing",
             "error": f"Error: {self._error}" if self._error else "Error",
             "disconnected": "Disconnected",
         }.get(self._state, self._state)
@@ -291,6 +293,7 @@ class BridgeTray:
         return {
             "connected": COLOR_GREEN,
             "starting": COLOR_YELLOW,
+            "syncing": COLOR_YELLOW,
             "error": COLOR_RED,
             "disconnected": COLOR_GRAY,
         }.get(self._state, COLOR_GRAY)
@@ -344,15 +347,38 @@ class BridgeTray:
                 bounded_exception_class(e),
             )
 
-    def update_state(self, state, error=None):
+    def update_state(self, state, error=None, *, accounts=None):
         """Update the tray icon state."""
         self._state = state
         self._error = error
 
         if self._icon:
             self._icon.icon = _create_icon_image(self._get_icon_color())
-            self._icon.menu = self._build_menu()
+            self._icon.menu = self._build_menu(accounts)
             self._icon.title = f"SilentSuite Bridge - {state.capitalize()}"
+
+    def _watch_status(self, icon):
+        """Use pystray's setup thread so sync workers never wait on the menu."""
+        from .web import get_sync_state
+
+        icon.visible = True
+        previous = None
+        while not self._stopped.is_set():
+            # A separate CLI can change the account list without a sync event.
+            accounts = _get_accounts()
+            state = get_sync_state() if accounts else "disconnected"
+            if self._error:  # Keep a fatal startup or server error visible.
+                return
+            if (state, accounts) != previous:
+                try:
+                    self.update_state(state, accounts=accounts)
+                except Exception as exc:
+                    previous = None  # Retry even if a partially applied change reverts.
+                    logger.debug("Tray refresh failed (%s)", bounded_exception_class(exc))
+                else:
+                    previous = (state, accounts)
+            if self._stopped.wait(5):
+                return
 
     def run(self):
         """Start the system tray icon (blocking)."""
@@ -363,9 +389,11 @@ class BridgeTray:
             menu=self._build_menu(),
         )
 
-        self._running = True
         logger.info("System tray icon started")
-        self._icon.run()
+        try:
+            self._icon.run(setup=self._watch_status)
+        finally:
+            self._stopped.set()
 
     def run_detached(self):
         """Start the system tray in a background thread."""
@@ -376,7 +404,7 @@ class BridgeTray:
     def quit(self):
         """Stop the tray icon and exit the bridge."""
         logger.info("Quit requested from tray")
-        self._running = False
+        self._stopped.set()
         if self._icon:
             self._icon.stop()
 
