@@ -349,6 +349,25 @@ describe('NotebookListPanel', () => {
     expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
   })
 
+  it('keeps focus on Create for retry and returns it to Add after success', async () => {
+    mockEtebaseState.createCollection.mockResolvedValueOnce(null).mockResolvedValueOnce('notes-4')
+    renderWithIntl(<NotebookListPanel />)
+    const add = screen.getByLabelText('Add notebook')
+    fireEvent.click(add)
+    fireEvent.change(screen.getByLabelText('Notebook name'), { target: { value: 'Travel' } })
+    const create = screen.getByRole('button', { name: 'Create' })
+    create.focus()
+    fireEvent.click(create)
+    expect(create).toBeEnabled()
+    expect(create).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(create)
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(create).toHaveAttribute('aria-disabled', 'false'))
+    expect(create).toHaveFocus()
+    fireEvent.click(create)
+    await vi.waitFor(() => expect(add).toHaveFocus())
+  })
+
   it('does not blur a rename when another notebook finishes saving', async () => {
     const { finishCreate } = startPendingCreate()
     fireEvent.click(screen.getByLabelText('Open Personal actions'))

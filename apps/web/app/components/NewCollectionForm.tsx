@@ -61,18 +61,19 @@ export function NewCollectionForm({ placeholder, initialColor, onCreate, onClose
         aria-label={placeholder}
         className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1.5 text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] focus:ring-2 focus:ring-[rgb(var(--focus-ring))] focus:border-[rgb(var(--focus-ring))]"
       />
-      <fieldset disabled={saving} className="min-w-0 space-y-2">
+      <fieldset disabled={saving} className="min-w-0">
         <CollectionColorPicker value={color} onChange={setColor} />
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" disabled={!name.trim()} onClick={create}
-            className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1.5 font-medium text-white disabled:opacity-50 max-md:min-h-[44px]">
-            {t('create')}
-          </button>
-          <button type="button" onClick={() => onClose(true)} className="px-1 text-[rgb(var(--muted))] max-md:min-h-[44px]">
-            {t('cancel')}
-          </button>
-        </div>
       </fieldset>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {/* Keep keyboard focus while saving. The create handler ignores repeated submissions. */}
+        <button type="button" disabled={!name.trim()} aria-disabled={saving || !name.trim()} onClick={create}
+          className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1.5 font-medium text-white aria-disabled:opacity-50 max-md:min-h-[44px]">
+          {t('create')}
+        </button>
+        <button type="button" disabled={saving} onClick={() => onClose(true)} className="px-1 text-[rgb(var(--muted))] max-md:min-h-[44px]">
+          {t('cancel')}
+        </button>
+      </div>
       <p className="text-xs text-[rgb(var(--muted))]">{t('editLater')}</p>
     </div>
   )
