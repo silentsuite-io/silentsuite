@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
 import { androidSettingsTopic } from '../settings-list'
 import { AndroidSettingsTopicPage } from '../topic-page'
@@ -88,6 +88,23 @@ const birthdaysCases = [
   { code: 'contactsSyncEnabling', enabled: false, message: 'Android is still turning on Contacts sync.' },
 ] as const
 
+// jsdom does not implement modal dialogs.
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+  })
+})
+afterAll(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+})
+
+function choose(trigger: HTMLElement, name: string) {
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name, pressed: false }))
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllEnvs()
@@ -119,10 +136,55 @@ describe('Android Settings', () => {
 
   it('keeps healthy and manual sync quiet and identifies the selected task provider', async () => {
     repairBridge(() => healthy)
-    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
-    expect(screen.getByRole('combobox', { name: 'Sync interval' })).toHaveValue('-1')
+    expect(await screen.findByRole('button', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sync interval' })).toHaveAccessibleDescription('Manually')
     for (const text of ['Automatic sync off', 'Automatic sync on', 'Review', 'Turn on', 'Battery settings', 'Reset choices'])
       expect(screen.queryByText(text)).toBeNull()
+  })
+
+  it('uses Android Back to dismiss the chooser and restore focus without leaving Settings', async () => {
+    const bridge = repairBridge(() => healthy)
+    const trigger = screen.getByRole('button', { name: 'Sync interval' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    const url = window.location.href
+    fireEvent.click(trigger)
+    await waitFor(() => expect(window.history.state?.silentsuiteAndroidOverlays).toHaveLength(1))
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(window.location.href).toBe(url)
+    expect(trigger).toHaveFocus()
+    expect(bridge.commands.some(c => c.operation === 'setSyncInterval')).toBe(false)
+  })
+
+  it('focuses the selected interval, cancels and sends only a changed numeric interval', async () => {
+    const bridge = repairBridge(() => healthy)
+    const trigger = screen.getByRole('button', { name: 'Sync interval' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Sync interval' })
+    const manual = screen.getByRole('button', { name: 'Manually', pressed: true })
+    expect(manual).toHaveFocus()
+    fireEvent.keyDown(manual, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: '15 minutes' })).toHaveFocus()
+    fireEvent(dialog, new Event('cancel'))
+    expect(trigger).toHaveFocus()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Manually' }))
+    choose(trigger, '15 minutes')
+    expect(bridge.commands.filter(c => c.operation === 'setSyncInterval')).toEqual([
+      expect.objectContaining({ args: { seconds: 900 } }),
+    ])
+  })
+
+  it('discards an interval opened under the previous account', async () => {
+    const bridge = repairBridge(() => healthy)
+    const trigger = screen.getByRole('button', { name: 'Sync interval' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    fireEvent.click(trigger)
+    bumpAccountEpoch()
+    fireEvent.click(screen.getByRole('button', { name: '15 minutes' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bridge.commands.some(c => c.operation === 'setSyncInterval')).toBe(false)
   })
 
   it('offers retry without reset when a read fails', async () => {
@@ -137,13 +199,13 @@ describe('Android Settings', () => {
     expect(screen.queryByText('Reset choices')).toBeNull()
     fail = false
     fireEvent.click(retry)
-    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Tasks · Tasks.org' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('leaves repair controls out of the legacy home', async () => {
     repairBridge(() => ({ ...missingApp, useWebHome: false }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Calendar' })).toBeEnabled())
     expect(screen.queryByText('Install OpenTasks')).toBeNull()
   })
 
@@ -151,7 +213,7 @@ describe('Android Settings', () => {
     let corrupt = true
     const bridge = repairBridge(() => ({ ...healthy, repairs: { ...repairs, unreadable: corrupt } }))
     const button = await screen.findByRole('button', { name: 'Reset choices' })
-    expect(screen.queryByRole('combobox', { name: 'Calendar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Calendar' })).toBeNull()
     fireEvent.click(button)
     fireEvent.click(button)
     const calls = bridge.commands.filter(c => c.operation === 'resetSyncModes')
@@ -159,7 +221,7 @@ describe('Android Settings', () => {
     expect(calls[0]!.args).toEqual({})
     corrupt = false
     bridge.reply({ version: 1, id: calls[0]!.id, ok: false, error: 'cancelled' })
-    expect(await screen.findByRole('combobox', { name: 'Calendar' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Calendar' })).toBeEnabled()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -179,7 +241,7 @@ describe('Android Settings', () => {
     state = healthy
     bridge.reply({ version: 1, id: install.id, ok: true, result: null })
     fireEvent(window, new Event('focus'))
-    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Tasks · Tasks.org' })).toBeEnabled()
     expect(bridge.commands.filter(c => c.operation === 'installTasksOrg')).toHaveLength(1)
   })
 
@@ -212,10 +274,22 @@ describe('Android Settings', () => {
     expect(bridge.commands).toHaveLength(count)
   })
 
+  it('waits for resume before refreshing after opening the sync overview', async () => {
+    const bridge = repairBridge(() => healthy)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync overview' }))
+    const request = bridge.commands.at(-1)!
+    expect(request.operation).toBe('openSyncOverview')
+    const count = bridge.commands.length
+    await act(async () => bridge.reply({ version: 1, id: request.id, ok: true, result: null }))
+    expect(bridge.commands).toHaveLength(count)
+    fireEvent.focus(window)
+    await waitFor(() => expect(bridge.commands.length).toBeGreaterThan(count))
+  })
+
   it('keeps native controls disabled without a negotiated channel', () => {
     const view = renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Calendar' })).toBeDisabled()
     view.unmount()
     renderSettings('account')
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
@@ -346,25 +420,25 @@ describe('Android Settings', () => {
 
   it('keeps the Notes editor choice off until Android has confirmed the owner', async () => {
     const view = renderSettings('notes')
-    expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
     view.unmount()
     const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
       result: command.operation === 'readDeviceSettings' ? device : { ...account, notesEditor: 'transition' } }))
     install(bridge)
     renderSettings('notes')
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Android notes' })).toBeEnabled())
-    expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
   })
 
   it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
     const view = renderSettings('appearance')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'light' } })
+    choose(screen.getByRole('button', { name: 'Theme' }), 'Light')
     expect(setTheme).toHaveBeenLastCalledWith('light')
     view.unmount()
     const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))
     renderSettings('appearance')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' })).toBeEnabled())
-    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'dark' } })
+    choose(screen.getByRole('button', { name: 'Theme' }), 'Dark')
     expect(setTheme).toHaveBeenLastCalledWith('dark')
     expect(bridge.commands.find(command => command.operation === 'setTheme')?.args).toEqual({ mode: 'dark' })
   })
@@ -445,7 +519,7 @@ describe('Android Settings', () => {
       )
       if (target.startsWith('/')) expect(replace).toHaveBeenCalledWith(target)
       else {
-        expect(screen.getByRole('combobox', { name: target })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: target })).toBeInTheDocument()
         expect(replace).not.toHaveBeenCalled()
       }
     } finally {
@@ -469,10 +543,10 @@ describe('Android Settings', () => {
           <AndroidSettingsTopicPage />
         </NextIntlClientProvider>,
       )
-      expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Calendar' })).toBeInTheDocument()
       push('/settings/android/#notes')
-      expect(screen.getByRole('combobox', { name: 'Notes editor' })).toBeInTheDocument()
-      expect(screen.queryByRole('combobox', { name: 'Calendar' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Notes editor' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Calendar' })).toBeNull()
       push('/calendar/')
       expect(replace).not.toHaveBeenCalled()
     } finally {
@@ -505,10 +579,10 @@ describe('Android Settings', () => {
     install(bridge)
     try {
       renderSettings('notes')
-      const editor = screen.getByRole('combobox', { name: 'Notes editor' })
-      await waitFor(() => expect(editor).toHaveValue('native'))
-      fireEvent.change(editor, { target: { value: 'web' } })
-      await waitFor(() => expect(editor).toHaveValue('web'))
+      const editor = screen.getByRole('button', { name: 'Notes editor' })
+      await waitFor(() => expect(editor).toHaveAccessibleDescription('Android'))
+      choose(editor, 'This app')
+      await waitFor(() => expect(editor).toHaveAccessibleDescription('This app'))
       expect(replace).not.toHaveBeenCalled()
       act(() => publishAndroidNotesOwner('web', () => 'verified'))
       expect(replace).toHaveBeenCalledWith('/notes/')
@@ -579,8 +653,8 @@ describe('Android Settings', () => {
 
     view.unmount()
     const contacts = renderSettings()
-    expect(screen.getByRole('combobox', { name: 'Contacts' }).closest('#contacts-sync')).not.toBeNull()
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Contacts' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Contacts' }).closest('#contacts-sync')).not.toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Contacts' })).toBeEnabled())
     contacts.unmount()
 
     state = { enabled: !enabled, blockedBy: null }
@@ -685,19 +759,21 @@ describe('Android Settings', () => {
     install(bridge)
     renderSettings()
 
-    const calendar = screen.getByRole('combobox', { name: 'Calendar' })
+    const calendar = screen.getByRole('button', { name: 'Calendar' })
     await waitFor(() => expect(calendar).toBeEnabled())
-    const tasks = screen.getByRole('combobox', { name: 'Tasks' })
-    expect(tasks.querySelector('option[value="androidOnly"]')).toHaveTextContent(/^Android only$/)
+    const tasks = screen.getByRole('button', { name: 'Tasks' })
+    fireEvent.click(tasks)
+    expect(screen.getByRole('button', { name: 'Android only' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))
     await new Promise<void>(resolve => {
       void runAndroidDomainWrite('calendar', false, () => {
-        fireEvent.change(calendar, { target: { value: 'androidOnly' } })
+        choose(calendar, 'Android only')
         expect(bridge.commands.some(command => command.operation === 'setSystemSync')).toBe(false)
         resolve()
         return Promise.resolve(true)
       })
     })
-    await waitFor(() => expect(calendar).toHaveValue('androidOnly'))
+    await waitFor(() => expect(calendar).toHaveAccessibleDescription('Android only'))
     expect(androidDomainVisible('calendar')).toBe(false)
     expect(androidDomainVisible('tasks')).toBe(true)
     const write = vi.fn(async () => true)
@@ -705,13 +781,14 @@ describe('Android Settings', () => {
     expect(write).not.toHaveBeenCalled()
 
     // The existing dual choice stays visible until changed. Revealing it again is local UI only.
-    expect(calendar.querySelector('option[value="both"]')).toBeNull()
+    fireEvent.click(calendar)
+    expect(screen.queryByRole('button', { name: 'App + Android' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))
     const commands = bridge.commands.filter(command => command.operation === 'setSystemSync').length
     fireEvent.click(screen.getByRole('switch', { name: 'Offer “App + Android”' }))
-    expect(calendar.querySelector('option[value="both"]')).toBeTruthy()
     expect(bridge.commands.filter(command => command.operation === 'setSystemSync')).toHaveLength(commands)
-    fireEvent.change(calendar, { target: { value: 'both' } })
-    await waitFor(() => expect(calendar).toHaveValue('both'))
+    choose(calendar, 'App + Android')
+    await waitFor(() => expect(calendar).toHaveAccessibleDescription('App + Android'))
     expect(await runAndroidDomainWrite('calendar', false, write)).toBe(true)
     expect(write).toHaveBeenCalledOnce()
   })
