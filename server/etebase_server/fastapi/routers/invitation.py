@@ -3,6 +3,7 @@ import typing as t
 from django.db import IntegrityError
 from django.db.models import F, QuerySet
 from fastapi import APIRouter, Depends, Request, status
+from pydantic import Field
 
 from etebase_server.django import models
 from etebase_server.django.utils import CallbackContext, get_user_queryset
@@ -57,6 +58,8 @@ class CollectionInvitationCommon(BaseModel):
 
 
 class CollectionInvitationIn(CollectionInvitationCommon):
+    signedEncryptionKey: bytes = Field(max_length=4096)
+
     def validate_db(self, context: Context):
         user = context.user
         if user is not None and (user.username == self.username.lower()):

@@ -328,7 +328,7 @@ class CollectionInvitation(models.Model):
     objects: models.manager.BaseManager["CollectionInvitation"]
 
     class Meta:
-        unique_together = ("user", "fromMember")
+        unique_together = (("user", "fromMember"), ("user", "uid"))
 
     def __str__(self):
         return "{} {}".format(self.fromMember.collection.uid, self.user)

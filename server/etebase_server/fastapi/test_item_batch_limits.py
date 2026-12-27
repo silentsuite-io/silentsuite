@@ -139,3 +139,40 @@ def test_deps_over_the_cap_are_refused_and_nothing_is_written(client, owner, col
     assert response.status_code == 400, response.content
     assert msgpack_decode(response.content)["code"] == "too_many_items"
     assert not collection.items.filter(uid=new_uid).exists()
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_chunk_limit_applies_across_items_before_write(client, owner, collection, route, monkeypatch):
+    from etebase_server.fastapi import hosted
+
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("entered write transaction")
+
+    monkeypatch.setattr(hosted, "write", unexpected_write)
+    items = [_item(_uid("item")), _item(_uid("item"))]
+    chunk = (_uid("chunk"), None)
+    for item in items:
+        item["content"]["chunks"] = [chunk] * 2304
+    items[1]["content"]["chunks"].append(chunk)
+    response = _post(client, owner, collection, route, items)
+    assert response.status_code == 400
+    assert msgpack_decode(response.content)["code"] == "too_many_chunks"
+
+
+def test_chunk_limit_allows_large_backup_batches_but_stays_bounded(settings):
+    from etebase_server.fastapi.routers.collection import CollectionItemIn, check_chunk_count
+
+    # Backup round trip sends one 100 MiB note and nineteen smaller notes together.
+    settings.ETEBASE_MAX_REQUEST_BYTES = 256 * 1024 * 1024
+    items = [CollectionItemIn(**_item(_uid("item"))) for _ in range(20)]
+    chunk = (_uid("chunk"), None)
+    for index, item in enumerate(items):
+        item.content.chunks = [chunk] * (5127 if index == 0 else 53)
+    check_chunk_count(items)
+
+    # At 16 KiB per full chunk, allow 16384 plus a tail and header per possible item.
+    items[0].content.chunks = [chunk] * (16384 + 400)
+    check_chunk_count(items[:1])
+    with pytest.raises(CustomHttpException) as error:
+        check_chunk_count(items[:2])
+    assert error.value.code == "too_many_chunks"
