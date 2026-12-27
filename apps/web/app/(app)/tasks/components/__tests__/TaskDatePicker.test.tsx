@@ -102,6 +102,67 @@ describe('TaskDatePicker calendar popover', () => {
     expect(screen.getByRole('button', { name: 'Open calendar: Due date' })).toHaveFocus()
   })
 
+  it('Escape closes only the calendar and never reaches a document listener', () => {
+    const onDocumentEscape = vi.fn()
+    document.addEventListener('keydown', onDocumentEscape)
+    try {
+      renderWithIntl(<TaskDateInput value="2026-11-20" onChange={() => {}} aria-label="Due date" />)
+      openPicker()
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(onDocumentEscape).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', onDocumentEscape)
+    }
+  })
+
+  it('tapping the backdrop closes the calendar without activating anything underneath', () => {
+    const underneath = vi.fn()
+    renderWithIntl(
+      <>
+        <button type="button" onClick={underneath}>Underneath</button>
+        <TaskDateInput value="2026-11-20" onChange={() => {}} aria-label="Due date" />
+      </>,
+    )
+    openPicker()
+    const backdrop = screen.getByTestId('task-date-picker-backdrop')
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(underneath).not.toHaveBeenCalled()
+  })
+
+  it('quick picks use the current date at selection time, not at mount', () => {
+    const onChange = vi.fn()
+    renderWithIntl(<TaskDateInput value="" onChange={onChange} aria-label="Due date" />)
+    // The editor stays open past midnight.
+    vi.setSystemTime(new Date(2026, 10, 21, 0, 30, 0))
+    openPicker()
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(onChange).toHaveBeenLastCalledWith('2026-11-21')
+    vi.setSystemTime(new Date(2026, 10, 22, 0, 30, 0))
+    openPicker()
+    fireEvent.click(screen.getByRole('button', { name: 'Tomorrow' }))
+    expect(onChange).toHaveBeenLastCalledWith('2026-11-23')
+    openPicker()
+    fireEvent.click(screen.getByRole('button', { name: 'Next week' }))
+    expect(onChange).toHaveBeenLastCalledWith('2026-11-29')
+  })
+
+  it('the grid stays keyboard reachable after changing months', () => {
+    renderWithIntl(<TaskDateInput value="2026-11-20" onChange={() => {}} aria-label="Due date" />)
+    openPicker()
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    expect(screen.getByRole('grid', { name: /December 2026/ })).toBeInTheDocument()
+    const tabStop = screen.getByRole('gridcell', { name: /December 20, 2026/ })
+    expect(tabStop).toHaveAttribute('tabIndex', '0')
+    tabStop.focus()
+    fireEvent.keyDown(tabStop, { key: 'ArrowRight' })
+    expect(screen.getByRole('gridcell', { name: /December 21, 2026/ })).toHaveFocus()
+    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '1' } })
+    expect(screen.getByRole('gridcell', { name: /February 21, 2026/ })).toHaveAttribute('tabIndex', '0')
+  })
+
   it('read-only fields cannot open the picker', () => {
     renderWithIntl(<TaskDateInput value="2026-11-20" onChange={() => {}} readOnly aria-label="Due date" />)
     expect(screen.getByRole('button', { name: 'Open calendar: Due date' })).toBeDisabled()

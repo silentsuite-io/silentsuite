@@ -273,6 +273,29 @@ describe('C3b task drafts survive an unsaved or unconfirmed create', () => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
   })
 
+  it('Escape and backdrop in the date picker close only the calendar and keep the draft', () => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    fireEvent.change(screen.getByPlaceholderText('Task title'), { target: { value: 'Draft title' } })
+    fireEvent.change(screen.getByPlaceholderText('Add notes...'), { target: { value: 'Draft notes' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open calendar: Start date' }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('grid')).toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(screen.getByPlaceholderText('Task title')).toHaveValue('Draft title')
+    expect(screen.getByPlaceholderText('Add notes...')).toHaveValue('Draft notes')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open calendar: Due date' }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByTestId('task-date-picker-backdrop'))
+    expect(screen.queryByRole('grid')).toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(screen.getByPlaceholderText('Task title')).toHaveValue('Draft title')
+    expect(storeMock.taskState.createTask).not.toHaveBeenCalled()
+  })
+
   it('C3b-R12 dialog control: an acknowledged create closes the dialog without an outcome message', async () => {
     const create = deferCreate()
     await openDraft()

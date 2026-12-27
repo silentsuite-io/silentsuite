@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { weekStartIndex } from '@/app/lib/date'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 
 /**
  * Calendar popover for picking a task day. Values are ISO days (YYYY-MM-DD) built from local
@@ -28,6 +30,11 @@ function parseIsoDay(iso: string | null): Date | null {
   return isoDay(date) === iso ? date : null
 }
 
+function freshToday(): Date {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
 function addDays(date: Date, days: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
 }
@@ -49,10 +56,9 @@ export function TaskDatePicker({
   const locale = useLocale()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const [open, setOpen] = useState(false)
-  const today = useMemo(() => {
-    const now = new Date()
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  }, [])
+  // Refreshed every time the panel opens and at quick-pick time, so an editor
+  // left open overnight still offers the real current day.
+  const [today, setToday] = useState(freshToday)
   const selected = parseIsoDay(value)
   const [view, setView] = useState(() => {
     const base = selected ?? today
@@ -64,16 +70,37 @@ export function TaskDatePicker({
   const dayRefs = useRef(new Map<string, HTMLButtonElement>())
 
   const openPicker = () => {
-    const base = selected ?? today
+    const now = freshToday()
+    setToday(now)
+    const base = selected ?? now
     setView({ year: base.getFullYear(), month: base.getMonth() })
     setFocusedIso(isoDay(base))
     setOpen(true)
   }
 
-  const close = (returnFocus = true) => {
+  const close = useCallback((returnFocus = true) => {
     setOpen(false)
     if (returnFocus) triggerRef.current?.focus()
-  }
+  }, [])
+
+  // Android Back closes only the calendar: this overlay registers after the
+  // task editor, so Back pops it first and the draft stays open underneath.
+  useAndroidOverlayBack(open, () => close())
+
+  // Escape is captured before the task editor document listener can see it,
+  // so it closes only the calendar and never discards the draft.
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      close()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [open, close])
 
   const pick = (date: Date) => {
     onSelect(isoDay(date))
@@ -83,20 +110,46 @@ export function TaskDatePicker({
   // Focus the selected (or today's) day when the panel opens, and keep the roving
   // keyboard focus on the focused day as arrows move it across month boundaries.
   useEffect(() => {
-    if (open) dayRefs.current.get(focusedIso)?.focus()
+    if (!open) return
+    const active = document.activeElement
+    const focusInPanel = panelRef.current?.contains(active)
+    const focusInGrid = active instanceof HTMLElement && active.getAttribute('role') === 'gridcell'
+    // On open, and while arrowing through the grid, focus follows the focused
+    // day. Month and year controls keep focus when they change the view.
+    if (!focusInPanel || focusInGrid) dayRefs.current.get(focusedIso)?.focus()
   }, [open, focusedIso, view])
 
+  // The panel is portalled to the body and positioned from the trigger, so
+  // overflow containers in the editor and expanded rows cannot clip it and
+  // the mobile bottom navigation cannot paint over it.
+  const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({})
   useEffect(() => {
     if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
-        setOpen(false)
+    const place = () => {
+      const trigger = triggerRef.current
+      if (!trigger) return
+      if (window.innerWidth < 640) {
+        setPanelStyle({})
+        return
       }
+      const rect = trigger.getBoundingClientRect()
+      const width = Math.min(320, window.innerWidth - 16)
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+      const panelHeight = panelRef.current?.offsetHeight ?? 420
+      const below = window.innerHeight - rect.bottom - 8
+      const top = below >= panelHeight || rect.top < panelHeight
+        ? Math.min(rect.bottom + 8, Math.max(8, window.innerHeight - panelHeight - 8))
+        : rect.top - panelHeight - 8
+      setPanelStyle({ left, top, width })
     }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, view])
 
   const moveFocus = (date: Date) => {
     setFocusedIso(isoDay(date))
@@ -122,6 +175,7 @@ export function TaskDatePicker({
         break
       case 'Escape':
         event.preventDefault()
+        event.stopPropagation()
         close()
         return
       default:
@@ -153,9 +207,18 @@ export function TaskDatePicker({
     return [...years].sort((a, b) => a - b)
   }, [today, view.year, selected])
 
+  // Changing month or year moves the roving tab stop to the same day of the
+  // new month (clamped), so the grid stays keyboard reachable afterwards.
+  const changeView = (year: number, month: number) => {
+    const focused = parseIsoDay(focusedIso)
+    const lastDay = new Date(year, month + 1, 0).getDate()
+    const day = Math.min(focused?.getDate() ?? 1, lastDay)
+    setView({ year, month })
+    setFocusedIso(isoDay(new Date(year, month, day)))
+  }
   const stepMonth = (delta: number) => {
     const next = new Date(view.year, view.month + delta, 1)
-    setView({ year: next.getFullYear(), month: next.getMonth() })
+    changeView(next.getFullYear(), next.getMonth())
   }
 
   const quickPickClass = `rounded-full border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] transition-colors hover:border-[rgb(var(--primary-text))] hover:text-[rgb(var(--primary-text))] ${focusRing}`
@@ -176,26 +239,31 @@ export function TaskDatePicker({
       >
         <CalendarDays className="h-4 w-4" aria-hidden="true" />
       </button>
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <>
-          <button
-            type="button"
+          {/* Backdrop covers the whole viewport above the bottom navigation
+              and the editor, so a tap outside only closes the calendar and
+              can never activate a button underneath. */}
+          <div
             aria-hidden="true"
-            tabIndex={-1}
-            onClick={() => setOpen(false)}
-            className="fixed inset-0 z-40 bg-black/40 sm:hidden"
+            data-testid="task-date-picker-backdrop"
+            onPointerDown={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              close(false)
+            }}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+            }}
+            className="fixed inset-0 z-[70] bg-black/40 sm:bg-transparent"
           />
           <div
             ref={panelRef}
             role="dialog"
             aria-label={`${t('openCalendar')}: ${fieldLabel}`}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                close()
-              }
-            }}
-            className="absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:mt-0 max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+            style={panelStyle}
+            className="fixed z-[71] w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-[rgb(var(--foreground))] shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:w-auto max-sm:rounded-3xl max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
           >
             <div className="flex items-center gap-1.5">
               <button
@@ -209,7 +277,7 @@ export function TaskDatePicker({
               <select
                 aria-label={t('month')}
                 value={view.month}
-                onChange={(e) => setView((v) => ({ ...v, month: Number(e.target.value) }))}
+                onChange={(e) => changeView(view.year, Number(e.target.value))}
                 className={`${selectClass} min-w-0 flex-1 capitalize`}
               >
                 {Array.from({ length: 12 }, (_, m) => (
@@ -219,7 +287,7 @@ export function TaskDatePicker({
               <select
                 aria-label={t('year')}
                 value={view.year}
-                onChange={(e) => setView((v) => ({ ...v, year: Number(e.target.value) }))}
+                onChange={(e) => changeView(Number(e.target.value), view.month)}
                 className={selectClass}
               >
                 {yearOptions.map((y) => (
@@ -297,13 +365,13 @@ export function TaskDatePicker({
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[rgb(var(--border))] pt-3">
-              <button type="button" className={quickPickClass} onClick={() => pick(today)}>
+              <button type="button" className={quickPickClass} onClick={() => pick(freshToday())}>
                 {t('today')}
               </button>
-              <button type="button" className={quickPickClass} onClick={() => pick(addDays(today, 1))}>
+              <button type="button" className={quickPickClass} onClick={() => pick(addDays(freshToday(), 1))}>
                 {t('tomorrow')}
               </button>
-              <button type="button" className={quickPickClass} onClick={() => pick(addDays(today, 7))}>
+              <button type="button" className={quickPickClass} onClick={() => pick(addDays(freshToday(), 7))}>
                 {t('nextWeek')}
               </button>
               <button
@@ -318,7 +386,8 @@ export function TaskDatePicker({
               </button>
             </div>
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </>
   )

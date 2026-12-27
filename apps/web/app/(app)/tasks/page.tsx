@@ -812,7 +812,6 @@ function TaskDialog({
             {/* Dates */}
             <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
               <label className="flex items-center gap-3">
-                <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                 <span className="sr-only">{tp('startDate')}</span>
                 <div className="flex flex-1 items-center gap-2">
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
@@ -826,7 +825,6 @@ function TaskDialog({
                 </div>
               </label>
               <div className="flex items-center gap-3">
-                <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                 <div className="flex flex-1 items-center gap-2">
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
@@ -1164,7 +1162,6 @@ function DateInput({
   const tp = useTranslations('TasksPage')
   return (
     <div className="flex items-center gap-1">
-      <Calendar className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
       <TaskDateInput
         value={dateInputValue(value)}
         onChange={(iso) => onChange(iso ?? '')}
