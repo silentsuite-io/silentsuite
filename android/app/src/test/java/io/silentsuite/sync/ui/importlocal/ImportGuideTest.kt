@@ -6,6 +6,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ImportGuideTest {
+    @Test fun emptyCalendarAndAddressBookRequireACompleteFirstPageAgainBeforeCopy() {
+        for (provider in listOf("42", "address-book-generation")) {
+            val target = GuideImport.Target("owned", "Personal", provider, needsEmptyListing = true)
+            assertFalse(target.readyForImport({ true }) { false to 0 })
+            assertFalse(target.readyForImport({ true }) { false to 1 })
+            assertTrue(target.readyForImport({ true }) { true to 0 })
+            // The first remote item appeared while the duplicate prompt was open.
+            assertFalse(target.readyForImport({ true }) { true to 1 })
+            assertThrows(java.io.IOException::class.java) {
+                target.readyForImport({ true }) { throw java.io.IOException() }
+            }
+        }
+    }
+
+    @Test fun aListingCannotOutliveTheAccountCacheOrProviderItWasReadFor() {
+        val target = GuideImport.Target("owned", "Personal", "42", needsEmptyListing = true)
+        assertFalse(target.readyForImport({ false }) { error("no read for stale target") })
+        var current = true
+        assertFalse(target.readyForImport({ current }) {
+            current = false
+            true to 0
+        })
+        val synced = target.copy(needsEmptyListing = false)
+        assertNotEquals(target, synced)
+        assertTrue(synced.readyForImport({ true }) { error("already synced") })
+        assertFalse(synced.readyForImport({ false }) { error("stale") })
+    }
+
     @Test fun theSetupOfferIsConsumedOnceAndNeverTransfersAcrossGenerations() {
         assertFalse(ImportGuide.takeOffer("existing"))
         ImportGuide.offer("new")

@@ -47,7 +47,16 @@ internal class GuideImport(
     }
 
     data class Source(val account: Account, val id: Long?, val label: String, val checked: Boolean)
-    data class Target(val uid: String, val label: String, val providerId: String)
+    data class Target(val uid: String, val label: String, val providerId: String, val needsEmptyListing: Boolean) {
+        fun readyForImport(current: () -> Boolean, firstPage: () -> Pair<Boolean, Int>): Boolean {
+            if (!current()) return false
+            if (!needsEmptyListing) return true
+            // A new collection may have no item token. Service success can predate discovery,
+            // so prove emptiness on each review, including the one after a duplicate prompt.
+            val (done, count) = firstPage()
+            return done && count == 0 && current()
+        }
+    }
     data class Review(val targets: List<Target>, val sources: List<Source>, val phoneOnly: Int,
                       val hosted: Boolean, val free: FreePlan?)
 
@@ -123,7 +132,6 @@ internal class GuideImport(
             val items = synchronized(cache) {
                 cache.collectionList(manager, type = type).filter {
                     (selected == null || selected.uid == it.col.uid) &&
-                        !cache.collectionLoadStoken(it.col.uid).isNullOrBlank() &&
                         ImportGuide.selectable(it.col.accessLevel == CollectionAccessLevel.Admin,
                             !calendar || BirthdayCollections.allowsCollectionActions(it.col), it.col.uid, free)
                 }
@@ -138,8 +146,20 @@ internal class GuideImport(
             val provider = provider()
             val targets = try {
                 personal.mapNotNull { item ->
-                    val id = targetId(provider, item.col.uid) ?: return@mapNotNull null
-                    Target(item.col.uid, item.meta.name.orEmpty(), id)
+                    val uid = item.col.uid
+                    val id = targetId(provider, uid) ?: return@mapNotNull null
+                    val needsEmptyListing = synchronized(cache) { cache.collectionLoadStoken(uid).isNullOrBlank() }
+                    val target = Target(uid, item.meta.name.orEmpty(), id, needsEmptyListing)
+                    if (selected != null && target != selected) return@mapNotNull null
+                    fun current() = ready() && revision == cache.collectionWrites() &&
+                        (!hosted || plan.free.value == free && !plan.limited.value) &&
+                        targetId(provider, uid) == id
+                    target.takeIf {
+                        target.readyForImport(::current) {
+                            val page = manager.getItemManager(item.col).list(FetchOptions().limit(1))
+                            page.isDone to page.data.size
+                        }
+                    }
                 }
             } finally { provider.release() }
             val options = if (targets.isEmpty()) emptyList() else sources()
