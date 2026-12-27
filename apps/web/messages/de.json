@@ -16,7 +16,7 @@
   "NowFree": {
     "title": "SilentSuite ist jetzt kostenlos",
     "keep": "Nutze SilentSuite im Free-Plan weiter. Ohne Karte und ohne Zeitlimit.",
-    "limits": "Free umfasst einen Kalender, eine Aufgabenliste, ein Adressbuch, ein Notizbuch mit bis zu 10 Notizen, eine für dich freigegebene Sammlung und begrenzten Speicher. Deine weiteren Sammlungen und Notizen bleiben lesbar. Andere für dich freigegebene Sammlungen pausieren und deine Freigaben für andere enden. Du kannst deine Desktop-Apps weiterhin über die Bridge synchronisieren.",
+    "limits": "Free umfasst einen Kalender, eine Aufgabenliste, ein Adressbuch, ein Notizbuch mit bis zu 10 Notizen, eine für dich freigegebene Sammlung und begrenzten Speicher. Deine weiteren Sammlungen und Notizen bleiben lesbar. Weitere für dich freigegebene Sammlungen und deine verschlüsselten Freigaben für andere pausieren. Du kannst deine Desktop-Apps weiterhin über die Bridge synchronisieren.",
     "trial": "Dein Testzeitraum läuft bis zu seinem Ende weiter.",
     "continue": "Mit Free weitermachen",
     "switching": "Wird umgestellt…",
@@ -38,7 +38,7 @@
     "benefits": {
       "collections": "Mehr Kalender, Listen und Notizbücher",
       "sharing": "Verschlüsselt mit anderen teilen",
-      "apps": "Funktioniert mit Thunderbird und Apple Kalender",
+      "connectedCalendars": "Externe Kalender verbinden",
       "contacts": "Geburtstagskalender und Kontaktkarte",
       "storage": "Mehr Speicher"
     },

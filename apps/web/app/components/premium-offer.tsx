@@ -14,7 +14,7 @@ import { usePremiumStore } from '@/app/stores/use-premium-store'
 import { DesktopBrowserLink } from './desktop-browser-link'
 import { ModalDialog } from './modal-dialog'
 
-const BENEFITS = ['collections', 'sharing', 'apps', 'contacts', 'storage'] as const
+const BENEFITS = ['collections', 'sharing', 'connectedCalendars', 'contacts', 'storage'] as const
 /** "Don't show again" keeps only the crown, in this browser. */
 const SMALL_BUTTON_KEY = 'silentsuite-premium-button'
 
