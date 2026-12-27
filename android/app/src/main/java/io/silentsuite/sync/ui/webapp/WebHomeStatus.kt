@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AccountActivity
@@ -127,7 +128,7 @@ internal class WebHomeStatus(
     }
 
     private companion object {
-        val quietLabels = setOf(AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED,
+        val quietLabels = setOf(AccountDashboardLabel.MANUAL, AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED,
             AccountDashboardLabel.SYNCING, AccountDashboardLabel.SETTLING, AccountDashboardLabel.QUEUED, AccountDashboardLabel.REQUESTED)
     }
 }
@@ -159,7 +160,7 @@ internal fun systemDashboardState(
 ) = reduceWebHomeState(AccountDashboardInput(
     loaded = service != null, running = service?.refreshing == true, setupComplete = true,
     masterSyncEnabled = master, permissionReady = state.permissionGranted,
-    scheduled = service?.scheduled == true && !state.waiting,
+    schedule = if (state.waiting) SyncSchedule.MISSING else service?.schedule ?: SyncSchedule.MISSING,
     providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
     status = service?.status, loadFailed = loadFailed, pending = service?.pending == true, now = System.currentTimeMillis(),
 ))

@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
+enum class SyncSchedule { AUTOMATIC, MANUAL, APP_ONLY, MISSING }
+
 /** Device-local intent. The current Android settings remain authoritative for automatic sync. */
 internal class SystemSyncPolicy(
     context: Context,
@@ -325,17 +327,27 @@ internal class SystemSyncPolicy(
     }
 
     /** Loaded off the UI thread. A successful past run does not prove a periodic job still exists. */
-    internal fun scheduledTypes(account: Account, creationId: String): Set<Type> = synchronized(lock) {
+    internal fun schedules(account: Account, creationId: String): Map<Type, SyncSchedule> = synchronized(lock) {
         runCatching {
-            val row = current(account, creationId) ?: return@synchronized emptySet()
-            val record = load(row) ?: initial(row)
-            Type.entries.filterTo(mutableSetOf()) { type ->
-                val setting = record.settings.getValue(type)
+            val row = current(account, creationId) ?: return@synchronized emptyMap()
+            val record = load(row)
+            Type.entries.associateWith { type ->
+                val setting = record?.settings?.getValue(type)
                 val target = primary(row, type)
-                setting.mode.allowsAndroid && setting.change == null && record.interval > 0 &&
-                    target != null && target.syncable() && target.automatic() && hasSchedule(target, record.interval)
+                when {
+                    setting?.mode == Mode.WEB_ONLY -> SyncSchedule.APP_ONLY
+                    setting?.change != null || target == null || !target.syncable() -> SyncSchedule.MISSING
+                    record == null -> when {
+                        !target.automatic() -> SyncSchedule.MANUAL
+                        periodic(target).isNotEmpty() -> SyncSchedule.AUTOMATIC
+                        else -> SyncSchedule.MISSING
+                    }
+                    record.interval == AccountSettings.SYNC_INTERVAL_MANUALLY -> SyncSchedule.MANUAL
+                    target.automatic() && hasSchedule(target, record.interval) -> SyncSchedule.AUTOMATIC
+                    else -> SyncSchedule.MISSING
+                }
             }
-        }.getOrDefault(emptySet())
+        }.getOrDefault(emptyMap())
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */

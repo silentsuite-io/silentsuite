@@ -114,7 +114,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
   const lastSuccess = last && t('lastSuccess', { time: last.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })
   // The header shows a sync in progress. The card keeps the last success, so nothing moves twice.
-  const settled = last && (active || data.label === 'SYNCED')
+  const settled = last && (active || data.label === 'SYNCED' || data.label === 'MANUAL')
   const StatusIcon = settled ? CheckCircle2 : active ? RefreshCw : AlertCircle
   const interval = data.interval === -1 ? settings('manual')
     : data.interval % 3600 === 0 ? settings('hours', { count: data.interval / 3600 })

@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.account
 
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.webapp.reduceWebHomeState
 import io.silentsuite.sync.ui.webapp.webHomePresentation
@@ -121,6 +122,22 @@ class AccountDashboardStateTest {
         }
     }
 
+    @Test fun `a past success cannot cover a missing job or displace another service error`() {
+        val success = input(status = SyncStatusStore.Status(lastSuccessAt = 5))
+        val missing = success.copy(schedule = SyncSchedule.MISSING)
+        val unscheduled = reduceAccountDashboardState(missing)
+        assertEquals(AccountDashboardState.UNSCHEDULED, unscheduled.state)
+        assertEquals(AccountDashboardAction.OPEN_SYNC_SETTINGS, presentAccountDashboard(unscheduled, null).action)
+        assertEquals(AccountDashboardLabel.CONFIGURATION, webHomePresentation(listOf(reduceWebHomeState(missing))).label)
+        val manual = success.copy(schedule = SyncSchedule.MANUAL)
+        assertEquals(AccountDashboardAction.SYNC_NOW, presentAccountDashboard(reduceAccountDashboardState(manual), 5).action)
+        assertEquals(AccountDashboardLabel.MANUAL, webHomePresentation(listOf(reduceWebHomeState(manual))).label)
+        val denied = reduceAccountDashboardState(input(permission = false))
+        val network = AccountDashboardModel(AccountDashboardState.TRANSIENT, failure = SyncStatusStore.FailureCategory.NETWORK)
+        for (problem in listOf(denied, network))
+            assertEquals(problem, aggregateAccountDashboard(listOf(unscheduled, problem)))
+    }
+
     @Test fun `structural storage and explicit v2 terminal result outrank timestamp ties`() {
         val successAtMaximum = SyncStatusStore.Status(
             lastSuccessAt = Long.MAX_VALUE,
@@ -130,9 +147,6 @@ class AccountDashboardStateTest {
             lastTerminalResult = SyncStatusStore.TerminalResult.SUCCESS,
         )
         assertEquals(AccountDashboardState.SUCCESS, reduceAccountDashboardState(input(status = successAtMaximum)).state)
-        val unscheduled = reduceAccountDashboardState(input(status = successAtMaximum).copy(scheduled = false))
-        assertEquals(AccountDashboardBlock.SCHEDULE, unscheduled.blockedBy)
-        assertEquals(AccountDashboardLabel.SYNC_PAUSED, presentAccountDashboard(unscheduled, null).label)
         assertTrue(latestMeaningfulResult(listOf(successAtMaximum))!!.success)
 
         val malformed = successAtMaximum.copy(structuralStorageFailure = true)

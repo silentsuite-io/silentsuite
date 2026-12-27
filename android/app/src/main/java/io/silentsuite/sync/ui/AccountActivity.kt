@@ -74,6 +74,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.account.*
@@ -1109,7 +1110,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         class ServiceInfo {
             internal var refreshing: Boolean = false
             internal var pending: Boolean = false
-            internal var scheduled: Boolean = true
+            internal var schedule = SyncSchedule.AUTOMATIC
             internal var status: SyncStatusStore.Status? = null
 
             internal var infos: List<CollectionListItemInfo>? = null
@@ -1243,7 +1244,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 collectionsAvailable = collectionsAvailable,
                 status = service?.status,
                 pending = service?.pending == true,
-                scheduled = service?.scheduled == true,
+                schedule = service?.schedule ?: SyncSchedule.MISSING,
                 now = System.currentTimeMillis(),
             ))
 
@@ -1272,9 +1273,10 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         val taskReminder = presentAccountDashboard(aggregateAccountDashboard(services.map { it.model }), null)
             .label == AccountDashboardLabel.TASK_APP_NEEDED
         val reminderHidden = taskAppReminderDismissed || AppPreferences(this).hideTaskAppReminder
-        val headlineServices = if (reminderHidden)
-            services.filterNot { it.title == R.string.settings_taskdav && it.model.blockedBy == AccountDashboardBlock.PROVIDER }
-        else services
+        val headlineServices = services.filterNot {
+            it.model.state == AccountDashboardState.APP_ONLY ||
+                (reminderHidden && it.title == R.string.settings_taskdav && it.model.blockedBy == AccountDashboardBlock.PROVIDER)
+        }
         val aggregate = aggregateAccountDashboard(headlineServices.map { it.model })
         val row = findViewById<View>(R.id.dashboard_status_row)
         val reminderShown = taskReminder && !reminderHidden
@@ -1289,7 +1291,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // repeating the same sentence.
         findViewById<View>(R.id.taskdav_status_detail).visibility = if (overall.explainsTaskApp) View.GONE else View.VISIBLE
         // An all-success headline would imply Tasks sync too, so the headline is omitted instead.
-        if (headlineServices.size < services.size && aggregate.state == AccountDashboardState.SUCCESS) {
+        if (headlineServices.isEmpty() || (reminderHidden && taskReminder && aggregate.state == AccountDashboardState.SUCCESS)) {
             row.visibility = View.GONE
             renderDashboardAction(AccountDashboardAction.NONE, null)
             return
@@ -1340,7 +1342,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // Notes held back by a Wi-Fi rule say so instead of "Up to date" or "First sync pending", as
         // the Notes screen does. Running, queued and failed states keep their own words.
         val networkHeld = service.networkBlockers.isNotEmpty() &&
-            (presentation.label == AccountDashboardLabel.SYNCED || presentation.label == AccountDashboardLabel.NEVER_SYNCED)
+            (presentation.label == AccountDashboardLabel.SYNCED || presentation.label == AccountDashboardLabel.MANUAL ||
+                presentation.label == AccountDashboardLabel.NEVER_SYNCED)
         val statusText = if (networkHeld) networkHeldText(service.networkBlockers) else dashboardStatusText(presentation)
         val detailText = dashboardDetailText(presentation, result, service.destination)
         val statusView = findViewById<TextView>(service.statusView)
@@ -1358,7 +1361,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             else -> SyncStatusStore.Service.NOTES to R.id.notes_report_failure
         }
         val reportButton = findViewById<TextView>(reportButtonId)
-        val recovered = service.model.state == AccountDashboardState.SUCCESS
+        val recovered = service.model.state == AccountDashboardState.SUCCESS || service.model.state == AccountDashboardState.MANUAL
         val ref = if (service.model.failure != null || recovered) service.status?.let {
             reportStore.reportFailure(reportStore.identity(account, accountCreationId), reportService, it)
         } else null
@@ -1797,8 +1800,10 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             // Revalidate immediately before status and collection reads from this session/cache.
             if (!exactGenerationStillCurrent()) return null
             val statusStore = SyncStatusStore(context)
-            val scheduledTypes = SystemSyncPolicy(context).scheduledTypes(account, accountCreationId)
-            info.carddav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.CONTACTS in scheduledTypes }
+            val schedules = SystemSyncPolicy(context).schedules(account, accountCreationId)
+            info.carddav = AccountInfo.ServiceInfo().apply {
+                schedule = schedules[SystemSyncPolicy.Type.CONTACTS] ?: SyncSchedule.MISSING
+            }
             info.carddav!!.refreshing = ContentResolver.isSyncActive(account, App.addressBooksAuthority)
             info.carddav!!.pending = ContentResolver.isSyncPending(account, App.addressBooksAuthority)
             if (!exactGenerationStillCurrent()) return null
@@ -1820,7 +1825,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             info.carddav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS,
                 info.carddav!!.refreshing, info.carddav!!.pending)
 
-            info.caldav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.CALENDAR in scheduledTypes }
+            info.caldav = AccountInfo.ServiceInfo().apply {
+                schedule = schedules[SystemSyncPolicy.Type.CALENDAR] ?: SyncSchedule.MISSING
+            }
             info.caldav!!.refreshing = ContentResolver.isSyncActive(account, CalendarContract.AUTHORITY)
             info.caldav!!.pending = ContentResolver.isSyncPending(account, CalendarContract.AUTHORITY)
             if (!exactGenerationStillCurrent()) return null
@@ -1840,7 +1847,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                     uid, null, true, false, removed = true)
             }
 
-            info.taskdav = AccountInfo.ServiceInfo().apply { this.scheduled = SystemSyncPolicy.Type.TASKS in scheduledTypes }
+            info.taskdav = AccountInfo.ServiceInfo().apply {
+                schedule = schedules[SystemSyncPolicy.Type.TASKS] ?: SyncSchedule.MISSING
+            }
             info.taskdav!!.refreshing = TASK_PROVIDERS.any {
                 ContentResolver.isSyncActive(account, it.authority)
             }
@@ -2251,6 +2260,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             AccountDashboardLabel.QUEUED -> R.string.dashboard_status_queued
             AccountDashboardLabel.REQUESTED -> R.string.dashboard_status_requested
             AccountDashboardLabel.NEVER_SYNCED -> R.string.dashboard_status_never_synced
+            AccountDashboardLabel.MANUAL -> R.string.settings_sync_summary_manually
             AccountDashboardLabel.SYNCED -> R.string.dashboard_status_synced
             AccountDashboardLabel.INTERRUPTED -> R.string.dashboard_status_interrupted
             AccountDashboardLabel.NETWORK -> R.string.dashboard_status_network

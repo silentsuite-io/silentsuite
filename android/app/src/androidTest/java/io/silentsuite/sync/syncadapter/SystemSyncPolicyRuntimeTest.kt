@@ -120,7 +120,8 @@ class SystemSyncPolicyRuntimeTest {
             assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
             ContentResolver.setMasterSyncAutomatically(true)
             val missing = SystemSyncPolicy(context, periodicSyncs = { _, _ -> emptyList() })
-            for ((type, authority) in listOf(Type.TASKS to tasks.authority, Type.CONTACTS to App.addressBooksAuthority)) {
+            for ((type, authority) in listOf(Type.TASKS to tasks.authority, Type.CONTACTS to App.addressBooksAuthority,
+                    Type.CALENDAR to CalendarContract.AUTHORITY)) {
                 repeat(2) { attempt ->
                     dispatched.clear()
                     assertEquals(Result.WAITING, policy.setMode(account, generation, type, Mode.ANDROID_ONLY))
@@ -134,10 +135,12 @@ class SystemSyncPolicyRuntimeTest {
                         policy.resumePendingActivations(account, generation)
                         assertTrue(policy.allowsRequest(account, authority, false))
                         assertEquals(listOf(authority), dispatched)
-                        assertFalse(type in missing.scheduledTypes(account, generation))
+                        assertEquals(SyncSchedule.MISSING, missing.schedules(account, generation)[type])
+                        for (other in Type.entries - type)
+                            assertEquals(SyncSchedule.APP_ONLY, policy.schedules(account, generation)[other])
                     }
                     awaitSystemSync("hourly $type job after grant $attempt") {
-                        type in policy.scheduledTypes(account, generation) &&
+                        policy.schedules(account, generation)[type] == SyncSchedule.AUTOMATIC &&
                             ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 3600L && it.extras.isEmpty }
                     }
                     policy.setMode(account, generation, type, Mode.WEB_ONLY)
