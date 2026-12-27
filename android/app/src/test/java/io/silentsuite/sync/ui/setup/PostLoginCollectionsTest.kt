@@ -4,6 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PostLoginCollectionsTest {
+    @Test fun onlyACompleteInventoryOfTheNewDefaultsCanOfferTheGuide() {
+        val created = setOf("calendar", "contacts", "tasks")
+        assertEquals(true, CollectionEligibility.onlyNewDefaults(true, created.toList(), created))
+        assertEquals(false, CollectionEligibility.onlyNewDefaults(false, created.toList(), created))
+        for (extra in listOf("notes", "external-calendar", "incoming")) {
+            assertEquals(false, CollectionEligibility.onlyNewDefaults(true, created.toList() + extra, created))
+        }
+        assertEquals(false, CollectionEligibility.onlyNewDefaults(true, listOf("existing", "contacts", "tasks"), created))
+    }
+
     @Test fun `active types retain read only integrations exclude removed and dedupe`() {
         val inventory=listOf(CollectionEligibility.Collection("calendar",false,uid="one"),CollectionEligibility.Collection("calendar",false,uid="one"),CollectionEligibility.Collection("tasks",false,removed=true,uid="gone"))
         org.junit.Assert.assertEquals(setOf("calendar"),CollectionEligibility.activeTypes(inventory,setOf("calendar","tasks")))

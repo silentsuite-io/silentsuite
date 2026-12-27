@@ -12,6 +12,8 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Error
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
+import io.silentsuite.sync.ui.importlocal.ImportGuide
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
@@ -36,6 +38,8 @@ internal class WebSettingsChannel(
     private val actions: WebSettingsActions,
     /** The first-open choice: admits only [SETUP_PATH] and only [Operation.saveSetupModes]. */
     private val setup: Boolean = false,
+    private val guide: WebGuideImport?,
+    private val offerReady: () -> Boolean,
     private val upgradeSession: ((Boolean) -> Unit)? = null,
 ) {
     private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
@@ -55,7 +59,17 @@ internal class WebSettingsChannel(
     private var contactsWriterObserver: Job? = null
     private var adoptedLoad = -1L
 
+    private lateinit var scope: CoroutineScope
+    private var guideRevision = 0L
+    private var onTransfers = false
+
+    private fun invalidateGuide() {
+        guideRevision++
+        guide?.cancel()
+    }
+
     fun register(scope: CoroutineScope) {
+        this.scope = scope
         WebViewCompat.addWebMessageListener(view, WebSettingsProtocol.BRIDGE, setOf(bundle.originUrl)) {
                 sender, message, origin, mainFrame, reply ->
             if (sender === view && mainFrame && exactOrigin(origin) && message.type == WebMessageCompat.TYPE_STRING)
@@ -84,6 +98,8 @@ internal class WebSettingsChannel(
     }
 
     fun navigationStarted() {
+        invalidateGuide()
+        onTransfers = false
         actions.invalidateReminders()
         navigation++
         committed = null
@@ -93,6 +109,10 @@ internal class WebSettingsChannel(
 
     fun locationChanged(url: String) {
         val path = path(url)
+        // Fragment changes stay in this document. Never invalidate unrelated notes or permission flows.
+        val transfers = guideRoute(url)
+        if (onTransfers && !transfers) invalidateGuide()
+        onTransfers = transfers
         if (routePath == path) return
         val hadPath = routePath != null
         if (routePath == "/settings/android/") actions.leaveAndroidSettings()
@@ -164,6 +184,7 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
+        invalidateGuide()
         actions.invalidateReminders()
         resumed = false
         actions.invalidateNotesAttempt()
@@ -237,6 +258,7 @@ internal class WebSettingsChannel(
         }
         val route = path(view.url)
         if (document != null && loads.get() == document.load && isShippedPage(view.url, protectedPaths) && !currentRow()) {
+            invalidateGuide()
             send(reply, id, error = Error.STALE)
             return
         }
@@ -251,6 +273,24 @@ internal class WebSettingsChannel(
         }
         if (!request.allowedOn(route, settings)) {
             send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
+        if (request.operation.guide) {
+            if (guide == null || !guideRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
+            onTransfers = true
+            val revision = guideRevision
+            fun current() = revision == guideRevision && admitted(document) && guideRoute(view.url)
+            scope.launch {
+                if (!current()) return@launch
+                try {
+                    val response = guide.run(request)
+                    if (current()) send(reply, id, response)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (current()) send(reply, id, error = Error.UNAVAILABLE)
+                }
+            }
             return
         }
         // A permission confirmation must not survive a change of tab, mode or account.
@@ -269,8 +309,11 @@ internal class WebSettingsChannel(
             if (sameRoute()) {
                 if (sameMode()) {
                     // A shipped URL alone does not establish that the account restored.
-                    if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true)
+                    if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true) {
                         upgradeSession?.invoke(true)
+                        if (guide != null && result != null && offerReady() && ImportGuide.takeOffer(row.creationId))
+                            result.put("guideOffer", true)
+                    }
                     send(reply, id, result, error)
                 }
                 else send(reply, id, error = Error.UNAVAILABLE)
@@ -316,6 +359,11 @@ internal class WebSettingsChannel(
                 check(BuildConfig.DEBUG)
                 field = value
             }
+
+        internal fun guideRoute(url: String?): Boolean = url != null && runCatching {
+            val uri = URI(url)
+            uri.rawPath == "/settings/android/" && uri.rawQuery == null && uri.rawFragment == "transfers"
+        }.getOrDefault(false)
 
         // Extras is a fragment of the shared Android settings page.
         internal fun refreshesBirthdays(path: String?) = path == "/settings/android/"

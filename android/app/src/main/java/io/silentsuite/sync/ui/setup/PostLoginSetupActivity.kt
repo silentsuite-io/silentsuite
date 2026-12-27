@@ -421,6 +421,10 @@ class PostLoginSetupActivity : BaseActivity() {
                 val exact = exactAccount() ?: return true
                 val creationId = accountCreationId ?: return false
                 startActivity(AccountActivity.newHomeIntent(this, exact, creationId))
+                // App-only setups can use the file instructions. Device access is checked per step.
+                val home = ExactAccountIdentity(exact.type, exact.name, creationId)
+                if (model.freshGuideGeneration == creationId && WebHome.canOpen(this, home))
+                    io.silentsuite.sync.ui.importlocal.ImportGuide.offer(creationId)
                 if (exactAccount() == null) return false
                 finish()
                 false

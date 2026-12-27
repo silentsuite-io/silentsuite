@@ -1087,6 +1087,19 @@ class WebAppActivityRuntimeTest {
         val account = addHostedAccount("channel-transfer")
         val row = identity(account)
         assertTrue(onMain { WebHome.setChoice(context, row, true) })
+        launchWebHome(account).use { scenario ->
+            awaitPage(scenario, START_TITLE)
+            loadSettings(scenario)
+            fun status() = settingsCommand(scenario, "readGuideStatus", """{"type":"calendar"}""")
+            assertEquals("unavailable", status().getString("error"))
+            evaluate(scenario, "history.replaceState(null, '', '/settings/android/#transfers'); true")
+            assertEquals("idle", status().getJSONObject("result").getString("state"))
+            evaluate(scenario, "location.hash = 'system-sync'; true")
+            assertEquals("unavailable", status().getString("error"))
+            evaluate(scenario, "location.hash = 'transfers'; true")
+            assertEquals("idle", status().getJSONObject("result").getString("state"))
+            assertEquals("invalid", settingsCommand(scenario, "readGuideStatus", """{"type":"tasks"}""").getString("error"))
+        }
         val profile = checkNotNull(WebCalendar.get().ownProfile(row)).name
         val fake = FakeEtebaseServer(HOSTED_SERVER)
         val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)

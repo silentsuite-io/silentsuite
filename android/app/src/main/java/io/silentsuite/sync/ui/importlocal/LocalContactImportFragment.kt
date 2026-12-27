@@ -22,7 +22,6 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
-import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.webapp.WebTransfers
@@ -97,25 +96,11 @@ class LocalContactImportFragment : Fragment() {
     }
 
     protected fun importAccount() {
-        val sourceAccounts = ArrayList<Account>()
+        val sourceAccounts: List<Account>
         val phoneOnly: Int
         try {
             val resolver = requireContext().contentResolver
-            val ownAccountTypes = setOf(App.accountType, App.addressBookAccountType)
-            resolver.query(ContactsContract.RawContacts.CONTENT_URI,
-                    arrayOf(ContactsContract.RawContacts.ACCOUNT_NAME, ContactsContract.RawContacts.ACCOUNT_TYPE),
-                    "${ContactsContract.RawContacts.DELETED}=0", null,
-                    ContactsContract.RawContacts.ACCOUNT_NAME + " ASC, " + ContactsContract.RawContacts.ACCOUNT_TYPE)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val accountName = cursor.getString(0)
-                    val accountType = cursor.getString(1)
-                    if (accountName.isNullOrBlank() || !DeviceImport.isImportSource(accountType, ownAccountTypes))
-                        continue
-                    val sourceAccount = Account(accountName, accountType!!)
-                    if (sourceAccounts.lastOrNull() != sourceAccount)
-                        sourceAccounts.add(sourceAccount)
-                }
-            }
+            sourceAccounts = DeviceImporter.contactSources(resolver)
             phoneOnly = DeviceImporter.phoneOnlyContactCount(resolver)
         } catch (e: SecurityException) {
             Logger.log.warning("Contacts access missing for device import")

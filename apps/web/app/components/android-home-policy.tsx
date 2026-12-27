@@ -2,7 +2,8 @@
 
 import { useTranslations } from 'next-intl'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { usePathname } from 'next/navigation'
+import { acceptGuideOffer } from '@/app/lib/android-guide-offer'
+import { usePathname, useRouter } from 'next/navigation'
 import { AndroidOfflineAccount } from './protected-route'
 import { AndroidSystemSync } from './system-sync-page'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
@@ -19,6 +20,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 
 export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
+  const router = useRouter()
   const offline = useContext(AndroidOfflineAccount)
   const [ready, setReady] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -82,6 +84,11 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         const restored = !offline && auth.isAuthenticated && boundAccount && androidBoundAccount() === boundAccount &&
           checkAndroidSession(auth.user?.email, boundAccount) === 'allowed'
         const presentation = await client.request({ operation: 'readPresentation', args: restored ? { restored: true } : {} })
+        // Focus and startup can read concurrently. The earlier reply may own the one-shot offer.
+        if (presentation.guideOffer && restored && active && !profileChanged && androidBoundAccount() === boundAccount &&
+            acceptGuideOffer(accountEpoch)) {
+          router.push('/settings/android/#transfers')
+        }
         if (!currentRead()) return
         if (offline && (!offline.current() || presentation.offlineBinding !== offline.binding)) {
           publishAndroidOfflineBinding(undefined, readFingerprint)
@@ -130,7 +137,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', pauseNotes)
       window.removeEventListener('pageshow', refresh)
     }
-  }, [retry, accountEpoch, offline])
+  }, [retry, accountEpoch, offline, router])
 
   useEffect(() => {
     if (!ready) return

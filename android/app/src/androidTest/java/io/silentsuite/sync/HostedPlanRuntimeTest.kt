@@ -55,6 +55,21 @@ class HostedPlanRuntimeTest {
         assertNotSame(HostedPlan.forId("old"), HostedPlan.forId("replacement"))
     }
 
+    @Test fun guideRequiresFreshEvidenceEvenOnRestartAndPlanChanges() {
+        var status = 503 to ""
+        val http = client { if (it.url.encodedPath == path) status else 200 to selection }
+        assertTrue(runCatching { state.confirmedImportPlan(http, auth) }.isFailure)
+        status = 200 to free
+        assertEquals(7L, state.confirmedImportPlan(http, auth)?.revision)
+        status = 200 to """{"plan":"premium"}"""
+        assertNull(state.confirmedImportPlan(http, auth))
+        status = 503 to ""
+        assertTrue(runCatching { state.confirmedImportPlan(http, auth) }.isFailure)
+        assertTrue(runCatching { HostedPlan().confirmedImportPlan(http, auth) }.isFailure)
+        status = 200 to free
+        assertNotNull(state.confirmedImportPlan(http, auth))
+    }
+
     @Test fun onlyFreeReadsSelectionAndPartialFailuresKeepTheLastDecision() {
         var status = 200 to free
         var snapshot = 200 to selection

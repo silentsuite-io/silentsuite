@@ -797,6 +797,8 @@ internal class WebSettingsActions(
                     complete(null, null)
                 }
                 // Answered by the channel before admission, on the sign-in document only.
+                // Guide operations require the fragment and lifecycle checks in WebSettingsChannel.
+                Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
                 WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {

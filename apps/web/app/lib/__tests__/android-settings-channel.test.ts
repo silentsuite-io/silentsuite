@@ -16,3 +16,25 @@ it.each([{ color: 'red' }, { color: '#12345678' }, { itemCount: -1 }, { itemCoun
     expect(collection.safeParse({ ...legacy, ...fields }).success).toBe(false)
   },
 )
+
+it('accepts a one-time guide offer only as an explicit true value', () => {
+  const snapshot = { calendar: true, contacts: true, tasks: true, notesEditor: 'native' }
+  const schema = androidSettingsReadResults.readPresentation
+  expect(schema.parse(snapshot)).toEqual(snapshot)
+  expect(schema.parse({ ...snapshot, guideOffer: true }).guideOffer).toBe(true)
+  expect(schema.safeParse({ ...snapshot, guideOffer: 'true' }).success).toBe(false)
+})
+
+it('bounds phone reviews and rejects raw provider details and incomplete progress', () => {
+  const id = '1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0'
+  const source = { label: 'Work', checked: true }
+  const page = { id, free: true, phoneOnly: 0, sources: [source], targets: ['Personal'], more: false }
+  const schema = androidSettingsReadResults.reviewGuide
+  expect(schema.parse(page)).toEqual(page)
+  for (const sources of [[{ ...source, uid: 'raw' }], Array(7).fill(source), [{ ...source, label: 'a'.repeat(81) }]]) {
+    expect(schema.safeParse({ ...page, sources }).success).toBe(false)
+  }
+  const status = androidSettingsReadResults.readGuideStatus
+  expect(status.safeParse({ state: 'choice', id, done: 0, total: 3 }).success).toBe(true)
+  expect(status.safeParse({ state: 'running', done: -1 }).success).toBe(false)
+})

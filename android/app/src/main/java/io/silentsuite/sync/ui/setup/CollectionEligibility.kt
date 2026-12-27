@@ -10,6 +10,9 @@ object CollectionEligibility {
     )
     enum class Continuation { READY, LIMITED, RECOVERY }
 
+    fun onlyNewDefaults(complete: Boolean, inventory: List<String>, created: Set<String>) =
+        complete && created.isNotEmpty() && inventory.size == created.size && inventory.toSet() == created
+
     fun qualifyingTypes(inventory: List<Collection>, required: Set<String>): Set<String> =
         inventory.asSequence().filter { !it.removed && it.writable && it.type in required }
             .map { it.type }.toSet()

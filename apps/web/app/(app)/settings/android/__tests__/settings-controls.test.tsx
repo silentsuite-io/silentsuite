@@ -4,6 +4,7 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
 import { androidSettingsTopic } from '../settings-list'
+import { acceptGuideOffer, takeGuideOffer } from '@/app/lib/android-guide-offer'
 import { AndroidSettingsTopicPage } from '../topic-page'
 import {
   ANDROID_SETTINGS_BRIDGE,
@@ -343,6 +344,29 @@ describe('Android Settings', () => {
     renderSettings('transfers')
     return bridge
   }
+
+  it('opens the guide once even if two presentation reads overlap and keeps transfer tools after dismissal', async () => {
+    const epoch = bumpAccountEpoch()
+    expect(acceptGuideOffer(epoch)).toBe(true)
+    expect(acceptGuideOffer(epoch)).toBe(false)
+    installTransfers(['calendar'])
+    expect(await screen.findByText('Import calendars')).toBeVisible()
+    fireEvent.click(screen.getByText('Not now'))
+    expect(await screen.findByText('Family')).toBeVisible()
+    expect(takeGuideOffer(epoch)).toBe(false)
+    fireEvent.click(screen.getByText('Get started'))
+    expect(screen.getByText('Import contacts')).toBeVisible()
+  })
+
+  it('discards a pending offer on account change', async () => {
+    const epoch = bumpAccountEpoch()
+    expect(acceptGuideOffer(epoch)).toBe(true)
+    bumpAccountEpoch()
+    expect(acceptGuideOffer(epoch)).toBe(false)
+    installTransfers([])
+    expect(await screen.findByText('Get started')).toBeVisible()
+    expect(screen.queryByText('Import calendars')).toBeNull()
+  })
 
   it('asks for no transfer list with the web app home disabled', async () => {
     const bridge = installBirthdays(() => ({ enabled: false, blockedBy: null }))

@@ -1,0 +1,133 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getMessagesForLocale } from '@/i18n/messages'
+import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
+import { AndroidImportGuide } from '../android-import-guide'
+
+const id = 'a525d941-3a65-45df-9298-6285e807c280'
+const page = {
+  id, free: true, phoneOnly: 0, more: false, targets: ['Personal'],
+  sources: ['Work', 'Family'].map(label => ({ label, checked: true })),
+} satisfies AndroidSettingsResult<'reviewGuide'>
+const running = { state: 'running', id, done: 1, total: 5 }
+const finished = { state: 'finished', id, total: 5, added: 2, updated: 1, failed: 1, ambiguous: true }
+const idle = { state: 'idle' }
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
+function mount(autoStart = true) {
+  const request = vi.fn()
+  const client: AndroidSettingsClient = { request, close: vi.fn() }
+  render(
+    <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+      <AndroidImportGuide client={client} autoStart={autoStart} />
+    </NextIntlClientProvider>,
+  )
+  return request
+}
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('Android import guide', () => {
+  it('opens task instructions in the browser without routing to an unpackaged app page', () => {
+    mount()
+    click('Import tasks')
+    expect(screen.getByRole('link', { name: 'Task file instructions' })).toHaveAttribute('href',
+      'https://docs.silentsuite.io/user-guide/tasks#import')
+    expect(screen.getAllByRole('link').some(link => link.getAttribute('href')?.includes('app.silentsuite.io'))).toBe(false)
+  })
+
+  it('only reads a chosen domain and cancels on Not now before reopening', async () => {
+    const request = mount(false).mockResolvedValueOnce(idle).mockResolvedValueOnce(page).mockResolvedValueOnce(idle)
+    click('Get started')
+    expect(request).not.toHaveBeenCalled()
+    click('Import calendars')
+    await screen.findByText('Work')
+    click('Not now')
+    expect(request).toHaveBeenLastCalledWith({ operation: 'decideGuide', args: { type: 'calendar', id, choice: 'cancel' } })
+    click('Get started')
+    request.mockResolvedValueOnce({ state: 'interrupted' }).mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
+    click('Import calendars')
+    await screen.findByText(/import may be incomplete/)
+    click('Try again')
+    await screen.findByText('Work')
+    expect(request.mock.calls.slice(-2)).toEqual([
+      [{ operation: 'readGuideStatus', args: { type: 'calendar' } }],
+      [{ operation: 'reviewGuide', args: { type: 'calendar', offset: 0, id: '' } }],
+    ])
+  })
+
+  it('defaults to all checked Free calendars across pages and resumes a duplicate choice once', async () => {
+    const first = Array.from({ length: 6 }, (_, index) => ({ label: String(index), checked: index === 1 }))
+    const request = mount().mockResolvedValueOnce(idle)
+      .mockResolvedValueOnce({ ...page, sources: first, more: true })
+      .mockResolvedValueOnce({ ...page, targets: [] })
+      .mockResolvedValueOnce({ ...running, state: 'choice' }).mockResolvedValueOnce(finished)
+    click('Import calendars')
+    expect(await screen.findByLabelText('All into one calendar')).toBeChecked()
+    expect(request).toHaveBeenLastCalledWith({ operation: 'reviewGuide', args: { type: 'calendar', offset: 6, id } })
+    click('Import')
+    await screen.findByText('Skip')
+    expect(request).toHaveBeenLastCalledWith({ operation: 'startGuide', args: { type: 'calendar', id, target: 0, sources: '1,6,7' } })
+    click('Update unique matches only')
+    await screen.findByText(/Added 2 · Changed 1 · Skipped 1 · Failed 1/)
+    expect(request).toHaveBeenLastCalledWith({ operation: 'decideGuide', args: { type: 'calendar', id, choice: 'update' } })
+    expect(screen.getByText(/Upload is pending/)).toBeInTheDocument()
+    expect(screen.getByText(/Check for extra copies/)).toBeInTheDocument()
+  })
+
+  it('can copy only the second checked calendar and recover a lost launch reply without replaying it', async () => {
+    const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new Error()).mockResolvedValueOnce(running)
+      .mockResolvedValueOnce(running).mockResolvedValueOnce(finished)
+    click('Import calendars')
+    fireEvent.click(await screen.findByLabelText('Only one'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Family' }))
+    vi.useFakeTimers()
+    await act(async () => { click('Import') })
+    expect(request).toHaveBeenCalledWith({ operation: 'startGuide', args: { type: 'calendar', id, target: 0, sources: '1' } })
+    expect(screen.getByText(/Copying… 1 of 5/)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByText(/Processed 5/)).toBeInTheDocument()
+    expect(request.mock.calls.map(([command]) => command.operation)).toEqual([
+      'readGuideStatus', 'reviewGuide', 'startGuide', 'readGuideStatus', 'readGuideStatus', 'readGuideStatus',
+    ])
+  })
+
+  it.each(['running', 'choice'])('offers retry when %s becomes idle on return', async state => {
+    mount().mockResolvedValueOnce({ ...running, state }).mockResolvedValueOnce(idle)
+    click('Import contacts')
+    await screen.findByText(state === 'choice' ? /duplicates/ : /Copying/)
+    fireEvent.focus(window)
+    await screen.findByText(/import may be incomplete/)
+  })
+
+  it('refreshes after a permission handoff and offers one contact source at a time', async () => {
+    const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'permission' })
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce({ ...page, phoneOnly: 3 }).mockResolvedValueOnce(finished)
+    click('Import contacts')
+    expect(await screen.findByRole('link', { name: 'Open Sync settings' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#system-sync$/))
+    fireEvent.focus(window)
+    await screen.findByText(/saved only on this phone/)
+    expect(screen.queryByText('All into one calendar')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Family'))
+    click('Import')
+    await screen.findByText(/Processed 5/)
+    expect(request).toHaveBeenLastCalledWith({ operation: 'startGuide', args: { type: 'contacts', sources: '1', target: 0, id } })
+  })
+
+  it('discards late reviews after leaving and reports overflow instead of importing a partial list', async () => {
+    let reply!: (value: typeof page) => void
+    const late = new Promise<typeof page>(resolve => { reply = resolve })
+    mount().mockResolvedValueOnce(idle).mockReturnValueOnce(late).mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'overflow' })
+    await act(async () => { click('Import calendars') })
+    click('Back to steps')
+    click('Import contacts')
+    await screen.findByText(/too large/)
+    await act(async () => { reply(page) })
+    expect(screen.queryByText('Work')).toBeNull()
+  })
+})
