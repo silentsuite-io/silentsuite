@@ -105,6 +105,19 @@ it('ignores a legacy switch on an own server without a connected calendar endpoi
   } finally { now.mockRestore() }
 })
 
+it('warns and retries when a known own-server connection fails to load after a restart', async () => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  const key = 'silentsuite-connected-caldav-seen-v1:fixture'
+  localStorage.setItem(key, 'connected')
+  send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(view().unavailable).toBe(true))
+  expect(localStorage.getItem(key)).toBe('connected')
+  act(() => hostedEvents()!.poll())
+  await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
+  expect(view().unavailable).toBe(false)
+})
+
 it('leaves empty accounts idle until a later return, then picks up calendars connected elsewhere', async () => {
   send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
   renderWithIntl(<HostedEvents />)
