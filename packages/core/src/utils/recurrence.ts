@@ -673,6 +673,12 @@ function hostDateExists(civil: number): boolean {
   return Math.floor(HOST_ZONE.toCivil(HOST_ZONE.fromCivil(day * DAY_MS)) / DAY_MS) === day;
 }
 
+export function canClassifyRecurrence(rrule: string): boolean {
+  const supported = /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTH|BYMONTHDAY|BYSETPOS|WKST)=/i;
+  return rrule.replace(/^RRULE:/i, '').split(';').every((part) => supported.test(part))
+    && /^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(parseRRule(rrule).freq);
+}
+
 /**
  * When saving a split, discard only slots we can rule out. Never use a partial
  * display expansion as proof that a changed occurrence no longer exists.
@@ -686,10 +692,8 @@ export function recurrenceSlots(
 ): Set<number> {
   const retained = new Set<number>();
   if (!slots.size) return retained;
-  const rule = parseRRule(rrule);
-  const supported = /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTH|BYMONTHDAY|BYSETPOS|WKST)=/i;
-  if (!rrule.replace(/^RRULE:/i, '').split(';').every((part) => supported.test(part))
-    || !/^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(rule.freq)) {
+  if (!canClassifyRecurrence(rrule)) {
+    const rule = parseRRule(rrule);
     if (mode === 'confirmed') return retained;
     const end = rule.until ? parseUntil(rule.until, resolveZone(options.timeZone)) : Infinity;
     for (const at of slots) if (!Number.isFinite(end) || at <= end) retained.add(at);

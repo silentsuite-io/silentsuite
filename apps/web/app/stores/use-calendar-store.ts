@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, unmatchedOverrideDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { canClassifyRecurrence, deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, movedSeriesTimes, overrideBlockAt, overrideRecurrenceId, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesAfter, overridesBefore, hasMismatchedRecurrenceId, unmatchedOverrideDates, overridesInSeries, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceMovedWith, recurrenceTimeZone, retimedRecurrenceRule, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -957,6 +957,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         if (patch.recurrenceRule !== undefined) {
           const unmatched = unmatchedOverrideDates(master, instanceDate)
           if (unmatched.size && (patch.recurrenceRule === null || (patch.allDay ?? master.allDay) !== master.allDay)) return 'failed'
+          // With unsupported rules a fixed cancellation can miss its retimed slot,
+          // making a cancelled appointment reappear after saving both changes.
+          if (unmatched.size && master.recurrenceRule && !canClassifyRecurrence(master.recurrenceRule)
+            && ((patch.startDate && +patch.startDate !== +instanceDate)
+              || (patch.timezone !== undefined && patch.timezone !== master.timezone))) return 'failed'
           for (const at of unmatched) fixedDates.add(at)
         }
         const earlierExclusions: Date[] = []

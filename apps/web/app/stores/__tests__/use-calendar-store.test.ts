@@ -2183,6 +2183,25 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       expect(shown(lastScoped().copyContent).find((date) => date.title === 'Moved')?.description).toBe('Keep this appointment')
     })
 
+    it.each(['both', 'time', 'count'])('protects cancellations when editing an unsupported hourly constraint: %s', async (change) => {
+      const event = seedRemote(item('Europe/Berlin').replace('FREQ=WEEKLY;COUNT=5', 'FREQ=WEEKLY;BYHOUR=10;COUNT=5'))
+      const before = serializeCalendarEvent(event)
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        ...(change === 'count' ? {} : { startDate: new Date('2027-03-08T10:00:00Z'), endDate: new Date('2027-03-08T11:00:00Z') }),
+        ...(change === 'time' ? {} : { recurrenceRule: 'FREQ=WEEKLY;BYHOUR=10;COUNT=3' }),
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      if (change === 'both') {
+        expect(result).toBe('failed')
+        for (const write of [etebaseMock.state.saveScopedCalendarEdit, etebaseMock.state.updateItem, etebaseMock.state.createItem]) {
+          expect(write).not.toHaveBeenCalled()
+        }
+        expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
+      } else {
+        const { masterContent, copyContent } = lastScoped()
+        expect(days(shown(masterContent, copyContent))).toEqual(change === 'time' ? [1, 8, 17, 29] : [1, 8, 17])
+      }
+    })
+
     it.each(['retime', 'stop'])('protects an unmatched appointment on a split that would %s', async (action) => {
       const event = seedRemote(item('Europe/Berlin').replace('20270315T100000', '20270316T100000'))
       const result = await useCalendarStore.getState().updateRecurringEvent(event.id, action === 'stop'
