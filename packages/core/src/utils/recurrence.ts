@@ -677,11 +677,12 @@ function hostDateExists(civil: number): boolean {
  * When saving a split, discard only slots we can rule out. Never use a partial
  * display expansion as proof that a changed occurrence no longer exists.
  */
-export function retainedRecurrenceSlots(
+export function recurrenceSlots(
   rrule: string,
   start: Date,
   slots: ReadonlySet<number>,
   options: RecurrenceOptions,
+  mode: 'confirmed' | 'possible',
 ): Set<number> {
   const retained = new Set<number>();
   if (!slots.size) return retained;
@@ -689,13 +690,14 @@ export function retainedRecurrenceSlots(
   const supported = /^(FREQ|INTERVAL|COUNT|UNTIL|BYDAY|BYMONTH|BYMONTHDAY|BYSETPOS|WKST)=/i;
   if (!rrule.replace(/^RRULE:/i, '').split(';').every((part) => supported.test(part))
     || !/^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(rule.freq)) {
+    if (mode === 'confirmed') return retained;
     const end = rule.until ? parseUntil(rule.until, resolveZone(options.timeZone)) : Infinity;
     for (const at of slots) if (!Number.isFinite(end) || at <= end) retained.add(at);
     return retained;
   }
   let last = start.getTime();
   for (const at of slots) last = Math.max(last, at);
-  expandWithCivil(rrule, start, { start, end: new Date(last) }, [], options, { slots, retained });
+  expandWithCivil(rrule, start, { start, end: new Date(last) }, [], options, { slots, retained, mode });
   return retained;
 }
 
@@ -705,7 +707,7 @@ function expandWithCivil(
   range: DateRange,
   exdates?: Date[],
   options?: RecurrenceOptions,
-  check?: { slots: ReadonlySet<number>; retained: Set<number> },
+  check?: { slots: ReadonlySet<number>; retained: Set<number>; mode: 'confirmed' | 'possible' },
 ): CivilOccurrence[] {
   const zone = resolveZone(options?.timeZone);
   const rule = parseRRule(rrule);
@@ -765,7 +767,7 @@ function expandWithCivil(
       if (rule.count !== undefined && count >= rule.count) return results;
     }
   }
-  if (check) {
+  if (check?.mode === 'possible') {
     // COUNT, UNTIL and the requested range return above. Reaching the safety cap
     // leaves later periods undecided, though an explicit UNTIL still applies.
     const unchecked = periodStart(rule, civilDtstart, MAX_ITERATIONS);

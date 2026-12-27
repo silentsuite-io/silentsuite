@@ -2055,9 +2055,10 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       ['COUNT=10000', false],
       ['COUNT=12000', true],
     ] as const)('shortened split %s checks the end without losing dates beyond the expansion limit', async (end, kept) => {
+      // A Monday within the original weekly expansion, but beyond 10,000 daily periods.
       const raw = item('Europe/Berlin')
-        .replace('FREQ=WEEKLY;COUNT=5', 'FREQ=DAILY;UNTIL=20600301T235959Z')
-        .replace('20270315T', '20560315T')
+        .replace('FREQ=WEEKLY;COUNT=5', 'FREQ=WEEKLY;UNTIL=20600301T235959Z')
+        .replace('20270315T', '20560313T')
         .replaceAll('20270317T', '20560317T')
       const event = seedRemote(raw)
       await useCalendarStore.getState().updateRecurringEvent(event.id, {
@@ -2153,6 +2154,56 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
       const saved = action === 'edit' ? lastScoped().masterContent : lastUpdated()
       expect(shown(saved).map((date) => date.title)).toContain('Added')
       expect(saved).not.toContain('SUMMARY:Moved')
+    })
+
+    it.each(['UTC', 'floating'])('refuses mixed time forms on a %s series before saving', async (form) => {
+      const raw = item('').replace('SUMMARY:Moved', 'SUMMARY:Moved\r\nDESCRIPTION:Keep this appointment')
+      const event = seedRemote(form === 'UTC'
+        ? raw.replace(/(DTSTART|DTEND):(\d{8}T\d{6})/g, '$1:$2Z')
+        : raw.replace('RECURRENCE-ID:20270315T100000', 'RECURRENCE-ID:20270315T100000Z'))
+      const before = serializeCalendarEvent(event)
+      const cut = shown(before).find((date) => date.title === 'Weekly' && date.startDate.getUTCDate() === 8)!
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        recurrenceRule: 'FREQ=WEEKLY;COUNT=3',
+      }, 'this_and_future', cut.instanceDate)
+      expect(result).toBe('failed')
+      expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
+      expect(useCalendarStore.getState().events.map((entry) => serializeCalendarEvent(entry))).toEqual([before])
+    })
+
+    it('keeps a changed date left outside the pattern by an earlier all-events edit', async () => {
+      const weekly = seedRemote(item('Europe/Berlin').replace('SUMMARY:Moved', 'SUMMARY:Moved\r\nDESCRIPTION:Keep this appointment'))
+      await useCalendarStore.getState().updateRecurringEvent(weekly.id, {
+        recurrenceRule: 'FREQ=WEEKLY;INTERVAL=3;COUNT=5',
+      }, 'all', weekly.startDate)
+      const prior = seedRemote(lastUpdated())
+      await useCalendarStore.getState().updateRecurringEvent(prior.id, {
+        recurrenceRule: 'FREQ=WEEKLY;COUNT=2',
+      }, 'this_and_future', prior.startDate)
+      expect(shown(lastScoped().copyContent).find((date) => date.title === 'Moved')?.description).toBe('Keep this appointment')
+    })
+
+    it.each(['retime', 'stop'])('protects an unmatched appointment on a split that would %s', async (action) => {
+      const event = seedRemote(item('Europe/Berlin').replace('20270315T100000', '20270316T100000'))
+      const result = await useCalendarStore.getState().updateRecurringEvent(event.id, action === 'stop'
+        ? { recurrenceRule: null }
+        : { recurrenceRule: 'FREQ=WEEKLY;COUNT=3', startDate: new Date('2027-03-08T11:00:00Z'), endDate: new Date('2027-03-08T12:00:00Z') },
+      'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      if (action === 'stop') {
+        expect(result).toBe('failed')
+        expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
+      } else {
+        expect(lastScoped().copyContent).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270316T100000')
+      }
+    })
+
+    it('keeps a date beyond the original expansion limit even if the new count is smaller', async () => {
+      const event = seedRemote(item('Europe/Berlin').replace('FREQ=WEEKLY;COUNT=5', 'FREQ=DAILY;COUNT=10300')
+        .replace('20270315T', '20560315T').replaceAll('20270317T', '20560317T'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        recurrenceRule: 'FREQ=DAILY;COUNT=9000',
+      }, 'this_and_future', new Date('2027-03-08T09:00:00Z'))
+      expect(lastScoped().copyContent).toContain('SUMMARY:Moved')
     })
 
     it('a shorter series keeps a moved date whose retimed slot is still in the rule', async () => {

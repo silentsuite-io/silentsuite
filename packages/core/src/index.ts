@@ -268,6 +268,7 @@ export {
   overridesWithout,
   overridesAfter,
   hasMismatchedRecurrenceId,
+  unmatchedOverrideDates,
   overridesInSeries,
   overridesBefore,
   overridesInForm,

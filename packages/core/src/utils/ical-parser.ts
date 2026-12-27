@@ -688,7 +688,7 @@ function recurrenceDatesMatchStart(value: string, params: Record<string, string>
 
 /** RFC 5545 §3.8.4.4: same value type as DTSTART, floating if and only if DTSTART is.
  *  Kept verbatim: it names the original occurrence, never compared with DTSTART. */
-function recurrenceIdMatchesStart(value: string, params: Record<string, string>, start: RetainedDateForm): boolean {
+export function recurrenceIdMatchesStart(value: string, params: Record<string, string>, start: RetainedDateForm): boolean {
   const id = retainedDateForm(value, params);
   return id.date === start.date && (id.date || id.floating === start.floating);
 }
