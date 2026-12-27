@@ -44,10 +44,12 @@ export function androidReminderRows(items: ReminderItem[], now: number) {
       const slot = relative && localSlot
         ? [wall(instance), r.alarmIndex, r.relatedEnd, r.offset]
         : r.id
+      // Android reanchors wall + elapsed offset on travel. A chosen local hour is itself the anchor.
+      const clock = r.localClock && localAnchor
       rows.push({
         item: key, slot: JSON.stringify([key, slot]), at: r.triggerAt,
-        wall: relative && localAnchor ? wall(r.relatedEnd ? end : start) : '',
-        offset: r.offset, title: Array.from(title).slice(0, 128).join(''),
+        wall: clock ? wall(new Date(r.triggerAt)) : relative && localAnchor ? wall(r.relatedEnd ? end : start) : '',
+        offset: clock ? 0 : r.offset, title: Array.from(title).slice(0, 128).join(''),
       })
       if (rows.length >= limit * 2) rows.sort(compare).length = limit + 1
     }

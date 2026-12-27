@@ -56,6 +56,21 @@ write_inventory() {
 }
 trap write_inventory EXIT
 
+# Android can start the app for MY_PACKAGE_REPLACED without the test runner.
+# Package only the fixture web home for the refresh pair. Build the ordinary
+# debug APK last so the no-bundle and predecessor checks still use that APK.
+refresh_apk="app/build/refresh-upgrade.apk"
+(
+  fixture=app/src/debug/assets/webapp
+  mkdir -p app/src/debug/assets
+  mkdir "${fixture}"
+  trap 'rm -r -- "${fixture}"' EXIT
+  cp -R app/src/androidTest/assets/webapp/. "${fixture}/"
+  timeout --signal=TERM --kill-after=10s 1500s \
+    ./gradlew app:assembleDebug --no-daemon -PrequireEtebase16Kb=true
+  cp app/build/outputs/apk/debug/app-debug.apk "${refresh_apk}"
+)
+
 timeout --signal=TERM --kill-after=10s 1500s \
   ./gradlew app:installDebug app:installDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true
 
@@ -255,13 +270,11 @@ run_checked_step "${linked_class}" "${linked_method}" -e linkedDiscoveryPhase re
 # App upgrade: an old stored version and an account, the calendar and contacts permissions revoked, an
 # in-place reinstall, the first process after it, then the permissions granted and a fresh process.
 run_upgrade_step tester-seed seedsAnIndependentWebNotesTesterProfileBeforeReinstall
-# Background refresh: a web-home row with an offline copy and a stored reminder schedule. This APK has no web
-# bundle, and a start without one keeps the profile and drops the schedule, so the refresh steps and every app
-# process between them get the fixture bundle before Application.onCreate, as a released build has the real one.
-# Before the old-version seed: an app start after it with the permissions granted would finish the migration.
-bundle_at_start=(-e webFixtureBundleAtStart true)
-run_upgrade_step refresh-seed seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall "${bundle_at_start[@]}"
-run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade "${bundle_at_start[@]}"
+# No process from here through refresh-check should see a missing bundle.
+terminate_app_process
+timeout --signal=TERM --kill-after=10s 300s adb install -r "${refresh_apk}" | tr -d '\r' | grep -Fx Success
+run_upgrade_step refresh-seed seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall
+run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade
 upgrade_permissions="android.permission.READ_CALENDAR android.permission.WRITE_CALENDAR android.permission.READ_CONTACTS android.permission.WRITE_CONTACTS"
 # Granted first, so the revoke starts from a known state on every API level.
 set_upgrade_permissions() {
@@ -278,15 +291,18 @@ upgrade_status=0
 terminate_app_process || upgrade_status=$?
 install_times > "${upgrade_output}/upgrade-before.txt"
 sleep 2
-timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" > "${upgrade_output}/upgrade-install.txt" 2>&1 || upgrade_status=$?
+timeout --signal=TERM --kill-after=10s 300s adb install -r "${refresh_apk}" > "${upgrade_output}/upgrade-install.txt" 2>&1 || upgrade_status=$?
 printf '%s\n' "${upgrade_status}" > "${upgrade_output}/upgrade-install.exit"
 install_times > "${upgrade_output}/upgrade-after.txt"
-run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion "${bundle_at_start[@]}"
+run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion
 permission_status=0
 set_upgrade_permissions grant > "${upgrade_output}/grant.txt" 2>&1 || permission_status=$?
 printf '%s\n' "${permission_status}" > "${upgrade_output}/grant.exit"
-run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess "${bundle_at_start[@]}"
-run_upgrade_step refresh-check afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem "${bundle_at_start[@]}"
+run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess
+run_upgrade_step refresh-check afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem
+# Exercise the tester's missing-bundle transition on a real in-place update.
+terminate_app_process
+timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" | tr -d '\r' | grep -Fx Success
 run_upgrade_step tester-check theTesterProfileKeepsWebNotesCustodyDuringAReinstallWithoutTheBundle
 
 # Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a

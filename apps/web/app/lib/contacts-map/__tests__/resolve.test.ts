@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import countryData from '../data/countries.json'
 import cityData from '../data/cities.json'
 import {
@@ -20,6 +20,8 @@ const rows = cityData.cities as unknown as CityRow[]
 const countryIndex = buildCountryIndex(countries, [])
 const cityIndex = buildCityIndex(rows)
 const cityName = (id: number | null) => (id === null ? null : rows[id]![1])
+
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe('normalise', () => {
   it('folds case, accents, dots, commas and spacing only', () => {
@@ -43,6 +45,15 @@ describe('resolveCountry', () => {
 
   it.each(['', '   ', 'Germanyy', 'Somaliland', 'Bouvet Island', 'Europe', 'Earth', '-99'])('leaves %j unresolved', (value) => {
     expect(resolveCountry(countryIndex, value)).toBeNull()
+  })
+
+  it('reads country names saved by a browser with other region names', () => {
+    // No region names at all: only the bundled names are left, as for a name this browser does not list.
+    vi.stubGlobal('Intl', Object.create(Intl, { DisplayNames: { value: undefined } }))
+    const index = buildCountryIndex(countries, [])
+    expect(resolveCountry(index, 'Germania')).toBeNull()
+    for (const name of ['Türkiye', 'Turkiye', 'Turkey']) expect(resolveCountry(index, name)).toBe('TR')
+    for (const name of ['Swaziland', 'Eswatini']) expect(resolveCountry(index, name)).toBe('SZ')
   })
 
   it('drops a key that two countries share instead of choosing one', () => {

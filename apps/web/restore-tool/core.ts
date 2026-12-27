@@ -291,8 +291,11 @@ export async function restoreFiles(backup: OpenedBackup): Promise<{ zip: JSZip; 
       try {
         const text = new TextDecoder().decode(await item.getContent())
         if (type === COLLECTION_TYPE_TASKS) tasks.push({ ...deserializeTask(text), id: item.uid, listId: id })
-        else if (type === COLLECTION_TYPE_CONTACTS) contacts.push({ ...deserializeContact(text), id: item.uid, listId: id })
-        else {
+        else if (type === COLLECTION_TYPE_CONTACTS) {
+          // The shared parser would turn non-card text into an Untitled contact.
+          if (!/^BEGIN:VCARD$/im.test(text)) continue
+          contacts.push({ ...deserializeContact(text), id: item.uid, listId: id })
+        } else {
           const event = { ...deserializeCalendarEvent(text), id: item.uid, calendarId: id }
           if (birthdays === 'retired' || (birthdays === 'active' && !isGeneratedBirthdayUid(event.uid ?? ''))) other += 1
           else events.push(event)

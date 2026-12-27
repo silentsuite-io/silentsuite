@@ -2,7 +2,7 @@
 
 GNOME Evolution has native Etebase support, allowing you to sync your SilentSuite calendar, contacts, and tasks directly -- no DAV bridge required. On Debian and Ubuntu, use the [bridge](#alternative-via-dav-bridge) instead.
 
-Once configured in Evolution, your data also appears in **GNOME Calendar**, **GNOME Contacts**, and **GNOME To Do**.
+Once configured in Evolution, your calendars and contacts also appear in **GNOME Calendar** and **GNOME Contacts**.
 
 ## Install the EteSync Module
 
@@ -53,17 +53,18 @@ See the [EteSync GNOME guide](https://www.etesync.com/guides/gnome-evolution/) f
 7. For self-hosted servers: click **Advanced Options** and enter your server URL (e.g. `https://sync.your-domain.com`). For the hosted service, enter `https://server.silentsuite.io`.
 8. Click **Next** > **Finish**.
 
-Your calendars, contacts, and task lists will appear in Evolution and across all GNOME apps.
+Your calendars, contacts, and task lists will appear in Evolution.
 
 ## GNOME Calendar & Contacts
 
-After setting up Evolution, your SilentSuite data automatically appears in:
+After setting up Evolution, your SilentSuite calendars and contacts automatically appear in:
 
 - **GNOME Calendar** -- all your encrypted calendars show up with events.
 - **GNOME Contacts** -- all your encrypted contacts are accessible.
-- **GNOME To Do** -- your encrypted task lists are available.
 
 No additional configuration is needed for these apps.
+
+For tasks, use Evolution. The GNOME tasks app Endeavour (formerly GNOME To Do) does not show task lists from an account added in Evolution.
 
 ## Alternative: Via DAV Bridge
 

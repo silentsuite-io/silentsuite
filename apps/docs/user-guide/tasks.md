@@ -53,7 +53,7 @@ Planning view is experimental and off by default. It lets you block time in your
 
 ### Turn On Planning View
 
-Go to **Settings → Experimental** and turn on **Planning view**. Two more choices appear:
+Go to **Settings → Extras** and turn on **Planning view**. Two more choices appear:
 
 - **Event length**: how long the new event lasts. It is 30 minutes unless you change it.
 - **When a task is added to the calendar**: **Keep it open and add the label "Scheduled"** (the default), **Mark it completed** or **Delete the task**.

@@ -10,6 +10,7 @@ import nacl.signing
 import pytest
 from django.core.management import call_command
 from django.utils import timezone
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from etebase_server import mfa
@@ -667,3 +668,27 @@ def test_client_ip_ignores_client_supplied_forwarded_for(settings):
     )
 
     assert mfa_service.client_ip(request) == "198.51.100.7"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recent_network_requires_completed_mfa(auth_app, user_factory, signing_key, mfa_env, monkeypatch):
+    secret = _enable_mfa(user_factory(username="mfa_recent"))
+    client = TestClient(auth_app, client=("2001:db8::1", 1234))
+    monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 1)
+    start = _start_login(client, "mfa_recent", signing_key)
+    token = decode_response(start)["mfaToken"]
+    assert _start_login(client, "mfa_recent", signing_key).status_code == 429
+    assert _verify(client, token, _current_code(secret)).status_code == 200
+    sibling = TestClient(auth_app, client=("2001:db8::2", 1234))
+    assert decode_response(_start_login(sibling, "mfa_recent", signing_key))["code"] == "mfa_required"
+    assert _start_login(TestClient(auth_app, client=("2001:db8:0:1::1", 1234)), "mfa_recent", signing_key).status_code == 429
+
+
+def test_mfa_source_network():
+    def digest(peer):
+        return mfa_service.ip_digest(Request({"type": "http", "client": (peer, 1234)}))
+
+    assert digest("2001:db8::1") == digest("2001:db8::2")
+    assert digest("2001:db8::1") != digest("2001:db8:0:1::1")
+    assert digest("::ffff:192.0.2.1") == digest("192.0.2.1")
+    assert digest("testclient") is not None

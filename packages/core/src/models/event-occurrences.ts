@@ -43,13 +43,15 @@ function readOverride(event: CalendarEvent, block: string[]): { instance: Date; 
   if (topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED') return { instance, changed: null }
   try {
     const changed = fromVEvent(block.join('\r\n'))
+    const descriptionSource = topLevelProperty(block, 'DESCRIPTION') ? changed : event
     if (!Number.isFinite(changed.startDate.getTime()) || !Number.isFinite(changed.endDate.getTime())) return null
     return {
       instance,
       changed: {
         ...changed, recurrenceRule: null, overrides: undefined, calendarId: event.calendarId,
         title: topLevelProperty(block, 'SUMMARY') ? changed.title : event.title,
-        description: topLevelProperty(block, 'DESCRIPTION') ? changed.description : event.description,
+        description: descriptionSource.description,
+        descriptionLine: descriptionSource.descriptionLine,
         location: topLevelProperty(block, 'LOCATION') ? changed.location : event.location,
         categories: topLevelProperty(block, 'CATEGORIES') ? changed.categories : event.categories,
         // Without its own end an override keeps the series' length, except a date-only one in a
@@ -85,6 +87,7 @@ export function overriddenOccurrence(master: CalendarEvent, instance: Date): Cal
       allDay: changed.allDay,
       title: changed.title,
       description: changed.description,
+      descriptionLine: changed.descriptionLine,
       location: changed.location,
       categories: changed.categories,
     }
@@ -169,10 +172,10 @@ function expandEvents(
       }
       let recurrenceRange = range
       if (gridSemantics) {
-        // A day or week DURATION is nominal: across DST changes an occurrence can be longer than
-        // the first one (a 23-hour spring start and a 25-hour fall occurrence differ by two hours,
-        // and some zones shift by more). A day's margin covers any zone's shift.
-        const lookbackMs = range.start.getTime() - duration - (event.duration ? 86_400_000 : 0)
+        // All-day events and a day or week DURATION are nominal: across DST changes an occurrence can
+        // be longer than the first one (a 23-hour spring start and a 25-hour fall occurrence differ by
+        // two hours, and some zones shift by more). A day's margin covers any zone's shift.
+        const lookbackMs = range.start.getTime() - duration - (event.allDay || event.duration ? 86_400_000 : 0)
         const lookbackDate = new Date(lookbackMs)
         if (!Number.isFinite(lookbackMs) || !Number.isFinite(lookbackDate.getTime())) {
           droppedCount += 1

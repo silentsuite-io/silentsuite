@@ -365,3 +365,25 @@ describe('splitRetainedRecurrenceDates (WEB-03 review)', () => {
     expect(from).toEqual(['RDATE;VALUE=PERIOD:20260801T080000Z/PT1H']);
   });
 });
+
+describe('formatted event descriptions', () => {
+  const line = 'DESCRIPTION;ALTREP="data:text/html,%3Cb%3EHello%3C/b%3E":Hello';
+  const event = deserializeCalendarEvent(RICH_ITEM.replace('SUMMARY:Planning', 'SUMMARY:Planning' + CRLF + line));
+
+  it('keeps the HTML alternative through an unrelated edit', () => {
+    expect(serializeCalendarEvent({ ...event, title: 'Updated' })).toContain(line);
+  });
+
+  it('drops the old HTML when the plain description changes or is cleared', () => {
+    for (const description of ['Updated', '']) {
+      const saved = serializeCalendarEvent({ ...event, description });
+      expect(saved).not.toContain('ALTREP');
+      expect(deserializeCalendarEvent(saved).description).toBe(description);
+    }
+  });
+
+  it('cannot add another property through a retained description', () => {
+    const changed = { ...event, descriptionLine: line + CRLF + 'X-EXTRA:bad' };
+    expect(serializeCalendarEvent(changed)).not.toContain('X-EXTRA');
+  });
+});

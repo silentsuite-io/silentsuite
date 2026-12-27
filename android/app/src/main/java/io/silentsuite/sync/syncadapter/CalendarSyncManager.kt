@@ -222,7 +222,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
         if (keepStoredRevision(item, local?.eTag) { local?.id?.let { localCalendar().hasPendingUpload(it) } == true })
             return
-        if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
+        val repair = !item.isDeleted && retrying(item)
+        if (!repair && replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this re-read for the next upload")
             return
         }
@@ -231,6 +232,13 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             if (canReuse(item) && !birthdaysActive && local != null && local.eTag == item.etag) return
             val inputReader = StringReader(String(item.content))
             val event = decodeRemoteItem { Event.eventsFromReader(inputReader) }
+            if (repair && local != null && local.id?.let { localCalendar().hasPendingUpload(it) } == true) {
+                if (discardsLocalChanges()) throw InvalidRemoteItem()
+                if (local.eTag == item.etag) return
+                local.detachForRepair(item.uid) { uid -> reserveCreate(uid).uid }
+                processEvent(item, event, null)
+                return
+            }
             if (birthdaysActive && !BirthdayCalendar.isGeneratedUid(event.uid)) {
                 // Only generated birthdays are shown in the active Birthdays calendar; the item stays on the server.
                 if (local != null) {

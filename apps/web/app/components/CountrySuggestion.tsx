@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { loadCityData } from '@/app/lib/contacts-map/cities'
-import { normalise } from '@/app/lib/contacts-map/resolve'
+import { normalise, regionNames } from '@/app/lib/contacts-map/resolve'
 
 export function CountrySuggestion({ city, onSelect }: {
   city: string
@@ -25,7 +25,8 @@ export function CountrySuggestion({ city, onSelect }: {
 
   const code = countries?.get(key)
   if (!code) return null
-  const country = new Intl.DisplayNames([locale], { type: 'region' }).of(code) ?? code
+  // Without region names the button offers the ISO code, which the map also reads.
+  const country = regionNames(locale, 'long')?.of(code) ?? code
   return (
     <button type="button" className="mt-1 text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
       onClick={() => onSelect(country)}>

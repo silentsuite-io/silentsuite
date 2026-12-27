@@ -2,6 +2,7 @@
 
 import { create } from 'zustand'
 import type { Contact, SyncStatus } from '@silentsuite/core'
+import { unescapeVCardText } from '@silentsuite/core/utils/vcard-parser'
 import { useEtebaseStore, type ContactCreateAttempt } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { AccountBoundaryChangedError, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -1026,17 +1027,31 @@ export function contactSealedFavoriteAcknowledged(id: string, accepted?: { over:
   drainContactOwner(id)
 }
 
+// Folded search text per contact, so typing folds each contact once instead of on every query.
+// The unfolded text is compared too, which covers a contact whose fields change in place.
+const foldedContacts = new WeakMap<Contact, { text: string; folded: string }>()
+
+function foldedContactText(c: Contact): string {
+  const text = [
+    c.displayName, c.name.given, c.name.family, c.organization, c.title,
+    ...c.emails.map((e) => e.value), ...c.phones.map((p) => p.value),
+    ...c.addresses.flatMap((a) => [
+      unescapeVCardText(a.poBox ?? ''), unescapeVCardText(a.extended ?? ''),
+      a.street, a.city, a.state, a.postalCode, a.country,
+    ]),
+    ...(c.categories ?? []),
+  ].filter(Boolean).join(' ')
+  const cached = foldedContacts.get(c)
+  if (cached?.text === text) return cached.folded
+  const folded = foldForSearch(text)
+  foldedContacts.set(c, { text, folded })
+  return folded
+}
+
 export function getFilteredContacts(contacts: Contact[], query: string): Contact[] {
   if (!query.trim()) return contacts
   const q = foldForSearch(query)
-  return contacts.filter((c) => {
-    const searchable = foldForSearch([
-      c.displayName, c.name.given, c.name.family, c.organization,
-      ...c.emails.map((e) => e.value), ...c.phones.map((p) => p.value),
-      ...(c.categories ?? []),
-    ].join(' '))
-    return searchable.includes(q)
-  })
+  return contacts.filter((c) => foldedContactText(c).includes(q))
 }
 
 export type { NewContact }

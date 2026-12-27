@@ -105,7 +105,7 @@ fn calendar_reuse_is_limited_to_unblocked_live_items_on_retry_only() {
     assert_eq!(retry.action(&DELETED, Local::default()), APPLY);
     assert_eq!(retry.action(&OTHER, Local::default()), APPLY);
     assert_eq!(both.action(&LIVE, Local::default()), APPLY);
-    assert_eq!(retry.action(&OTHER, pending()), None);
+    assert_eq!(retry.action(&OTHER, pending()), APPLY);
 }
 
 #[derive(Default)]

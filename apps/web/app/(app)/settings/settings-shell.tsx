@@ -2,7 +2,8 @@
 
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { useEffect } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { ChevronLeft } from 'lucide-react'
 import { SettingsNav } from './settings-nav'
@@ -13,6 +14,17 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 export function SettingsShell({ children }: { children: React.ReactNode }) {
   const t = useTranslations('Navigation')
   const pathname = usePathname()
+  const router = useRouter()
+  useEffect(() => {
+    if (pathname !== '/settings/account') return
+    const followLink = () => {
+      const hash = window.location.hash
+      if (hash === '#enable-contacts-map' || hash === '#birthdays-calendar') router.replace('/settings/extras' + hash)
+    }
+    followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [pathname, router])
   const isOverview = pathname === '/settings' || ((isAndroidBundle || isDesktopBundle) && pathname === '/settings/')
 
   if (isAndroidBundle) return (

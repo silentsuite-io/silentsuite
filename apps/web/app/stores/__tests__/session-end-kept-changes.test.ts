@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import type * as Etebase from 'etebase'
 import { resolve } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 /**
  * Node's realm for bytes, encoders and crypto, as the pinned SDK and libsodium
@@ -1811,6 +1811,36 @@ describe('session end without Log out (#1267)', () => {
     expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
     expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull()
     expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended keeps the session of a sign-up made in this tab while it stores the note text', async () => {
+    await signInWithPendingChange()
+    openEditorClosedAtSignOut()
+    recordHostedSessionEnded()
+    let releaseHold!: () => void
+    hooks.holdGate = new Promise<void>((resolve) => { releaseHold = resolve })
+    const signedUp = await (await sessionWithToken('synthetic-signup-token')).save()
+    const signUp = vi.spyOn(await import('@/app/lib/etebase-auth'), 'etebaseSignUp').mockResolvedValue({ authToken: 'synthetic-signup-token', savedSession: signedUp } as never)
+    onTestFinished(() => signUp.mockRestore())
+
+    const ending = useAuthStore.getState().refreshSession()
+    await vi.waitFor(() => expect(hooks.holdWaiting).toBe(true))
+    expect(useAuthStore.getState().user).toBeNull()
+    await useAuthStore.getState().createEtebaseAccount('new@synthetic.invalid', 'synthetic password')
+    expect(await secureGet('etebase_session')).toBe(signedUp)
+    releaseHold()
+    expect(await ending).toBe(false)
+
+    // The sign-up goes on with its session.
+    expect(await secureGet('etebase_session')).toBe(signedUp)
+    expect(useAuthStore.getState().pendingSignup).toMatchObject({ email: 'new@synthetic.invalid', etebaseAccountReady: true })
+    // The ended session is gone from the page and from this device, and its note text is stored.
+    expect(useEtebaseStore.getState().account).toBeNull()
+    await vi.waitFor(() => expect(useNoteStore.getState().notes).toEqual([]))
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect((await getAll()).map(record => record.itemUid).sort()).toEqual(['note-1', 'task-1'])
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
     expect(requests).toEqual([])
   })
 

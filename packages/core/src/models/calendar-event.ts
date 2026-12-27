@@ -1,7 +1,7 @@
 import { parseVEvent, generateVEvent, partitionRetainedRDates, splitCalendarItem, topLevelProperty, generateRetainedComponent } from '../utils/ical-parser.js';
 import type { VEvent, VAlarm } from '../utils/ical-parser.js';
 import { resolveTimeZone, decodeTimeZone, encodeTimeZone, isKnownTimeZone, isUtcTimeZone, wallTimeInZone, wallTimeToInstant } from '../utils/zoned-time.js';
-import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore } from '../utils/recurrence.js';
+import { expandRecurrence, moveRecurrence, occurrenceWallClock, occurrencesBefore, retimeUntil, untilLastDay } from '../utils/recurrence.js';
 import type { RecurrenceMove } from '../utils/recurrence.js';
 import type { DateRange } from './types.js';
 import { parseICalDurationSeconds } from '../utils/ical-duration.js';
@@ -11,6 +11,7 @@ export interface CalendarEvent {
   uid: string;
   title: string;
   description: string;
+  descriptionLine?: string;
   location: string;
   startDate: Date;
   endDate: Date;
@@ -343,7 +344,8 @@ export function toVEvent(event: CalendarEvent): string {
     dtend: keepDuration ? undefined : formatTimed(event.endDate),
     duration: keepDuration ? event.duration : undefined,
     summary: event.title,
-    description: event.description || undefined,
+    description: event.description,
+    descriptionLine: event.descriptionLine,
     location: event.location || undefined,
     rrule: event.recurrenceRule ?? undefined,
     exdate:
@@ -446,6 +448,7 @@ function readVEvent(veventStr: string): CalendarEvent {
     uid: vevent.uid,
     title: vevent.summary ?? '',
     description: vevent.description ?? '',
+    ...(vevent.descriptionLine ? { descriptionLine: vevent.descriptionLine } : {}),
     location: vevent.location ?? '',
     startDate: startParsed.date,
     endDate: endParsed.date,
@@ -472,14 +475,32 @@ function readVEvent(veventStr: string): CalendarEvent {
 }
 
 /**
- * End of the occurrence of `event` that starts at `start`: its source DURATION applied with
- * nominal days and weeks in the event's own zone while that DURATION still matches the event,
- * otherwise its fixed length.
+ * End of the occurrence of `event` that starts at `start`: for an all-day event as many calendar
+ * days later as the event has (a day can last 23 or 25 hours), otherwise its source DURATION
+ * applied with nominal days and weeks in the event's own zone while that DURATION still matches
+ * the event, otherwise its fixed length.
  */
 export function occurrenceEnd(
   event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating' | 'duration' | 'startDate' | 'endDate'>,
   start: Date,
 ): Date {
+  if (event.allDay) {
+    const days = (recurrenceCivil(event.endDate, undefined, true) - recurrenceCivil(event.startDate, undefined, true)) / 86_400_000;
+    // A synced task can start on a date but still have a due hour. Keep that local
+    // hour across clock changes, plus any time shift from a changed occurrence.
+    const end = event.endDate;
+    const dayStart = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const due = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days);
+    // Midnight can be skipped. The first instant of a date is still a day boundary.
+    if (end.getTime() !== dayStart(end).getTime()) {
+      due.setHours(end.getHours(), end.getMinutes(), end.getSeconds(), end.getMilliseconds());
+    }
+    // Expansion repeats the first day's clock even when that day began at 01:00.
+    // Only a different start time represents a moved occurrence.
+    const first = event.startDate;
+    const usual = dayStart(start).setHours(first.getHours(), first.getMinutes(), first.getSeconds(), first.getMilliseconds());
+    return start.getTime() === usual ? due : new Date(due.getTime() + (start.getTime() - dayStart(start).getTime()));
+  }
   const duration = currentDuration(event);
   const nominal = duration !== undefined
     ? addICalDuration(start, duration, event.allDay, recurrenceTimeZone(event))
@@ -526,6 +547,24 @@ function civilInstant(event: CalendarEvent, civil: number): Date {
       local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds(), local.getUTCMilliseconds());
 }
 
+const ruleUntil = (rule: string): string | undefined => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
+
+/** The last day (YYYY-MM-DD) on which the UNTIL of a series lets in one of its dates. */
+export function recurrenceLastDay(event: CalendarEvent): string | undefined {
+  return event.recurrenceRule ? untilLastDay(event.recurrenceRule, startCivil(event), recurrenceTimeZone(event)) : undefined;
+}
+
+/** The rule of `after`, an edit of `before` to another time or zone, ending with the same date. An end changed in the same edit is kept as chosen. */
+export function retimedRecurrenceRule(before: CalendarEvent, after: CalendarEvent): string | null {
+  const rule = after.recurrenceRule;
+  if (!rule || !before.recurrenceRule || before.allDay || after.allDay || ruleUntil(before.recurrenceRule) !== ruleUntil(rule)) return rule;
+  const from = startCivil(before);
+  const to = startCivil(after);
+  const zones = [recurrenceTimeZone(before), recurrenceTimeZone(after)] as const;
+  if ((to - from) % 86_400_000 === 0 && zones[0] === zones[1]) return rule;
+  return retimeUntil(rule, from, to, ...zones);
+}
+
 /**
  * How the series `before` changes when its date at `instance` moved to another day in the edit
  * `after`, whose start moved by the same days (see {@link moveRecurrence}). An end changed in the
@@ -539,7 +578,6 @@ export function recurrenceMovedWith(
   earlier?: CalendarEvent,
 ): RecurrenceMove | undefined {
   if (!before.recurrenceRule || !after.recurrenceRule) return undefined;
-  const until = (rule: string) => /(?:^|;)UNTIL=([^;]*)/i.exec(rule)?.[1];
   const civil = (event: CalendarEvent) => (date: Date) => occurrenceCivil(event, date, recurrenceTimeZone(event), event.allDay);
   const isCancelled = (block: readonly string[]) => topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED';
   /** The slots of the changed dates of `event` that pass `keep`. */
@@ -555,8 +593,11 @@ export function recurrenceMovedWith(
       || overrideInstant(block, overrideZone(event), 'DTSTART') !== overrideInstant(block, overrideZone(event))));
     return expandEventRecurrence(event, { start: after.startDate, end: before.startDate }).filter((date) => !free.has(date.getTime()));
   };
+  // The editor writes the same last day anew for another zone or an all-day switch: that end was not chosen.
+  const rewritten = ruleUntil(before.recurrenceRule) !== ruleUntil(after.recurrenceRule);
   return moveRecurrence(after.recurrenceRule, startCivil(before), startCivil(after), civil(before)(instance), recurrenceTimeZone(after), {
-    keepUntil: until(before.recurrenceRule) !== until(after.recurrenceRule),
+    keepUntil: rewritten && recurrenceLastDay(before) !== recurrenceLastDay(after),
+    untilFrom: startCivil(rewritten ? after : before),
     removed: [...before.exceptions, ...cancelled.map((at) => new Date(at))].map(civil(before)),
     taken: earlier && after.startDate < before.startDate ? shownDates(earlier).map(civil(after)) : [],
   });
@@ -658,7 +699,7 @@ export function parseAlarmTriggerMinutes(trigger: string): number | null {
 /** The form of an event's DTSTART value, which RECURRENCE-ID values of its overrides share. */
 export type StartForm = 'date' | 'utc' | 'floating' | 'tzid';
 
-function startForm(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating'>): StartForm {
+export function startForm(event: Pick<CalendarEvent, 'allDay' | 'timezone' | 'floating'>): StartForm {
   if (event.allDay) return 'date';
   // A UTC zone is stored in the UTC form, see inUtcForm.
   if (event.timezone) return isUtcTimeZone(event.timezone) ? 'utc' : 'tzid';
@@ -741,6 +782,27 @@ export function overridesBefore(event: CalendarEvent, cutoff: Date): OverrideFie
 }
 
 /**
+ * The event's overrides for occurrences after `cutoff`, for the new series `uid` that continues it
+ * there. Like that series they name no organizer or guests: those were invited to the original.
+ */
+export function overridesAfter(event: CalendarEvent, cutoff: Date, uid: string): OverrideFields {
+  const { overrides, overridesForm } = keepOverrides(event, (at) => at !== null && at > cutoff.getTime());
+  return {
+    overrides: overrides?.map((block) => {
+      let depth = 0;
+      return block.flatMap((line) => {
+        if (/^BEGIN:/i.test(line)) depth++;
+        else if (/^END:/i.test(line)) depth--;
+        else if (depth === 1 && /^(?:ORGANIZER|ATTENDEE)[;:]/i.test(line)) return [];
+        else if (depth === 1 && /^UID[;:]/i.test(line)) return [`UID:${uid}`];
+        return [line];
+      });
+    }),
+    overridesForm,
+  };
+}
+
+/**
  * `before`'s overrides for `after`, an edit of it: each RECURRENCE-ID is read as `before` reads it
  * and written in `after`'s DTSTART form, so the edited event holds them in its own form. Empty
  * when `before` has no overrides.
@@ -769,19 +831,31 @@ function overrideInForm(block: string[], from: StartForm, event: CalendarEvent, 
   const index = propertyIndex(block, 'RECURRENCE-ID');
   const at = overrideInstant(block, zone);
   if (index === -1 || at === null) return null;
-  const date = new Date(at);
-  const rid = topLevelProperty(block, 'RECURRENCE-ID')!;
-  const params = Object.entries(rid.params)
+  const next = [...block];
+  next[index] = recurrenceIdLine(block, new Date(at), event);
+  return next;
+}
+
+/** The RECURRENCE-ID line of `block` naming `date` in `event`'s DTSTART form. Other parameters (RANGE) stay. */
+function recurrenceIdLine(block: readonly string[], date: Date, event: CalendarEvent): string {
+  const form = startForm(event);
+  const params = Object.entries(topLevelProperty(block, 'RECURRENCE-ID')!.params)
     .filter(([name]) => name !== 'TZID' && name !== 'VALUE')
     .map(([name, value]) => `;${name}=${value}`);
-  const value = to === 'tzid'
+  if (form === 'date') params.push(';VALUE=DATE');
+  if (form === 'tzid') params.push(`;TZID=${encodeTimeZone(event.timezone!)}`);
+  const value = form === 'tzid'
     ? formatICalDateTimeLocal(date, event.timezone!)
-    : to === 'floating'
+    : form === 'floating'
       ? formatICalDateTimeFloating(date)
-      : formatICalDateTime(date);
-  if (to === 'tzid') params.push(`;TZID=${encodeTimeZone(event.timezone!)}`);
+      : formatICalDate(date, form === 'date');
+  return `RECURRENCE-ID${params.join('')}:${value}`;
+}
+
+/** `block` moved to the slot at `date` of `event`, whose overrides then have its DTSTART form. */
+export function overrideAt(block: readonly string[], date: Date, event: CalendarEvent): string[] {
   const next = [...block];
-  next[index] = `RECURRENCE-ID${params.join('')}:${value}`;
+  next[propertyIndex(block, 'RECURRENCE-ID')] = recurrenceIdLine(block, date, event);
   return next;
 }
 

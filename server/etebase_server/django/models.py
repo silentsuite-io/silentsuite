@@ -445,7 +445,7 @@ class MfaPendingLogin(models.Model):
 
 
 class MfaRateLimitEvent(models.Model):
-    """A single failed MFA verification, used for account and source throttling.
+    """A rate limit event or a recent sign-in for an account and network.
 
     No factor value or challenge secret is stored.  ``ip_hash`` is a keyed
     digest so an operator reading the table cannot recover source addresses.

@@ -344,7 +344,7 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun anUnreadableContactIsRetriedUntilItsFixArrives() {
-        val (kotlin, rust) = pair(card("Ada"), "not a vCard", card("Grace"))
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), "not a vCard", card("Grace"))
         for (round in 1..2) {
             if (round == 2) for (side in listOf(kotlin, rust)) side.edit("Grace") { note = "Edited" }
             val failed = both(kotlin, rust)
@@ -359,6 +359,67 @@ class RustContactSyncRuntimeTest {
         assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.names)
         assertEquals(listOf("Ada", "Fixed", "Grace"), fixed.rows.map { name(it.text) }.sorted())
         assertTrue("NOTE:Edited" in fixed.card("Grace"))
+
+        // A previously synced contact may also become unreadable while a device edit is pending.
+        val sides = listOf(kotlin, rust)
+        for (side in sides) side.changeOnServer("Ada") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) side.edit("Ada") { note = "From phone" }
+        val blocked = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, blocked.outcome)
+        assertEquals(1, blocked.failed)
+        assertTrue(blocked.sent.isEmpty())
+        assertTrue("NOTE:From phone" in blocked.rows.single { it.pending }.text)
+
+        for (side in sides) side.changeOnServer(null) { card("Ada", "NOTE:Repaired") }
+        val repaired = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+        assertEquals(0, repaired.failed)
+        assertTrue(repaired.sent.isEmpty())
+        val copy = "Ada (conflict copy)"
+        assertEquals(copy, name(repaired.rows.single { it.pending }.text))
+        assertTrue("NOTE:Repaired" in repaired.rows.single { !it.pending && name(it.text) == "Ada" }.text)
+        val sent = both(kotlin, rust)
+        assertEquals(listOf(1), sent.sent)
+        assertEquals(listOf("Ada", copy, "Fixed", "Grace"), sent.names)
+        assertTrue("NOTE:Repaired" in sent.card("Ada"))
+        assertTrue(sent.card(copy).containsAll(listOf("NOTE:From phone", "CATEGORIES:Home")))
+        assertTrue(both(kotlin, rust).sent.isEmpty())
+
+        for (side in sides) side.changeOnServer("Fixed") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.remove("Fixed")
+            side.changeOnServer(null) { card("Fixed", "NOTE:Restored") }
+        }
+        val restored = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+        assertTrue(restored.sent.isEmpty())
+        assertTrue("NOTE:Restored" in restored.rows.single { name(it.text) == "Fixed" }.text)
+        assertTrue(restored.rows.none { it.deleted || it.pending })
+
+        // Custom FN with only a family name, then an FN without any supplied name parts.
+        for ((original, editedName, family) in listOf(Triple("Grace", "Grace", "Smith"), Triple("Fixed", "Blue Sky", null))) {
+            for (side in sides) side.changeOnServer(original) { "not a vCard" }
+            assertEquals(1, both(kotlin, rust).failed)
+            for (side in sides) side.edit(original) {
+                givenName = null
+                familyName = family
+                displayName = editedName
+            }
+            // Android can derive N on first storing a display-only name. Preserve what it stored.
+            val pending = both(kotlin, rust).rows.single { it.pending }.text
+            val parts = pending.lines().filter { it.startsWith("N:") }
+            if (family != null) assertEquals("N:$family", parts.single().trimEnd(';'))
+            for (side in sides) side.changeOnServer(null) { card(original, "NOTE:Repaired") }
+            val label = "$editedName (conflict copy)"
+            val conflict = both(kotlin, rust).rows.single { it.pending }.text
+            assertEquals(label, name(conflict))
+            assertEquals(parts, conflict.lines().filter { it.startsWith("N:") })
+            val uploaded = both(kotlin, rust)
+            assertEquals(listOf(1), uploaded.sent)
+            assertEquals(parts, uploaded.card(label).filter { it.startsWith("N:") })
+        }
     }
 
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {

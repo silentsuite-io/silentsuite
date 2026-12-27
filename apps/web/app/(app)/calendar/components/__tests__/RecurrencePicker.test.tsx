@@ -3,7 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { expandEventRecurrence, type CalendarEvent } from '@silentsuite/core'
+import { expandEventRecurrence, recurrenceLastDay, type CalendarEvent } from '@silentsuite/core'
 import { RecurrencePicker } from '../RecurrencePicker'
 import de from '@/messages/de.json'
 
@@ -15,12 +15,14 @@ function Controlled({ initial, onChange, allDay = false, timeZone }: {
   timeZone?: string
 }) {
   const [value, setValue] = useState(initial)
+  const series = { startDate: new Date('2026-06-15T14:00:00Z'), allDay, timezone: timeZone, floating: !timeZone, recurrenceRule: initial } as CalendarEvent
   return (
     <RecurrencePicker
       value={value}
       onChange={(next) => { setValue(next); onChange(next) }}
       allDay={allDay}
       timeZone={timeZone}
+      lastDay={recurrenceLastDay(series)}
     />
   )
 }
@@ -114,6 +116,12 @@ describe('RecurrencePicker "Ends on" keeps the chosen last day', () => {
   it('shows a UTC date-time UNTIL as its date in the series zone', () => {
     const { dateInput } = openCustom('FREQ=WEEKLY;UNTIL=20260630T035959Z', { timeZone: 'America/New_York' })
     expect(dateInput.value).toBe('2026-06-29')
+  })
+
+  it('shows the day before a date that the series was cut at', () => {
+    // 14:00Z is 10:00 in New York; the rule ends one second before that on 29 June.
+    const { dateInput } = openCustom('FREQ=DAILY;UNTIL=20260629T135959Z', { timeZone: 'America/New_York' })
+    expect(dateInput.value).toBe('2026-06-28')
   })
 
   it('rewrites the chosen end day when the series zone or all-day flag changes, and not on open', () => {

@@ -202,6 +202,50 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
 
     /* custom queries */
 
+    /**
+     * Keep the edited row and its exceptions together as a new, unsent series. The failed
+     * server ID stays in the retry set until the replacement is stored. After a crash the
+     * retry therefore finds either the old row or no row under that ID, never a second copy.
+     */
+    internal fun detachForRepair(itemUid: String, reserve: (String) -> String) {
+        val uri = eventsSyncURI()
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val sameRevision = if (revision == null) "$COLUMN_ETAG IS NULL" else "$COLUMN_ETAG=?"
+        val where = "${Events._ID}=? AND ${Events.CALENDAR_ID}=? AND ${Events._SYNC_ID}=? AND " +
+            "${Events.ORIGINAL_ID} IS NULL AND $sameRevision"
+        val identity = arrayOf(row, calendar.id.toString(), itemUid)
+        val args = if (revision == null) identity else identity + revision
+        val (deleted, title) = calendar.provider.query(uri, arrayOf(Events.DELETED, Events.TITLE), where, args, null)?.use {
+            if (it.moveToFirst()) (it.getInt(0) != 0) to it.getString(1) else null
+        } ?: throw CalendarStorageException("The event changed during repair")
+        val uid = UUID.randomUUID().toString()
+        val file = if (deleted) null else reserve(uid)
+        val master = if (deleted) {
+            // A newer server edit wins over a local deletion.
+            ContentProviderOperation.newDelete(uri).withSelection("$where AND ${Events.DELETED}!=0", args)
+        } else {
+            val sameTitle = if (title == null) "${Events.TITLE} IS NULL" else "${Events.TITLE}=?"
+            ContentProviderOperation.newUpdate(uri)
+                .withSelection("$where AND ${Events.DELETED}=0 AND $sameTitle", if (title == null) args else args + title)
+                .withValue(Events._SYNC_ID, file)
+                .withValue(COLUMN_ETAG, null)
+                .withValue(COLUMN_UPLOAD, null)
+                .withValue(COLUMN_UID, uid)
+                .withValue(Events.TITLE, title.orEmpty() + " (conflict copy)")
+                .withValue(Events.DIRTY, 1)
+        }
+        val exceptions = if (deleted) ContentProviderOperation.newDelete(uri) else
+            ContentProviderOperation.newUpdate(uri)
+                .withValue(Events.ORIGINAL_SYNC_ID, file)
+                .withValue(COLUMN_UID, uid)
+        calendar.provider.applyBatch(arrayListOf(
+            master.withExpectedCount(1).build(),
+            exceptions.withSelection("${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?",
+                arrayOf(calendar.id.toString(), row)).build()
+        ))
+    }
+
     override fun prepareForUpload(fileName: String, uid: String) {
         val values = ContentValues(2)
         values.put(Events._SYNC_ID, fileName)

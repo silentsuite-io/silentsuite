@@ -603,12 +603,14 @@ it('prepares missing query-free offline shells in the chosen language and ignore
     url.endsWith('/tasks') ? page({ redirected: true }) : url.endsWith('/notes') ? page({ contentType: 'application/json' }) : page())
   const worker = load(caches, { fetch })
   await worker.message({ type: 'PREPARE_OFFLINE_SHELL', urls: ['/api/v1/collection/', '/contacts?private'] })
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/tasks', '/contacts', '/notes', '/settings/experimental'].map(path => ORIGIN + path))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/tasks', '/contacts', '/notes', '/settings/experimental', '/settings/extras', '/settings/appearance'].map(path => ORIGIN + path))
   // Same-origin cookies carry the language choice (i18n/request.ts); no other origin is asked.
   for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
   expect(contents()['app-shell']).toEqual({
     [ORIGIN + '/calendar']: { build: 'old' },
     [ORIGIN + '/contacts']: { build: 'new' },
     [ORIGIN + '/settings/experimental']: { build: 'new' },
+    [ORIGIN + '/settings/extras']: { build: 'new' },
+    [ORIGIN + '/settings/appearance']: { build: 'new' },
   })
 })

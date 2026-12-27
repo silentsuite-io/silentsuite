@@ -91,12 +91,17 @@ def _parse(value, nextcloud, allow_private):
             raise ValueError
         if name:
             segments.append(name)
-    share = len(segments) > 1 and segments[-2] == "s" and bool(re.fullmatch(r"[A-Za-z0-9-]+", segments[-1]))
+    # Inside a DAV endpoint, /s/Archive is a folder path, even if it looks like a share link.
+    explicit_dav = "remote.php" in segments or "public.php" in segments
+    share = (
+        not explicit_dav and len(segments) > 1 and segments[-2] == "s"
+        and bool(re.fullmatch(r"[A-Za-z0-9-]+", segments[-1]))
+    )
     make_folder = False
     if share:
         # The link people copy is a web page. Its WebDAV address is next to it.
         segments = [*_without_index(segments[:-2]), "public.php", "dav", "files", segments[-1]]
-    elif nextcloud and "remote.php" not in segments and "public.php" not in segments:
+    elif nextcloud and not explicit_dav:
         segments = _without_index(segments)
         # One segment can be a Nextcloud in a sub-folder. More is the address of some page inside it.
         if len(segments) > 1:
@@ -118,7 +123,10 @@ def target_digest(address, username):
 
     The user name counts, because one address can lead to a different folder for each user.
     """
-    return hashlib.sha256(f"webdav\n{address.host}:{address.port}{address.path}\n{username}".encode()).hexdigest()
+    # Keep deletion history separate across protocols, even on the same self-hosted port.
+    scheme = "https" if address.tls else "http"
+    folder = f"{scheme}://{address.host}:{address.port}{address.path}"
+    return hashlib.sha256(f"webdav\n{folder}\n{username}".encode()).hexdigest()
 
 
 def _lookup(host, port, allow_private):

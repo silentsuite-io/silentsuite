@@ -154,8 +154,16 @@ impl Listing {
     /// None skips both provider and cache, preserving the upload base and any failure.
     pub fn action(&self, item: &Item<'_>, local: Local<'_>) -> Option<Action> {
         let blocked = self.blocked.contains(item.uid);
-        if local.pending_upload_etag == Some(item.etag) || (blocked && local.pending) {
+        if local.pending_upload_etag == Some(item.etag) {
             return None;
+        }
+        // Only the provider can validate a repair and preserve a conflicting edit
+        // before restoring the original. KeepEdit alone would cache unreadable data.
+        if blocked {
+            if local.pending && item.deleted {
+                return None;
+            }
+            return Some(Action::Apply { may_reuse: false });
         }
         let protect = match self.collection {
             Collection::AddressBook { writable } => {
@@ -172,7 +180,7 @@ impl Listing {
         let reusable = match self.collection {
             Collection::Tasks => self.replaying(),
             Collection::Calendar | Collection::AddressBook { .. } => {
-                !self.blocked.is_empty() && !self.rebuild && !blocked
+                !self.blocked.is_empty() && !self.rebuild
             }
         };
         Some(Action::Apply {

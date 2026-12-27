@@ -33,7 +33,7 @@ const config: Config = {
           950: '#0A1018',
         },
         // Emerald and teal (teal is the same green) follow the accent scale in
-        // globals.css, which is stock emerald unless Settings > Experimental stores
+        // globals.css, which is stock emerald unless Settings > Appearance stores
         // another preset in this browser.
         emerald: accentScale,
         teal: accentScale,

@@ -308,6 +308,9 @@ def ensure_credentials(locations: dict, initialised: bool, database_password: st
         if not initialised:
             raise SetupError(f"{reused}. Choose another database password. Nothing was changed.")
         log(f"[setup] warning: {reused}. Change the database password.")
+    # Replacing a kept key changes login salts. Existing installations must still start.
+    if values["secret"] is not None and len(values["secret"]) < 32:
+        log("[setup] warning: The server key is shorter than 32 characters. Keeping the existing key.")
     for name, (path, kind) in files.items():
         if values[name] is None:
             values[name] = secrets.token_hex(32)

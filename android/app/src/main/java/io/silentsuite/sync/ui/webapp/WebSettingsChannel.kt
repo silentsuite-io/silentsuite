@@ -63,7 +63,7 @@ internal class WebSettingsChannel(
         }
         contactsWriterObserver = scope.launch {
             SystemSyncPolicy.contactsWriterChanges.drop(1).collect {
-                if (path(view.url) == "/settings/experimental/") refresh()
+                if (refreshesBirthdays(path(view.url))) refresh()
             }
         }
     }
@@ -316,6 +316,9 @@ internal class WebSettingsChannel(
                 check(BuildConfig.DEBUG)
                 field = value
             }
+
+        // Extras is a fragment of the shared Android settings page.
+        internal fun refreshesBirthdays(path: String?) = path == "/settings/android/"
 
         private val settingsPaths = setOf("/settings/", "/settings/account/", "/settings/security/",
             "/settings/sharing/", "/settings/experimental/", "/settings/android/")

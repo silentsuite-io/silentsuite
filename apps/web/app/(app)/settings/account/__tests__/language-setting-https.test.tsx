@@ -1,4 +1,4 @@
-// @vitest-environment-options {"url":"https://app.silentsuite.test/settings/account"}
+// @vitest-environment-options {"url":"https://app.silentsuite.test/settings/region"}
 import { fireEvent, render, screen } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,7 @@ afterEach(() => {
   delete (document as unknown as Record<string, unknown>).cookie
 })
 
-describe('Account language preference over HTTPS', () => {
+describe('Language preference over HTTPS', () => {
   it('marks the preference cookie Secure on HTTPS origins', () => {
     expect(window.location.protocol).toBe('https:')
     const writes: string[] = []

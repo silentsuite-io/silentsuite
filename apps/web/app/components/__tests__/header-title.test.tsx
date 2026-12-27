@@ -85,12 +85,21 @@ describe('Header route title', () => {
     expect(document.title).toBe('SilentSuite')
   })
 
-  it('sizes optional labels against the space between the sidebars and keeps the menu available', () => {
+  it.each([false, true])('shows an accessible lock beside the title (Android: %s)', (android) => {
+    nav.android = android
+    renderHeader('en')
+    const label = en.SharedChrome.e2eEncrypted
+    const lock = screen.getByRole('img', { name: label })
+    expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(lock)
+    expect(lock).toHaveAttribute('title', label)
+    expect(screen.queryByText(label)).toBeNull()
+  })
+
+  it('keeps the email in the Android menu and out of the header', () => {
     nav.android = true
     renderHeader('en')
     expect(screen.getByRole('banner')).toHaveClass('[container-type:inline-size]')
     expect(screen.queryByText('long.address@example.test')).toBeNull()
-    expect(screen.getByText(en.SharedChrome.e2eEncrypted).parentElement).toHaveClass('hidden', '[@container(min-width:38rem)]:flex')
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('long.address@example.test')
   })

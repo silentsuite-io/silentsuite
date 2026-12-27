@@ -625,6 +625,24 @@ it('sends UTC for a share without calendars or task lists and shows only the add
   expect(screen.queryByLabelText('WebDAV address for notebooks')).not.toBeInTheDocument()
 })
 
+it.each([
+  ['item_too_large', 'One item is too large.'],
+  ['share_too_large', 'This share is too large.'],
+  ['invalid_item', 'One item has an invalid format.'],
+  ['source_unavailable', 'The source is unavailable.'],
+])('shows %s only beside the affected share', async (publishFailure, message) => {
+  useMixedCollections()
+  mixedFetch([{ ...mixedGrant, phase: 'stale', publishFailure }, {
+    ...mixedGrant, id: 'share-2', label: 'Calendar app', sourceToken: 'token-a',
+    sources: [{ ...mixedGrant.sources[0], davPath: '/outbound-caldav/calendars/share-2/full/' }],
+  }])
+  renderSettings()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  const ownerRow = (await screen.findByText('Claude agent')).closest('li')
+  expect(ownerRow).toContainElement(screen.getByText(message))
+  expect(screen.getByText('Calendar app')).toBeInTheDocument()
+})
+
 it('summarises a share row with its access, first two names and status', async () => {
   useMixedCollections()
   mixedFetch([mixedGrant, { ...mixedGrant, id: 'share-2', label: 'Calendar app', accessLevel: 'read_write', phase: 'unpublished',

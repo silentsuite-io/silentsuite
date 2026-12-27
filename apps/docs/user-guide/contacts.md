@@ -21,7 +21,7 @@ Contacts can be organized into multiple address books. Each address book is a se
 
 ## Search
 
-The search box at the top of the contact list filters by name, email, phone number or organization. Search runs on the contacts already decrypted on your device, so it works offline.
+The search box at the top of the contact list filters by name, email, phone number, organization, job title or address. Search runs on the contacts already decrypted on your device, so it works offline.
 
 ## Favorites
 

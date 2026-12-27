@@ -1051,6 +1051,28 @@ describe('kept changes (#1267)', () => {
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
   })
 
+  it('restores a later pending edit to the same note when the earlier kept envelope cannot open', async () => {
+    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }
+    const first = { ...await queueHeldNote(), held: undefined }
+    await putKeptEntries([first], guard)
+    await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })
+    const [earlier] = await readStoredKeptChanges() as { id: string; sealed: Uint8Array }[]
+    earlier!.sealed[0] ^= 0xff
+    await putStoredKeptChanges([earlier])
+
+    const sealed = await sealQueuePayload(notePayload.replace('text only on this device', 'later edit'), `${fingerprint}|notes|note-1`, getAccountEpoch())
+    expect(sealed).not.toBeNull()
+    await putKeptEntries([{ ...first, id: 'later', createdAt: 200, sealed: sealed! }], guard)
+    await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })
+    expect(await getAll()).toEqual([])
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+
+    expect(await restoreKeptChanges({ account, ...guard }))
+      .toEqual({ restored: 1, unreadable: 1, unreadableIds: [earlier!.id], changedIds: [] })
+    expect(await readStoredKeptChanges()).toEqual([earlier])
+    expect((await getAll()).map(entry => [entry.id, entry.held])).toEqual([['later', undefined]])
+  })
+
   it('lists and discards only the changes that did not open', async () => {
     const now = Date.now()
     await queueHeldNote('note-1')

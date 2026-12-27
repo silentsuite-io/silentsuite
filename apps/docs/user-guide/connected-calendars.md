@@ -20,14 +20,14 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 ## Connect a calendar
 
-1. In the web app, open **Settings → Experimental** and turn on **Connected calendars** for this device.
+1. In the web app, open **Settings → Extras** and turn on **Connected calendars** for this device.
 2. Select **Manage CalDAV connections → Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
 3. Choose **Read only** or **Allow changes at provider** for each calendar you want. Leave the others on **Don’t connect**. Calendars with the same name are numbered. If you cannot tell them apart, rename them at your provider and start again.
 4. Select **Connect selected calendars**. Open Calendar and wait for the first sync. Under **Manage CalDAV connections**, **Refresh** checks the status and last sync time.
 
 You can connect up to eight calendars. The list from **Find calendars** expires after five minutes. If it expires, cancel and start again. The server removes unused discovery data during cleanup.
 
-On Android, open **Settings → Experimental**. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
+In the Android web home, open **Settings → Extras**. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
 
 ## Check an edit
 

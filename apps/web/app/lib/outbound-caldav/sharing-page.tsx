@@ -14,7 +14,7 @@ import {
   ControlError, MAX_SCHEDULER_SOURCES, pairingCode,
   type Grant, type GrantCredentials, type GrantSource, type PairingReview, type PairingShare, type WaitingPairing,
 } from '@/app/lib/outbound-caldav/control'
-import { SOURCE_FORMAT, SOURCE_KINDS, type SourceKind } from '@/app/lib/outbound-caldav/kinds'
+import { SOURCE_FORMAT, SOURCE_KINDS, type PublishFailure, type SourceKind } from '@/app/lib/outbound-caldav/kinds'
 import { openOwnerScope, shareCreated, useCanShare, useOutboundSession, useOutboundStatus, useSharingWriteAccess, useSharingViewer } from '@/app/lib/outbound-caldav/session'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -70,6 +70,12 @@ const WARNINGS: Record<SourceKind, [string, string, string]> = {
     'SilentSuite keeps a readable copy on its servers. The recipient can read every note and can add, change or delete notes. Do not share a notebook that holds passwords, keys or recovery codes.',
     'SilentSuite keeps a readable copy on its servers. The recipient can read every note. Do not share a notebook that holds passwords, keys or recovery codes.',
   ],
+}
+const FAILURE_MESSAGES: Record<PublishFailure, string> = {
+  item_too_large: 'One item is too large.',
+  share_too_large: 'This share is too large.',
+  invalid_item: 'One item has an invalid format.',
+  source_unavailable: 'The source is unavailable.',
 }
 const PHASE_NAMES: Record<Grant['phase'], string> = {
   unpublished: 'Waiting for first publication', fresh: 'Published', stale: 'Out of date', conflict: 'A change could not be applied',
@@ -822,6 +828,7 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
           return <li key={grant.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
             <div className="min-w-0 space-y-1">
               <p className="break-words"><span className="font-medium">{grant.label}</span>{parts.map((part) => ` · ${part}`).join('')}</p>
+              {grant.publishFailure && <p>{FAILURE_MESSAGES[grant.publishFailure]}</p>}
               {grant.lastPublishedAt && <p>Last published {new Date(grant.lastPublishedAt).toLocaleString()}</p>}
               {grant.coverageStart && grant.coverageEnd && <p>Coverage {utcDisplay.format(new Date(grant.coverageStart))} to {utcDisplay.format(new Date(grant.coverageEnd))}</p>}
               {grant.phase === 'conflict' && <p>Check the changed item before the recipient retries.</p>}

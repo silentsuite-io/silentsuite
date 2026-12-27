@@ -1,7 +1,11 @@
+import type { ComponentType } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AccountPage from '../page'
+import RegionPage from '../../region/page'
+import CalendarPage from '../../calendar/page'
+import AppearancePage from '../../appearance/page'
 import LanguagePage from '../../language/page'
 import { DesktopLocaleContext } from '@/i18n/desktop-locale-context'
 import { getMessagesForLocale } from '@/i18n/messages'
@@ -18,10 +22,10 @@ vi.mock('@/app/lib/android-bundle', async (original) => ({
 
 const cookieWrites: string[] = []
 
-function renderAccount(locale: AppLocale = 'en') {
+function renderSettings(Page: ComponentType, locale: AppLocale = 'en') {
   return render(
     <NextIntlClientProvider locale={locale} messages={getMessagesForLocale(locale)}>
-      <AccountPage />
+      <Page />
     </NextIntlClientProvider>,
   )
 }
@@ -41,17 +45,39 @@ afterEach(() => {
   delete (document as unknown as Record<string, unknown>).cookie
 })
 
-it('offers the contacts map on the account page', () => {
-  renderAccount()
-  expect(screen.getByRole('switch', { name: 'Contacts map' })).toBeInTheDocument()
+it('keeps the web account page focused on the profile', () => {
+  renderSettings(AccountPage)
+  expect(screen.getByRole('heading', { name: 'Profile' })).toBeVisible()
+  expect(screen.queryByRole('group', { name: 'Language' })).toBeNull()
+  expect(screen.queryByText('First day of week')).toBeNull()
+  expect(screen.queryByText('Notification sound')).toBeNull()
+  expect(screen.queryByText('Contacts map')).toBeNull()
+  expect(screen.queryByText('Birthdays calendar')).toBeNull()
 })
 
-describe('Account language preference', () => {
-  it('shows the language buttons first in Preferences with decorative flags and native names', () => {
-    renderAccount()
-    const section = screen.getByRole('heading', { name: 'Preferences' }).closest('section')!
-    const group = within(section).getByRole('group', { name: 'Language' })
-    const timeFormat = within(section).getByText('Time format')
+it('groups week, visible hours and reminder defaults on Calendar', () => {
+  renderSettings(CalendarPage)
+  expect(screen.getByRole('button', { name: 'Monday' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Start' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'End' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Default reminder for new events' })).toBeVisible()
+})
+
+it('groups reminder sound with contrast and accent on Appearance', () => {
+  renderSettings(AppearancePage)
+  expect(screen.getByRole('switch', { name: 'Increase contrast' })).toBeVisible()
+  expect(screen.getByRole('radiogroup', { name: 'Accent colour' })).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'Play sound when reminders fire' })).toBeVisible()
+})
+
+describe('Language and time', () => {
+  it('shows language buttons before the time, date, time zone and sync controls', () => {
+    renderSettings(RegionPage)
+    const group = screen.getByRole('group', { name: 'Language' })
+    const timeFormat = screen.getByText('Time format')
+    expect(screen.getByRole('combobox', { name: 'Date format' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Default timezone' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Sync account preferences' })).toBeVisible()
     expect(group.compareDocumentPosition(timeFormat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(group).toHaveAccessibleDescription('German and Italian are partial; some screens stay in English. Saved in this browser.')
     const buttons = within(group).getAllByRole('button')
@@ -74,7 +100,7 @@ describe('Account language preference', () => {
     const postMessage = vi.fn()
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: { postMessage } } })
     try {
-      renderAccount()
+      renderSettings(RegionPage)
       const group = within(screen.getByRole('group', { name: 'Language' }))
       fireEvent.click(group.getByRole('button', { name: 'English' }))
       expect(postMessage).not.toHaveBeenCalled()
@@ -89,7 +115,7 @@ describe('Account language preference', () => {
   it('changes the language without a service worker', () => {
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: null } })
     try {
-      renderAccount()
+      renderSettings(RegionPage)
       fireEvent.click(within(screen.getByRole('group', { name: 'Language' })).getByRole('button', { name: 'Deutsch' }))
       expect(cookieWrites).toHaveLength(1)
       expect(refresh).toHaveBeenCalledTimes(1)
@@ -104,7 +130,7 @@ describe('Account language preference', () => {
     ['it', 'Lingua', 'Italiano', 'English', 'en'],
     ['de', 'Sprache', 'Deutsch', 'English', 'en'],
   ] as const)('shows %s and saves the selected language (%s, %s → %s)', (locale, title, selected, choice, next) => {
-    renderAccount(locale)
+    renderSettings(RegionPage, locale)
     const group = within(screen.getByRole('group', { name: title }))
     expect(group.getByRole('button', { name: selected, pressed: true })).toBeVisible()
     fireEvent.click(group.getByRole('button', { name: choice }))
@@ -133,7 +159,7 @@ describe('Account language preference', () => {
 
   it('leaves language selection to Android in the bundled Account page', () => {
     build.android = true
-    renderAccount()
+    renderSettings(AccountPage)
     expect(screen.getByText('Member since')).toBeVisible()
     expect(screen.queryByText('Language')).toBeNull()
   })

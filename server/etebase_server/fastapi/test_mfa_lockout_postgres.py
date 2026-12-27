@@ -133,3 +133,17 @@ def test_parallel_login_proofs_share_one_budget(auth_client, signing_key, monkey
         return msgpack_post(client, f"{AUTH_PREFIX}/login/", body)
 
     assert run_together(auth_client, [send] * 6) == {"invalid_challenge": 2, "rate_limited": 4}
+
+
+def test_parallel_login_account_budget(auth_client, signing_key, monkeypatch):
+    monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 2)
+    body = build_signed_response(username="parallel", challenge_bytes=bytes(64), signing_key=signing_key)
+
+    def attempt(index):
+        def send(client):
+            peer = TestClient(client.app, client=(f"192.0.2.{index}", 1234))
+            return msgpack_post(peer, f"{AUTH_PREFIX}/login/", body)
+
+        return send
+
+    assert run_together(auth_client, [attempt(i) for i in range(6)]) == {"invalid_challenge": 2, "rate_limited": 4}

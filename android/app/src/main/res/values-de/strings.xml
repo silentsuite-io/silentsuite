@@ -643,7 +643,7 @@
     <string name="overview_upgrade_message">Tippe oben links auf das Menü, um die Seitenleiste zu öffnen und zwischen deinen Apps zu wechseln.</string>
     <string name="overview_upgrade_next">Weiter</string>
     <string name="overview_upgrade_sync_title">Deine Android-Synchronisierung bleibt unverändert</string>
-    <string name="overview_upgrade_sync">In der Seitenleiste siehst du die Synchronisierung. Für die klassische Übersicht deaktiviere unter Einstellungen › Experimentell die Option „Web-App als Android-Startansicht verwenden“.</string>
+    <string name="overview_upgrade_sync">In der Seitenleiste siehst du die Synchronisierung. Für die klassische Übersicht deaktiviere unter Einstellungen › Android-Startseite die Option „Web-App als Android-Startansicht verwenden“.</string>
     <string name="web_home_preference">Web-Startansicht verwenden (experimentell)</string>
     <string name="web_home_preference_summary">Beim Start von SilentSuite öffnet sich die Web-Startansicht dieses Kontos. Die Android-Synchronisierung und die Synchronisierungsübersicht bleiben verfügbar.</string>
     <string name="web_home_reset_sync_modes">Nicht lesbare Synchronisierungsauswahl zurücksetzen</string>
