@@ -130,14 +130,14 @@ class NotesRuntimeTest {
             }
 
             val bootstrap = App.postLoginBootstrapSucceeded
-            val loader = AccountActivity.AccountInfoViewModel.accountLoaderOverride
+            val loader = AccountInfoViewModel.accountLoaderOverride
             val statusStore = SyncStatusStore(context)
             val runsBeforeSignOut = runs.get()
             try {
                 check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
                 grantCorePermissions(context)
                 App.postLoginBootstrapSucceeded = true
-                AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountActivity.AccountInfo() }
+                AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountInfo() }
                 val signOut = AccountActivity.newIntent(context, account, generation)
                 ActivityScenario.launch<AccountActivity>(signOut).use { scenario ->
                     waitForModel(scenario)
@@ -168,7 +168,7 @@ class NotesRuntimeTest {
                 }
             } finally {
                 App.postLoginBootstrapSucceeded = bootstrap
-                AccountActivity.AccountInfoViewModel.accountLoaderOverride = loader
+                AccountInfoViewModel.accountLoaderOverride = loader
             }
 
             assertTrue(writeNotesEditorForTesting(manager, account, generation, "$generation:native"))
@@ -448,11 +448,11 @@ class NotesRuntimeTest {
 
     @Test fun notesDashboardJoinsOverallStatusOnlyWhileEnabled() {
         val notesEnabledPhase = AtomicBoolean(false)
-        AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
+        AccountInfoViewModel.lifecycleWindowsOverride =
             SyncLifecycleWindows(interruptionAfterMillis = Long.MAX_VALUE)
         withDashboardAccount(loaderOverride = { loaderContext, exact, _ ->
             val store = SyncStatusStore(loaderContext)
-            AccountActivity.AccountInfo().apply {
+            AccountInfo().apply {
                 caldav = service(CollectionInfo.Type.CALENDAR, store.status(exact, SyncStatusStore.Service.CALENDAR))
                 carddav = service(CollectionInfo.Type.ADDRESS_BOOK, store.status(exact, SyncStatusStore.Service.CONTACTS))
                 taskdav = service(CollectionInfo.Type.TASKS, store.status(exact, SyncStatusStore.Service.TASKS))
@@ -1048,7 +1048,7 @@ class NotesRuntimeTest {
     }
 
     private fun withDashboardAccount(
-        loaderOverride: (Context, Account, String) -> AccountActivity.AccountInfo,
+        loaderOverride: (Context, Account, String) -> AccountInfo,
         block: (Context, Account, ActivityScenario<AccountActivity>) -> Unit,
     ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -1067,7 +1067,7 @@ class NotesRuntimeTest {
         AccountActivity.collectionIntentLauncherOverride = { }
         AccountActivity.syncActiveOverride = { false }
         AccountActivity.syncRequestOverride = { _, _ -> }
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = loaderOverride
+        AccountInfoViewModel.accountLoaderOverride = loaderOverride
         NotesSyncCoordinator.runnerOverride = { _, _, _, _ -> }
         try {
             ActivityScenario.launch<AccountActivity>(AccountActivity.newIntent(context, account)).use { scenario ->
@@ -1075,9 +1075,9 @@ class NotesRuntimeTest {
                 block(context, account, scenario)
             }
         } finally {
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
-            AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride = null
-            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.lifecycleWindowsOverride = null
+            AccountInfoViewModel.lifecycleNowOverride = null
             AccountActivity.collectionIntentLauncherOverride = null
             AccountActivity.syncRequestOverride = null
             AccountActivity.syncActiveOverride = null
@@ -1096,9 +1096,9 @@ class NotesRuntimeTest {
     }
 
     private fun service(type: CollectionInfo.Type, status: SyncStatusStore.Status) =
-        AccountActivity.AccountInfo.ServiceInfo().apply {
+        AccountInfo.ServiceInfo().apply {
             this.status = status
-            infos = listOf(AccountActivity.CollectionListItemInfo(
+            infos = listOf(CollectionListItemInfo(
                 "uid-${type.name}", type, type.name, "",
                 if (type == CollectionInfo.Type.ADDRESS_BOOK) null else 0xff10b981.toInt(),
                 isReadOnly = false, isAdmin = true,

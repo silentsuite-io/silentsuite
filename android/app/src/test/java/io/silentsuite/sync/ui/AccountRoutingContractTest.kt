@@ -56,23 +56,23 @@ class AccountRoutingContractTest {
 
         assertTrue(source.contains("model.initialize(this, account, accountCreationId)"))
         assertTrue(source.contains("model.observe(this)"))
-        assertTrue(source.contains("private var initializedIdentity: ExactAccountIdentity? = null"))
-        assertTrue(source.contains("fun initialize(context: Context, account: Account, creationId: String)"))
-        assertTrue(source.contains("if (initializedIdentity == identity)"))
+        val model = File(sourceRoot, "ui/AccountInfoViewModel.kt").readText()
+        assertTrue(model.contains("private var initializedIdentity: ExactAccountIdentity? = null"))
+        assertTrue(model.contains("fun initialize(context: Context, account: Account, creationId: String)"))
+        assertTrue(model.contains("if (initializedIdentity == identity)"))
         assertTrue(source.contains("if (model.value == null)"))
     }
 
     @Test
     fun accountModelRejectsReplacementGenerationBeforePrivateReadsAndPublication() {
-        val source = File(sourceRoot, "ui/AccountActivity.kt").readText()
-        val model = source.substringAfter("class AccountInfoViewModel").substringBefore("/* LIST ADAPTERS */")
+        val model = File(sourceRoot, "ui/AccountInfoViewModel.kt").readText()
 
-        assertTrue(model.contains("((Context, Account, String) -> AccountActivity.AccountInfo)?"))
+        assertTrue(model.contains("((Context, Account, String) -> AccountInfo)?"))
         assertTrue(model.contains("loader(context, account, accountCreationId)"))
         assertTrue(model.contains("if (!exactGenerationStillCurrent()) return null"))
         assertTrue(model.contains("return info.takeIf { exactGenerationStillCurrent() }"))
         assertTrue(model.contains("info != null && !cleared && exactGenerationStillCurrent()"))
-        assertFalse(model.contains("AccountActivity.AccountInfo() else null"))
+        assertFalse(model.contains("AccountInfo() else null"))
         assertTrue(model.contains("var ordinaryFailure = false"))
         assertTrue(model.contains("loadFailed = true"))
     }

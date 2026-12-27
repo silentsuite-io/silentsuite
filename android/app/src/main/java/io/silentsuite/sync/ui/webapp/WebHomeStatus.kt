@@ -16,7 +16,9 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.dashboardStatusLabel
+import io.silentsuite.sync.ui.AccountInfo
+import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.account.AccountDashboardAction
@@ -48,7 +50,7 @@ internal class WebHomeStatus(
             if (current()) activity.openNativeDashboard(row, leaveWeb = false)
         }
     }
-    private val model = ViewModelProvider(activity)[AccountActivity.AccountInfoViewModel::class.java]
+    private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
     private var billingJob: Job? = null
 
     init {
@@ -77,7 +79,7 @@ internal class WebHomeStatus(
         billingJob = activity.lifecycleScope.launch {
             val status = withContext(Dispatchers.IO) {
                 if (!WebCalendar.get().current(row)) return@withContext null
-                AccountActivity.billingStatusOverride?.invoke(activity, account, row.creationId)
+                AccountInfoViewModel.billingStatusOverride?.invoke(activity, account, row.creationId)
                     ?: BillingManager.getInstance().getSubscriptionStatus(activity, account, row.creationId)
             }
             if (!current() || status == null) return@launch
@@ -93,7 +95,7 @@ internal class WebHomeStatus(
         }
     }
 
-    private fun renderSync(info: AccountActivity.AccountInfo) {
+    private fun renderSync(info: AccountInfo) {
         if (!current()) return
         val policy = SystemSyncPolicy(activity).read(account, row.creationId) ?: return
         val master = ContentResolver.getMasterSyncAutomatically()
@@ -115,7 +117,7 @@ internal class WebHomeStatus(
         }
         val presentation = webHomePresentation(services)
         sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
-        sync.setText(AccountActivity.dashboardStatusLabel(presentation.label))
+        sync.setText(dashboardStatusLabel(presentation.label))
         ViewCompat.setAccessibilityLiveRegion(sync, if (model.shouldAnnounce(presentation))
             ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE else ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE)
         sync.setOnClickListener {
@@ -155,7 +157,7 @@ internal fun reduceWebHomeState(input: AccountDashboardInput): AccountDashboardM
 }
 
 internal fun systemDashboardState(
-    service: AccountActivity.AccountInfo.ServiceInfo?,
+    service: AccountInfo.ServiceInfo?,
     state: SystemSyncPolicy.Effective,
     master: Boolean,
     loadFailed: Boolean,

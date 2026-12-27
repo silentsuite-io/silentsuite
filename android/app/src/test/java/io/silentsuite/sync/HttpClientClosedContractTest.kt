@@ -19,7 +19,8 @@ class HttpClientClosedContractTest {
             "ui/etebase/CollectionActivity.kt",
             "ui/AppSettingsActivity.kt",
             "ui/ChangeEncryptionPasswordActivity.kt",
-            "ui/AccountActivity.kt"
+            "ui/AccountActivity.kt",
+            "ui/AccountInfoViewModel.kt"
     )
 
     @Test
@@ -35,10 +36,10 @@ class HttpClientClosedContractTest {
             assertTrue(path, Regex("""HttpClient\.Builder\([^\n]*\)(\.setForeground\(true\))?\.build\(\)\.use \{ httpClient ->""")
                     .containsMatchIn(source(path)))
 
-        val load = source("ui/AccountActivity.kt").substringAfter("private fun doLoad(): AccountActivity.AccountInfo?")
+        val load = source("ui/AccountInfoViewModel.kt").substringAfter("private fun doLoad(): AccountInfo?")
                 .substringBefore("private fun loadWith(")
         assertTrue(load.contains("HttpClient.Builder(context).build().also { httpClient = it }"))
-        assertTrue(load.contains("} finally {\n                httpClient?.close()"))
+        assertTrue(load.contains("} finally {\n            httpClient?.close()"))
     }
 
     @Test

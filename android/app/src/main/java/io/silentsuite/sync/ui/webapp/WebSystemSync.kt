@@ -7,7 +7,7 @@ import android.content.ContentResolver
 import androidx.lifecycle.ViewModelProvider
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.account.presentAccountDashboard
 import org.json.JSONArray
@@ -16,7 +16,7 @@ import org.json.JSONObject
 /** Shares the overview's generation-checked loader, sync observers and request expiry deadlines. */
 internal class WebSystemSync(private val activity: WebAppActivity, private val row: ExactAccountIdentity) {
     private val account = Account(row.name, row.type)
-    private val model = ViewModelProvider(activity)[AccountActivity.AccountInfoViewModel::class.java]
+    private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
     private var revision = 0L
 
     init {
