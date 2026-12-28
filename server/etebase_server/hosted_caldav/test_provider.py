@@ -536,23 +536,41 @@ ESCAPED = URL + "item%40day%2B1%3A00.ics"
 LITERAL = URL + "item@day+1:00.ics"
 
 
+@pytest.mark.parametrize("href", [ESCAPED, URL + "check%2bone.ics", URL + "%7bM%c3%bcll%7d.ics"])
 @pytest.mark.parametrize("proposal,method", [(UPDATE, "PUT"), (DELETE, "DELETE")])
-def test_escaped_member_keeps_wire_spelling_through_readback(wire, proposal, method):
-    wire.listing = multi(row(URL, CAL), row(ESCAPED[len(ORIGIN):], PROPS))
+def test_escaped_member_keeps_wire_spelling_through_readback(wire, proposal, method, href):
+    wire.listing = multi(row(URL, CAL), row(href[len(ORIGIN):], PROPS))
     stage = p.snapshot(wire.profile, [])
     item, = p.snapshot(wire.profile, [], stage)["resources"]
-    assert item == dict(BASE, href=ESCAPED)
+    assert item == dict(BASE, href=href)
     intent = p.prepare(wire.profile, proposal, item)
     p.dispatch(wire.profile, intent)
     write, = wire.writes
-    assert write[:2] == (method, ESCAPED) and write[2]["If-Match"] == BASE["etag"]
+    assert write[:2] == (method, href) and write[2]["If-Match"] == BASE["etag"]
     wire.body = intent["ics"]
     if method == "DELETE":
         wire.props = None
         assert p.reconcile(wire.profile, intent) is None
     else:
-        assert p.reconcile(wire.profile, intent)["href"] == ESCAPED
-    assert {req[1] for req in wire.requests} == {URL, ESCAPED}
+        assert p.reconcile(wire.profile, intent)["href"] == href
+    assert {req[1] for req in wire.requests} == {URL, href}
+
+
+def test_nextcloud_member_spelling_survives_report_fallback(wire):
+    href = URL + "check%2bone.ics"
+    wire.cal += SYNC
+    wire.reports = [multi(row(href, '<getetag>"one"</getetag>'), "<sync-token>new</sync-token>")]
+    wire.listing = multi(row(URL, CAL), row(href, PROPS))
+    stage = p.snapshot(wire.profile, [])
+    assert p.snapshot(wire.profile, [], stage)["resources"] == [dict(BASE, href=href)]
+    assert [(method, url) for method, url, *_ in wire.requests if method == "GET"] == [("GET", href)]
+
+
+def test_escape_case_change_does_not_retarget_cached_member(wire):
+    wire.listing = multi(row(URL, CAL), row(URL + "check%2bone.ics", PROPS))
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, [dict(BASE, href=URL + "check%2Bone.ics")])
+    assert all(req[1] == URL for req in wire.requests)
 
 
 @pytest.mark.parametrize("where", ["previous", "intent", "page", "fallback", "same"])

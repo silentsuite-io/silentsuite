@@ -32,9 +32,12 @@ def member_url(value, origin, collection, *, allow_collection=False):
     prefix, slash, leaf = value.rpartition("/")
     if not slash or not collection.endswith("/"):
         raise ProviderError("uncertain")
+    # Nextcloud uses lowercase hex in filenames. Normalize only the validation
+    # copy. Requests and collision checks still use the exact listed spelling.
+    validation_leaf = re.sub(r"%[0-9A-Fa-f]{2}", lambda match: match[0].upper(), leaf)
     # A same-width canonical escape preserves the length limit and lets the
     # strict parser check every other byte, including the complete parent.
-    masked = _RESERVED_ESCAPE.sub("%20", leaf)
+    masked = _RESERVED_ESCAPE.sub("%20", validation_leaf)
     try:
         checked = absolute(prefix + "/" + masked, origin)
     except ProviderError:
