@@ -4,6 +4,9 @@ const request = vi.fn()
 const close = vi.fn()
 let bridge = true
 let current = true
+vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(), isAndroidBundle: true,
+}))
 vi.mock('@/app/lib/android-settings-channel', () => ({
   connectAndroidSettings: () => (bridge ? { request, close } : null),
 }))
