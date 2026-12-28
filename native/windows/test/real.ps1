@@ -750,8 +750,7 @@ Check 'the next sign-in stores the session again' {
     Invoke-Element (Wait-Name 'Hide fingerprint' $types::Button)
     Wait-For 'fingerprint hidden again' { -not (Find-Name 'Copy fingerprint') } | Out-Null
     $script:privateView = $false
-    if (Find-Name 'Back to Settings') { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
-    Invoke-Element (Wait-Id 'SettingsAccount')
+    Show-SettingsSection 'CalendarPreferences'
     Wait-For 'server preferences loaded' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
     Choose-Preference 'dayStartHour' 'Day starts' '{HOME}{DOWN 8}' '08:00'
     Wait-Name 'Changes saved on this device only.' | Out-Null

@@ -279,14 +279,20 @@ function Get-NoteButton([string] $Note, [string] $Id, [string] $Name) {
 
 # --- Reminders, and the app without a window
 
-function Open-Preferences {
+function Show-SettingsSection([string] $Section) {
+    if (Find-Name 'Back to Settings' $types::Button) {
+        Invoke-Element (Wait-Name 'Back to Settings' $types::Button)
+    }
+    Invoke-Element (Wait-Id "Settings$Section")
+}
+
+function Open-Preferences([string] $Section = 'Region') {
     Choose-Account 'Account settings'
-    if (-not (Find-Id 'RemindersButton')) { Invoke-Element (Wait-Id 'SettingsAccount') }
-    Wait-Id 'RemindersButton' | Out-Null
+    Show-SettingsSection $Section
 }
 
 function Open-Settings {
-    Open-Preferences
+    Open-Preferences 'Appearance'
     Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
 }

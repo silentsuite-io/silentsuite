@@ -7,6 +7,7 @@ public sealed partial class MainPage
 {
     private int settingsRequest;
     private bool savingSettings;
+    internal WindowChoices WindowPreferences => choices;
     internal bool HasDayBounds { get; private set; }
 
     internal void ReadSettings() => Try(async () =>

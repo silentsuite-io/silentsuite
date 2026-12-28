@@ -64,9 +64,31 @@
           <StackPanel x:Name="Profile" Style="{StaticResource Card}">
             <TextBlock Text="Profile" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
           </StackPanel>
-          <StackPanel x:Name="Preferences" Style="{StaticResource Card}">
-            <TextBlock Text="Preferences" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-            <Button x:Name="RemindersButton" Content="Reminders" Click="OnReminders" Style="{StaticResource OutlineButton}" />
+          <StackPanel x:Name="Preferences" Style="{StaticResource Card}" Spacing="16" Visibility="Collapsed">
+            <TextBlock x:Name="PreferenceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+            <StackPanel x:Name="RegionFields" Spacing="10" />
+            <StackPanel x:Name="CalendarFields" Spacing="10" />
+            <StackPanel x:Name="AppearanceFields" Spacing="12">
+              <StackPanel x:Name="ThemeFields" Spacing="8" />
+              <TextBlock Text="These choices apply on this device." Style="{StaticResource Label}" TextWrapping="Wrap" />
+              <CheckBox x:Name="PlayReminderSound" Content="Play sound when reminders fire" Click="OnReminderSound" />
+              <ComboBox x:Name="SnoozeDuration" Header="Snooze duration" AutomationProperties.Name="Snooze duration"
+                  HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="5 minutes" Tag="5" />
+                <ComboBoxItem Content="10 minutes" Tag="10" />
+                <ComboBoxItem Content="1 hour" Tag="60" />
+              </ComboBox>
+              <Button x:Name="RemindersButton" Content="Reminders" Click="OnReminders" Style="{StaticResource OutlineButton}" />
+            </StackPanel>
+            <StackPanel x:Name="ExtrasFields" Spacing="8">
+              <TextBlock Text="Task list" FontWeight="Medium" />
+              <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
+              <CheckBox x:Name="ShowCancelled" Content="Expand cancelled tasks" Click="OnTaskPreference" />
+            </StackPanel>
+            <StackPanel x:Name="PreferenceSync" Spacing="8">
+              <TextBlock x:Name="Notice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+              <Button x:Name="SendSettings" Content="Send settings" Click="OnSendSettings" Style="{StaticResource OutlineButton}" />
+            </StackPanel>
           </StackPanel>
           <ContentControl x:Name="ExportArea" Visibility="Collapsed" IsTabStop="False" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="20">

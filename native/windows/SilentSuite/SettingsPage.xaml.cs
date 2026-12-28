@@ -19,8 +19,6 @@ public sealed partial class SettingsPage : UserControl
 
     private readonly MainPage page;
     private readonly Dictionary<string, ComboBox> fields = [];
-    private readonly Button send = new() { Content = "Send settings" };
-    private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Dictionary<string, List<RadioButton>> segments = [];
     private readonly Dictionary<TextBlock, string> translated = [];
     private bool filling;
@@ -41,8 +39,10 @@ public sealed partial class SettingsPage : UserControl
             SessionState.Ended e => (e.Username, e.ServerUrl, e.Hosted),
             _ => ("—", "—", false),
         };
-        Group("Account", ("Account", "Profile, language, date & time, reminders"),
+        Group("Account", ("Account", "Profile"),
             ("Security", "Password & account fingerprint"), (hosted ? "Subscription" : "", "Plan & billing"));
+        Group("Preferences", ("Language and time", "Date, time zone and formats"), ("Calendar", "Day hours and reminders"),
+            ("Appearance", "Theme and reminders"), ("Extras", "Task list views"));
         Group("Data", ("Sharing", "Invitations & members"), ("Import", "Calendars, tasks & contacts"),
             ("Export", "Download your data"));
         Group("Get the apps", ("Mobile app", "Android install options"), ("Desktop bridge", "Use desktop calendar clients"));
@@ -53,28 +53,42 @@ public sealed partial class SettingsPage : UserControl
         Value(Profile, "Member since", "—");
         status = Value(Profile, "Status", "");
         Value(Profile, "Connected server", server);
-        AddSegments("language", "Language", [("en", "English"), ("de", "Deutsch"), ("it", "Italiano")]);
+        AddSegments(RegionFields, "language", "Language", [("en", "English"), ("de", "Deutsch"), ("it", "Italiano")]);
         var hint = new TextBlock { Style = (Style)Resources["Label"], TextWrapping = TextWrapping.Wrap };
         translated.Add(hint, "German and Italian are partial; some screens stay in English. Saved in this app.");
-        Preferences.Children.Add(hint);
-        AddSegments("timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
-        AddSegments("firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
-        AddChoice("defaultReminder", "Default reminder", EventForm.ReminderOptions);
-        AddChoice("defaultTimezone", "Time zone", [("system", "System default")]);
+        RegionFields.Children.Add(hint);
+        AddSegments(RegionFields, "timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
         string[] formats = ["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"];
-        AddChoice("dateFormat", "Date format", formats.Select(f => (f, f)).Prepend(("system", "System default")));
-        AddChoice("dayStartHour", "Day starts", Hours(0));
-        AddChoice("dayEndHour", "Day ends", Hours(1));
-        AutomationProperties.SetAutomationId(send, "SendSettings");
-        AutomationProperties.SetLiveSetting(notice, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        send.Click += (_, _) => page.SendSettings();
-        Preferences.Children.Add(notice);
-        Preferences.Children.Add(send);
+        RegionFields.Children.Add(Choice("dateFormat", "Date format", formats.Select(f => (f, f)).Prepend(("system", "System default"))));
+        RegionFields.Children.Add(Choice("defaultTimezone", "Time zone", [("system", "System default")]));
+
+        AddSegments(CalendarFields, "firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
+        CalendarFields.Children.Add(new TextBlock { Text = "Visible calendar day", Style = (Style)Resources["Label"] });
+        var bounds = new Grid { ColumnSpacing = 8 };
+        bounds.ColumnDefinitions.Add(new ColumnDefinition());
+        bounds.ColumnDefinitions.Add(new ColumnDefinition());
+        bounds.Children.Add(Choice("dayStartHour", "Day starts", Hours(0)));
+        var end = Choice("dayEndHour", "Day ends", Hours(1));
+        Grid.SetColumn(end, 1);
+        bounds.Children.Add(end);
+        CalendarFields.Children.Add(bounds);
+        CalendarFields.Children.Add(Choice("defaultReminder", "Default reminder", EventForm.ReminderOptions));
+
+        AddSegments(ThemeFields, "theme", "Theme", [("Light", "Light"), ("Dark", "Dark"), ("Default", "System")]);
+        PlayReminderSound.IsChecked = page.ReminderSound;
+        ShowSnooze();
+        SnoozeDuration.SelectionChanged += OnSnooze;
         SetSession(session);
         Show();
-        Unloaded += (_, _) => ClearDetails();
+        Unloaded += (_, _) =>
+        {
+            page.WindowPreferences.ThemeChanged -= ShowValues;
+            ClearDetails();
+        };
         Loaded += (_, _) => page.Try(async () =>
         {
+            page.WindowPreferences.ThemeChanged += ShowValues;
+            ShowValues();
             ShowDetails();
             page.ReadSettings();
             var zones = await core.TimeZones();
@@ -88,11 +102,11 @@ public sealed partial class SettingsPage : UserControl
     private static IEnumerable<(string, string)> Hours(int start) =>
         Enumerable.Range(start, 24).Select(h => (h.ToString(CultureInfo.InvariantCulture), $"{h:00}:00"));
 
-    private void AddSegments(string key, string label, (string Value, string Label)[] choices)
+    private void AddSegments(StackPanel panel, string key, string label, (string Value, string Label)[] choices)
     {
         var title = new TextBlock { Text = label, Style = (Style)Resources["Label"] };
         translated.Add(title, label);
-        Preferences.Children.Add(title);
+        panel.Children.Add(title);
         var row = new Grid { Style = (Style)Resources["ChoiceBorder"] };
         segments.Add(key, []);
         foreach (var (value, text) in choices)
@@ -117,15 +131,16 @@ public sealed partial class SettingsPage : UserControl
                     page.AppLanguage = value;
                     Show();
                 }
+                else if (key == "theme") page.WindowPreferences.Theme = Enum.Parse<ElementTheme>(value);
                 else page.ChangeSetting(key, value);
             };
         }
-        Preferences.Children.Add(row);
+        panel.Children.Add(row);
     }
 
-    private void AddChoice(string key, string label, IEnumerable<(string Value, string Label)> choices)
+    private ComboBox Choice(string key, string label, IEnumerable<(string Value, string Label)> choices)
     {
-        var box = new ComboBox { Header = label, Width = 240 };
+        var box = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(box, key);
         AutomationProperties.SetName(box, label);
         foreach (var (value, text) in choices)
@@ -136,8 +151,39 @@ public sealed partial class SettingsPage : UserControl
                 page.ChangeSetting(key, value);
         };
         fields.Add(key, box);
-        Preferences.Children.Add(box);
+        return box;
     }
+
+    private void OnReminderSound(object sender, RoutedEventArgs e)
+    {
+        if (page.SetReminderSound(PlayReminderSound.IsChecked == true)) return;
+        PlayReminderSound.IsChecked = page.ReminderSound;
+        page.Tell("Windows could not save the reminder sound setting.");
+    }
+
+    private void ShowSnooze()
+    {
+        var saved = page.SnoozeMinutes.ToString(CultureInfo.InvariantCulture);
+        SnoozeDuration.SelectedItem = SnoozeDuration.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, saved));
+    }
+
+    private void OnSnooze(object sender, SelectionChangedEventArgs e)
+    {
+        if (SnoozeDuration.SelectedItem is not ComboBoxItem { Tag: string value }) return;
+        var minutes = int.Parse(value, CultureInfo.InvariantCulture);
+        if (minutes == page.SnoozeMinutes || page.SetSnoozeMinutes(minutes)) return;
+        ShowSnooze();
+        page.Tell("Windows could not save the snooze duration.");
+    }
+
+    private void OnTaskPreference(object sender, RoutedEventArgs e)
+    {
+        if (busy || !signedIn || Dates.Settings is null) return;
+        var key = ReferenceEquals(sender, ShowCompleted) ? "tasksCompletedExpanded" : "tasksCancelledExpanded";
+        page.ChangeSetting(key, ((CheckBox)sender).IsChecked == true ? "true" : "false");
+    }
+
+    private void OnSendSettings(object sender, RoutedEventArgs e) => page.SendSettings();
 
     internal void Busy(bool value)
     {
@@ -149,23 +195,32 @@ public sealed partial class SettingsPage : UserControl
     {
         var settings = Dates.Settings;
         var enabled = !busy && signedIn && settings is not null;
-        send.Visibility = page.CanManageLists ? Visibility.Visible : Visibility.Collapsed;
-        send.IsEnabled = enabled && settings?.Unsent == true;
-        notice.Text = settings is null ? "Settings unavailable." : settings.Unsent
+        SendSettings.Visibility = page.CanManageLists ? Visibility.Visible : Visibility.Collapsed;
+        SendSettings.IsEnabled = enabled && settings?.Unsent == true;
+        Notice.Text = settings is null ? "Settings unavailable." : settings.Unsent
             ? "Changes saved on this device only." : settings.Loaded ? "" : "Showing local settings.";
+        Notice.Visibility = Notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ShowCompleted.IsEnabled = ShowCancelled.IsEnabled = enabled;
+        if (!busy)
+        {
+            ShowCompleted.IsChecked = settings?.TasksCompletedExpanded == true;
+            ShowCancelled.IsChecked = settings?.TasksCancelledExpanded == true;
+        }
         filling = true;
         foreach (var (key, buttons) in segments)
         {
             var value = key switch
             {
                 "language" => page.AppLanguage,
+                "theme" => page.WindowPreferences.Theme.ToString(),
                 "timeFormat" => settings?.TimeFormat,
                 _ => settings?.FirstDayOfWeek,
             };
+            var local = key is "language" or "theme";
             foreach (var button in buttons)
             {
-                button.IsEnabled = key == "language" || enabled;
-                if (!busy && value is not null) button.IsChecked = Equals(button.Tag, value);
+                button.IsEnabled = local || enabled;
+                if ((local || !busy) && value is not null) button.IsChecked = Equals(button.Tag, value);
             }
         }
         foreach (var (key, box) in fields)
@@ -297,7 +352,12 @@ public sealed partial class SettingsPage : UserControl
             var button = new Button { Content = title, Tag = hint };
             AutomationProperties.SetName(button, title);
             AutomationProperties.SetHelpText(button, hint);
-            AutomationProperties.SetAutomationId(button, "Settings" + title.Replace(" ", ""));
+            AutomationProperties.SetAutomationId(button, title switch
+            {
+                "Language and time" => "SettingsRegion",
+                "Calendar" => "SettingsCalendarPreferences",
+                _ => "Settings" + title.Replace(" ", ""),
+            });
             button.Click += (_, _) =>
             {
                 selected = title;
@@ -358,11 +418,22 @@ public sealed partial class SettingsPage : UserControl
                 button.Content = text;
             }
         }
-        Profile.Visibility = Preferences.Visibility = selected == "Account" ? Visibility.Visible : Visibility.Collapsed;
+        var preference = selected is "Language and time" or "Calendar" or "Appearance" or "Extras";
+        Profile.Visibility = selected == "Account" ? Visibility.Visible : Visibility.Collapsed;
+        Preferences.Visibility = preference ? Visibility.Visible : Visibility.Collapsed;
+        PreferenceTitle.Text = page.Translate(selected);
+        RegionFields.Visibility = selected == "Language and time" ? Visibility.Visible : Visibility.Collapsed;
+        CalendarFields.Visibility = selected == "Calendar" ? Visibility.Visible : Visibility.Collapsed;
+        AppearanceFields.Visibility = selected == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
+        ExtrasFields.Visibility = selected == "Extras" ? Visibility.Visible : Visibility.Collapsed;
+        PreferenceSync.Visibility = selected == "Appearance" ? Visibility.Collapsed : Visibility.Visible;
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
-        Other.Visibility = selected is "Account" or "Export" ? Visibility.Collapsed : Visibility.Visible;
-        SectionTitle.Text = page.Translate(selected);
-        Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
+        Other.Visibility = preference || selected is "Account" or "Export" ? Visibility.Collapsed : Visibility.Visible;
+        if (Other.Visibility == Visibility.Visible)
+        {
+            SectionTitle.Text = page.Translate(selected);
+            Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
+        }
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }

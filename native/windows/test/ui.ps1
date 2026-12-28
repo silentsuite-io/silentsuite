@@ -1319,15 +1319,65 @@ Check 'keyboard navigation in Settings' {
         Invoke-Element (Wait-Id 'SettingsAccount')
     }
     Wait-Name 'Profile' | Out-Null
-    Wait-Name 'Preferences' | Out-Null
+    Assert (-not (Find-Id 'timeFormat-24h')) 'the profile is separate from preferences'
+    if (Find-Name 'Back to Settings' $types::Button) { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
+    Wait-Name 'PREFERENCES' | Out-Null
     Assert (-not (Find-Id 'SettingsSubscription')) 'self-hosted settings omit subscription'
+    (Wait-Id 'SettingsRegion').SetFocus()
+    Send '{ENTER}'
+    Wait-Id 'dateFormat' | Out-Null
+    Wait-Id 'defaultTimezone' | Out-Null
+    Assert (-not (Find-Id 'dayStartHour')) 'calendar settings have their own page'
+    Show-SettingsSection 'CalendarPreferences'
+    Wait-Id 'firstDayOfWeek-monday' | Out-Null
+    Wait-Id 'dayEndHour' | Out-Null
+    Show-SettingsSection 'Appearance'
+    Wait-Id 'theme-Default' | Out-Null
     Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
     Close-Settings
 }
 
+Check 'reminder sound and snooze are local and survive reopening Settings' {
+    Open-Preferences 'Appearance'
+    $sound = Test-On 'PlayReminderSound'
+    $duration = Get-Choice 'Snooze duration'
+    try {
+        Switch-To 'PlayReminderSound' (-not $sound)
+        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{END}' '1 hour'
+        Choose-Page 'Calendar'
+        Wait-Event 'Stand-up' | Out-Null
+        Open-Preferences 'Appearance'
+        Assert ((Test-On 'PlayReminderSound') -ne $sound) 'saved sound choice'
+        Assert ((Get-Choice 'Snooze duration') -eq '1 hour') 'saved snooze choice'
+        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{HOME}{DOWN}' '10 minutes'
+        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{HOME}' '5 minutes'
+        Show-SettingsSection 'Region'
+        Wait-For 'loaded preferences' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
+        Assert (-not (Wait-Id 'SendSettings').Current.IsEnabled) 'local reminder choices do not create unsent account settings'
+    } finally {
+        Show-SettingsSection 'Appearance'
+        if ((Test-On 'PlayReminderSound') -ne $sound) { Switch-To 'PlayReminderSound' $sound }
+        if ((Get-Choice 'Snooze duration') -ne $duration) {
+            $keys = @{ '5 minutes' = '{HOME}'; '10 minutes' = '{HOME}{DOWN}'; '1 hour' = '{END}' }
+            Choose-Preference 'SnoozeDuration' 'Snooze duration' $keys[$duration] $duration
+        }
+    }
+}
+
+Check 'Extras and Tasks share the same group preferences' {
+    Open-Preferences 'Extras'
+    Switch-To 'ShowCompleted' $true
+    Wait-Name 'Changes saved on this device only.' | Out-Null
+    Wait-For 'task settings ready' { (Find-Id 'ShowCancelled').Current.IsEnabled } | Out-Null
+    Open-Section 'Tasks'
+    Wait-For 'completed tasks expanded' { Test-On 'CompletedButton' } | Out-Null
+    Show-End
+    Wait-Line 'Bake bread' | Out-Null
+}
+
 Check 'new events use the visible reminder preference and allow removal' {
-    Open-Preferences
+    Open-Preferences 'CalendarPreferences'
     Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
     Choose-Preference 'defaultReminder' 'Default reminder' '{END}' '1 day before'
     Wait-Name 'Changes saved on this device only.' | Out-Null
@@ -1346,6 +1396,7 @@ Check 'new events use the visible reminder preference and allow removal' {
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Closed
     Open-Preferences
+    Wait-For 'unsent preferences ready' { (Find-Id 'SendSettings').Current.IsEnabled } | Out-Null
     Invoke-Element (Wait-Id 'SendSettings')
     Wait-For 'settings confirmed' { -not (Find-Name 'Changes saved on this device only.') } | Out-Null
 }

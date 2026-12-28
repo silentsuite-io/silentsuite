@@ -183,7 +183,19 @@ foreach ($theme in 'light', 'dark') {
         Click-On 'Settings' $types::RadioButton
         Take 'app-settings'
         Take 'settings-account'
-        Invoke-Element (Wait-Id 'SettingsExport')
+        Show-SettingsSection 'Region'
+        Wait-For 'region preferences ready' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
+        Take 'settings-region'
+        Show-SettingsSection 'CalendarPreferences'
+        Wait-For 'calendar preferences ready' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+        Take 'settings-calendar'
+        Show-SettingsSection 'Appearance'
+        Wait-Id 'SnoozeDuration' | Out-Null
+        Take 'settings-appearance'
+        Show-SettingsSection 'Extras'
+        Wait-Id 'ShowCompleted' | Out-Null
+        Take 'settings-extras'
+        Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
         Take 'settings-export'
         Click-On 'Calendar' $types::RadioButton
