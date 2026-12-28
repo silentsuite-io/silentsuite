@@ -2,13 +2,17 @@
 import SwiftUI
 
 enum SettingsTopic: String {
-    case account, security, subscription, sharing, `import`, export, mobile, desktop, experimental, report
+    case account, security, subscription, region, calendar, appearance, extras, sharing, `import`, export, mobile, desktop, experimental, report
 
     var title: LocalizedStringResource {
         switch self {
         case .account: "Account"
         case .security: "Security"
         case .subscription: "Subscription"
+        case .region: "Language and time"
+        case .calendar: "Calendar"
+        case .appearance: "Appearance"
+        case .extras: "Extras"
         case .sharing: "Sharing"
         case .import: "Import"
         case .export: "Export"
@@ -21,7 +25,11 @@ enum SettingsTopic: String {
 
     var hint: LocalizedStringResource {
         switch self {
-        case .account: "Profile, language, date & time, reminders"
+        case .account: "Profile"
+        case .region: "Date, time zone and formats"
+        case .calendar: "Day hours and reminders"
+        case .appearance: "Theme, colour and notifications"
+        case .extras: "Calendar views"
         case .security: "Password & account fingerprint"
         case .subscription: "Plan & billing"
         case .sharing: "Invitations & members"
@@ -104,6 +112,7 @@ struct SettingsPage: View {
     private func navigation(_ wide: Bool, _ topic: SettingsTopic) -> some View {
         VStack(alignment: .leading, spacing: wide ? 16 : 24) {
             group("Account", model.isHosted ? [.account, .security, .subscription] : [.account, .security], wide, topic)
+            group("Preferences", [.region, .calendar, .appearance, .extras], wide, topic)
             group("Data", [.sharing, .import, .export], wide, topic)
             group("Get the apps", [.mobile, .desktop], wide, topic)
             group("Advanced", [.experimental], wide, topic)
@@ -153,6 +162,7 @@ struct SettingsPage: View {
                     .modifier(SettingsFocus(first: topic == .account, focused: contentFocused))
                     .accessibilityLabel(Text(state.language.text(topic.title)))
                     .accessibilityHint(Text(state.language.text(topic.hint)))
+                    .accessibilityIdentifier("settings-" + topic.rawValue)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .onHover { hovered = $0 ? topic : nil }
                 }

@@ -20,11 +20,29 @@ struct SettingsDetail: View {
                         value("Connected server", model.isHosted ? "silentsuite.io" : model.account?.server)
                     }
                 }
-                card("Preferences") {
-                    LanguagePicker(state: state)
-                    PreferencesForm(model: model)
-                    SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
+            case .region, .calendar:
+                card(topic.title) {
+                    if topic == .region { LanguagePicker(state: state) }
+                    PreferencesForm(model: model, topic: topic)
                 }
+            case .appearance:
+                appearance
+            case .extras:
+                Text(state.language.text(topic.title)).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
+                card("Calendar views", surface: true) {
+                    HStack(spacing: 8) {
+                        ForEach(CalendarMode.allCases, id: \.self) { mode in
+                            Button {
+                                state.mode = mode
+                                state.area = .calendar
+                            } label: {
+                                Text(state.language.text(mode.title))
+                            }
+                            .buttonStyle(WebButton())
+                        }
+                    }
+                }
+                webLink()
             case .security:
                 card("Account fingerprint") {
                     detailText("Compare the fingerprint with another device to verify that both use the same encrypted account. Share it only over a separate, trusted channel.")
@@ -78,13 +96,10 @@ struct SettingsDetail: View {
                 desktop
             case .experimental:
                 heading("Experimental", "Try optional features that are still being developed.")
-                card("Appearance", surface: true) {
-                    value("Theme on this Mac", String(localized: state.theme.title))
-                    detailText("Use Theme options in the toolbar to change the theme on this Mac.")
+                Button { state.settingsTopic = .extras } label: {
+                    Text(state.language.text("Calendar views"))
                 }
-                card("Calendar views", surface: true) {
-                    detailText("In Calendar, open the View menu to choose Week, Month or Agenda.")
-                }
+                .buttonStyle(WebButton())
                 webLink()
             case .report:
                 card("Report a problem") {
@@ -96,6 +111,38 @@ struct SettingsDetail: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var appearance: some View {
+        @Bindable var reminders = model.reminders
+        card("Appearance", surface: true) {
+            HStack {
+                Text("Theme on this Mac").line(.sm)
+                Spacer()
+                Segments(choices: Theme.allCases.map { Choice(value: $0, title: $0.title) },
+                         selection: Binding(get: { state.theme }, set: { state.choose($0, model.settings) }))
+            }
+            LocalColours()
+        }
+        card("Notification sound") {
+            Toggle("Play sound when reminders fire", isOn: $reminders.playSound)
+                .toggleStyle(WebCheckbox(box: 20))
+                .accessibilityIdentifier("reminder-sound")
+            HStack {
+                Text("Reminder snooze").line(.sm)
+                Spacer()
+                Picker("Reminder snooze", selection: $reminders.snoozeMinutes) {
+                    Text("5 minutes").tag(5)
+                    Text("10 minutes").tag(10)
+                    Text("1 hour").tag(60)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityIdentifier("reminder-snooze")
+            }
+            SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
+        }
     }
 
     private var status: String? {

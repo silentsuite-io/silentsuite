@@ -235,6 +235,7 @@ final class ServerTests: AppTestCase {
 
         // Sign-out clears local preferences. A second login has to read the server's value.
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
         XCTAssertTrue(app.buttons["24-hour"].waitForExistence(timeout: 30))
         app.buttons["24-hour"].click()
         XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 10))
@@ -276,6 +277,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
 
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
         let selected = app.buttons["24-hour"]
         XCTAssertTrue(selected.waitForExistence(timeout: 30))
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: selected)

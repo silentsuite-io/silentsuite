@@ -164,16 +164,15 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
         take("app-settings")
         take("settings-account")
-        for (page, name) in [("Security", "security"), ("Sharing", "sharing"), ("Import", "import"),
-                             ("Export", "export"), ("Mobile app", "mobile"), ("Desktop bridge", "desktop"),
-                             ("Experimental", "experimental"), ("Report a problem", "report")] {
-            app.buttons[page].firstMatch.click()
+        for name in ["security", "region", "calendar", "appearance", "extras", "sharing", "import",
+                     "export", "mobile", "desktop", "experimental", "report"] {
+            app.buttons["settings-" + name].click()
             if name == "export" {
                 XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
             }
             take("settings-" + name)
         }
-        app.buttons["Calendar"].click()
+        app.typeKey("1", modifierFlags: [.command, .option])
         app.buttons["Add calendar"].click()
         let listName = app.textFields["list-name"]
         XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
@@ -229,5 +228,11 @@ final class PictureTests: AppTestCase {
         assertFullMonthRow(app)
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-month-\(theme)-768")
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["quick-task"].isHittable)
+        XCTAssertTrue(window.frame.contains(app.buttons["Add"].frame))
+        Thread.sleep(forTimeInterval: 0.6)
+        screenshot(app, "tasks-list-\(theme)-768")
     }
 }

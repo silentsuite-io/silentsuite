@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PreferencesForm: View {
     let model: AppModel
+    let topic: SettingsTopic
     @State private var zones: [String] = []
     @State private var showZones = false
     @State private var search = ""
@@ -12,47 +13,50 @@ struct PreferencesForm: View {
         VStack(alignment: .leading, spacing: 16) {
             if let value = preferences.value {
                 Group {
-                    choice("Time format", "timeFormat", value.timeFormat,
-                           ("12h", "12-hour", "7:00 PM"), ("24h", "24-hour", "19:00"))
-                    choice("First day of week", "firstDayOfWeek", value.firstDayOfWeek,
-                           ("monday", "Monday", ""), ("sunday", "Sunday", ""))
-                    field("Visible calendar day") {
-                        HStack(spacing: 8) {
-                            hours("Start", key: "dayStartHour", value: value.dayStartHour, range: 0..<value.dayEndHour)
-                            hours("End", key: "dayEndHour", value: value.dayEndHour, range: (value.dayStartHour + 1)..<25)
-                        }
-                        .disabled(!preferences.reachedServer)
-                    }
-                    field("Default reminder for new events") {
-                        Picker("Default reminder for new events", selection: setting("defaultReminder", value.defaultReminder)) {
-                            ReminderOptions.timed
-                        }
-                        .labelsHidden()
-                        .accessibilityIdentifier("default-reminder")
-                    }
-                    field("Default timezone") {
-                        Button {
-                            search = ""
-                            showZones = true
-                        } label: {
-                            HStack {
-                                Text(zoneName(value.defaultTimezone))
-                                Spacer()
-                                Icon(.chevronDown, 14)
+                    if topic == .region {
+                        choice("Time format", "timeFormat", value.timeFormat,
+                               ("12h", "12-hour", "7:00 PM"), ("24h", "24-hour", "19:00"))
+                        field("Date format") {
+                            Picker("Date format", selection: setting("dateFormat", value.dateFormat)) {
+                                Text("System locale").tag("system")
+                                ForEach(["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"],
+                                        id: \.self) { Text($0).tag($0) }
                             }
+                            .labelsHidden()
+                            .accessibilityIdentifier("date-format")
                         }
-                        .buttonStyle(WebButton())
-                        .accessibilityIdentifier("default-zone")
-                        .popover(isPresented: $showZones) { zonePicker }
-                    }
-                    field("Date format") {
-                        Picker("Date format", selection: setting("dateFormat", value.dateFormat)) {
-                            Text("System locale").tag("system")
-                            ForEach(["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"],
-                                    id: \.self) { Text($0).tag($0) }
+                        field("Default timezone") {
+                            Button {
+                                search = ""
+                                showZones = true
+                            } label: {
+                                HStack {
+                                    Text(zoneName(value.defaultTimezone))
+                                    Spacer()
+                                    Icon(.chevronDown, 14)
+                                }
+                            }
+                            .buttonStyle(WebButton())
+                            .accessibilityIdentifier("default-zone")
+                            .popover(isPresented: $showZones) { zonePicker }
                         }
-                        .labelsHidden()
-                        .accessibilityIdentifier("date-format")
+                    } else {
+                        choice("First day of week", "firstDayOfWeek", value.firstDayOfWeek,
+                               ("monday", "Monday", ""), ("sunday", "Sunday", ""))
+                        field("Visible calendar day") {
+                            HStack(spacing: 8) {
+                                hours("Start", key: "dayStartHour", value: value.dayStartHour, range: 0..<value.dayEndHour)
+                                hours("End", key: "dayEndHour", value: value.dayEndHour, range: (value.dayStartHour + 1)..<25)
+                            }
+                            .disabled(!preferences.reachedServer)
+                        }
+                        field("Default reminder for new events") {
+                            Picker("Default reminder for new events", selection: setting("defaultReminder", value.defaultReminder)) {
+                                ReminderOptions.timed
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("default-reminder")
+                        }
                     }
                 }
                 .disabled(preferences.busy || model.hasEnded || model.isLocked)
@@ -94,6 +98,7 @@ struct PreferencesForm: View {
             .panel(Look.surface, radius: 6)
         }
         .task {
+            guard topic == .region else { return }
             do { zones = try await model.client.timeZones() } catch { zones = [] }
         }
     }

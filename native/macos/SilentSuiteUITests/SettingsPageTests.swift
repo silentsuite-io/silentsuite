@@ -49,10 +49,12 @@ final class SettingsPageTests: AppTestCase {
         app.launch()
         XCTAssertTrue(event("Planning", in: app).waitForExistence(timeout: 30))
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-calendar"].click()
         let sunday = app.buttons["Sunday"]
         XCTAssertTrue(sunday.waitForExistence(timeout: 10), app.debugDescription)
         sunday.click()
         XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
+        app.buttons["settings-region"].click()
         app.buttons["24-hour"].click()
         let send = app.buttons["send-settings"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
@@ -71,6 +73,7 @@ final class SettingsPageTests: AppTestCase {
     func testDefaultReminderCanBeRemovedAndUnsentChangesBlockSignOut() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-calendar"].click()
         XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
         pick("1 day before", from: "default-reminder", in: app)
         XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
@@ -94,17 +97,72 @@ final class SettingsPageTests: AppTestCase {
     func testLanguageSwitchAndEnglishFallback() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
         XCTAssertTrue(app.buttons["Deutsch"].waitForExistence(timeout: 5))
         app.buttons["Deutsch"].click()
-        XCTAssertTrue(app.buttons["Kalender"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Kalender"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sicherheit"].exists)
-        XCTAssertTrue(app.staticTexts["Profile"].exists)
+        XCTAssertEqual(app.buttons["settings-region"].label, "Sprache und Zeit")
+        XCTAssertTrue(app.menuBars.menuBarItems["Konto"].exists)
+        app.buttons["settings-account"].click()
+        XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+        app.buttons["settings-region"].click()
         app.buttons["Italiano"].click()
-        XCTAssertTrue(app.buttons["Calendario"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Calendario"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sicurezza"].exists)
         app.buttons["English"].click()
-        XCTAssertTrue(app.buttons["Calendar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Calendar"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Security"].exists)
+    }
+
+    func testAppearanceChoicesStayLocal() {
+        let app = launchDemo()
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-appearance"].click()
+        let blue = app.buttons["accent-blue"]
+        let original = app.buttons["accent-emerald"]
+        let contrast = app.checkBoxes["moreContrast"]
+        let sound = app.checkBoxes["reminder-sound"]
+        let snooze = app.popUpButtons["reminder-snooze"]
+        XCTAssertTrue(blue.waitForExistence(timeout: 5))
+        blue.click()
+        XCTAssertTrue(blue.isSelected)
+        contrast.click()
+        XCTAssertEqual(contrast.value.map { "\($0)" }, "1")
+        XCTAssertEqual(sound.value.map { "\($0)" }, "1")
+        sound.click()
+        XCTAssertEqual(sound.value.map { "\($0)" }, "0")
+        XCTAssertEqual(snooze.value as? String, "5 minutes")
+        pick("10 minutes", from: "reminder-snooze", in: app)
+        XCTAssertEqual(snooze.value as? String, "10 minutes")
+        pick("1 hour", from: "reminder-snooze", in: app)
+        app.buttons["settings-region"].click()
+        let send = app.buttons["send-settings"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        app.buttons["settings-appearance"].click()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertTrue(blue.isSelected)
+        XCTAssertEqual(contrast.value.map { "\($0)" }, "1")
+        XCTAssertEqual(sound.value.map { "\($0)" }, "0")
+        XCTAssertEqual(snooze.value as? String, "1 hour")
+        original.click()
+        XCTAssertTrue(original.isSelected)
+        contrast.click()
+        XCTAssertEqual(contrast.value.map { "\($0)" }, "0")
+        sound.click()
+        pick("5 minutes", from: "reminder-snooze", in: app)
+        XCTAssertEqual(sound.value.map { "\($0)" }, "1")
+        XCTAssertEqual(snooze.value as? String, "5 minutes")
+    }
+
+    func testExtrasOpensAgenda() {
+        let app = launchDemo()
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-extras"].click()
+        app.buttons["Agenda"].click()
+        XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Agenda"].isSelected)
     }
 
     func testSubscriptionOnlyForHostedAccount() {
@@ -113,6 +171,11 @@ final class SettingsPageTests: AppTestCase {
         app.typeKey(",", modifierFlags: .command)
         let subscription = app.buttons["Subscription"]
         XCTAssertTrue(subscription.waitForExistence(timeout: 5))
+        app.buttons["settings-region"].click()
+        XCTAssertTrue(app.buttons["24-hour"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["send-settings"].exists)
+        app.buttons["settings-calendar"].click()
+        XCTAssertTrue(app.buttons["Sunday"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["send-settings"].exists)
         subscription.click()
         XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
