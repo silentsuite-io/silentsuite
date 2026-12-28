@@ -8,7 +8,7 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: state.isCollapsed ? 0 : 8) {
                 Logo(size: 32)
                 if !state.isCollapsed { BrandName(isHosted: model.isHosted) }
                 Spacer(minLength: 0)
@@ -93,7 +93,7 @@ private struct SidebarRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: isCollapsed ? 0 : 12) {
                 Icon(icon, 20)
                 if !isCollapsed { Text(title).line(.sm, isActive ? .medium : .normal) }
                 Spacer(minLength: 0)
