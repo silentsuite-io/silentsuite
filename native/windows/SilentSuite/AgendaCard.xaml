@@ -19,8 +19,8 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <TextBlock x:Name="Heading" FontWeight="Medium" Foreground="{ThemeResource foreground}"
-            Style="{StaticResource text-sm}" TextTrimming="CharacterEllipsis" />
-        <TextBlock x:Name="DateText" Grid.Column="1" Foreground="{ThemeResource muted}" Style="{StaticResource text-xs}" />
+            Style="{StaticResource text-sm}" TextWrapping="Wrap" />
+        <TextBlock x:Name="DateText" FontWeight="Medium" Grid.Column="1" Foreground="{ThemeResource muted}" Style="{StaticResource text-xs}" />
       </Grid>
       <Grid ColumnSpacing="8" HorizontalAlignment="Left">
         <Grid.ColumnDefinitions>

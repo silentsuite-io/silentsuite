@@ -73,6 +73,15 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     $graphics.Dispose(); $image.Dispose()
 }
 
+function Take-WeekAndPicker {
+    Take 'calendar-week'
+    Click-On 'December 21–27, 2026'
+    Wait-Id 'PickerMonth12' | Out-Null
+    Take 'calendar-picker'
+    Send '{ESC}'
+    Wait-For 'the picker to close' { -not (Find-Id 'PickerYear') } | Out-Null
+}
+
 function Close-Menu([string] $Item) {
     Send '{ESC}'
     Wait-For 'the menu to close' { -not (Find-Name $Item) } | Out-Null
@@ -106,7 +115,7 @@ foreach ($theme in 'light', 'dark') {
     Check "pictures, $theme" {
         Wait-Name 'Week 52' | Out-Null
         Wait-Name 'December 21–27, 2026' | Out-Null
-        Take 'calendar-week'
+        Take-WeekAndPicker
         Set-Text 'SearchBox' 'l'
         Wait-Line 'Planning' | Out-Null
         Take 'calendar-search'
@@ -131,7 +140,8 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
         Assert (@(Get-Events 'Lisbon').Count -eq 2) 'one bar per week of a long event'
         $spans = @(Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle.Width } | Sort-Object)
-        Assert ([Math]::Abs($spans[0] - 259) -le 2 -and [Math]::Abs($spans[1] - 394) -le 2) 'two and three day month widths at 1280'
+        $cell = (Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button).Current.BoundingRectangle.Width
+        Assert ([Math]::Abs($spans[0] + 14 - 2 * $cell) -le 2 -and [Math]::Abs($spans[1] + 14 - 3 * $cell) -le 2) 'two and three day bars with one inset per end'
         Take 'calendar-month'
         Send '^3'
         Wait-For 'one card for Lisbon' {
@@ -329,12 +339,15 @@ foreach ($theme in 'light', 'dark') {
         if (Find-Name 'Collapse sidebar') { Click-On 'Collapse sidebar' }
         Wait-Name 'Expand sidebar' | Out-Null
         Wait-Name 'Week 52' | Out-Null
-        Take 'calendar-week'
+        Take-WeekAndPicker
         $button = (Wait-Id 'NewButton').Current.BoundingRectangle
         Assert ($button.Right -le $corner.Left + $width -and $button.Width -gt 0) 'new event fits'
         Invoke-Element (Wait-Id 'NextButton')
-        $crossYear = Wait-Name 'December 28, 2026 – January 3, 2027'
-        Wait-For 'space for the entire cross-year heading' { $crossYear.Current.BoundingRectangle.Height -gt 56 } | Out-Null
+        $crossYear = Wait-Name 'December 28, 2026 – January 3, 2027' $types::Button
+        Wait-For 'space for the entire cross-year heading' {
+            $box = $crossYear.Current.BoundingRectangle
+            $box.Width -gt 350 -and $box.Right -le (Find-Id 'WeekNumber').Current.BoundingRectangle.Left
+        } | Out-Null
         Take 'calendar-new-year'
         Invoke-Element (Wait-Id 'TodayButton')
         Wait-Name 'Week 52' | Out-Null

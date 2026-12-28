@@ -70,6 +70,7 @@ internal sealed class WindowChoices
         var german = language == "de";
         return text switch
         {
+            "Year" => german ? "Jahr" : "Anno",
             "Calendar" => german ? "Kalender" : "Calendario",
             "Tasks" => german ? "Aufgaben" : "Attività",
             "Contacts" => german ? "Kontakte" : "Contatti",

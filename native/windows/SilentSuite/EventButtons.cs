@@ -3,7 +3,6 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -36,19 +35,14 @@ internal sealed class EventButtons(
         return $"{start} – {end}";
     }
 
-    public Button Block(Occurrence item, CivilDate day, FrameworkElement content, double height, bool rounded)
+    public Button Block(Occurrence item, CivilDate day, FrameworkElement content, double height)
     {
         var calendar = shown[item.CalendarId];
         var button = Create(item, day, content);
         button.Style = eventStyle;
         button.Height = height;
-        button.CornerRadius = new CornerRadius(rounded ? 6 : 4);
         button.Background = calendar.Brush;
-        var color = calendar.Brush.Color;
-        static double Linear(double channel) => channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
-        var luminance = 0.2126 * Linear(color.R / 255d) + 0.7152 * Linear(color.G / 255d) + 0.0722 * Linear(color.B / 255d);
-        button.Foreground = new SolidColorBrush(luminance > 0.19
-            ? Windows.UI.Color.FromArgb(255, 10, 16, 24) : Microsoft.UI.Colors.White);
+        button.Padding = new Thickness(9, 0, 8, 0);
         return button;
     }
 

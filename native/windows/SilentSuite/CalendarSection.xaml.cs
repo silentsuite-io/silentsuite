@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Windows.System;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -28,6 +29,12 @@ public sealed partial class CalendarSection : Section
     internal CalendarSection(CoreClient core, MainPage page) : base(core, page)
     {
         InitializeComponent();
+        PeriodTitle.Click += (_, _) =>
+        {
+            OpenPicker();
+            DatePickerFlyout.ShowAt(Caption);
+        };
+        DatePickerFlyout.Closed += (_, _) => PickerArrow.Symbol = "chevron-down";
         Results.ItemsSource = results;
         Month.DayPicked += date =>
         {
@@ -189,17 +196,81 @@ public sealed partial class CalendarSection : Section
         return [.. Collections.Where(c => c.IsShown && used.Contains(c.Id)).Select(c => (Brush)c.Brush).Distinct()];
     }
 
+    private void OnPickerKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape || PickerYear.IsDropDownOpen) return;
+        e.Handled = true;
+        DatePickerFlyout.Hide();
+        PeriodTitle.Focus(FocusState.Keyboard);
+    }
+
+    private void OpenPicker()
+    {
+        PickerArrow.Symbol = "chevron-up";
+        AutomationProperties.SetName(PickerYear, Page.Translate("Year"));
+        ShowYears();
+        PickerMonths.Children.Clear();
+        var culture = CultureInfo.GetCultureInfo(Page.AppLanguage);
+        for (var index = 0; index < 12; index++)
+        {
+            var month = index + 1;
+            var name = culture.DateTimeFormat.GetMonthName(month);
+            var selected = month == day.Month;
+            var button = new Button
+            {
+                Content = name[..Math.Min(name.Length, 3)],
+                Style = (Style)Application.Current.Resources[selected ? "MainButton" : "QuietButton"],
+                CornerRadius = new CornerRadius(12),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(6, 0, 6, 0),
+                FontSize = 12,
+            };
+            AutomationProperties.SetAutomationId(button, $"PickerMonth{month}");
+            AutomationProperties.SetName(button, name);
+            if (selected) AutomationProperties.SetItemStatus(button, "Selected");
+            button.Click += (_, _) =>
+            {
+                DatePickerFlyout.Hide();
+                if (Page.IsEditing) return;
+                GoTo(new DateOnly(day.Year, month, 1));
+                PeriodTitle.Focus(FocusState.Programmatic);
+            };
+            Grid.SetRow(button, index / 3);
+            Grid.SetColumn(button, index % 3);
+            PickerMonths.Children.Add(button);
+        }
+    }
+
+    private void OnYearChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!int.TryParse(PickerYear.SelectedItem as string, out var year) || year == day.Year || Page.IsEditing) return;
+        GoTo(new DateOnly(year, day.Month, 1));
+        // Recenter only after the combo box has committed its selection.
+        DispatcherQueue.TryEnqueue(ShowYears);
+    }
+
+    private void ShowYears()
+    {
+        // Leave room for the weeks before and after the month in the grid.
+        var first = Math.Max(2, day.Year - 10);
+        var last = Math.Min(9998, day.Year + 10);
+        PickerYear.SelectionChanged -= OnYearChanged;
+        PickerYear.ItemsSource = Enumerable.Range(first, last - first + 1).Select(year => year.ToString()).ToArray();
+        PickerYear.SelectedIndex = day.Year - first;
+        PickerYear.SelectionChanged += OnYearChanged;
+    }
+
     private void ShowTitle()
     {
         var culture = CultureInfo.CurrentCulture;
         var (start, end) = (Dates.StartOfWeek(day), Dates.StartOfWeek(day).AddDays(6));
-        PeriodTitle.Text = view != WeekItem ? day.ToString("Y", culture)
+        PeriodLabel.Text = view != WeekItem ? day.ToString("Y", culture)
             : start.Year != end.Year ? $"{start:MMMM d, yyyy} – {end:MMMM d, yyyy}"
             : start.Month != end.Month ? $"{start:MMMM d} – {end:MMMM d, yyyy}"
             : $"{start:MMMM d}–{end:d, yyyy}";
+        AutomationProperties.SetName(PeriodTitle, PeriodLabel.Text);
         Badge.Visibility = VisibleIf(view == WeekItem);
         AgendaItem.Visibility = VisibleIf(view == AgendaItem);
-        ArrangeCaption();
         WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
         var zone = Dates.Zone;
         var local = TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? found : TimeZoneInfo.Local;
@@ -207,6 +278,7 @@ public sealed partial class CalendarSection : Section
         var minutes = offset.Minutes == 0 ? "" : $":{Math.Abs(offset.Minutes):00}";
         Zone.Text = $"Times in {zone} (GMT{(offset < TimeSpan.Zero ? "−" : "+")}{Math.Abs(offset.Hours)}{minutes})";
         ToolTipService.SetToolTip(Zone, Zone.Text);
+        ArrangeCaption();
     }
 
     private double toolbarWidth;
@@ -219,26 +291,24 @@ public sealed partial class CalendarSection : Section
 
     private void ArrangeCaption()
     {
-        var narrow = toolbarWidth < 790;
-        var compactWeek = narrow && view == WeekItem;
-        // The date itself opens the menu when there is no space for a separate arrow.
-        var overlay = view == MonthItem || compactWeek;
-        Grid.SetColumn(ViewButton, overlay ? 0 : 1);
-        ViewButton.Width = overlay ? double.NaN : 24;
-        ViewButton.Tag = overlay ? "" : "chevron-down";
-        Caption.ColumnSpacing = view == MonthItem ? 4 : 8;
-        NewLabel.Visibility = VisibleIf(!narrow);
-        var separate = toolbarWidth < 640 || (narrow && view == AgendaItem);
-        Grid.SetRow(Caption, separate ? 1 : 0);
-        Grid.SetColumn(Caption, separate ? 0 : 3);
-        Grid.SetColumnSpan(Caption, separate ? 6 : 1);
-        PeriodTitle.MaxWidth = compactWeek && !separate ? 142 : double.PositiveInfinity;
-        PeriodTitle.LineHeight = compactWeek && !separate ? 28 : 0;
-        PeriodTitle.LineStackingStrategy = compactWeek && !separate
-            ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
-        PeriodTitle.TextWrapping = compactWeek && !separate ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        WeekNumber.MaxWidth = compactWeek && !separate ? 36 : double.PositiveInfinity;
-        WeekNumber.TextWrapping = TextWrapping.Wrap;
+        if (toolbarWidth == 0) return;
+        NewLabel.Visibility = VisibleIf(XamlRoot?.Size.Width >= 1024);
+        // Keep the date, week and time zone together. A range across years takes more space.
+        var available = new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity);
+        double WidthOf(FrameworkElement element)
+        {
+            element.Measure(available);
+            return element.DesiredSize.Width;
+        }
+        var navigation = WidthOf(TodayButton) + WidthOf(PreviousButton) + WidthOf(NextButton) + 3 * Toolbar.ColumnSpacing;
+        var titleSpace = toolbarWidth - navigation - WidthOf(Badge) - 2 * Caption.ColumnSpacing;
+        PeriodLabel.MaxWidth = Math.Max(100, titleSpace - PeriodTitle.Padding.Left - PeriodTitle.Padding.Right - 22);
+        var wrap = navigation + WidthOf(Caption) + Toolbar.ColumnSpacing + WidthOf(Actions) > toolbarWidth;
+        Grid.SetRow(Actions, wrap ? 1 : 0);
+        Grid.SetColumn(Actions, wrap ? 0 : 4);
+        Grid.SetColumnSpan(Actions, wrap ? 5 : 1);
+        Actions.Margin = new Thickness(0, wrap ? 8 : 0, 0, 0);
+        Grid.SetColumnSpan(Caption, wrap ? 2 : 1);
     }
 
     private void Step(int direction) => GoTo(

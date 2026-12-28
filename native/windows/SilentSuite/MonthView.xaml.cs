@@ -83,7 +83,7 @@ public sealed partial class MonthView : UserControl
 
     private Grid Week(DayEvents[] days, bool first, EventButtons buttons)
     {
-        var grid = new Grid { Style = (Style)Resources["WeekLine"], MinHeight = 90 };
+        var grid = new Grid { Style = (Style)Resources["WeekLine"], MinHeight = 104 };
         var top = first ? 58 : 41;
         var hidden = new int[7];
         for (var column = 0; column < 7; column++)
@@ -101,9 +101,8 @@ public sealed partial class MonthView : UserControl
             var date = days[column].Date;
             var caption = EventButtons.Caption(item);
             if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
-            var button = buttons.Block(item, date, EventButtons.Text(caption), 20, width > 1);
-            button.Padding = new Thickness(6, 0, 6, 0);
-            button.Margin = new Thickness(5, top + row * 28, 5 + width * 9, 0);
+            var button = buttons.Block(item, date, EventButtons.Text(caption, 11.68), 22);
+            button.Margin = new Thickness(7, top + row * 28, 7, 0);
             Grid.SetColumnSpan(button, width);
             Place(button, column);
             grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * 28 + 2);
@@ -116,10 +115,10 @@ public sealed partial class MonthView : UserControl
             var text = hidden[i] == 1 ? "+ 1 event" : $"+ {hidden[i]} events";
             var more = new Button
             {
-                Style = (Style)Application.Current.Resources["QuietButton"],
-                Content = EventButtons.Text(text, 12),
+                Style = (Style)Resources["More"],
+                Content = EventButtons.Text(text, 11.2, true),
                 MinHeight = 26,
-                Padding = new Thickness(0),
+                Padding = new Thickness(6, 2, 6, 2),
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(4, top + MaxRows * 28, 4, 0),
@@ -142,7 +141,7 @@ public sealed partial class MonthView : UserControl
     {
         var culture = CultureInfo.CurrentCulture;
         var today = date == Dates.Today;
-        var header = new StackPanel();
+        var header = new StackPanel { Opacity = date.Month == month.Month ? 1 : 0.42 };
         if (first)
         {
             header.Children.Add(new TextBlock

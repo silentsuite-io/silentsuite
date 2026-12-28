@@ -170,7 +170,43 @@ Check 'searching across dates, opening the result and hiding a calendar' {
     Wait-For 'the search to clear' { (Get-Text 'SearchBox') -eq '' -and -not (Find-Name 'No results') } | Out-Null
 }
 
-Check 'the date menu opens Agenda with the keyboard' {
+Check 'the date picker changes year and month, and Escape restores focus' {
+    $today = [DateTime]::Today
+    $year = $today.Year + 1
+    $month = $today.Month % 12 + 1
+    $chosen = [DateTime]::new($year, $month, 1)
+    Open-Month
+    (Wait-Id 'PeriodTitle').SetFocus()
+    Send '{ENTER}'
+    Assert ((Wait-Id "PickerMonth$($today.Month)").Current.ItemStatus -eq 'Selected') 'the active month'
+    Select-Item 'PickerYear' "$year"
+    Wait-For 'same month in the next year' {
+        (Find-Id 'PeriodTitle').Current.Name -eq $today.AddYears(1).ToString('Y')
+    } | Out-Null
+    (Wait-Id "PickerMonth$month").SetFocus()
+    Send '{ENTER}'
+    Wait-For 'month choice closes the picker and returns focus' {
+        -not (Find-Id 'PickerYear') -and $auto::FocusedElement.Current.AutomationId -eq 'PeriodTitle'
+    } | Out-Null
+    Assert ((Wait-Id 'PeriodTitle').Current.Name -eq $chosen.ToString('Y')) 'the chosen month and year'
+    Wait-Name "Show week of $($chosen.AddDays(14).ToString('D'))" $types::Button | Out-Null
+    Send '^2'
+    Wait-Id 'WeekNumber' | Out-Null
+    Wait-Name ($chosen.ToString('ddd d')) | Out-Null
+    $period = (Wait-Id 'PeriodTitle').Current.Name
+    (Wait-Id 'PeriodTitle').SetFocus()
+    Send '{ENTER}'
+    Assert ((Wait-Id "PickerMonth$month").Current.ItemStatus -eq 'Selected') 'the choice is retained in Week'
+    Send '{ESC}'
+    Wait-For 'Escape closes the picker and returns focus' {
+        -not (Find-Id 'PickerYear') -and $auto::FocusedElement.Current.AutomationId -eq 'PeriodTitle'
+    } | Out-Null
+    Assert ((Wait-Id 'PeriodTitle').Current.Name -eq $period) 'Escape keeps the same week'
+    Invoke-Element (Wait-Id 'TodayButton')
+    Wait-Event 'Stand-up' | Out-Null
+}
+
+Check 'the views menu opens Agenda with the keyboard' {
     Open-Month
     Assert (-not (Find-Id 'AgendaItem')) 'just Week and Month in the grid switcher'
     (Wait-Id 'ViewButton').SetFocus()
@@ -1694,7 +1730,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
         'Hide Personal', 'AccountButton'
     Send '^2'
     Wait-Name ([DateTime]::Today.AddHours(13).ToString('h:mm tt')) | Out-Null
-    Test-View 'Week' 'NewButton', 'ViewButton', 'WeekItem', 'Search events', 'Stand-up'
+    Test-View 'Week' 'NewButton', 'PeriodTitle', 'ViewButton', 'WeekItem', 'Search events', 'Stand-up'
     Open-Settings
     Test-View 'Settings' 'RemindersSwitch' | ForEach-Object { ($_ -split ', not on')[0] } # The page behind it is off.
     Close-Settings

@@ -10,8 +10,8 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Frame" Padding="12" Background="{ThemeResource surface}"
-                BorderThickness="1" BorderBrush="{ThemeResource border}" CornerRadius="8">
+            <Border x:Name="Frame" Padding="14" MinHeight="48" Background="{ThemeResource surface}"
+                BorderThickness="1" BorderBrush="{ThemeResource border}" CornerRadius="12">
               <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                   <VisualState x:Name="Normal" />

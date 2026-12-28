@@ -857,13 +857,13 @@
   <Style x:Key="Segment" TargetType="RadioButton">
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
-    <Setter Property="Height" Value="32" />
+    <Setter Property="Height" Value="40" />
     <Setter Property="UseSystemFocusVisuals" Value="True" />
     <Setter Property="FocusVisualMargin" Value="2" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="RadioButton">
-          <Border x:Name="Fill" Padding="12,0" Background="{ThemeResource surface}">
+          <Border x:Name="Fill" Padding="14,0" Background="{ThemeResource surface}">
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CheckStates">
                 <VisualState x:Name="Unchecked" />

@@ -10,39 +10,51 @@
     <KeyboardAccelerator Key="Number3" Invoked="OnAgendaKey" Modifiers="Control" />
   </local:Section.KeyboardAccelerators>
   <local:Section.Resources>
-    <Style x:Key="EventButton" TargetType="Button">
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="VerticalAlignment" Value="Top" />
-      <Setter Property="UseSystemFocusVisuals" Value="True" />
-      <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource focus-ring}" />
-      <Setter Property="FocusVisualMargin" Value="-3" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="Block" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
-                Padding="{TemplateBinding Padding}" Opacity="0.92">
-              <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup x:Name="CommonStates">
-                  <VisualState x:Name="Normal" />
-                  <VisualState x:Name="PointerOver">
-                    <VisualState.Setters>
-                      <Setter Target="Block.Opacity" Value="1" />
-                    </VisualState.Setters>
-                  </VisualState>
-                  <VisualState x:Name="Pressed">
-                    <VisualState.Setters>
-                      <Setter Target="Block.Opacity" Value="0.8" />
-                    </VisualState.Setters>
-                  </VisualState>
-                </VisualStateGroup>
-              </VisualStateManager.VisualStateGroups>
-              <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
-                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <x:Double x:Key="EventTintOpacity">0.14</x:Double>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+          <x:Double x:Key="EventTintOpacity">0.20</x:Double>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="EventButton" TargetType="Button">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource focus-ring}" />
+        <Setter Property="FocusVisualMargin" Value="-3" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="Button">
+              <Grid x:Name="Block" Background="{ThemeResource surface}" CornerRadius="6">
+                <VisualStateManager.VisualStateGroups>
+                  <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal" />
+                    <VisualState x:Name="PointerOver">
+                      <VisualState.Setters>
+                        <Setter Target="Tint.Opacity" Value="0.28" />
+                      </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Pressed">
+                      <VisualState.Setters>
+                        <Setter Target="Block.Opacity" Value="0.8" />
+                      </VisualState.Setters>
+                    </VisualState>
+                  </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+                <Border x:Name="Tint" Background="{TemplateBinding Background}" Opacity="{ThemeResource EventTintOpacity}" />
+                <Border Width="3" HorizontalAlignment="Left" Background="{TemplateBinding Background}" />
+                <ContentPresenter Content="{TemplateBinding Content}" Foreground="{ThemeResource foreground}"
+                    Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </Grid>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+    </ResourceDictionary>
   </local:Section.Resources>
   <Grid Margin="0,4,0,0" RowSpacing="12" SizeChanged="OnLayoutChanged">
     <Grid.RowDefinitions>
@@ -50,7 +62,7 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <Grid ColumnSpacing="8">
+    <Grid x:Name="Toolbar" ColumnSpacing="8">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
@@ -61,50 +73,68 @@
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <Button x:Name="TodayButton" MinHeight="34" Padding="12,0" CornerRadius="6" Click="OnToday" Content="Today">
+      <Button x:Name="TodayButton" MinHeight="40" Padding="14,0" CornerRadius="12" Click="OnToday" Content="Today">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="T" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
       <Button x:Name="PreviousButton" Grid.Column="1" AutomationProperties.Name="Previous"
-          Click="OnPrevious" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-left">
+          Click="OnPrevious" Width="40" Height="40" CornerRadius="12" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-left">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageUp" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
       <Button x:Name="NextButton" Grid.Column="2" AutomationProperties.Name="Next"
-          Click="OnNext" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-right">
+          Click="OnNext" Width="40" Height="40" CornerRadius="12" FontSize="20" Foreground="{ThemeResource muted}" Style="{StaticResource IconButton}" Tag="chevron-right">
         <Button.KeyboardAccelerators>
           <KeyboardAccelerator Key="PageDown" Modifiers="Control" />
         </Button.KeyboardAccelerators>
       </Button>
-      <Grid x:Name="Caption" Grid.Column="3" ColumnSpacing="8" VerticalAlignment="Center">
+      <Grid x:Name="Caption" Grid.Column="3" ColumnSpacing="8" VerticalAlignment="Center" HorizontalAlignment="Left">
+        <FlyoutBase.AttachedFlyout>
+          <Flyout x:Name="DatePickerFlyout" Placement="BottomEdgeAlignedRight">
+            <Flyout.FlyoutPresenterStyle>
+              <Style TargetType="FlyoutPresenter">
+                <Setter Property="Background" Value="{ThemeResource surface}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="12" />
+                <Setter Property="CornerRadius" Value="16" />
+              </Style>
+            </Flyout.FlyoutPresenterStyle>
+            <StackPanel Width="230" Spacing="12" KeyDown="OnPickerKey">
+              <ComboBox x:Name="PickerYear" HorizontalAlignment="Stretch" MinHeight="40" CornerRadius="12"
+                  Background="{ThemeResource background}" BorderBrush="{ThemeResource border}" FontWeight="Medium" />
+              <Grid x:Name="PickerMonths" ColumnSpacing="6" RowSpacing="6">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition />
+                  <ColumnDefinition />
+                  <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition />
+                  <RowDefinition />
+                  <RowDefinition />
+                  <RowDefinition />
+                </Grid.RowDefinitions>
+              </Grid>
+            </StackPanel>
+          </Flyout>
+        </FlyoutBase.AttachedFlyout>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock x:Name="PeriodTitle" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
-              AutomationProperties.LiveSetting="Polite" Style="{StaticResource SubtitleTextBlockStyle}"
-              TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-          <DropDownButton x:Name="ViewButton" HorizontalAlignment="Stretch" Style="{StaticResource TinyButton}" Tag="chevron-down"
-              AutomationProperties.Name="Calendar views" ToolTipService.ToolTip="Calendar views">
-            <DropDownButton.Flyout>
-              <MenuFlyout x:Name="ViewMenu" AutomationProperties.Name="Calendar views" Placement="Bottom">
-                <local:MenuItem x:Name="WeekChoice" Symbol="calendar-days" Text="Week" />
-                <local:MenuItem x:Name="MonthChoice" Symbol="calendar" Text="Month" />
-                <local:MenuItem x:Name="AgendaChoice" Symbol="list" Text="Agenda" />
-              </MenuFlyout>
-            </DropDownButton.Flyout>
-          </DropDownButton>
-        </Grid>
+        <Button x:Name="PeriodTitle" Style="{StaticResource QuietButton}" Padding="10,6" MinHeight="40"
+            CornerRadius="12" AutomationProperties.HeadingLevel="Level1" AutomationProperties.LiveSetting="Polite">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock x:Name="PeriodLabel" VerticalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+            <local:Icon x:Name="PickerArrow" FontSize="16" Symbol="chevron-down" Foreground="{ThemeResource muted}" />
+          </StackPanel>
+        </Button>
         <Border x:Name="Badge" Grid.Column="1" VerticalAlignment="Center" Padding="8,2"
             Background="{ThemeResource surface}" CornerRadius="6" ToolTipService.ToolTip="Calendar week">
           <TextBlock x:Name="WeekNumber" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource muted}" />
@@ -112,23 +142,35 @@
         <TextBlock x:Name="Zone" Grid.Column="2" VerticalAlignment="Center" FontSize="12"
             Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
       </Grid>
-      <Border Grid.Column="4" VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
-        <StackPanel Orientation="Horizontal">
-          <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-          <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-          <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-        </StackPanel>
-      </Border>
-      <Button x:Name="NewButton" Grid.Column="5" MinHeight="32" Padding="11,0" AutomationProperties.Name="New event"
-          Click="OnNew" Style="{StaticResource MainButton}" ToolTipService.ToolTip="New event">
-        <Button.KeyboardAccelerators>
-          <KeyboardAccelerator Key="N" Modifiers="Control" />
-        </Button.KeyboardAccelerators>
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <local:Icon FontSize="16" Symbol="plus" Foreground="White" />
-          <TextBlock x:Name="NewLabel" Text="New event" />
-        </StackPanel>
-      </Button>
+      <StackPanel x:Name="Actions" Grid.Column="4" Orientation="Horizontal" Spacing="8">
+        <Border VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="12">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+            <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+            <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+          </StackPanel>
+        </Border>
+        <DropDownButton x:Name="ViewButton" Style="{StaticResource IconButton}" Tag="ellipsis" Width="40" Height="40" CornerRadius="12"
+            AutomationProperties.Name="Calendar views" ToolTipService.ToolTip="Calendar views">
+          <DropDownButton.Flyout>
+            <MenuFlyout x:Name="ViewMenu" AutomationProperties.Name="Calendar views" Placement="Bottom">
+              <local:MenuItem x:Name="WeekChoice" Symbol="calendar-days" Text="Week" />
+              <local:MenuItem x:Name="MonthChoice" Symbol="calendar" Text="Month" />
+              <local:MenuItem x:Name="AgendaChoice" Symbol="list" Text="Agenda" />
+            </MenuFlyout>
+          </DropDownButton.Flyout>
+        </DropDownButton>
+        <Button x:Name="NewButton" MinHeight="40" CornerRadius="12" Padding="14,0" AutomationProperties.Name="New event"
+            Click="OnNew" Style="{StaticResource MainButton}" ToolTipService.ToolTip="New event">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" />
+          </Button.KeyboardAccelerators>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon FontSize="16" Symbol="plus" Foreground="White" />
+            <TextBlock x:Name="NewLabel" Text="New event" />
+          </StackPanel>
+        </Button>
+      </StackPanel>
     </Grid>
     <Grid Grid.Row="1" Margin="4,0">
       <Grid.ColumnDefinitions>
