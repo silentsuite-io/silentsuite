@@ -3,6 +3,36 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
+  <UserControl.Resources>
+    <x:String x:Key="BuildWarning">Test build. Use a test account.</x:String>
+    <!-- The eye itself indicates the toggle state. Keep the whole target clickable. -->
+    <ControlTemplate x:Key="RevealTemplate" TargetType="ToggleButton">
+      <Grid Background="Transparent">
+        <VisualStateManager.VisualStateGroups>
+          <VisualStateGroup x:Name="CommonStates">
+            <VisualState x:Name="Normal" />
+            <VisualState x:Name="PointerOver">
+              <VisualState.Setters>
+                <Setter Target="Eye.Foreground" Value="{ThemeResource foreground}" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="Pressed">
+              <VisualState.Setters>
+                <Setter Target="Eye.Opacity" Value="0.7" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="Disabled">
+              <VisualState.Setters>
+                <Setter Target="Eye.Opacity" Value="0.4" />
+              </VisualState.Setters>
+            </VisualState>
+          </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <ContentPresenter x:Name="Eye" Content="{TemplateBinding Content}" Foreground="{ThemeResource muted}"
+            HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+    </ControlTemplate>
+  </UserControl.Resources>
   <Grid>
     <Grid x:Name="Backdrop" Visibility="Collapsed" IsHitTestVisible="False"
         AutomationProperties.AccessibilityView="Raw" SizeChanged="OnBackdropSizeChanged">
@@ -37,7 +67,9 @@
       <Canvas x:Name="Marks" />
     </Grid>
     <ScrollViewer>
-      <StackPanel Width="640" Margin="0,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <StackPanel x:Name="SignInPanel" Width="640" Margin="0,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock x:Name="PageWarning" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,0,0,10"
+            Foreground="{ThemeResource danger-text}" FontSize="14" FontWeight="SemiBold" Text="{StaticResource BuildWarning}" />
         <Grid>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
             <Image Width="32" Height="32" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/SilentSuite.png" />
@@ -62,7 +94,7 @@
           <StackPanel Width="448" Spacing="10">
             <TextBlock HorizontalAlignment="Center" AutomationProperties.HeadingLevel="Level1" FontSize="20" FontWeight="SemiBold" Text="Welcome back" />
             <TextBlock HorizontalAlignment="Center" Foreground="{ThemeResource muted}" Text="Log in to your encrypted workspace" />
-            <TextBlock HorizontalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Text="Test build. Use a test account." />
+            <TextBlock x:Name="SessionWarning" HorizontalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Text="{StaticResource BuildWarning}" />
             <InfoBar x:Name="Problem" IsClosable="False" Severity="Error" />
 
             <StackPanel x:Name="PasswordStep" Spacing="16">
@@ -72,7 +104,7 @@
                   InputScope="EmailSmtpAddress"
                   IsSpellCheckEnabled="False"
                   KeyDown="OnPasswordStepKey" />
-              <Grid Margin="0,16,0,16">
+              <Grid x:Name="PasswordRow" Margin="0,16,0,16">
                 <PasswordBox x:Name="PasswordField" PasswordRevealMode="Hidden" Header="Password"
                     Padding="10,5,48,5" KeyDown="OnPasswordStepKey" />
                 <ToggleButton x:Name="RevealPassword" Width="48" Height="32" Padding="0"
@@ -148,7 +180,7 @@
                   Click="OnBack"
                   Content="Back" />
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+            <StackPanel x:Name="SignUpRow" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
               <TextBlock Text="Don't have an account?" Foreground="{ThemeResource muted}" VerticalAlignment="Center" />
               <HyperlinkButton x:Name="SignUpLink" Content="Sign up" Padding="0" NavigateUri="https://app.silentsuite.io/signup" />
             </StackPanel>

@@ -91,7 +91,9 @@ function Take-SignIn {
     }
     (Wait-Id 'PasswordField').SetFocus()
     Send 'Sample only'
-    Toggle-Element (Wait-Id 'RevealPassword')
+    # Pointer activation avoids the keyboard tooltip over the recovery link.
+    $eye = (Wait-Id 'RevealPassword').Current.BoundingRectangle
+    [Native]::Click($eye.X + $eye.Width / 2, $eye.Y + $eye.Height / 2)
     Wait-Name 'Hide password' | Out-Null
     Take 'signin-reveal'
     Toggle-Element (Wait-Id 'RevealPassword')

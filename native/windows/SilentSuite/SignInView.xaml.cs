@@ -71,7 +71,27 @@ public sealed partial class SignInView : UserControl
             NameField.Text = ended.Username;
             if (!ended.Hosted) (OwnServer.IsChecked, ServerField.Text) = (true, ended.ServerUrl);
         }
-        else AutomationProperties.SetName(ServerField, "Own server URL");
+        else
+        {
+            AutomationProperties.SetName(ServerField, "Own server URL");
+            NameField.Header = "Email address";
+            PageWarning.Visibility = Visibility.Visible;
+            SessionWarning.Visibility = Visibility.Collapsed;
+            // Balance the warning above the logo while keeping it scrollable on short screens.
+            SignInPanel.Margin = new Thickness(0, 12, 0, 42);
+            PasswordStep.Margin = new Thickness(0, 10, 0, 0);
+            PasswordRow.Margin = new Thickness(0, 24, 0, 24);
+            SignUpRow.Margin = new Thickness(0, 8, 0, 0);
+            PasswordField.Padding = new Thickness(11, 8, 48, 5);
+            RevealPassword.Template = (ControlTemplate)Resources["RevealTemplate"];
+            RevealPassword.UseSystemFocusVisuals = true;
+            RevealPassword.Margin = new Thickness(0, 0, 0, 3);
+            SizeChanged += (_, e) =>
+            {
+                var size = e.NewSize.Width <= 768 ? 16 : 14;
+                NameField.FontSize = PasswordField.FontSize = ServerField.FontSize = CodeField.FontSize = size;
+            };
+        }
         Control first = ended is null ? NameField : PasswordField;
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
     }
@@ -245,6 +265,7 @@ public sealed partial class SignInView : UserControl
         ServerField.Visibility = VisibleIf(own);
         if (AdvancedSettings.Visibility == Visibility.Collapsed) return;
 
+        NameField.Header = own ? "Email or username" : "Email address";
         ServerChevron.Symbol = own ? "chevron-down" : "chevron-right";
         ServerAction.Text = own ? "Use SilentSuite instead" : "Advanced Settings";
         AutomationProperties.SetName(AdvancedSettings, ServerAction.Text);
