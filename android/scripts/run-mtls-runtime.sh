@@ -63,6 +63,10 @@ run_test() {  # result file, class, instrumentation arguments
   fi
 }
 
+# Written while the tests run: an emulator that dies takes its log buffer with it.
+adb logcat > "${out}/logcat.txt" 2>/dev/null &
+logcat=$!
+
 failed=0
 run_test instrumentation io.silentsuite.sync.mtls.MtlsRuntimeTest -e mtlsServer https://localhost:8443/ || failed=1
 
@@ -79,10 +83,13 @@ if [[ "${failed}" -eq 0 ]]; then
     && adb reverse tcp:8444 tcp:8444 && web_step signOut || failed=1
 fi
 
-for shot in $(adb shell run-as "${package}" ls files/mtls-screenshots 2>/dev/null | tr -d '\r'); do
-  adb exec-out run-as "${package}" cat "files/mtls-screenshots/${shot}" > "${out}/${shot}" || true
+# Every adb call waits for a device, so without a limit a dead emulator would use up the job's time.
+kill "${logcat}" 2>/dev/null || true
+for shot in $(timeout 60s adb shell run-as "${package}" ls files/mtls-screenshots 2>/dev/null | tr -d '\r'); do
+  timeout 60s adb exec-out run-as "${package}" cat "files/mtls-screenshots/${shot}" > "${out}/${shot}" || true
 done
 if [[ "${failed}" -ne 0 ]]; then
-  adb logcat -d > "${out}/logcat.txt" || true
+  adb devices || true
   exit 1
 fi
+rm -f "${out}/logcat.txt"
