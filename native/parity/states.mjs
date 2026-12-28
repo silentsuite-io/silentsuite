@@ -327,20 +327,6 @@ export const signedIn = [
 
   // Settings
   ...settings,
-  ...[false, true].map(calendar => ({
-    name: calendar ? 'settings-import-guide-calendar' : 'settings-import-guide',
-    path: '/settings/import', what: calendar ? 'Import a Google calendar from a file' : 'Choose an import source',
-    open: async page => {
-      await button(page, 'Guide me through importing my data').click()
-      await page.getByRole('heading', { name: 'Where is your calendar now?' }).waitFor()
-      if (calendar) {
-        await button(page, 'Google').click()
-        await page.getByRole('heading', { name: 'Import your calendar', exact: true }).waitFor()
-        await button(page, 'Skip to contacts').waitFor()
-      }
-    },
-    after: page => button(page, 'Not now').click(),
-  })),
   { name: 'settings-sharing-all', path: '/settings/sharing', what: 'Sharing with the ones that are not shared', whole: true,
     open: page => button(main(page), /^Not shared/).click() },
   { name: 'settings-sharing-new', path: '/settings/sharing', what: 'Share something', open: page => button(main(page), 'Share').click() },
@@ -382,7 +368,7 @@ export const signedIn = [
       await page.getByLabel('View name').fill('Two weeks')
       await page.getByLabel('Number of days').fill('14')
       await button(page, 'Add view').click()
-      await sidebar(page).getByRole('link', { name: 'Calendar' }).click()
+      await sidebar(page).getByRole('link', { name: 'Calendar', exact: true }).click()
       await main(page).getByRole('combobox', { name: 'Custom calendar views' }).locator('visible=true').selectOption({ label: 'Two weeks' })
     } },
   { name: 'experimental-views', path: '/settings/extras', what: 'Settings for the views of the user', whole: true,
@@ -390,7 +376,7 @@ export const signedIn = [
   { name: 'experimental-planning', path: '/settings/extras', what: 'Tasks beside the week',
     open: async page => {
       await page.locator('#enable-planning').check()
-      await sidebar(page).getByRole('link', { name: 'Calendar' }).click()
+      await sidebar(page).getByRole('link', { name: 'Calendar', exact: true }).click()
       await button(page, 'Show tasks sidebar').click()
     } },
   { name: 'experimental-planning-place', path: '/calendar', what: 'Place a task in the week',
@@ -398,4 +384,19 @@ export const signedIn = [
   { name: 'experimental-planning-closed', path: '/calendar', what: 'The tasks beside the week closed',
     open: page => button(page, 'Hide tasks sidebar').click() },
   { name: 'experimental-planning-settings', path: '/settings/extras', what: 'Settings for the tasks beside the week', whole: true },
+  // Dismissing the guide adds a resume link to the sidebar. Capture it last.
+  ...[false, true].map(calendar => ({
+    name: calendar ? 'settings-import-guide-calendar' : 'settings-import-guide',
+    path: '/settings/import', what: calendar ? 'Import a Google calendar from a file' : 'Choose an import source',
+    open: async page => {
+      await button(page, 'Guide me through importing my data').click()
+      await page.getByRole('heading', { name: 'Where is your calendar now?' }).waitFor()
+      if (calendar) {
+        await button(page, 'Google').click()
+        await page.getByRole('heading', { name: 'Import your calendar', exact: true }).waitFor()
+        await button(page, 'Skip to contacts').waitFor()
+      }
+    },
+    after: page => button(page, 'Not now').click(),
+  })),
 ]
