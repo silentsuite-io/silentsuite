@@ -585,7 +585,8 @@ impl FakeAccount {
         }
         self.forget();
         self.fill()?;
-        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "welcome") {
+        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "welcome")
+        {
             self.items.clear();
             self.calendars.truncate(1);
             self.task_lists.truncate(1);
