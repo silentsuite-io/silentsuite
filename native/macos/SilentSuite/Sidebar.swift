@@ -273,6 +273,20 @@ private struct ListRow: View {
         editing.allowed(model) && editing.field == nil && controls?.canEdit == true && controls?.deleteBlock != .generated
     }
 
+    private var canCreateNote: Bool {
+        state.area == .notes && list.canWrite && model.allowsNoteWrites && !model.hasEnded
+    }
+
+    private func createNote() {
+        guard canCreateNote, model.listChoices.ready, editing.field == nil, state.editor == nil,
+              !state.isSigningInAgain, !state.isAskingToQuit, !model.preferences.signingOut,
+              model.notebooks.contains(where: { $0.id == list.id && $0.canWrite }) else { return }
+        model.listChoices.show(list.id, true, in: .notes, model: model)
+        if state.notebook != nil { state.notebook = list.id }
+        guard state.writableNotebooks(model).contains(where: { $0.id == list.id }) else { return }
+        state.editor = .newNote(notebookID: list.id)
+    }
+
     private var hint: LocalizedStringResource? {
         switch controls?.deleteBlock {
         case .lastOne: words.another
@@ -331,6 +345,11 @@ private struct ListRow: View {
                         .accessibilityLabel(Text(words.theDefault))
                 }
                 Spacer(minLength: 0)
+                if canCreateNote {
+                    IconButton(icon: .plus, name: "Create note in \(list.name)", kind: .tiny, size: 14, box: 24,
+                               action: createNote)
+                        .disabled(editing.field != nil || !model.listChoices.ready || state.editor != nil)
+                }
                 MenuButton(name: "Open \(list.name) actions", width: 176, isSmall: true,
                            hint: hint,
                            around: (frame, id)) { items } label: {
@@ -339,7 +358,7 @@ private struct ListRow: View {
                     .buttonStyle(IconFace(kind: .tiny))
                     .accessibilityLabel("Open \(list.name) actions")
             }
-            .frame(width: 40, height: 20)
+            .frame(width: canCreateNote ? (isDefault ? 64 : 48) : 40, height: 20)
         }
         .padding(4)
         .background(layers.isOpen(id) ? Look.border.opacity(0.5) : isHovered ? Look.background : .clear,

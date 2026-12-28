@@ -133,6 +133,19 @@ final class NoteTests: AppTestCase {
         XCTAssertFalse(picker.exists)
     }
 
+    func testNewNoteFromAnotherNotebookInSidebar() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
+        app.buttons["Personal Notes"].firstMatch.click()
+        app.buttons["Create note in Work"].click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["note-notebook"].value as? String, "Work")
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
+    }
+
     func testNewNoteInNotebookByKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()
