@@ -1180,7 +1180,7 @@ function ContactDetail({
   const deleteConfirmDialog = confirmDelete && typeof document !== 'undefined' ? createPortal(
     <ConfirmDialog
       title={ct('deleteConfirmTitle')}
-      message={ct('deleteConfirmMessage', { name: contact.displayName })}
+      message={ct(isAndroidBundle ? 'deleteConfirmMessageApp' : 'deleteConfirmMessage', { name: contact.displayName })}
       confirmLabel={ct('deleteContact')}
       onConfirm={handleDeleteConfirmed}
       onCancel={() => setConfirmDelete(false)}

@@ -5,6 +5,9 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 import { AndroidImportGuide, CollectionImport } from '../android-import-guide'
 
+const replace = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
+
 const id = 'a525d941-3a65-45df-9298-6285e807c280'
 const page = {
   id, free: true, phoneOnly: 0, more: false, targets: ['Personal'],
@@ -28,10 +31,31 @@ function mount(autoStart = true) {
 
 afterEach(() => {
   cleanup()
+  replace.mockClear()
   vi.useRealTimers()
 })
 
 describe('Android import guide', () => {
+  it('ends in the app after signup and offers Done once a step is ticked', () => {
+    mount()
+    click('From an account on this phone')
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    click('Your Android apps')
+    click('Mark as done')
+    expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+    click('Done')
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/calendar/')
+  })
+
+  it('stays in Settings when it was opened there', () => {
+    mount(false)
+    click('Get started')
+    click('Not now')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['Import tasks · ICS / Todoist CSV', 'tasks'],
     ['Import calendars · ICS', 'calendar'],

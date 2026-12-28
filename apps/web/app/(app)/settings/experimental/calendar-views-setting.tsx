@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { Button, Input } from '@silentsuite/ui'
 import { useCalendarViews } from '@/app/hooks/use-calendar-views'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
@@ -30,7 +31,7 @@ export function CalendarViewsSetting() {
           checked={enabled} disabled={!fingerprint}
           onChange={() => setFailed(!save({ enabled: !enabled, views }))} />
       </label>
-      <p className="text-sm text-[rgb(var(--muted))]">{t('description')}</p>
+      <p className="text-sm text-[rgb(var(--muted))]">{t(isAndroidBundle ? 'descriptionApp' : 'description')}</p>
       {enabled && (
         <>
           {views.map(view => (

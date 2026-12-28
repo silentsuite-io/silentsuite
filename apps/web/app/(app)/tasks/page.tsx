@@ -858,23 +858,23 @@ function TaskDialog({
             />
 
             {/* Dates */}
-            <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
+            <div className="grid gap-3">
               <label className="flex items-center gap-3">
                 <span className="sr-only">{tp('startDate')}</span>
                 <div className="flex flex-1 items-center gap-2">
-                  <span className="text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
+                  <span className="min-w-12 text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
                   <TaskDateInput
                     value={startDate}
                     onChange={setStartDate}
                     aria-label={tp('startDate')}
-                    containerClassName="flex-1"
+                    containerClassName="flex-1 basis-48"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
               </label>
               <div className="flex items-center gap-3">
-                <div className="flex flex-1 items-center gap-2">
-                  <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
+                <div className="flex flex-1 flex-wrap items-center gap-2">
+                  <span className="min-w-12 text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
                     value={dueDate}
                     onChange={(day) => {
@@ -883,7 +883,7 @@ function TaskDialog({
                       if (day === '') setDueTime((time) => time ?? '')
                     }}
                     aria-label={tp('dueDate')}
-                    containerClassName="flex-1"
+                    containerClassName="flex-1 basis-48"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   {showTime && (

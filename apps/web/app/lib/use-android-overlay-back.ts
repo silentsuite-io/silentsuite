@@ -8,6 +8,7 @@ const openOverlays = new Map<string, () => boolean>()
 let entries: string[] = []
 let restoringHistory = false
 let updateScheduled = false
+let afterEntries: (() => void) | undefined
 
 function onPopState(event: PopStateEvent) {
   if (!isAndroidBundle) return
@@ -55,7 +56,19 @@ function scheduleHistoryUpdate() {
       entries = [...entries, id]
       window.history.pushState({ ...window.history.state, [HISTORY_KEY]: entries }, '')
     }
+    if (afterEntries && !entries.length) {
+      const run = afterEntries
+      afterEntries = undefined
+      run()
+    }
   })
+}
+
+/** Open another page once the closing overlays' entries are gone, so it is not rewound with them. */
+export function afterAndroidOverlays(run: () => void) {
+  if (!isAndroidBundle) return run()
+  afterEntries = run
+  scheduleHistoryUpdate()
 }
 
 /**

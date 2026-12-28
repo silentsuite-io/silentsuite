@@ -1119,8 +1119,8 @@ describe('EventDialog details fit narrow screens', () => {
     expect(labelsCell.querySelector('svg[class*="lucide-tag"]'), 'labels field icon').not.toBeNull()
     expect(within(labelsCell).getAllByRole('textbox').length).toBeGreaterThan(0)
 
-    // Two columns from sm stay as they are.
-    expect(grid.className).toContain('sm:grid-cols-[minmax(0,1fr)_auto]')
+    // Equal columns from sm keep the location readable with large text.
+    expect(grid.className).toContain('sm:grid-cols-2')
     // Below sm the single column is explicit and may shrink to the card width.
     expect(grid.className).toMatch(/(^|\s)(grid-cols-1|grid-cols-\[minmax\(0,1fr\)\])(\s|$)/)
   })

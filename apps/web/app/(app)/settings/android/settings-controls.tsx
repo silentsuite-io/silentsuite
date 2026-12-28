@@ -120,6 +120,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const transfer = useTranslations('AndroidTransfers')
+  const tExperiments = useTranslations('Experiments')
   const importHelp = useTranslations('AndroidImportGuide')
   const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
@@ -638,11 +639,11 @@ export function AndroidSettingsControls({ topic, plan }: {
                 onClick={open({ operation: 'exportData', args: { type } })} />
             ))}
           </Group>
-          {missing.length > 0 && <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}</p>}
+          {missing.length > 0 && <p className="px-4 text-xs text-[rgb(var(--muted))]">{!transfers.ready.length ? transfer('needsSync') : transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}</p>}
           {missing.length > 0 && <Row label={importHelp('settings')} href="/settings/android/#system-sync" />}
-          <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('warning')}</p>
+          {transfers.ready.length > 0 && <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('warning')}</p>}
         </div>
-        <Group label={transfer('collections')}>
+        {transfers.collections.length > 0 && <Group label={transfer('collections')}>
           {transfers.collections.map(({ uid, name, type, writable }) => (
             <div key={uid} role="group" aria-label={name || transfer('unnamed')}>
               <NoticeRow action={<>
@@ -657,7 +658,7 @@ export function AndroidSettingsControls({ topic, plan }: {
               </NoticeRow>
             </div>
           ))}
-        </Group>
+        </Group>}
         {(transfers.offset > 0 || transfers.more) && (
           <div className="flex justify-between px-2 text-sm">
             {transfers.offset > 0 && <TextButton onClick={page(transfers.offset - 6)}>{transfer('previous')}</TextButton>}
@@ -762,7 +763,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <SwitchRow label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null}
             describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
-          {free && <NoticeRow><PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt></NoticeRow>}
+          {free && <NoticeRow><PremiumPrompt>{tExperiments('birthdaysPremium')}</PremiumPrompt></NoticeRow>}
           {birthdays?.blockedBy && (
             <div className="px-4 py-2 text-sm">
               <p id="birthdays-contacts-reason" role="status" className="text-[rgb(var(--muted))]">{tBirthdays(birthdays.blockedBy)}</p>
@@ -826,7 +827,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}
             disabled={busy || device?.appLanguage === undefined} options={androidAppLanguages}
-            labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch' }}
+            labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch', it: 'Italiano' }}
             onChange={language => void run({ operation: 'setAppLanguage', args: { language } })} />
           <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
         </Group>

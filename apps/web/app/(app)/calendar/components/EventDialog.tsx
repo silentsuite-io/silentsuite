@@ -1608,7 +1608,7 @@ export function EventDialog({
                   className={`w-full ${fieldClass} text-base font-medium ${disabledClass}`}
                 />
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
                   <div className="flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5">
                     <MapPin className={iconClass} />
                     <input
