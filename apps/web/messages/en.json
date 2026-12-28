@@ -1044,6 +1044,7 @@
     "distrustSystemCertificates": "Distrust system certificates",
     "resetCertificates": "Reset trusted certificates",
     "logToFile": "Log to file",
+    "shareLog": "Share log",
     "verboseLogging": "Verbose logging",
     "schedulingDiagnostics": "Sync diagnostics",
     "reportFailure": "Report this failure · {service}",

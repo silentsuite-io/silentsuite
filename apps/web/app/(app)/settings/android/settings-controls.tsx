@@ -733,6 +733,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       <>
         <Group>
           <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
+          {device?.logToFile && <Row label={t('shareLog')} onClick={open({ operation: 'shareLog', args: {} })} />}
           <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
           <Row label={t('debugInfo')} onClick={showReport('debug')} />
           <Row label={t('schedulingDiagnostics')} onClick={showReport('scheduling')} />

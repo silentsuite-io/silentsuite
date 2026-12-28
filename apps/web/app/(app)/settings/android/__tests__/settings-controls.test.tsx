@@ -812,6 +812,21 @@ describe('Android Settings', () => {
     expect(bridge.commands.at(-1)?.args).toMatchObject({ preview, action: 'email', kind: 'feature', email: '', include: false })
   })
 
+  it('shares the log only while it is written', async () => {
+    let logToFile = false
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
+        : command.operation === 'readAccountSettings' ? account : null }))
+    install(bridge)
+    renderSettings('diagnostics')
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
+    expect(screen.queryByRole('button', { name: 'Share log' })).toBeNull()
+    logToFile = true
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Share log' }))
+    await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'shareLog', args: {} })))
+  })
+
   it.each([['Debug info', 'debug'], ['Sync diagnostics', 'scheduling']])('previews %s before sharing only its native snapshot', async (label, scope) => {
     const bridge = installReports()
     renderSettings('diagnostics')

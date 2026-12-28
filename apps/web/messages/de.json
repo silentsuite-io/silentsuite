@@ -1044,6 +1044,7 @@
     "distrustSystemCertificates": "Systemzertifikaten nicht vertrauen",
     "resetCertificates": "Vertrauenswürdige Zertifikate zurücksetzen",
     "logToFile": "In Datei protokollieren",
+    "shareLog": "Protokoll teilen",
     "verboseLogging": "Ausführliche Protokollierung",
     "schedulingDiagnostics": "Sync-Diagnose",
     "reportFailure": "Diesen Fehler melden · {service}",

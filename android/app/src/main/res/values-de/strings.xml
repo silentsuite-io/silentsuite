@@ -96,6 +96,7 @@
     <string name="app_settings_log_to_external_storage_off">Aktivieren, um Protokollmeldungen in einer Datei zu speichern</string>
     <string name="app_settings_log_verbose">Ausführliche Protokollierung</string>
     <string name="app_settings_log_verbose_summary">Ausführliche Protokolle können private Informationen enthalten</string>
+    <string name="app_settings_share_log">Protokoll teilen</string>
     <string name="app_settings_show_debug_info">Debug-Informationen anzeigen</string>
     <string name="app_settings_show_debug_info_details">Software- und Konfigurationsdetails ansehen oder teilen</string>
     <string name="app_settings_scheduling_diagnostics">Diagnose der Synchronisierungsplanung</string>

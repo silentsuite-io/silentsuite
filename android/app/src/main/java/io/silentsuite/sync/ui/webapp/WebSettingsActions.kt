@@ -40,6 +40,7 @@ import io.silentsuite.sync.birthdays.BirthdayMaintenance
 import io.silentsuite.sync.birthdays.BirthdayReconciler
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.ReplicaStatus
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -965,6 +966,7 @@ internal class WebSettingsActions(
                         else R.string.app_settings_log_to_external_storage_on)) {
                         storeBoolean(prefs, AppPreferences.KEY_LOG_TO_FILE, request.enabled)
                     }
+                Operation.shareLog -> done(Logger.shareIntent(activity)?.let(::open) == true)
                 WebSettingsProtocol.Operation.setVerboseLogging ->
                     confirmDevice(R.string.app_settings_log_verbose, activity.getString(
                         if (request.enabled) R.string.app_settings_log_verbose_summary

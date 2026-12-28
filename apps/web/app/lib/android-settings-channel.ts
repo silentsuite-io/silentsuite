@@ -117,6 +117,7 @@ export interface AndroidSettingsArgs {
   resetCertificates: NoArgs
   setLogToFile: { enabled: boolean }
   setVerboseLogging: { enabled: boolean }
+  shareLog: NoArgs
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
   readSignOutCount: NoArgs

@@ -60,6 +60,7 @@ internal object WebSettingsProtocol {
         readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
         emailEventGuests(Shape.ENTRY_ITEM),
+        shareLog,
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 

@@ -1044,6 +1044,7 @@
     "distrustSystemCertificates": "Non considerare attendibili i certificati di sistema",
     "resetCertificates": "Reimposta i certificati attendibili",
     "logToFile": "Salva i log in un file",
+    "shareLog": "Condividi log",
     "verboseLogging": "Log dettagliati",
     "schedulingDiagnostics": "Diagnostica sync",
     "reportFailure": "Segnala questo errore · {service}",

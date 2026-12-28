@@ -67,6 +67,8 @@ import kotlinx.coroutines.withContext
  * another account goes through its own setup, recovery and home routing.
  */
 class WebRecoveryActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     private lateinit var row: ExactAccountIdentity
     private lateinit var reason: WebHome.RecoveryReason
     private lateinit var retry: MaterialButton
