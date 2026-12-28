@@ -159,12 +159,42 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "server-offline")
 
+        // Turning the copy off keeps this session readable. On the next offline
+        // launch only the queue survives, so an empty list would be misleading.
+        openExperimental(app)
+        setOfflineCopy(false, in: app)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        let reconnect = text("Reconnect to load your data.", in: app)
+        XCTAssertTrue(reconnect.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Try Again"].isHittable)
+        XCTAssertTrue(text("1 pending", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Check Again"].isHittable)
+        screenshot(app, "server-offline-copy-off")
+        for (area, empty) in [("Tasks", "No Tasks"), ("Contacts", "No Contacts"), ("Notes", "No notes yet")] {
+            app.buttons[area].click()
+            XCTAssertTrue(app.buttons[area].isSelected)
+            XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
+            XCTAssertFalse(text(empty, in: app).exists)
+        }
+        openExperimental(app)
+        let toggle = app.checkBoxes["offline-copy"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertTrue(toggle.isEnabled)
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+        XCTAssertFalse(reconnect.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
+
         // It is sent without being asked for. At the end test/run.mjs looks whether it is there once.
         app.terminate()
         app.launchEnvironment["HTTPS_PROXY"] = nil
         app.launch()
         XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 60), app.debugDescription)
+        XCTAssertFalse(reconnect.exists)
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }

@@ -24,7 +24,7 @@ struct OfflineCopySetting: View {
             }
             Text("Save an encrypted copy on this Mac. Anyone who can open the app can read your data. Offline data may be out of date. Signing out removes the copy.")
                 .paragraph(.sm).foregroundStyle(Look.muted)
-            Text("Turning this off removes the saved copy of synced records. For remembered accounts, this Mac keeps unsent changes and tracks which reminders it has already checked.")
+            Text("Turning this off removes the saved copy. You’ll need to reconnect to load your data after restarting the app. For remembered accounts, this Mac keeps unsent changes and tracks which reminders it has already checked.")
                 .paragraph(.sm).foregroundStyle(Look.muted)
             if account.hosted {
                 Text("Connect at least once every seven days to verify your account and keep access to offline data.")

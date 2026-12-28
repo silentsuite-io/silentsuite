@@ -117,6 +117,18 @@ final class TaskTests: AppTestCase {
         XCTAssertFalse(app.buttons["save-task-changes"].exists)
     }
 
+    func testFirstSyncKeepsQuickEntryDraft() {
+        let app = launchTasks()
+        let input = app.textFields["quick-task"]
+        type("Unfinished task", into: input)
+        let sync = app.buttons["Sync now"]
+        sync.click()
+        let finished = NSPredicate(format: "value BEGINSWITH %@", "Synced ")
+        wait(for: [expectation(for: finished, evaluatedWith: sync)], timeout: 10)
+        XCTAssertEqual(input.value as? String, "Unfinished task")
+        XCTAssertTrue(app.buttons["Add"].isEnabled)
+    }
+
     func testQuickAddAndRowActions() {
         let app = launchTasks()
         let input = app.textFields["quick-task"]

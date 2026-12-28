@@ -10,10 +10,12 @@ struct CalendarWindow: View {
     @State private var pickingDate = false
     @FocusState private var titleFocused: Bool
     @FocusState private var skipFocused: Bool
+    @FocusState private var retryFocused: Bool
     @FocusState private var contentFocused: Bool
 
     var body: some View {
         let editingInPlace = state.editingInPlace
+        let waiting = waitingForData
         HStack(spacing: 0) {
             Button("Skip to content", action: skipToContent)
                 .buttonStyle(WebButton(kind: .main))
@@ -39,20 +41,39 @@ struct CalendarWindow: View {
                     .focusSection()
                     .disabled(editingInPlace)
                 if !editingInPlace { AccessBar(model: model, state: state) }
-                PageTools(model: model, state: state, contentFocused: $contentFocused,
-                          titleFocused: $titleFocused, navigationFrame: $navigationFrame, pickingDate: $pickingDate)
-                    .disabled(state.editingTaskRow)
-                page
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay {
-                        if model.isLocked && !editingInPlace {
-                            EmptyPage(.wifiOff, "No Connection", "Connect to the internet to see your data.") {
-                                Button("Try Again") { Task { try? await model.client.syncNow() } }
+                // Keep the tools and page mounted so a sync transition cannot discard
+                // a quick-entry draft or interrupt loading the notebooks.
+                VStack(spacing: 0) {
+                    PageTools(model: model, state: state, contentFocused: $contentFocused,
+                              titleFocused: $titleFocused, navigationFrame: $navigationFrame, pickingDate: $pickingDate)
+                        .disabled(state.editingTaskRow)
+                    page
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay {
+                            if model.isLocked && !editingInPlace {
+                                EmptyPage(.wifiOff, "No Connection", "Connect to the internet to see your data.") {
+                                    Button("Try Again") { Task { try? await model.client.syncNow() } }
+                                }
+                            } else if hasFailed && !state.editingTaskRow {
+                                EmptyPage(.triangleAlert, "Could Not Load Your Data")
                             }
-                        } else if hasFailed && !state.editingTaskRow {
-                            EmptyPage(.triangleAlert, "Could Not Load Your Data")
+                        }
+                }
+                .disabled(waiting)
+                .allowsHitTesting(!waiting)
+                .accessibilityHidden(waiting)
+                .overlay {
+                    if waiting && model.sync?.phase == .syncing {
+                        ProgressView("Loading your data…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Look.background)
+                    } else if waiting {
+                        EmptyPage(.wifiOff, "You’re offline", "Reconnect to load your data.") {
+                            Button("Try Again") { Task { try? await model.client.syncNow() } }
+                                .focused($retryFocused)
                         }
                     }
+                }
             }
         }
         .background(ScrollBars(page: state.area))
@@ -97,7 +118,25 @@ struct CalendarWindow: View {
         let zone: String
     }
 
+    private var waitingForData: Bool {
+        guard let sync = model.sync, sync.lastSynced == nil, sync.phase == .offline || sync.phase == .syncing,
+              !model.isLocked, !model.hasEnded, !state.editingInPlace else { return false }
+        // A copy enabled before the first sync can also be incomplete. Never
+        // cover collections already available from a partial sync.
+        switch state.area {
+        case .calendar: return model.calendars.isEmpty
+        case .tasks: return model.taskLists.isEmpty
+        case .contacts: return model.addressBooks.isEmpty
+        case .notes: return model.notebooks.isEmpty
+        case .admin, .settings: return false
+        }
+    }
+
     private func skipToContent() {
+        if waitingForData {
+            retryFocused = true
+            return
+        }
         switch state.area {
         case .tasks, .contacts, .notes: state.searchRequests += 1
         default: contentFocused = true
