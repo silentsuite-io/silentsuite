@@ -106,14 +106,18 @@ class DebugInfoActivity : BaseActivity() {
         fun generateReport(extras: Bundle?) {
             viewModelScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    if (extras?.getBoolean(KEY_SCHEDULING_ONLY) == true) SchedulingDiagnostics.report(getApplication<Application>()) else buildReport(extras)
+                    if (extras?.getBoolean(KEY_SCHEDULING_ONLY) == true)
+                        SchedulingDiagnostics.report(getApplication<Application>())
+                    else ReportBuilder(getApplication()).buildReport(extras)
                 }
                 reportData.value = result
             }
         }
+    }
 
+    internal class ReportBuilder(private val context: Application) {
         @SuppressLint("MissingPermission")
-        private fun buildReport(extras: Bundle?): String {
+        fun buildReport(extras: Bundle?): String {
             var throwable: Throwable? = null
             var logs: String? = null
             var account: Account? = null
@@ -123,10 +127,9 @@ class DebugInfoActivity : BaseActivity() {
                 throwable = extras.getSerializable(KEY_THROWABLE) as Throwable?
                 logs = extras.getString(KEY_LOGS)
                 account = extras.getParcelable(KEY_ACCOUNT)
-                phase = if (extras.containsKey(KEY_PHASE)) getApplication<Application>().getString(extras.getInt(KEY_PHASE)) else null
+                phase = if (extras.containsKey(KEY_PHASE)) context.getString(extras.getInt(KEY_PHASE)) else null
             }
 
-            val context = getApplication<Application>()
             val report = StringBuilder("--- BEGIN DEBUG INFO ---\n")
 
             // begin with most specific information

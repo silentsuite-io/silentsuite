@@ -11,16 +11,24 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.syncadapter.requestSync
+import io.silentsuite.sync.ui.notes.SensitiveClip
 import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
@@ -44,6 +52,7 @@ class WebRecoveryActivity : BaseActivity() {
     private lateinit var row: ExactAccountIdentity
     private lateinit var reason: WebHome.RecoveryReason
     private lateinit var retry: MaterialButton
+    private var preview: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,10 +79,41 @@ class WebRecoveryActivity : BaseActivity() {
             }
         }
         findViewById<View>(R.id.web_recovery_update).setOnClickListener { openWebViewStore() }
-        findViewById<View>(R.id.web_recovery_report).setOnClickListener {
-            val report = DebugInfoActivity.newIntent(this)
-            if (reason != WebHome.RecoveryReason.SIGN_IN) report.putExtra(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)
-            startActivity(report)
+        findViewById<View>(R.id.web_recovery_sync).setOnClickListener {
+            if (!canRetry()) return@setOnClickListener
+            val account = Account(row.name, row.type)
+            val requested = runCatching {
+                val sync = SystemSyncPolicy(this).read(account, row.creationId)
+                if (sync?.readable != true || !canRetry()) return@runCatching false
+                // The normal manual path respects Android modes and native Notes ownership.
+                requestSync(applicationContext, account, forceCollectionRefresh = true)
+                true
+            }.getOrDefault(false)
+            findViewById<TextView>(R.id.web_recovery_sync_status).apply {
+                setText(if (requested) R.string.web_recovery_sync_requested else R.string.web_recovery_sync_failed)
+                visibility = View.VISIBLE
+            }
+        }
+        findViewById<View>(R.id.web_recovery_report).setOnClickListener { button ->
+            if (!canRetry() || preview != null) return@setOnClickListener
+            button.isEnabled = false
+            val extras = Bundle().apply {
+                if (reason != WebHome.RecoveryReason.SIGN_IN)
+                    putString(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)
+            }
+            lifecycleScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching { DebugInfoActivity.ReportBuilder(application).buildReport(extras) }.getOrNull()
+                }
+                lifecycle.withResumed {
+                    button.isEnabled = true
+                    if (canRetry()) {
+                        if (text == null) Toast.makeText(this@WebRecoveryActivity,
+                            R.string.web_recovery_report_failed, Toast.LENGTH_LONG).show()
+                        else showReport(text)
+                    }
+                }
+            }
         }
         findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener {
             if (!canRetry()) return@setOnClickListener
@@ -101,6 +141,38 @@ class WebRecoveryActivity : BaseActivity() {
             }
             findViewById<View>(R.id.web_recovery_unsent).visibility = if (unsent) View.VISIBLE else View.GONE
         }
+    }
+
+    private fun showReport(text: String) {
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.debug_info_title)
+            .setMessage(getString(R.string.debug_info_more_data_shared) + "\n\n" + text)
+            .setNeutralButton(R.string.startup_report_copy, null)
+            .setPositiveButton(R.string.startup_report_share, null)
+            .setNegativeButton(R.string.startup_report_close, null)
+            .show()
+        preview = dialog
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        dialog.setOnDismissListener { preview = null }
+        // Both actions use the exact redacted snapshot on screen, even after returning from the chooser.
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
+            if (canRetry() && SensitiveClip.copy(this, getString(R.string.debug_info_title), text))
+                Toast.makeText(this, R.string.startup_report_copied, Toast.LENGTH_SHORT).show()
+        }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            if (!canRetry()) return@setOnClickListener
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            try {
+                startActivity(Intent.createChooser(send, getString(R.string.startup_report_share)))
+            } catch (_: RuntimeException) {
+                Toast.makeText(this, R.string.startup_report_share_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        preview?.dismiss()
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -134,6 +206,10 @@ class WebRecoveryActivity : BaseActivity() {
         val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
         findViewById<TextView>(R.id.web_recovery_message).text =
             if (signingIn) row.name else getString(R.string.web_recovery_failed)
+        findViewById<TextView>(R.id.web_recovery_account).apply {
+            text = row.name
+            visibility = if (signingIn) View.GONE else View.VISIBLE
+        }
         retry.setText(if (signingIn) R.string.account_choice_sign_in else R.string.retry)
         findViewById<MaterialButton>(R.id.web_recovery_native).setText(
             if (signingIn) R.string.post_login_open_sync_overview else R.string.web_home_keep_android)
