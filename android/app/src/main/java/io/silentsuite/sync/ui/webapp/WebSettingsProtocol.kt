@@ -30,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -56,7 +56,7 @@ internal object WebSettingsProtocol {
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         reviewRemoveAccount, adoptSession,
-        readSignOutCount, reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
+        readSignOutCount(Shape.COUNT), reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
         readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
         emailEventGuests(Shape.ENTRY_ITEM),
@@ -185,6 +185,9 @@ internal object WebSettingsProtocol {
                 }
                 Shape.ENTRY_ITEM -> args.keys == setOf("uid", "item") &&
                     args.values.all { it is String && transferUid.matches(it) }
+                // Everything a sign-out would drop, or what waits in one collection, or for one of its entries.
+                Shape.COUNT -> args.isEmpty() || type && args.keys - "item" == setOf("type", "uid") &&
+                    (args - "type").values.all { it is String && transferUid.matches(it) }
                 Shape.LINKED_CHOICE -> args.keys == setOf("uid", "id", "line", "choice") &&
                     transferUid.matches(args["uid"] as? String ?: return false) && id(args["id"]) != null &&
                     (args["line"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&

@@ -3,6 +3,7 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
+import android.content.ContentResolver
 import android.content.Context
 import android.provider.CalendarContract
 import io.silentsuite.sync.AccountSettings
@@ -28,8 +29,19 @@ internal class AccountSyncInterval(private val context: Context, private val row
     /** Put back a missing schedule without changing the interval the account already has. */
     suspend fun restore(allowed: () -> Boolean) {
         val snapshot = policy.read(account, row.creationId) ?: return
-        val seconds = read(snapshot, AccountSettings(context, account)) ?: return
-        if (seconds > 0) save(seconds, allowed)
+        if (snapshot.interval <= 0) return
+        if (policy.hasManagedModes(account)) {
+            save(snapshot.interval, allowed)
+            return
+        }
+        // Without managed modes each service has its own switch. One that is still on but lost its schedule reads
+        // as manual there; one that is off was set to manual and stays so.
+        val settings = AccountSettings(context, account)
+        for (authority in authorities())
+            if (ContentResolver.getIsSyncable(account, authority) > 0 && ContentResolver.getSyncAutomatically(account, authority) &&
+                ContentResolver.getPeriodicSyncs(account, authority).isEmpty() && allowed())
+                settings.setSyncInterval(authority, snapshot.interval)
+        BackgroundRefresh.schedule(context.applicationContext)
     }
 
     /** Null denotes an unavailable policy or no syncable authority. */

@@ -882,7 +882,7 @@
     "restore": "Wiederherstellen",
     "restoreTitle": "Diese Version wiederherstellen?",
     "restoreMessage": "Sie wird mit deinen anderen Geräten synchronisiert.",
-    "unsaved": "Es wurde nichts gelöscht. Änderungen aus dieser App warten noch auf das Hochladen.",
+    "unsaved": "Es wurde nichts gelöscht. Änderungen warten noch auf das Hochladen.",
     "results": {
       "restored": "Wiederhergestellt.",
       "changed": "Nicht wiederhergestellt. Der Eintrag wurde geändert oder ist schon vorhanden. Öffne ihn noch einmal.",

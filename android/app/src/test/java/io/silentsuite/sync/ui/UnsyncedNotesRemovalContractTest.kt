@@ -247,8 +247,8 @@ class UnsyncedNotesRemovalContractTest {
     }
 
     @Test fun `only account removal and Notes custody may hold and check a store`() {
-        // Account removal alone may accept an absent answer. A Notes handoff requires Clean, or only held
-        // text, and checks recovery before committing while the hold is still active.
+        // Account removal alone may accept an absent answer. A Notes handoff requires Clean, or only text
+        // no run sends, and checks recovery before committing while the hold is still active.
         assertEquals(listOf("NativeNotesCustody.kt", "PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
             naming(Regex("""\bremovalCheck\b""")))
         assertEquals(listOf("PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
@@ -256,7 +256,7 @@ class UnsyncedNotesRemovalContractTest {
         val custody = code(File(ui, "../notes/NativeNotesCustody.kt"))
         assertTrue(custody.contains("val check = store.removalCheck(hold)"))
         val clean = custody.indexOf(
-            "if (check != PendingNotesStore.RemovalCheck.Clean && !store.onlyHeldText(check)) return false")
+            "if (check != PendingNotesStore.RemovalCheck.Clean && !store.onlyHeldText(check, neverSent)) return false")
         val recovery = custody.indexOf("if (!store.handoffRecoveryClear()) return false")
         val commit = custody.indexOf("commit()")
         val release = custody.indexOf("hold.release()")

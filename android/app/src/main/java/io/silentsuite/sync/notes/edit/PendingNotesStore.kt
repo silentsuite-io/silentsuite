@@ -2405,14 +2405,19 @@ internal class PendingNotesStore private constructor(
 
     /**
      * Whether everything [check] counted under a hold is held text that reads fine. A waiting change or delete, a file
-     * that cannot be read and an unfinished discard are not.
+     * that cannot be read and an unfinished discard are not. Text the plan refused counts as held, and with [neverSent],
+     * the caller's word that no run sends this store, all waiting text does. A waiting delete never does: no screen
+     * shows it, so nobody could finish it.
      */
-    fun onlyHeldText(check: RemovalCheck): Boolean = synchronized(lock) {
+    fun onlyHeldText(check: RemovalCheck, neverSent: Boolean = false): Boolean = synchronized(lock) {
         val counted = (check as? RemovalCheck.Blocks)?.answer ?: return false
         if (!heldForRemoval() || counted.unreadable || !counted.listed) return false
         val now = snapshot { false }
         now.unreadable.isEmpty() && now.discardConfirmed.isEmpty() && now.headers.size == counted.count &&
-            now.headers.all { it.state == PendingEntry.State.HELD }
+            now.headers.all {
+                it.state == PendingEntry.State.HELD || it.state == PendingEntry.State.UPSERT &&
+                    (neverSent || it.lastFailureCategory == NotePushPolicy.FailureKind.PLAN_LIMIT.name)
+            }
     }
 
     /** A clean count alone does not read the discard permit or detect interrupted recovery. */

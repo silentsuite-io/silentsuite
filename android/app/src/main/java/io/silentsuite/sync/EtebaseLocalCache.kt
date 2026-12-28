@@ -6,6 +6,7 @@ import com.etebase.client.Collection
 import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.utils.EventEmailInvitation
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -36,7 +37,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
      * from the cache above so nothing reads them as the server's copy. The folder is named by a hash
      * of the username, so no username can point it elsewhere.
      */
-    private val pendingCreatesDir: File = File(File(context.noBackupFilesDir, PENDING_CREATES), sha256Hex(username))
+    private val pendingCreatesDir: File = pendingDirectory(context, username)
 
     /**
      * This device's collection key pins for the account ([CollectionKeyPins]). Outside the cache folders, so
@@ -44,10 +45,10 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
      */
     private val keyPins = CollectionKeyPins(File(File(context.noBackupFilesDir, KEY_PINS), sha256Hex(username)))
 
-    internal val hostedDraftsDirectory get() = File(pendingCreatesDir, "hosted-calendar-drafts")
+    internal val hostedDraftsDirectory get() = File(pendingCreatesDir, HOSTED_DRAFTS)
 
     internal fun replicaDirectory(server: String, generation: String?): File {
-        val directory = File(pendingCreatesDir, "linked/" + sha256Hex(server + "\u0000" + generation.orEmpty()))
+        val directory = File(pendingCreatesDir, linkedName(server, generation))
         check(directory.mkdirs() || directory.isDirectory)
         return directory
     }
@@ -324,6 +325,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     companion object {
         private const val PENDING_CREATES = "etebase-pending-creates"
+        private const val HOSTED_DRAFTS = "hosted-calendar-drafts"
         private const val KEY_PINS = "etebase-collection-key-pins"
         private val UID = Regex("[A-Za-z0-9_-]+")
 
@@ -331,6 +333,18 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
         internal fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+        private fun pendingDirectory(context: Context, username: String) =
+            File(File(context.noBackupFilesDir, PENDING_CREATES), sha256Hex(username))
+
+        private fun linkedName(server: String, generation: String?) = "linked/" + sha256Hex(server + "\u0000" + generation.orEmpty())
+
+        /** Where the account's connected-calendar changes are, without opening its cache or creating anything. */
+        internal fun hostedDraftsDirectory(context: Context, username: String) =
+            File(pendingDirectory(context, username), HOSTED_DRAFTS)
+
+        internal fun linkedDirectory(context: Context, username: String, server: String, generation: String) =
+            File(pendingDirectory(context, username), linkedName(server, generation))
 
         private val localCacheCache: HashMap<String, EtebaseLocalCache> = HashMap()
 
@@ -348,6 +362,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
 
         fun clearUserCache(context: Context, username: String) {
+            SyncNotification.cancelAccount(context, username)
             val localCache = getInstance(context, username)
             try {
                 localCache.clearUserCache()

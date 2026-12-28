@@ -7,6 +7,9 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 const coreMock = vi.hoisted(() => ({ deleteCollection: vi.fn() }))
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 
+const phoneMock = vi.hoisted(() => ({ phoneEditsWaiting: vi.fn(async () => false) }))
+vi.mock('@/app/lib/android-unsent-changes', () => phoneMock)
+
 vi.mock('@silentsuite/core', async (importOriginal) => ({
   ...await importOriginal<typeof import('@silentsuite/core')>(),
   ...coreMock,
@@ -55,6 +58,19 @@ describe('deleteCollection access', () => {
 
     expect(deleted).toBe(true)
     expect(coreMock.deleteCollection).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses while the phone still has an edit to send', async () => {
+    install(collection('cal-admin', 1))
+    phoneMock.phoneEditsWaiting.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const onRefused = vi.fn()
+
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-admin', { onRefused })).toBe(false)
+    expect(onRefused).toHaveBeenCalledWith('unsaved')
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-admin')).toBe(false)
+    expect(toastMock.showErrorToast).toHaveBeenCalledTimes(1)
+    expect(phoneMock.phoneEditsWaiting).toHaveBeenLastCalledWith('calendar', 'cal-admin')
+    expect(coreMock.deleteCollection).not.toHaveBeenCalled()
   })
 
   it('untracks the deleted collection from the engine published while the delete ran', async () => {

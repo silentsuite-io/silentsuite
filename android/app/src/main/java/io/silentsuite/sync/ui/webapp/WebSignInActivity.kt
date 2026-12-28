@@ -2,6 +2,7 @@
 
 package io.silentsuite.sync.ui.webapp
 
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -21,12 +22,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseClientCertificates
@@ -41,6 +45,7 @@ import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.SequenceInputStream
@@ -80,6 +85,7 @@ class WebSignInActivity : BaseActivity() {
             stayWhileAdmitting.isEnabled = value
         }
     private var pageLost = false
+    private var certificateQuestion: AlertDialog? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -233,6 +239,7 @@ class WebSignInActivity : BaseActivity() {
         handoff.cancel()
         webView?.let { view ->
             webView = null
+            certificateQuestion?.dismiss()
             runCatching { WebViewCompat.removeWebMessageListener(view, BRIDGE) }
             view.destroy()
         }
@@ -270,9 +277,11 @@ class WebSignInActivity : BaseActivity() {
             "certificate", "clearCertificate" -> {
                 val server = ownServer
                 val origin = server?.let { EtebaseClientCertificates.origin(it.base) }
-                if (server == null || origin == null || admitting ||
+                if (server == null || origin == null || admitting || certificateQuestion?.isShowing == true ||
                     fields.keys != setOf("v", "op", "server") || !names(fields, server)) return send(reply, error = "invalid")
                 if (fields["op"] == "clearCertificate") {
+                    val alias = EtebaseClientCertificates.alias(this, origin)
+                    if (alias != null && usedByAccount(origin)) return askToClear(view, server, origin, alias, reply)
                     EtebaseClientCertificates.setAlias(this, origin, null)
                     return send(reply, describe(server))
                 }
@@ -307,6 +316,25 @@ class WebSignInActivity : BaseActivity() {
             }
             else -> send(reply, error = "invalid")
         }
+    }
+
+    /** The choice belongs to the server's address, so an account that already syncs there uses it too. */
+    private fun usedByAccount(origin: HttpUrl): Boolean {
+        val manager = AccountManager.get(this)
+        return manager.getAccountsByType(App.accountType).any {
+            manager.getUserData(it, AccountSettings.KEY_URI)?.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin) == origin
+        }
+    }
+
+    private fun askToClear(view: WebView, server: CustomSyncServer, origin: HttpUrl, alias: String, reply: JavaScriptReplyProxy) {
+        certificateQuestion = WebCalendarPrompts.dialogBuilder(this)
+            .setTitle(R.string.login_clear_client_certificate)
+            .setMessage(getString(R.string.app_settings_client_certificate_selected, alias, origin.host))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> EtebaseClientCertificates.setAlias(this, origin, null) }
+            // After either answer, the page learns whether one is still selected.
+            .setOnDismissListener { if (webView === view) send(reply, describe(server)) }
+            .show()
     }
 
     private fun names(fields: Map<String, Any?>, server: CustomSyncServer) =

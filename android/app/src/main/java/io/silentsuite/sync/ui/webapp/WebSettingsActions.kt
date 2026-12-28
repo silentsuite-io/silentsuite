@@ -966,6 +966,9 @@ internal class WebSettingsActions(
                     // Only the aggregate leaves Android. The native confirmation reads fresh keys and Notes.
                     val count = withContext(Dispatchers.IO) {
                         runCatching {
+                            if (request.args.isNotEmpty()) return@runCatching UnsentPhoneCopies.count(activity, row,
+                                SystemSyncPolicy.Type.valueOf(request.string("type").uppercase()), request.string("uid"),
+                                request.args["item"] as? String)?.toLong()
                             if (DeviceSignOut.readMarker(activity)?.row == row) return@runCatching null
                             val notes = PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced()
                             if (notes.unreadable) return@runCatching null

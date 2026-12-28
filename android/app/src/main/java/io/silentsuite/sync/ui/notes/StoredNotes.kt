@@ -136,7 +136,7 @@ internal object StoredNotes {
                 }
                 PendingNotesStore.Read.Missing -> continue
             }
-            val items = keys?.let { notebooks.getOrPut(entry.notebookUid) { notebook(it, opened.store, entry.notebookUid, names) } }
+            val items = keys?.let { notebooks.getOrPut(entry.notebookUid) { notebook(it, opened, entry.notebookUid, names) } }
             val text = items?.let { text(it, entry) }
             // As the notebook screens read it: a permit's names hold only for the version the snapshot saw.
             val confirmed = entry.noteUid in snapshot.discardConfirmed && entry.version == header.version
@@ -158,17 +158,18 @@ internal object StoredNotes {
 
     /**
      * The notebook's keys: from the copy the store keeps, which outlives the cache, else from the cached notebook. Null
-     * when neither opens with [keys], as for another user's store.
+     * when neither opens with [keys], as for another user's store. The cached notebook counts only for the store's own
+     * account: two people who share a notebook both have its keys, and only the copy tells whose text this is.
      */
-    private fun notebook(keys: Keys, store: PendingNotesStore, uid: String, names: HashMap<String, String>?): ItemManager? {
+    private fun notebook(keys: Keys, opened: Opened, uid: String, names: HashMap<String, String>?): ItemManager? {
         val stored = try {
-            store.notebook(uid)
+            opened.store.notebook(uid)
         } catch (e: IOException) {
             Logger.log.warning("A stored notebook copy could not be read: ${e.javaClass.name}")
             null
         }
         val sources = listOf<() -> Collection?>({ stored?.let { keys.manager.cacheLoad(it) } },
-            { synchronized(keys.cache) { keys.cache.collectionGet(keys.manager, uid).col } })
+            { if (opened.owner == null) null else synchronized(keys.cache) { keys.cache.collectionGet(keys.manager, uid).col } })
         for (source in sources) {
             try {
                 val collection = source() ?: continue
@@ -255,14 +256,14 @@ internal object StoredNotes {
                 return@online Moved.TARGET_GONE
             }
             val into = keys.manager.getItemManager(collection)
-            val store = open(app, directory, accounts(app)).store
-            val entry = (store.read(uid) as? PendingNotesStore.Read.Present)?.entry
+            val opened = open(app, directory, accounts(app))
+            val entry = (opened.store.read(uid) as? PendingNotesStore.Read.Present)?.entry
             if (entry == null || entry.version != row.version || PendingNotesStore.digestOf(entry.blob) != row.digest) {
                 return@online Moved.CHANGED
             }
             val key = "${row.digest}:${target.uid}"
             val before = sent[key]?.let { into.cacheLoad(it) }
-            val note = before ?: copyOf(notebook(keys, store, entry.notebookUid, null), entry, into)
+            val note = before ?: copyOf(notebook(keys, opened, entry.notebookUid, null), entry, into)
             if (before == null || !landed(into, note)) {
                 sent[key] = into.cacheSaveWithContent(note)
                 if (!current(app, reader)) throw IOException("the account is gone")

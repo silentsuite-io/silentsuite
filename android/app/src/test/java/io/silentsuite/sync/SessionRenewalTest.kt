@@ -142,6 +142,15 @@ class SessionRenewalTest {
     }
 
     @Test
+    fun theTwoFactorStatusRenewsLikeAnyOtherRequest() {
+        val store = Store(blob(t1), SessionGrant.encode(t1, g1))
+        val server = rotating()
+        call(client(store, server), t1, "authentication/mfa/status/").use { assertEquals(200, it.code) }
+        assertEquals(1, server.refreshes.get())
+        assertEquals(t2, SessionBlob.token(store.session!!))
+    }
+
+    @Test
     fun aSecondRefusalOfTheResentRequestDoesNotRenewAgain() {
         val store = Store(blob(t1), SessionGrant.encode(t1, g1))
         val server = Server { path, auth ->

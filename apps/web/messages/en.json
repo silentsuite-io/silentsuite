@@ -882,7 +882,7 @@
     "restore": "Restore",
     "restoreTitle": "Restore this version?",
     "restoreMessage": "It will sync to your other devices.",
-    "unsaved": "Nothing was deleted. Changes made in this app are still waiting to upload.",
+    "unsaved": "Nothing was deleted. Changes are still waiting to upload.",
     "results": {
       "restored": "Restored.",
       "changed": "Not restored. This entry changed or already exists. Open it again.",

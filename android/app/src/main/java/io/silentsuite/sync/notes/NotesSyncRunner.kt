@@ -425,7 +425,7 @@ internal object NotesSyncRunner {
      * are UNKNOWN, never PERMISSION, which means an Android permission the dashboard offers to grant.
      */
     internal fun pushFailureCategory(kind: String): SyncStatusStore.FailureCategory = when (kind) {
-        NotePushPolicy.FailureKind.TRANSIENT.name -> SyncStatusStore.FailureCategory.NETWORK
+        NotePushPolicy.FailureKind.TRANSIENT.name, NotePushPolicy.FailureKind.PLAN_LIMIT.name -> SyncStatusStore.FailureCategory.NETWORK
         NotePushPolicy.FailureKind.AUTHENTICATION.name -> SyncStatusStore.FailureCategory.AUTHENTICATION
         // The pending store or the Etebase cache, or a pending change this device could not read. A
         // change that cannot be built for its upload is held, not failed.

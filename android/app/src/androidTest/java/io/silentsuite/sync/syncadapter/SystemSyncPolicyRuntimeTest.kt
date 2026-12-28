@@ -28,11 +28,14 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
+import io.silentsuite.sync.ui.webapp.AccountSyncInterval
 import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.widgets.WidgetSettings
 import io.silentsuite.sync.widgets.WidgetOptions
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -582,6 +585,16 @@ class SystemSyncPolicyRuntimeTest {
         assertTrue(ContentResolver.getSyncAutomatically(account, authority))
         assertTrue(context.contentResolver.query(calendar, arrayOf(Calendars._ID), null, null, null)
             ?.use { it.moveToFirst() } == true)
+
+        // Without managed modes, a schedule Android lost comes back, and a service set to manual stays manual.
+        ContentResolver.removePeriodicSync(account, authority, Bundle())
+        awaitSystemSync("calendar schedule lost") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.MISSING }
+        runBlocking {
+            AccountSyncInterval(context, ExactAccountIdentity(account.type, account.name, generation)).restore { true }
+        }
+        awaitSystemSync("calendar schedule restored") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.AUTOMATIC }
+        assertFalse(ContentResolver.getSyncAutomatically(account, App.addressBooksAuthority))
+        assertNull(manager.getUserData(account, SystemSyncPolicy.KEY))
 
         assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CALENDAR, Mode.ANDROID_ONLY))
         val validRecord = requireNotNull(manager.getUserData(account, SystemSyncPolicy.KEY))

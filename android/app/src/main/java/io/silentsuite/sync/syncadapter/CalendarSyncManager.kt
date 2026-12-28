@@ -281,7 +281,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         local.prepareOutgoingSequence()
         val intent = EventEmailInvitation(context, account).createIntent(event, local.content)
         if (intent != null) {
-            val notificationHelper = SyncNotification(context, "invitation-$eventId", eventId.hashCode())
+            val notificationHelper = SyncNotification(context, "invitation-$eventId", eventId.hashCode(), account.name)
             notificationHelper.notify(
                     context.getString(
                             R.string.sync_calendar_attendees_notification_title, event.summary),

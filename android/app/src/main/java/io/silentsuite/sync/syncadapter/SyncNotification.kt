@@ -2,6 +2,7 @@ package io.silentsuite.sync.syncadapter
 
 import android.accounts.AccountManager
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.accounts.Account
 import android.content.Context
@@ -15,9 +16,12 @@ import at.bitfire.ical4android.CalendarStorageException
 import at.bitfire.vcard4android.ContactsStorageException
 import com.etebase.client.exceptions.*
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
@@ -33,7 +37,9 @@ import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import java.util.logging.Level
 
-class SyncNotification(internal val context: Context, internal val notificationTag: String, internal val notificationId: Int) {
+/** [accountName] is the main account's name; [cancelAccount] removes what was posted for it at sign-out. */
+class SyncNotification(internal val context: Context, internal val notificationTag: String, internal val notificationId: Int,
+    private var accountName: String? = null) {
 
     internal val notificationManager: NotificationManagerCompat
     lateinit var detailsIntent: Intent
@@ -80,6 +86,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
     fun setAccount(account: Account, capturedCreationId: String?) {
         detailsIntent.putExtra(Constants.KEY_ACCOUNT, account)
         detailsIntent.putExtra(AppSettingsActivity.EXTRA_CREATION_ID, capturedCreationId)
+        accountName = mainName(context, account)
     }
 
     /** After an unauthorized answer: whether it ended a shared row's current session, see [SharedSessionRows]. */
@@ -127,6 +134,8 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 .setSmallIcon(icon)
                 .setContentIntent(PendingIntent.getActivity(context, if (invitation) notificationId else 0,
                         intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+
+        accountName?.let { builder.addExtras(ownedBy(it)) }
 
         if (bigText != null)
             builder.setStyle(NotificationCompat.BigTextStyle()
@@ -180,6 +189,31 @@ class SyncNotification(internal val context: Context, internal val notificationT
 
     companion object {
         internal const val EXTRA_SESSION_ENDED = "io.silentsuite.sync.session_ended"
+        /** Which main account a posted notification is about, as a hash of its name. */
+        private const val EXTRA_OWNER = "io.silentsuite.sync.notification_owner"
+
+        private fun ownedBy(accountName: String) = Bundle().apply {
+            putString(EXTRA_OWNER, EtebaseLocalCache.sha256Hex(accountName))
+        }
+
+        /** An address book's sync runs on its own account, which belongs to a main one. */
+        private fun mainName(context: Context, account: Account): String =
+            if (account.type != App.addressBookAccountType) account.name
+            else runCatching {
+                AccountManager.get(context).getUserData(account, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_NAME)
+            }.getOrNull() ?: account.name
+
+        /** Removes a signed-out account's notifications: they name the account, its calendars and its lists. */
+        internal fun cancelAccount(context: Context, accountName: String) {
+            runCatching {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val owner = EtebaseLocalCache.sha256Hex(accountName)
+                for (posted in manager.activeNotifications)
+                    if (posted.notification.extras.getString(EXTRA_OWNER) == owner) manager.cancel(posted.tag, posted.id)
+                // It names no account, and what it calls kept may have gone with this one. Another account's sync posts it again.
+                cancelUnsentChanges(context)
+            }
+        }
 
         /** The full sign-out for the exact row. Malformed extras use the settings route, which refuses them. */
         private fun openDeviceSignOut(context: Context, extras: Bundle): Boolean {
@@ -228,6 +262,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setCategory(NotificationCompat.CATEGORY_ERROR)
                 .setAutoCancel(true)
+                .addExtras(ownedBy(mainName(context, account)))
                 .setContentIntent(PendingIntent.getActivity(context, 0, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .build()
