@@ -130,6 +130,69 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(drawn.frame.height, 72, accuracy: 2)
     }
 
+    func testMoveOneWeeklyDayAndRetryCollisionAsSingleEvent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Berlin"
+        app.launchArguments = ["--demo"]
+        app.launch()
+
+        let meetings = buttons("Stand-up", in: app)
+        func meeting(_ day: String) -> XCUIElement {
+            meetings.matching(NSPredicate(format: "label CONTAINS %@", day)).firstMatch
+        }
+        func drag(_ source: XCUIElement, to target: XCUIElement) {
+            // The bottom six points of this 15-minute event resize it.
+            let grip = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            let shift = CGVector(dx: target.frame.midX - source.frame.midX, dy: 0)
+            grip.click(forDuration: 0.2, thenDragTo: grip.withOffset(shift))
+            XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        }
+
+        let today = app.descendants(matching: .any)["week-today"].firstMatch
+        XCTAssertTrue(meeting("Wednesday").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(today.exists)
+        XCTAssertEqual(meetings.count, 3)
+        drag(meeting("Wednesday"), to: today)
+        app.buttons["Save"].click()
+        choose("All Events", in: app)
+        // Wait for the calendar listener, since the title is unchanged.
+        XCTAssertTrue(meeting("Thursday").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(meeting("Thursday").label.contains("9:30"))
+        XCTAssertFalse(meeting("Wednesday").exists)
+        XCTAssertTrue(meeting("Monday").exists)
+        XCTAssertTrue(meeting("Friday").exists)
+        XCTAssertEqual(meetings.count, 3)
+
+        drag(meeting("Thursday"), to: meeting("Friday"))
+        replaceTitle("Extra meeting", in: app)
+        app.buttons["Save"].click()
+        let all = app.windows.buttons["All Events"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.click()
+        waitForProblem(containing: "These events cannot all move to another day", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "Extra meeting")
+        // Retry without editing the date. Both the draft and the original Friday must survive.
+        app.buttons["Save"].click()
+        choose("Only This Event", in: app)
+        let extra = event("Extra meeting", in: app)
+        XCTAssertTrue(extra.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(extra.label.contains("Friday"), extra.label)
+        XCTAssertTrue(extra.label.contains("9:30"), extra.label)
+        XCTAssertTrue(meeting("Friday").exists)
+        XCTAssertFalse(meeting("Thursday").exists)
+        XCTAssertEqual(meetings.count, 2)
+
+        app.buttons["Next"].click()
+        XCTAssertTrue(meeting("Thursday").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(meeting("Monday").exists)
+        XCTAssertTrue(meeting("Friday").exists)
+        XCTAssertFalse(meeting("Wednesday").exists)
+        XCTAssertEqual(meetings.count, 3)
+        XCTAssertFalse(extra.exists)
+    }
+
     func testMoveAndResizeOneOccurrence() {
         continueAfterFailure = false
         let app = XCUIApplication()
