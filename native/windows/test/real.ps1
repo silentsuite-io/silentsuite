@@ -836,21 +836,25 @@ function Choose-ImportFile([string] $Kind, [string] $File) {
     Wait-For 'the native open dialog' {
         -not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and (Find-Id '2')
     } | Out-Null
-    # The multi-file dialog can expose the edit as 1001 without a 1148
-    # parent. The address bar also uses 1001. Focus File name by its access
-    # key on the English runner, then check the focused edit in this dialog.
+    # The shell picker can publish the focused combo instead of its edit.
+    # Use File name's access key, then verify the exact fixture path in the
+    # foreground picker before opening anything.
+    Assert (Test-Path -LiteralPath $File -PathType Leaf) 'the import fixture exists'
+    Assert ($File -match '^[a-zA-Z0-9_ .:/\\-]+$') 'literal SendKeys path'
     Send '%n'
-    $field = Wait-For 'the focused file name edit' {
-        $focus = $auto::FocusedElement
-        if (-not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and
-            $focus.Current.ProcessId -eq $script:process.Id -and $focus.Current.ControlType -eq $types::Edit -and
-            $focus.Current.HasKeyboardFocus -and ($focus.Current.AutomationId -in '1001', '1148' -or
-                $focus.Current.Name -like 'File name*')) { $focus }
-    }
-    $edit = Get-Pattern $field ([Windows.Automation.ValuePattern]::Pattern)
-    $edit.SetValue($File)
-    Wait-For 'the selected file name' {
-        $field.Current.HasKeyboardFocus -and $edit.Current.Value -ceq $File
+    Assert ([Native]::Foreground() -eq $script:process.Id -and -not $script:window.Current.IsEnabled) 'open dialog active'
+    Send "^a$File"
+    Wait-For 'the selected file name in the open dialog' {
+        if ($script:window.Current.IsEnabled -or [Native]::Foreground() -ne $script:process.Id) { return $false }
+        $items = @(Search ([Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.AutomationId -in '1001', '1148' -or $_.Current.Name -like 'File name*' })
+        foreach ($item in $items) {
+            if ($item.Current.Name -ceq $File) { return $true }
+            $value = $null
+            if ($item.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value) -and
+                $value.Current.Value -ceq $File) { return $true }
+        }
+        return $false
     } | Out-Null
     Send '{ENTER}'
 }
