@@ -286,6 +286,7 @@
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",
     "setupExists": "Questo account è già su questo telefono.",
     "setupSignInFailed": "Accesso non riuscito.",
+    "setupWrongCredentials": "Nome utente o password non corretti.",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
     "invalidEmail": "Inserisci un indirizzo email valido.",
     "requiredPassword": "Inserisci la password.",

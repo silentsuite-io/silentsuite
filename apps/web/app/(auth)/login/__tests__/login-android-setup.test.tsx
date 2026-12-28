@@ -121,7 +121,7 @@ describe('Android sign-in screen', () => {
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: ' First.User ' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: ' secret ' } })
     const answers: [string, string | null][] = [
-      ['credentials', 'Sign-in failed.'],
+      ['credentials', 'Username or password is incorrect.'],
       ['cancelled', null],
       ['certificateRequired', 'This server requires a client certificate.'],
       ['exists', 'This account is already on this phone.'],
