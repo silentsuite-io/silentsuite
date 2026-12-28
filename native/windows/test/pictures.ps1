@@ -192,6 +192,8 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Appearance'
         Wait-Id 'SnoozeDuration' | Out-Null
         Take 'settings-appearance'
+        $contrast = (Wait-Id 'IncreaseContrast').Current.BoundingRectangle
+        Assert ($contrast.Right -le $corner.Left + $width -and $contrast.Width -gt 0) 'contrast control fits the window'
         Show-SettingsSection 'Extras'
         Wait-Id 'ShowCompleted' | Out-Null
         Take 'settings-extras'

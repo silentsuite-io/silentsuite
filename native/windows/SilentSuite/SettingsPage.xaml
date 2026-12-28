@@ -44,8 +44,8 @@
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
     </Style>
   </UserControl.Resources>
-  <ScrollViewer x:Name="Scroll">
-    <StackPanel MaxWidth="896" Margin="0,28,10,24" Spacing="24">
+  <ScrollViewer x:Name="Scroll" MaxWidth="906" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+    <StackPanel Margin="0,28,10,24" Spacing="24">
       <TextBlock x:Name="Heading" Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" Height="28" />
       <Grid>
         <Grid.ColumnDefinitions>
