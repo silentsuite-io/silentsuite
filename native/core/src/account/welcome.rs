@@ -14,7 +14,7 @@ struct Selection {
 }
 
 impl Selection {
-    fn owned_destinations(self) -> Result<BTreeSet<String>> {
+    fn owned_destinations(self, free: bool) -> Result<BTreeSet<String>> {
         let owned: BTreeSet<_> = self.owned_collections.into_iter().collect();
         let incoming: BTreeSet<_> = self.incoming_collections.into_iter().collect();
         let mut editable = BTreeSet::new();
@@ -28,7 +28,11 @@ impl Selection {
         {
             return Err(CoreError::AccessUnconfirmed);
         }
-        // Never offer a shared incoming calendar for a first personal copy.
+        // Hosted file imports only target personal lists. The server returns
+        // Free slot choices even on Premium, where they do not restrict writes.
+        if !free {
+            return Ok(owned);
+        }
         editable.retain(|id| owned.contains(id));
         Ok(editable)
     }
@@ -132,7 +136,7 @@ impl RealAccount {
             .filter(|reply| reply.status == 200)
             .and_then(|reply| serde_json::from_slice::<Selection>(&reply.body).ok())
             .ok_or(CoreError::AccessUnconfirmed)?
-            .owned_destinations()?;
+            .owned_destinations(plan == "free")?;
         ids.retain(|id| allowed.contains(id));
         Ok(ids)
     }
@@ -149,9 +153,19 @@ mod tests {
         let device = Device::new(false);
         let mut account = started(&device);
         assert!(account.first_import().unwrap());
-        assert_eq!(account.import_destinations().unwrap(), [device.calendar.as_str()]);
-        assert!(!device.server.asked.borrow().iter().any(|path| path.contains("hosted-plan")));
-        account.set_device_value("import.welcome".into(), Some("seen".into())).unwrap();
+        assert_eq!(
+            account.import_destinations().unwrap(),
+            [device.calendar.as_str()]
+        );
+        assert!(!device
+            .server
+            .asked
+            .borrow()
+            .iter()
+            .any(|path| path.contains("hosted-plan")));
+        account
+            .set_device_value("import.welcome".into(), Some("seen".into()))
+            .unwrap();
         drop(account);
         assert!(!started(&device).first_import().unwrap());
 
@@ -162,12 +176,57 @@ mod tests {
     }
 
     #[test]
+    fn premium_can_import_into_both_owned_calendars_without_free_slots() {
+        let device = Device::new(true);
+        let work = device.other.add_calendar("Work");
+        let shared = device.other.add_calendar("Shared");
+        let mut account = started(&device);
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = Plan::Premium;
+        account
+            .opened()
+            .unwrap()
+            .kept
+            .set_admission(Some(admission));
+        device.server.premium.set(true);
+        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [device.calendar, work],
+                "incomingCollections": [shared], "editableCollections": [],
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        assert!(account.first_import().unwrap());
+        let mut expected = [device.calendar.clone(), work.clone()];
+        expected.sort();
+        assert_eq!(account.import_destinations().unwrap(), expected);
+        let file = ImportFile {
+            name: "work.ics".into(),
+            bytes: event("Planning").into_bytes(),
+            modified_ms: None,
+        };
+        let preview = account
+            .preview_import(ListKind::Event, work, vec![file], false)
+            .unwrap();
+        let result = account
+            .import_step(&preview.id, Some(DuplicateChoice::Skip))
+            .unwrap();
+        assert_eq!(result.saved, 1);
+    }
+
+    #[test]
     fn read_the_free_destination_again_before_writing() {
         let device = Device::new(true);
         let mut account = started(&device);
         let mut admission = crate::admission::tests::admission(false);
         admission.plan = Plan::Free;
-        account.opened().unwrap().kept.set_admission(Some(admission));
+        account
+            .opened()
+            .unwrap()
+            .kept
+            .set_admission(Some(admission));
         let id = device.calendar.clone();
         let choose = |ids: &[&str]| {
             *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
@@ -175,7 +234,8 @@ mod tests {
                 body: serde_json::to_vec(&serde_json::json!({
                     "revision": 8, "ownedCollections": [id], "incomingCollections": [],
                     "editableCollections": ids,
-                })).unwrap(),
+                }))
+                .unwrap(),
                 retry_after: None,
             });
         };
@@ -189,7 +249,9 @@ mod tests {
             bytes: event("Planning").into_bytes(),
             modified_ms: None,
         };
-        let preview = account.preview_import(ListKind::Event, id.clone(), vec![file()], false).unwrap();
+        let preview = account
+            .preview_import(ListKind::Event, id.clone(), vec![file()], false)
+            .unwrap();
         choose(&[]);
         assert!(matches!(
             account.import_step(&preview.id, Some(DuplicateChoice::Skip)),
@@ -197,8 +259,12 @@ mod tests {
         ));
         assert!(on_server(&device).is_empty());
         choose(&[&id]);
-        let preview = account.preview_import(ListKind::Event, id.clone(), vec![file()], false).unwrap();
-        let result = account.import_step(&preview.id, Some(DuplicateChoice::Skip)).unwrap();
+        let preview = account
+            .preview_import(ListKind::Event, id.clone(), vec![file()], false)
+            .unwrap();
+        let result = account
+            .import_step(&preview.id, Some(DuplicateChoice::Skip))
+            .unwrap();
         assert_eq!(result.saved, 1);
         assert_eq!(on_server(&device), ["Planning"]);
         assert!(!account.first_import().unwrap());
