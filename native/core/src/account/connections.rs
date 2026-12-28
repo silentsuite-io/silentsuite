@@ -1,7 +1,7 @@
 //! Settings reads the server's view. The app never contacts a provider here.
 
 use super::*;
-use crate::transport::{Method, CALENDAR_LIMIT};
+use crate::transport::{Answer, Method, NoAnswer, CALENDAR_LIMIT};
 
 impl RealAccount {
     pub(crate) fn calendar_connections(&mut self) -> Result<Option<CalendarConnections>> {
@@ -22,21 +22,34 @@ impl RealAccount {
         if open.session.has_ended() {
             return Err(self.report(&Failure::SessionEnded));
         }
-        let status = reply.ok().filter(|answer| answer.status == 200);
-        let Some(answer) = status else {
+        match listed(reply) {
+            Ok(list) => Ok(Some(list)),
             // Own servers offer this optional feature only after a successful probe.
-            if !server.hosted {
-                return Ok(None);
-            }
-            return Err(CoreError::ServerUnreachable {
-                detail: "could not load connected calendars".into(),
-            });
-        };
-        let sources = parse(&answer.body);
-        if server.hosted && sources.is_none() {
-            return Err(internal("could not read connected calendars"));
+            Err(_) if !server.hosted => Ok(None),
+            Err(error) => Err(error),
         }
-        Ok(sources)
+    }
+}
+
+fn listed(reply: std::result::Result<Answer, NoAnswer>) -> Result<CalendarConnections> {
+    let answer = reply.map_err(|_| CoreError::ServerUnreachable {
+        detail: "could not load connected calendars".into(),
+    })?;
+    match answer.status {
+        200 => parse(&answer.body).ok_or_else(|| internal("could not read connected calendars")),
+        404 => Err(CoreError::Unsupported {
+            detail: "connected calendars are unavailable on this server".into(),
+        }),
+        429 => {
+            let retry = serde_json::from_slice::<serde_json::Value>(&answer.body)
+                .ok()
+                .and_then(|v| u32::try_from(v["retryAfter"].as_u64()?).ok());
+            let seconds = retry.or(answer.retry_after);
+            Err(CoreError::TooManyAttempts {
+                retry_after_seconds: seconds.filter(|n| (1..=3600).contains(n)),
+            })
+        }
+        _ => Err(internal("calendar connection request failed")),
     }
 }
 
@@ -98,6 +111,22 @@ fn parse(body: &[u8]) -> Option<CalendarConnections> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unavailable_throttled_and_offline_are_distinct() {
+        use crate::admission::tests::json;
+        let unavailable = listed(json(404, r#"{"code":"not_found"}"#));
+        assert!(matches!(unavailable, Err(CoreError::Unsupported { .. })));
+        let limited = listed(json(429, r#"{"code":"rate_limited","retryAfter":45}"#));
+        assert_eq!(
+            limited.err(),
+            Some(CoreError::TooManyAttempts {
+                retry_after_seconds: Some(45),
+            })
+        );
+        let offline = listed(Err(NoAnswer::NotSent));
+        assert!(matches!(offline, Err(CoreError::ServerUnreachable { .. })));
+    }
 
     #[test]
     fn lists_are_bounded_and_have_distinct_ids_and_known_rights() {

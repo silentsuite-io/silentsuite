@@ -821,14 +821,17 @@ impl Open {
                 continue;
             };
             let items = contained(|| self.load_items(&mut synced, &mut shown, &stored.items));
-            if items.flatten().is_none() {
+            let damaged = items.flatten().is_none();
+            if damaged {
                 synced.items.clear();
                 synced.unreadable.clear();
                 synced.stoken = None;
                 shown.items.clear();
                 unread.push(uid.clone());
             }
-            if stored.behind || synced.stoken.is_none() {
+            // Preserve a completed empty page when the copy is toggled offline.
+            // A later server change puts the collection back in the read queue.
+            if stored.behind || damaged || (synced.stoken.is_none() && !stored.items.is_empty()) {
                 behind.insert(uid.clone());
             }
             self.collections.insert(uid.clone(), synced);
@@ -1579,7 +1582,8 @@ mod tests {
     #[test]
     fn only_a_confirmed_connection_service_is_shown_on_an_own_server() {
         let response = json(200, r#"{"enabled":true,"sources":[]}"#);
-        let http = Script::new([challenge(&SALT), login(), response, json(404, "{}")]);
+        let missing = json(404, r#"{"code":"not_found"}"#);
+        let http = Script::new([challenge(&SALT), login(), response, missing]);
         let mut account = account(&http, &Arc::default());
         assert!(account.calendar_connections().is_err());
         sign_in(&mut account, false);

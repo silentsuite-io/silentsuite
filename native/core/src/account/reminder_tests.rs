@@ -90,6 +90,8 @@ fn a_new_alarm_survives_offline_edits_restart_and_delivery() {
     waits(account.create_event_with_reminder(&swim, None, Some(15)));
     waits(rename(&mut account, "Swim", "Pool"));
     waits(rename(&mut account, "Pool", "Dive"));
+    account.set_offline_copy(false).unwrap();
+    account.set_offline_copy(true).unwrap();
     drop(account);
 
     let mut account = device.start_offline();

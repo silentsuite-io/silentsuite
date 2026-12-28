@@ -380,7 +380,7 @@ impl CoreClient {
         .await
     }
 
-    /// None means this server does not offer calendar connections.
+    /// None means this server has not confirmed support for calendar connections.
     pub async fn calendar_connections(&self) -> Result<Option<CalendarConnections>> {
         self.save(|account| match account {
             Account::Real(account) => account.calendar_connections(),
