@@ -105,7 +105,7 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
             skipped += 1;
             continue;
         };
-        if row.len() == 1 && row[0].trim().is_empty() {
+        if row.iter().all(|field| field.trim().is_empty()) {
             continue;
         }
         if row.len() != header.len() {
@@ -321,6 +321,7 @@ mod tests {
     fn invalid_dates_and_broken_records_are_skipped_not_shifted() {
         let csv = concat!(
             "TYPE,CONTENT,DATE\n",
+            ",,\n",
             "task,Bad day,2026-02-30\n",
             "task,Bad time,2026-12-05 25:00\n",
             "task,Bad seconds,2026-12-05T12:15:61\n",

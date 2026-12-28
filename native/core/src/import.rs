@@ -237,9 +237,8 @@ mod tests {
     #[test]
     fn only_a_repeated_calendar_uid_ignores_a_fresh_stamp() {
         let read = |stamp| {
-            let item = format!(
-                "BEGIN:VTODO\r\nUID:work\r\nDTSTAMP:{stamp}\r\nSUMMARY:Lunch\r\nEND:VTODO"
-            );
+            let item =
+                format!("BEGIN:VTODO\r\nUID:work\r\nDTSTAMP:{stamp}\r\nSUMMARY:Lunch\r\nEND:VTODO");
             let files = vec![file("a.ics", &item), file("b.ics", &item)];
             let mut rows = Selection::read(ListKind::Task, files, false).unwrap();
             assert_eq!(rows.entries[0].key, "work");

@@ -159,19 +159,36 @@ impl Open {
             return Ok(false);
         }
         let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
-        let options = FetchOptions::new()
-            .stoken(synced.stoken.as_deref())
-            .limit(ITEMS_IN_A_PAGE);
-        let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
-        // An acknowledged local save may be newer than the last sync cursor.
-        Ok(page.done()
-            && page.data().iter().all(|item| {
-                synced.items.get(item.uid()).is_some_and(|old| {
-                    !item.is_deleted()
-                        && old.etag() == item.etag()
-                        && matches!(item.verify(), Ok(true))
-                })
-            }))
+        let mut token = synced.stoken.clone();
+        let mut seen = HashSet::new();
+        for _ in 0..MOST_COLLECTION_PAGES {
+            let options = FetchOptions::new()
+                .stoken(token.as_deref())
+                .limit(ITEMS_IN_A_PAGE);
+            let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
+            // Earlier batches can exceed a page, even though all their changes
+            // have already been acknowledged and reflected in the local view.
+            for item in page.data() {
+                let Some(old) = synced.items.get(item.uid()) else {
+                    return Ok(false);
+                };
+                if item.is_deleted()
+                    || old.etag() != item.etag()
+                    || !matches!(item.verify(), Ok(true))
+                {
+                    return Ok(false);
+                }
+            }
+            if page.done() {
+                return Ok(true);
+            }
+            let next = page.stoken().map(str::to_owned);
+            if next.is_none() || next == token || !seen.insert(next.clone()) {
+                return Ok(false);
+            }
+            token = next;
+        }
+        Ok(false)
     }
 }
 
@@ -223,9 +240,84 @@ mod tests {
         assert_eq!(next.matches, 20);
         let batch = account.import_step(&next.id, skip).unwrap();
         assert_eq!((batch.skipped, batch.done), (20, false));
-        let done = account.import_step(&next.id, None).unwrap();
-        assert_eq!((done.saved, done.skipped, done.done), (1, 20, true));
-        assert_eq!(on_server(&device).len(), 21);
+        account.sync_now().unwrap();
+        account.step();
+        for _ in 0..10 {
+            let done = account.import_step(&next.id, None).unwrap();
+            if done.done {
+                assert_eq!((done.saved, done.skipped, done.done), (1, 20, true));
+                assert_eq!(on_server(&device).len(), 21);
+                return;
+            }
+        }
+        panic!("sync did not yield back to import");
+    }
+
+    #[test]
+    fn background_sync_and_many_acknowledged_pages_preserve_the_choice() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let files = (0..221)
+            .map(|n| ImportFile {
+                name: format!("{n}.ics"),
+                bytes: event(&format!("Event {n}")).into_bytes(),
+                modified_ms: None,
+            })
+            .collect();
+        let list = device.calendar.clone();
+        let plan = account
+            .preview_import(ListKind::Event, list, files, false)
+            .unwrap();
+        device.server.page.set(100);
+        let copies = Some(DuplicateChoice::AddCopies);
+        let batch = account.import_step(&plan.id, copies).unwrap();
+        assert_eq!(batch.saved, 20);
+        for _ in 0..10 {
+            assert!(!account.import_step(&plan.id, None).unwrap().done);
+        }
+        // 220 writes after the cursor, before a background sync can catch up.
+        account
+            .check_import(ListKind::Event, &device.calendar)
+            .unwrap();
+        account.sync_now().unwrap();
+        account.step();
+        for _ in 0..12 {
+            let batch = account.import_step(&plan.id, None).unwrap();
+            if batch.done {
+                assert_eq!(batch.saved, 221);
+                device.server.page.set(usize::MAX);
+                assert_eq!(on_server(&device).len(), 221);
+                return;
+            }
+        }
+        panic!("the import lost its place during sync");
+    }
+
+    #[test]
+    fn a_fully_excluded_series_does_not_block_the_next_event() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let hidden = event("Hidden").replace(
+            "END:VEVENT",
+            "RRULE:FREQ=DAILY;COUNT=1\r\nEXDATE;TZID=Europe/Berlin:20260602T100000\r\nEND:VEVENT",
+        );
+        let files = [hidden, event("Visible")]
+            .into_iter()
+            .map(|text| ImportFile {
+                name: "test.ics".into(),
+                bytes: text.into_bytes(),
+                modified_ms: None,
+            })
+            .collect();
+        let list = device.calendar.clone();
+        let plan = account
+            .preview_import(ListKind::Event, list, files, false)
+            .unwrap();
+        let saved = account
+            .import_step(&plan.id, Some(DuplicateChoice::Skip))
+            .unwrap();
+        assert_eq!((saved.saved, saved.refused), (2, 0));
+        assert_eq!(on_server(&device), ["Hidden", "Visible"]);
     }
 
     #[test]
