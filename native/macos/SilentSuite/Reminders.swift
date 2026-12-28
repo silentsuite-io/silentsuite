@@ -33,7 +33,7 @@ final class Reminders {
         didSet {
             settings.set(showsTitles, forKey: Self.titlesKey)
             // The titles that are shown already.
-            if !showsTitles { clearNotifications() }
+            if !showsTitles { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
         }
     }
 
@@ -145,10 +145,13 @@ final class Reminders {
         let seconds = snoozeMinutes * 60
         postponed[id] = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            guard let self, !Task.isCancelled else { return }
+            while await !Self.mayShow() {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.isOn else { return }
             self.postponed[id] = nil
-            guard self.areShown else { return }
-            self.deliver(id: id, title: title, body: body, info: info)
+            let generic = info["task"] == nil ? String(localized: "Event") : String(localized: "Task due")
+            self.deliver(id: id, title: self.showsTitles ? title : generic, body: body, info: info)
         }
     }
 

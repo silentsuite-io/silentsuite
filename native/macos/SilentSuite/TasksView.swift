@@ -431,7 +431,7 @@ extension TaskPriority {
         }
     }
 
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .low: Look.primaryText
         case .medium: Color(light: 0xb45309, dark: 0xfbbf24)
