@@ -580,7 +580,15 @@ mod tests {
         let unavailable = json(404, r#"{"code":"not_found"}"#);
         let expired = json(401, r#"{"code":"unauthorized"}"#);
         let http = Script::new([expired, renewed(), unavailable, json(404, "<html/>")]);
-        let (session, _) = session(&http, Some(GRANT));
+        let session = Session::new(
+            http,
+            &Url::parse("https://sync.example.com/").unwrap(),
+            Tokens {
+                access: "first".to_owned(),
+                grant: Some(GRANT.to_owned()),
+            },
+            Box::new(|_| {}),
+        );
         let ask = || session.ask_json(Method::Post, "hosted-caldav/sources", b"{}");
         assert_eq!(ask().unwrap().status, 404);
         assert_eq!(ask().unwrap().status, 500);
