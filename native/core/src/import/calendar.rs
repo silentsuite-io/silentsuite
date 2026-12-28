@@ -40,6 +40,19 @@ pub(super) fn calendar_key(text: &str, task: bool) -> Option<String> {
     key(import::family(text, kind(task))?.main())
 }
 
+// A fresh DTSTAMP on export does not make another copy of a repeated
+// UID. Only strip component stamps from the comparison, never the saved text.
+pub(super) fn identity(text: &str, task: bool) -> Option<String> {
+    let mut document = import::family(text, kind(task))?;
+    let strip = |block: &mut Component| block.retain(|property| property.name != "DTSTAMP");
+    strip(document.main_mut());
+    document.retain_overrides(|block| {
+        strip(block);
+        true
+    });
+    Some(document.write())
+}
+
 pub(super) fn copy_calendar(text: &str, task: bool, uid: &str) -> Option<String> {
     if !safe(uid) {
         return None;

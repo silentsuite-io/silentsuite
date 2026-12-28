@@ -26,6 +26,7 @@ impl RealAccount {
     ) -> Result<ImportPreview> {
         self.open.as_mut().ok_or(CoreError::NotSignedIn)?.import = None;
         let selection = Selection::read(kind, files, restore)?;
+        self.check_import(kind, &list)?;
         let index = self.import_index(kind, &list)?;
         let mut plan = Plan {
             revision: self.list_controls(&list)?.revision,
@@ -47,7 +48,7 @@ impl RealAccount {
         Ok(preview)
     }
 
-    pub(super) fn import_index(&mut self, kind: ListKind, id: &str) -> Result<Index> {
+    pub(super) fn check_import(&mut self, kind: ListKind, id: &str) -> Result<()> {
         let open = self.opened()?;
         let domain = match kind {
             ListKind::Note => Kind::Note,
@@ -99,10 +100,15 @@ impl RealAccount {
         // A stale local match table could turn an update into a second creation.
         // Confirm both collection rights and the latest item cursor before consent.
         match open.check_destination(synced) {
-            Ok(true) => {}
-            Ok(false) => return Err(incomplete()),
-            Err(error) => return Err(self.report(&error)),
+            Ok(true) => Ok(()),
+            Ok(false) => Err(incomplete()),
+            Err(error) => Err(self.report(&error)),
         }
+    }
+
+    fn import_index(&self, kind: ListKind, id: &str) -> Result<Index> {
+        let open = self.opened()?;
+        let synced = open.collections.get(id).ok_or(CoreError::NotFound)?;
         let mut index = Index::new();
         for (uid, item) in &synced.items {
             let value = if kind == ListKind::Note {
@@ -132,8 +138,13 @@ impl RealAccount {
 impl Open {
     fn check_destination(&self, synced: &Synced) -> Attempt<bool> {
         let root = &synced.collection;
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
-        let fresh = manager.fetch(root.uid(), None).map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let fresh = manager
+            .fetch(root.uid(), None)
+            .map_err(|e| self.failure(&e))?;
         if fresh.uid() != root.uid()
             || fresh.etag() != root.etag()
             || fresh.is_deleted()
@@ -143,7 +154,9 @@ impl Open {
             return Ok(false);
         }
         let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
-        let options = FetchOptions::new().stoken(synced.stoken.as_deref()).limit(ITEMS_IN_A_PAGE);
+        let options = FetchOptions::new()
+            .stoken(synced.stoken.as_deref())
+            .limit(ITEMS_IN_A_PAGE);
         let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
         // An acknowledged local save may be newer than the last sync cursor.
         Ok(page.done() && page.data().iter().all(|item| {
@@ -151,5 +164,66 @@ impl Open {
                 !item.is_deleted() && old.etag() == item.etag() && matches!(item.verify(), Ok(true))
             })
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::offline_tests::{event, Device};
+    use crate::account::queue_tests::{entries, on_server, started};
+    use crate::test_server::Loses;
+
+    fn preview(account: &mut RealAccount, device: &Device, name: &str) -> ImportPreview {
+        let file = ImportFile {
+            name: "events.ics".to_owned(),
+            bytes: event(name).into_bytes(),
+            modified_ms: None,
+        };
+        account
+            .preview_import(ListKind::Event, device.calendar.clone(), vec![file], false)
+            .unwrap()
+    }
+
+    #[test]
+    fn lost_import_reply_survives_restart_without_a_second_creation() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let first = preview(&mut account, &device, "Picnic");
+        device.line.loses.set(Loses::Answers);
+        let progress = account
+            .import_step(&first.id, Some(DuplicateChoice::Skip))
+            .unwrap();
+        assert_eq!((progress.pending, progress.saved), (1, 0));
+        assert!(progress.done);
+        assert!(account.import_step(&first.id, None).is_err());
+        assert_eq!(entries(&account).len(), 1);
+        drop(account);
+        let mut account = started(&device);
+        assert!(entries(&account).is_empty());
+        assert_eq!(on_server(&device), ["Picnic"]);
+        let next = preview(&mut account, &device, "Picnic");
+        assert_eq!(next.matches, 1);
+        assert_ne!(next.id, first.id);
+        let progress = account
+            .import_step(&next.id, Some(DuplicateChoice::Skip))
+            .unwrap();
+        assert_eq!(progress.skipped, 1);
+        assert_eq!(on_server(&device), ["Picnic"]);
+    }
+
+    #[test]
+    fn replacing_the_preview_or_changing_the_destination_invalidates_consent() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let old = preview(&mut account, &device, "Old");
+        let new = preview(&mut account, &device, "New");
+        let update = Some(DuplicateChoice::Update);
+        assert!(account.import_step(&old.id, update).is_err());
+        device.other.add(&device.calendar, &event("New"));
+        assert!(account.import_step(&new.id, update).is_err());
+        assert!(account.import_step(&new.id, update).is_err());
+        assert_eq!(on_server(&device), ["New"]);
+        assert!(entries(&account).is_empty());
     }
 }

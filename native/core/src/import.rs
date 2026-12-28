@@ -59,7 +59,14 @@ fn assign(kind: ListKind, entries: &mut [Entry]) -> Result<()> {
         if !entry.key.is_empty() && assigned.insert(entry.key.clone()) {
             continue;
         }
-        let hash = digest(&SHA256, entry.content.as_bytes());
+        let identity = match kind {
+            ListKind::Event | ListKind::Task if !entry.key.is_empty() => {
+                calendar::identity(&entry.content, kind == ListKind::Task)
+            }
+            _ => None,
+        };
+        let source = identity.as_deref().unwrap_or(&entry.content);
+        let hash = digest(&SHA256, source.as_bytes());
         let hash: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
         let n = counts.entry(hash.clone()).or_insert(0_u32);
         loop {
@@ -225,6 +232,23 @@ mod tests {
         assert_eq!(&ids[1], uid);
         assert!(ids[0].ends_with("-2") && ids[3].ends_with("-3"));
         assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 4);
+    }
+
+    #[test]
+    fn only_a_repeated_calendar_uid_ignores_a_fresh_stamp() {
+        let read = |stamp| {
+            let item = format!(
+                "BEGIN:VTODO\r\nUID:work\r\nDTSTAMP:{stamp}\r\nSUMMARY:Lunch\r\nEND:VTODO"
+            );
+            let files = vec![file("a.ics", &item), file("b.ics", &item)];
+            let mut rows = Selection::read(ListKind::Task, files, false).unwrap();
+            assert_eq!(rows.entries[0].key, "work");
+            rows.entries.pop().unwrap()
+        };
+        let first = read("20261228T120000Z");
+        let later = read("20261229T120000Z");
+        assert_eq!(first.key, later.key);
+        assert_ne!(first.content, later.content);
     }
 
     #[test]

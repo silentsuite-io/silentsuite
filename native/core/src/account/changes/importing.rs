@@ -20,7 +20,9 @@ impl RealAccount {
             _ => return Err(invalid("choose how to handle duplicates once")),
         };
         plan.choice = Some(decision);
-        self.import_index(plan.kind, &plan.list)?;
+        // Recheck the exact collection and item revisions without decrypting
+        // the entire address book or calendar again for every batch.
+        self.check_import(plan.kind, &plan.list)?;
         if self.list_controls(&plan.list)?.revision != plan.revision {
             return Err(invalid("the destination changed, check the file again"));
         }
@@ -94,7 +96,17 @@ impl RealAccount {
                 Kind::Event
             }
             ListKind::Contact => Kind::Contact,
-            ListKind::Task => Kind::Task,
+            ListKind::Task => {
+                // In particular, Todoist CSV has no export timestamp. Add one
+                // after assigning the stable UID so reimports still match.
+                let mut document = crate::ical::import::family(&content, "VTODO")
+                    .ok_or_else(|| invalid("invalid task"))?;
+                if document.main().property("DTSTAMP").is_none() {
+                    edit::set_stamp(document.main_mut(), "DTSTAMP", now());
+                    content = document.write();
+                }
+                Kind::Task
+            }
         };
         lock(&self.view).require_writable(kind, list)?;
         if StoredItem::read(kind, String::new(), content.clone()).is_none() {
