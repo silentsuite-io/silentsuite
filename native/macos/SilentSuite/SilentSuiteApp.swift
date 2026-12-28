@@ -145,7 +145,8 @@ private struct MenuCommands: Commands {
     var body: some Commands {
         let _ = delegate.openWindow = { openWindow(id: "main") }
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
-        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain || model.offlineCopyTarget != nil
+        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain ||
+            model.offlineCopyTarget != nil || model.importID != nil
 
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppInfo.name)") { AppInfo.showAbout() }
@@ -160,6 +161,7 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
+                .disabled(model.importID != nil)
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }

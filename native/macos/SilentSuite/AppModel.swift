@@ -13,6 +13,8 @@ final class AppModel {
     private(set) var calendars: [Calendar] = []
     private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
     private(set) var sync: SyncStatus?
+    // A native sheet owns navigation from file selection through the last batch.
+    var importID: UUID?
     private(set) var offlineCopyTarget: Bool?
     private(set) var offlineCopyProblem: LocalizedStringResource?
     /// Changes the server has not confirmed, or has not taken.
@@ -213,6 +215,17 @@ final class AppModel {
     private func readSync() async {
         sync = try? await client.syncStatus()
         waiting = (try? await client.waitingChanges()) ?? []
+    }
+
+    var canImportFiles: Bool { canContinueImport && sync?.phase == .idle }
+
+    // Only an approved operation can yield to routine sync. The core advances
+    // sync instead of writing until it can recheck the same destination.
+    var canContinueImport: Bool {
+        guard case .signedIn(_, _, false, .readWrite, true) = session,
+              canChangeOfflineCopy, offlineCopyTarget == nil, listChoices.ready,
+              sync?.lastSynced != nil || CommandLine.arguments.contains("--demo") else { return false }
+        return sync?.phase == .idle || (importID != nil && sync?.phase == .syncing)
     }
 
     var canChangeOfflineCopy: Bool {

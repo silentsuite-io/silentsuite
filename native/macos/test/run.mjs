@@ -95,7 +95,15 @@ try {
     assert.deepEqual(alarms('Picnic'), ['TRIGGER:PT9H'], 'the queued all-day event has one alarm at 09:00')
 
     const tasks = items('tasks', 'SUMMARY')
-    assert.deepEqual(tasks.map(one => one.name), ['Buy soil', 'Mow the lawn', 'Water the trees'])
+    const batch = Array.from({ length: 20 }, (_, i) => 'Zz batch ' + i).sort()
+    assert.deepEqual(tasks.map(one => one.name), ['Buy soil', 'Mow the lawn', 'Water the trees', 'Zinnia care', 'Zinnia copy', ...batch])
+    // Update keeps the imported UID, while Add copies assigns a fresh one.
+    assert.equal(/^UID:mac-file-test\r$/m.test(tasks[3].text), true)
+    assert.equal(/^UID:mac-file-test\r$/m.test(tasks[4].text), false)
+    for (const { text } of tasks.slice(3, 5)) {
+      assert.equal(/^UID:.+\r$/m.test(text), true)
+      assert.equal(/^X-PRESERVED:yes\r$/m.test(text), true)
+    }
     assert.match(tasks[0].text, /^STATUS:COMPLETED\r$/m)
     const contacts = items('contacts', 'FN')
     assert.deepEqual(contacts.map(one => one.name), ['Augusta Lovelace'])

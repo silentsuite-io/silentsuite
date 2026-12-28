@@ -89,10 +89,19 @@ struct SettingsDetail: View {
                         ConnectedCalendars(model: model, state: state, account: account, access: access)
                             .id(ObjectIdentifier(model.preferences))
                     }
-                    heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                    if model.isHosted {
+                        heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                    } else {
+                        heading("Import Data", "Choose files on this Mac to review before importing into one list.")
+                    }
                 }
-                importFormats()
-                webLink()
+                if let account = model.account, !account.hosted {
+                    ImportForm(model: model, state: state, account: account)
+                        .id(ObjectIdentifier(model.preferences))
+                } else {
+                    importFormats()
+                    webLink()
+                }
             case .export:
                 heading("Export Data", "Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours.")
                 if let account = model.account, !model.hasEnded {
@@ -106,6 +115,20 @@ struct SettingsDetail: View {
                 heading("Experimental", "Try optional features that are still being developed.")
                 if let account = model.account {
                     OfflineCopySetting(model: model, account: account)
+                    if !account.hosted {
+                        Toggle(isOn: Binding(
+                            get: { model.listChoices.markdownImport },
+                            set: { model.listChoices.setMarkdownImport($0, model: model) }
+                        )) {
+                            Text("Import Markdown notes").line(.base, .medium)
+                        }
+                        .toggleStyle(WebCheckbox(box: 20, trailing: true))
+                        .disabled(!model.canImportFiles || model.listChoices.savingMarkdown)
+                        .accessibilityIdentifier("import-markdown")
+                        .accessibilityHint("Show Markdown files in Settings, Import for this account on this Mac.")
+                        .padding(17)
+                        .panel(Look.surface, radius: 8)
+                    }
                 }
                 Button { state.settingsTopic = .extras } label: {
                     Text(state.language.text("Calendar views"))

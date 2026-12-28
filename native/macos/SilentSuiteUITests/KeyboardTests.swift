@@ -34,6 +34,24 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testChooseImportFilesWithKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openImport(app)
+        XCTAssertTrue(app.buttons["import-files-calendar"].waitForExistence(timeout: 10))
+        for _ in 0..<45 {
+            app.typeKey(.tab, modifierFlags: [])
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("import-files-calendar") }) {
+                app.typeKey(.space, modifierFlags: [])
+                XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 10))
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+                XCTAssertTrue(app.buttons["settings-back"].isEnabled)
+                return
+            }
+        }
+        XCTFail("Could not reach the calendar file picker with Tab")
+    }
+
     func testConnectedCalendarsKeyboardNavigation() {
         let app = launchDemo(arguments: ["--narrow-window"])
         changeAccount(to: "connected", in: app)

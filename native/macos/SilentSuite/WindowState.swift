@@ -393,7 +393,7 @@ final class WindowState {
 
     func signOut(_ model: AppModel) async {
         let preferences = model.preferences
-        guard !preferences.signingOut, !editingInPlace, model.offlineCopyTarget == nil else { return }
+        guard !preferences.signingOut, !editingInPlace, model.offlineCopyTarget == nil, model.importID == nil else { return }
         preferences.signingOut = true
         defer { preferences.signingOut = false }
         await preferences.pending?.value

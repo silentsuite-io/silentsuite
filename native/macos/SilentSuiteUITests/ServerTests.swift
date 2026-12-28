@@ -43,6 +43,85 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
     }
 
+    func testVerifyTaskFileImport() throws {
+        _ = try setting("SERVER")
+        let app = launch()
+        try signIn(app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30))
+        openImport(app)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        func review(_ title: String, matching: Int, extra: Int = 0) throws {
+            var lines = [
+                "BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", "UID:mac-file-test",
+                "DTSTAMP:20261201T080000Z", "SUMMARY:" + title, "X-PRESERVED:yes",
+                "END:VTODO"
+            ]
+            for index in 0..<extra {
+                lines += ["BEGIN:VTODO", "UID:mac-batch-\(index)", "DTSTAMP:20261201T080000Z",
+                          "SUMMARY:Zz batch \(index)", "STATUS:COMPLETED", "END:VTODO"]
+            }
+            lines += ["END:VCALENDAR", ""]
+            try Data(lines.joined(separator: "\r\n").utf8).write(to: file, options: .atomic)
+            let choose = app.buttons["import-files-tasks"]
+            XCTAssertTrue(choose.waitForExistence(timeout: 60))
+            wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: choose)], timeout: 10)
+            choose.click()
+            let open = app.sheets.buttons["Open"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 10))
+            app.typeKey("g", modifierFlags: [.command, .shift])
+            app.typeText(file.path)
+            app.typeKey(.return, modifierFlags: [])
+            wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: open)], timeout: 10)
+            open.click()
+            XCTAssertTrue(text("\(extra + 1) found · \(matching) matching · 0 skipped", in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(text(title, in: app).exists)
+            XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
+            if matching > 0 {
+                XCTAssertEqual(app.radioButtons["Skip"].value.map { "\($0)" }, "1")
+            }
+        }
+
+        func confirm(saved: Int, skipped: Int) {
+            app.buttons["import-confirm"].click()
+            let counts = "Saved \(saved) · Skipped \(skipped) · Pending 0 · Refused 0"
+            XCTAssertTrue(text(counts, in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(text("Import complete.", in: app).waitForExistence(timeout: 10))
+            app.buttons["import-done"].click()
+            XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        }
+
+        try review("Zinnia", matching: 0)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        try review("Zinnia", matching: 0)
+        confirm(saved: 1, skipped: 0)
+
+        try review("Zinnia care", matching: 1)
+        app.radioButtons["Update"].click()
+        XCTAssertTrue(text("Replace matching items. Changes you made in SilentSuite will be lost.", in: app).exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.buttons["import-confirm"].exists)
+        screenshot(app, "server-import-update")
+        app.buttons["import-cancel"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        // The second batch must continue without submitting the choice again.
+        try review("Zinnia care", matching: 1, extra: 20)
+        confirm(saved: 20, skipped: 1)
+        try review("Zinnia care", matching: 1)
+        app.radioButtons["Update"].click()
+        confirm(saved: 1, skipped: 0)
+        try review("Zinnia copy", matching: 1)
+        app.radioButtons["Add copies"].click()
+        confirm(saved: 1, skipped: 0)
+        show("2", until: "Zinnia copy", in: app)
+        XCTAssertTrue(text("Zinnia care", in: app).exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testTasksAndContacts() throws {
         _ = try setting("SERVER")
         let app = launch()
@@ -187,6 +266,11 @@ final class ServerTests: AppTestCase {
         XCTAssertFalse(reconnect.exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
+        openImport(app)
+        XCTAssertTrue(app.staticTexts["import-unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["import-files-tasks"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
 
         // It is sent without being asked for. At the end test/run.mjs looks whether it is there once.
         app.terminate()
@@ -233,6 +317,11 @@ final class ServerTests: AppTestCase {
         openExperimental(app)
         XCTAssertTrue(app.staticTexts["offline-copy-temporary"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.checkBoxes["offline-copy"].isEnabled)
+        XCTAssertFalse(app.checkBoxes["import-markdown"].isEnabled)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        openImport(app)
+        XCTAssertTrue(app.staticTexts["import-unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["import-files-tasks"].exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)

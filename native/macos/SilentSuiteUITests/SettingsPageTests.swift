@@ -238,6 +238,48 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
     }
 
+    func testImportDestinationsAndMarkdownOptIn() {
+        let app = launchDemo()
+        openImport(app)
+        for area in ["calendar", "tasks", "contacts"] {
+            XCTAssertTrue(app.popUpButtons["import-list-" + area].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["import-files-" + area].isEnabled)
+        }
+        XCTAssertFalse(app.buttons["import-files-notes"].exists)
+        let calendar = app.popUpButtons["import-list-calendar"]
+        calendar.click()
+        XCTAssertTrue(calendar.menuItems["Work"].waitForExistence(timeout: 5))
+        XCTAssertFalse(calendar.menuItems["Team holidays"].exists)
+        calendar.menuItems["Work"].click()
+        app.buttons["import-files-calendar"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(app.popUpButtons["import-list-calendar"].value as? String, "Work")
+        XCTAssertFalse(app.buttons["import-confirm"].exists)
+
+        app.buttons["settings-experimental"].click()
+        let toggle = app.checkBoxes["import-markdown"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+        toggle.click()
+        wait(for: [expectation(for: NSPredicate(format: "value == 1 AND enabled == true"), evaluatedWith: toggle)], timeout: 10)
+        app.buttons["settings-import"].click()
+        XCTAssertTrue(app.buttons["import-files-notes"].waitForExistence(timeout: 10))
+        let restore = app.checkBoxes["import-restore"]
+        XCTAssertEqual(restore.value.map { "\($0)" }, "0")
+        restore.click()
+        app.buttons["settings-experimental"].click()
+        app.buttons["settings-import"].click()
+        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        XCTAssertEqual(restore.value.map { "\($0)" }, "0")
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "own", server: "https://sync.example.com/Team/", in: app)
+        openExperimental(app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+    }
+
     func testConnectedCalendarsStayWithTheSignedInAccount() {
         let app = launchDemo()
         openImport(app)
@@ -253,6 +295,7 @@ final class SettingsPageTests: AppTestCase {
         openImport(app)
         let studio = text("Studio", in: app)
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["import-files-calendar"].exists)
         for part in ["Out of date", "Last synced", "2 pending"] {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(
                 format: "value CONTAINS %@ OR label CONTAINS %@", part, part)).firstMatch.exists)

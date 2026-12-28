@@ -10,6 +10,8 @@ final class ListChoices {
     ]
     private(set) var defaults: [WindowArea: String] = [:]
     private(set) var hidden: [WindowArea: Set<String>] = [:]
+    private(set) var markdownImport = false
+    private(set) var savingMarkdown = false
     private(set) var ready = false
     private(set) var failed = false
     private var reading = false
@@ -32,11 +34,34 @@ final class ListChoices {
                 }
             }
             guard model.listChoices === self, model.account == owner else { return }
+            if !owner.hosted {
+                markdownImport = (try? await model.client.deviceValue(name: "import.markdown")) == "true"
+                guard model.listChoices === self, model.account == owner else { return }
+            }
             defaults = storedDefaults
             hidden = storedHidden
             ready = true
         } catch {
             failed = true
+        }
+    }
+
+    func setMarkdownImport(_ enabled: Bool, model: AppModel) {
+        guard !savingMarkdown, model.canImportFiles, model.importID == nil else { return }
+        savingMarkdown = true
+        let owner = model.account
+        Task {
+            defer { savingMarkdown = false }
+            guard model.listChoices === self, model.account == owner, model.canImportFiles else { return }
+            do {
+                try await model.client.setDeviceValue(name: "import.markdown", value: enabled ? "true" : nil)
+                guard model.listChoices === self, model.account == owner else { return }
+                markdownImport = enabled
+            } catch {
+                if model.listChoices === self, model.account == owner {
+                    await NSAlert.say(String(localized: "Couldn’t save the Markdown import setting."), message(for: error))
+                }
+            }
         }
     }
 

@@ -241,6 +241,8 @@ final class PictureTests: AppTestCase {
             app.buttons["settings-" + name].click()
             if name == "import" {
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
+                XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
             }
             if name == "export" {
                 XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
@@ -351,7 +353,10 @@ final class PictureTests: AppTestCase {
             case "account": XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
             case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
             case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
-            case "import": XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+            case "import":
+                XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
+                XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
             case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
