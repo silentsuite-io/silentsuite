@@ -284,7 +284,6 @@ internal class WebSettingsActions(
                     done(allowed() && (open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) || open(appDetails())))
                 }
                 WebSettingsProtocol.Operation.readTransfers,
-                WebSettingsProtocol.Operation.importCollection,
                 WebSettingsProtocol.Operation.exportData -> {
                     if (loadingTransfers) return unavailable()
                     loadingTransfers = true
@@ -302,9 +301,7 @@ internal class WebSettingsActions(
                         val type = request.string("type")
                         val uid = request.args["uid"] as? String
                         val launched = runCatching {
-                            if (request.operation == WebSettingsProtocol.Operation.importCollection)
-                                open(listing.importIntent(type, requireNotNull(uid)))
-                            else activity.pickExport(listing.exportIntent(type, uid),
+                            activity.pickExport(listing.exportIntent(type, uid),
                                 WebAppActivity.ExportState.Pending(row, profile, type, uid))
                         }.getOrDefault(false)
                         if (launched) openingNativeScreen = true
@@ -800,7 +797,7 @@ internal class WebSettingsActions(
                 }
                 // Answered by the channel before admission, on the sign-in document only.
                 // Guide operations require the fragment and lifecycle checks in WebSettingsChannel.
-                Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
+                Operation.importCollection, Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
                 WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {

@@ -830,6 +830,14 @@
     }
   },
   "AndroidTransfers": {
+    "empty": "Nessun account su questo telefono contiene elementi da importare.",
+    "contactsFile": "Nessun elemento importato. Esporta di nuovo il file dei contatti o prova a importarlo nell’app web.",
+    "noPicker": "Nessuna app può selezionare un file su questo telefono. Nessun elemento importato.",
+    "nothingImported": "Nessun elemento importato. Controlla la fonte e scegli una raccolta che puoi modificare.",
+    "unavailable": "Controlla la sincronizzazione Android e le autorizzazioni. Scegli una raccolta che puoi modificare.",
+    "file": "Da un file ({format})",
+    "device": "Da un account su questo dispositivo",
+    "back": "Torna a importazione ed esportazione",
     "title": "Importazione ed esportazione",
     "warning": "I file esportati contengono i dati in chiaro dell’ultima sincronizzazione Android.",
     "exportType": "{type} ({format})",

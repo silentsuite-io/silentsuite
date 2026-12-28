@@ -342,7 +342,7 @@ class WebAppActivity : BaseActivity() {
                 WebSettingsChannel(view, bundle, row, currentRow = {
                     resultIsStillBound(view, bundle, row, profile)
                 }, actions = WebSettingsActions(this, profile), setup = isSetup,
-                    guide = if (isHome) WebGuideImport(this, row, lifecycleScope) else null,
+                    guide = if (!isSetup) WebGuideImport(this, row, lifecycleScope, profile) else null,
                     offerReady = { isHome && hasWindowFocus() && permissionFlow?.runtimePermissionFlowStarted == true },
                     upgradeSession = if (upgrading) { restored ->
                         view.post { onUpgradeSession(row, restored) }

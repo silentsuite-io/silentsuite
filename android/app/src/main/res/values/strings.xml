@@ -413,6 +413,7 @@
     <string name="import_dialog_failed_title">Import failed</string>
     <string name="import_dialog_failed_body">Reason: %s\nReport to developers?</string>
     <string name="import_dialog_failed_generic">The import could not be completed. Please try again or report the problem.</string>
+    <string name="import_unnamed_collection">Unnamed collection</string>
     <string name="import_dialog_contacts_parse_failed">The selected contacts file could not be parsed. Please export it again or try importing it in the web app.</string>
     <string name="import_dialog_unexpected_failure">The import could not be completed. Please try again or report the problem.</string>
     <string name="import_dialog_loading_file">Loading file (may take a while)...</string>

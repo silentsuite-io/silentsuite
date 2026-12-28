@@ -62,15 +62,25 @@ internal object WebSettingsProtocol {
             else -> false
         }
 
-        val guide: Boolean get() = this == readGuideStatus || this == reviewGuide || this == startGuide || this == decideGuide
+        val guide: Boolean get() = this == importCollection || this == readGuideStatus || this == reviewGuide || this == startGuide || this == decideGuide
 
-        val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
+        val transfer: Boolean get() = this == readTransfers || this == exportData
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
-            if (guide && args["type"] != "calendar" && args["type"] != "contacts") return false
+            val collection = guide && "uid" in args
+            if (guide && (!type || !collection && args["type"] == "tasks")) return false
+            if (collection && !transferUid.matches(args["uid"] as? String ?: return false)) return false
+            val guideKeys = if (collection) args.keys - "uid" else args.keys
             return when (shape) {
-                Shape.GUIDE_STATUS -> args.keys == setOf("type")
+                Shape.GUIDE_STATUS -> guideKeys == setOf("type")
+                Shape.IMPORT -> {
+                    val offset = args["offset"] as? Long ?: return false
+                    collection && guideKeys == setOf("type", "offset", "id", "file") && args["file"] is Boolean &&
+                        offset in 0L..Int.MAX_VALUE.toLong() && offset % 6 == 0L &&
+                        (if (offset == 0L) args["id"] == "" else id(args["id"]) != null) &&
+                        (if (args["file"] == true) offset == 0L else args["type"] != "tasks")
+                }
                 Shape.GUIDE_PAGE -> {
                     val offset = args["offset"] as? Long ?: return false
                     args.keys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
@@ -78,6 +88,12 @@ internal object WebSettingsProtocol {
                 }
                 Shape.GUIDE_START -> {
                     val sources = args["sources"] as? String ?: return false
+                    if (collection) {
+                        if (guideKeys != setOf("type", "id", "target", "sources") || id(args["id"]) == null ||
+                            args["target"] != 0L) return false
+                        return sources == "file" || args["type"] != "tasks" &&
+                            sources.toIntOrNull()?.let { it >= 0 && it.toString() == sources } == true
+                    }
                     if (sources.length !in 1..2047) return false
                     val indices = sources.split(',')
                     args.keys == setOf("type", "id", "target", "sources") && id(args["id"]) != null &&
@@ -87,7 +103,7 @@ internal object WebSettingsProtocol {
                             index != null && index in 0..511 && index.toString() == it
                         }
                 }
-                Shape.GUIDE_DECIDE -> args.keys == setOf("type", "id", "choice") && id(args["id"]) != null &&
+                Shape.GUIDE_DECIDE -> guideKeys == setOf("type", "id", "choice") && id(args["id"]) != null &&
                     args["choice"] in setOf("skip", "copy", "update", "cancel")
                 Shape.STATUS -> args.keys == setOf("takeRoute") && args["takeRoute"] is Boolean
                 Shape.START -> args.keys == setOf("type", "count", "item", "limited", "revision") &&
@@ -101,10 +117,10 @@ internal object WebSettingsProtocol {
                     ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
                 Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
                 Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
-                Shape.IMPORT, Shape.EXPORT -> {
+                Shape.EXPORT -> {
                     val uid = args["uid"] as? String
                     (type && args.keys == setOf("type", "uid") && uid != null && transferUid.matches(uid)) ||
-                        (shape == Shape.EXPORT && args.keys == setOf("type") && (type || args["type"] == "zip"))
+                        (args.keys == setOf("type") && (type || args["type"] == "zip"))
                 }
                 Shape.EMPTY -> args.isEmpty()
                 Shape.PRESENTATION -> args.isEmpty() || args == mapOf("restored" to true)

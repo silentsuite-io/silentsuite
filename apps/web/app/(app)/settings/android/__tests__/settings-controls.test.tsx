@@ -363,6 +363,7 @@ describe('Android Settings', () => {
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
         : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+          : command.operation === 'readGuideStatus' ? { state: 'idle' }
           : command.operation === 'readTransfers' ? {
             ready, more: !command.args.offset,
             collections: command.args.offset
@@ -441,8 +442,18 @@ describe('Android Settings', () => {
     expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
   })
 
+  it('keeps source selection in Transfers without starting a copy or opening a provider', async () => {
+    const bridge = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    expect(await screen.findByRole('button', { name: 'From a file (ICS)' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'From an account on this phone' })).toBeVisible()
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'readGuideStatus', args: { type: 'calendar', uid: 'cal1' } })
+    expect(bridge.commands.some(command => command.operation === 'importCollection')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to transfers' }))
+    expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
+  })
+
   it.each([
-    ['Import', 'importCollection', { type: 'calendar', uid: 'cal1' }],
     ['Export', 'exportData', { type: 'calendar', uid: 'cal1' }],
     ['Contacts (VCF)', 'exportData', { type: 'contacts' }],
     ['Tasks (ICS)', 'exportData', { type: 'tasks' }],

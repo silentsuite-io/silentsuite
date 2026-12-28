@@ -110,13 +110,16 @@ class CollectionLifecycleContractTest {
         assertTrue(guard.contains("check(item.writable)"))
         assertTrue(guard.contains("transfers.current() && SystemSyncPolicy(context).read"))
         assertTrue(fileImport.contains("if (identity == null || !identity.validate(context))"))
-        val fileGuard = "val current = WebTransfers.importGuard(context, identity, profile)"
-        assertTrue(fileImport.contains(fileGuard))
-        val guardedFile = fileImport.substringAfter(fileGuard)
-        assertEquals(3, guardedFile.split("if (!current())").size - 1)
-        assertEquals(3, guardedFile.split("stillCurrent = current").size - 1)
+        val fileGuard = "val guard = WebTransfers.importGuard(context, identity, profile)"
+        val entries = File(imports, "FileImport.kt").readText()
+        assertTrue(fileImport.contains("importFileEntries(context, identity, profile"))
+        assertTrue(entries.contains(fileGuard))
+        val guardedFile = entries.substringAfter(fileGuard)
+        assertEquals(3, guardedFile.split("if (!guard())").size - 1)
+        assertEquals(3, guardedFile.split("stillCurrent = guard, progress = progress, beforeWrite = admitted").size - 1)
         val batch = File(imports, "ImportBatch.kt").readText().substringAfter("rows.forEachIndexed")
         assertTrue(batch.substringBefore("write(row,").contains("if (!stillCurrent()) throw DeviceImporter.StaleRoute()"))
+        assertTrue(batch.substringAfter("val existing =").substringBefore("write(row,").contains("if (!beforeWrite())"))
         assertTrue(fileImport.contains("closeSelectedInput()"))
         assertTrue(fileImport.contains("inputStream?.close()"))
         val deviceGuard = "val current = WebTransfers.importGuard(applicationContext, identity, profile)"
