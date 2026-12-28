@@ -588,6 +588,10 @@ Check 'split a series through the editor and review changed future dates before 
     $one = Wait-Name 'This event' $types::Button
     $cut = Wait-Name $future $types::Button
     Wait-Name 'All events' $types::Button | Out-Null
+    $firstCard = $one.Current.BoundingRectangle
+    $futureCard = $cut.Current.BoundingRectangle
+    Assert ($firstCard.Height -ge 68 -and $futureCard.Height -ge 68) 'the two lines in a series choice have room'
+    Assert ($futureCard.Top -ge $firstCard.Bottom + 7) 'series choices are separated'
     Save-Screenshot 'calendar-series-question'
     $one.SetFocus()
     Send '{TAB}'

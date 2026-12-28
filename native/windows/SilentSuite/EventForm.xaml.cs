@@ -483,8 +483,10 @@ public sealed partial class EventForm : EditorForm
         {
             Text = deleting ? "This is a recurring event. Choose how broadly to delete it."
                 : "This is a recurring event. Choose how broadly to edit it.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
         });
+        var rule = (Style)Resources["ScopeRule"];
+        choices.Children.Add(new Border { Style = rule, Margin = new Thickness(0, 0, 0, 8) });
         Add(EditScope.ThisOccurrence, "This event",
             deleting ? "Only remove this single occurrence" : "Only modify this single occurrence");
         if (CanSplit)
@@ -493,6 +495,7 @@ public sealed partial class EventForm : EditorForm
         Add(EditScope.AllOccurrences, "All events",
             deleting ? "Permanently delete all occurrences" : "Modify every occurrence of this event");
 
+        choices.Children.Add(new Border { Style = rule, Margin = new Thickness(0, 8, 0, 0) });
         Unloaded += Dismiss;
         try
         {

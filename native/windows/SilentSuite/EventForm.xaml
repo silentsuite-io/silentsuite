@@ -45,9 +45,14 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="ScopeRule" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource border}" />
+      <Setter Property="Height" Value="1" />
+    </Style>
     <Style x:Key="ScopeChoice" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="MinHeight" Value="68" />
       <Setter Property="Padding" Value="16,12" />
       <Setter Property="Background" Value="{ThemeResource surface}" />
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />

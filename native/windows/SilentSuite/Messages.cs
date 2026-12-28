@@ -68,7 +68,7 @@ internal static class Messages
     public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close", "QuietButton");
 
     public static Task PickScope(XamlRoot root, string title, UIElement choices, CancellationToken stop) =>
-        Ask(root, title, choices, "", "Cancel", "QuietButton", stop, scopePicker: true);
+        Ask(root, title, choices, "", "Cancel", "ScopeCancel", stop, scopePicker: true);
 
     public static Task NotYet(XamlRoot root) => Ask(root, NotAvailable, UseWeb, "", "OK", "MainButton");
 
@@ -94,7 +94,11 @@ internal static class Messages
                 CloseButtonText = cancel,
                 DefaultButton = scopePicker ? ContentDialogButton.None : applyOnEnter ? ContentDialogButton.Primary : ContentDialogButton.Close,
             };
-            if (scopePicker) dialog.MinWidth = 448;
+            if (scopePicker)
+            {
+                dialog.MinWidth = 448;
+                dialog.CornerRadius = new CornerRadius(24);
+            }
             // An account change or quit must dismiss a pending destructive confirmation.
             using var registration = stop.Register(dialog.Hide);
             return await dialog.ShowAsync() == ContentDialogResult.Primary;

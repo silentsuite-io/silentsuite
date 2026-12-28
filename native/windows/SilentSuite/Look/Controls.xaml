@@ -579,8 +579,13 @@
   </Style>
 
   <!-- A question. The button that changes nothing comes first and has the keys. -->
+  <Style x:Key="ScopeCancel" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+    <Setter Property="MinHeight" Value="38" />
+    <Setter Property="CornerRadius" Value="20" />
+  </Style>
   <Style x:Key="Question" TargetType="ContentDialog">
     <Setter Property="MinWidth" Value="384" />
+    <Setter Property="CornerRadius" Value="{StaticResource radius-xl}" />
     <Setter Property="CloseButtonStyle" Value="{StaticResource QuietButton}" />
     <Setter Property="FontFamily" Value="{StaticResource Inter}" />
     <Setter Property="Foreground" Value="{ThemeResource foreground}" />
@@ -642,7 +647,7 @@
                   Background="{ThemeResource background}"
                   BorderBrush="{ThemeResource border}"
                   BorderThickness="1"
-                  CornerRadius="{StaticResource radius-xl}">
+                  CornerRadius="{TemplateBinding CornerRadius}">
                 <Grid x:Name="DialogSpace">
                   <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
