@@ -334,7 +334,7 @@ internal object ReminderDelivery {
     }
 
     fun notification(app: Context, id: String, type: Type, entry: ReminderEntry): Notification {
-        val launch = Intent(app, ReminderOpenActivity::class.java).setData(Uri.parse("reminder://open/$id/${type.name}"))
+        val launch = Intent(app, ReminderOpenActivity::class.java).setData(Uri.parse("reminder://open/$id/${type.name}/${entry.item}/${entry.at}"))
         val label = app.getString(if (type == Type.CALENDAR) R.string.settings_caldav else R.string.settings_taskdav)
         return NotificationUtils.newBuilder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_event_light)
@@ -371,20 +371,21 @@ internal object ReminderDelivery {
         }
     }
 
-    private var destination: Pair<String, Type>? = null
-    fun takeDestination(id: String): String? = destination?.takeIf { it.first == id }?.let {
-        destination = null
-        it.second.name.lowercase()
-    }
+    /** Where a tapped reminder leads: [item] is the digest the page published, and [at] tells which occurrence. */
+    data class Destination(val id: String, val type: Type, val item: String?, val at: Long?)
 
-    fun open(activity: Activity, id: String, type: Type) {
+    private var destination: Destination? = null
+    fun takeDestination(id: String): Destination? = destination?.takeIf { it.id == id }?.also { destination = null }
+
+    fun open(activity: Activity, to: Destination) {
+        val (id, type) = to
         scope.launch {
             val app = activity.applicationContext
             val row = runCatching {
                 val owner = owners()?.singleOrNull { it.installation(app) == id } ?: return@runCatching null
                 val saved = ReminderStorage(app, id, type.name).read() ?: return@runCatching null
                 if (revision(app, owner, type) != saved.modeRevision) return@runCatching null
-                destination = id to type
+                destination = to
                 owner.row
             }.getOrNull()
             withContext(Dispatchers.Main) {
@@ -409,6 +410,9 @@ class ReminderOpenActivity : Activity() {
         super.onCreate(savedInstanceState)
         val parts = intent.data?.pathSegments
         val type = ReminderDelivery.types.firstOrNull { it.name == parts?.getOrNull(1) }
-        if (parts == null || type == null) finish() else ReminderDelivery.open(this, parts.first(), type)
+        // A notification of an earlier version names no item. It opens the page only.
+        val item = parts?.getOrNull(2)?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        if (parts == null || type == null) finish() else ReminderDelivery.open(this,
+            ReminderDelivery.Destination(parts.first(), type, item, parts.getOrNull(3)?.toLongOrNull()))
     }
 }

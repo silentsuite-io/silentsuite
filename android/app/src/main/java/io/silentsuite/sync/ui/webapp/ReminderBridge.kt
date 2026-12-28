@@ -83,7 +83,10 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
                             runCatching { ReminderDelivery.enableByDefault(app, it) }
                         }).apply {
                             if (request.args["takeRoute"] == true && getBoolean("enabled")) {
-                                owner.installation(app)?.let { put("destination", ReminderDelivery.takeDestination(it)) }
+                                owner.installation(app)?.let(ReminderDelivery::takeDestination)?.let {
+                                    put("destination", it.type.name.lowercase())
+                                    if (it.item != null && it.at != null) put("item", it.item).put("at", it.at)
+                                }
                             }
                         }
                         Operation.setReminders -> {

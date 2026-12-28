@@ -328,6 +328,7 @@ const androidSettingsResults = {
   readReminders: z.object({
     enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(), retrying: z.boolean(),
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
+    item: z.string().regex(/^[a-f0-9]{64}$/).optional(), at: z.number().int().safe().optional(),
     // The types that only SilentSuite can ring for.
     kept: z.array(z.enum(['calendar', 'tasks'])).default([]),
   }).strict(),

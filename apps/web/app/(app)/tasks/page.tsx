@@ -30,6 +30,7 @@ import { EmptyState, TasksEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
@@ -1563,6 +1564,7 @@ export default function TasksPage() {
   const listsLoading = useTaskListsLoading(taskLists)
   const [showDialog, setShowDialog] = useState(false)
   const [editTask, setEditTask] = useState<Task | null>(null)
+  useReminderTarget('tasks', ({ id }) => setEditTask(useTaskStore.getState().tasks.find(task => task.id === id) ?? null))
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('tasks', () => setCollectionSheetOpen(true))
   const phone = usePhoneLayout()
