@@ -62,7 +62,7 @@ private struct RootView: View {
             case .opening:
                 StartView()
             case .signedOut:
-                SignInView(client: model.client)
+                SignInView(client: model.client, selectTheme: { state.choose($0, model.settings) })
             case .signedIn, .ended:
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
                     CalendarWindow(model: model, state: state)

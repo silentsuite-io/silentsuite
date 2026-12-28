@@ -577,6 +577,8 @@ final class CalendarTests: AppTestCase {
         endSession(whileEditing: "Zahnarzt Müller", in: app)
         signInAgain(as: "somebody else", in: app)
         waitForProblem(containing: "Sign out first", in: app)
+        XCTAssertFalse(app.buttons["signin-theme"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["signup"].firstMatch.exists)
 
         // Quitting asks over the editor too.
         app.buttons["cancel-sign-in"].click()
@@ -632,6 +634,42 @@ final class CalendarTests: AppTestCase {
         XCTAssertFalse(app.buttons["Save"].exists)
         XCTAssertFalse(app.buttons["Delete"].exists)
         screenshot(app, "editor-read-only")
+    }
+
+    func testSignedOutPageAndServerChoice() {
+        let app = launchDemo()
+        signOut(app)
+        let username = app.textFields["username"]
+        let submit = app.buttons["submit"]
+        let server = app.textFields["server"]
+        XCTAssertTrue(username.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Test build. Use a test account.", in: app).exists)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertEqual(submit.frame.width, 448, accuracy: 2)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(submit.frame))
+        let theme = app.buttons["signin-theme"]
+        let original = theme.label
+        theme.click()
+        XCTAssertNotEqual(theme.label, original)
+        theme.click()
+        XCTAssertEqual(theme.label, original)
+
+        type("sample", into: username)
+        type("made-up", into: app.secureTextFields["password"])
+        XCTAssertTrue(submit.isEnabled)
+        app.buttons["Own server"].click()
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        type("https://sync.example.com/Team/", into: server)
+        XCTAssertTrue(submit.isEnabled)
+        // Inspect the destinations without opening a browser or sending the test credentials.
+        let controls = app.descendants(matching: .any)
+        XCTAssertEqual(controls["password-help"].firstMatch.value as? String,
+                       "https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password")
+        XCTAssertEqual(controls["signup"].firstMatch.value as? String, "https://app.silentsuite.io/signup/")
+        app.buttons["use-hosted"].click()
+        XCTAssertTrue(server.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(username.value as? String, "sample")
     }
 
     func testSignOutAndIn() {
