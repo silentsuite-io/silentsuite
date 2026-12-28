@@ -895,6 +895,23 @@ Check 'a populated account can start from Settings and leave a file review witho
     Assert (-not (Get-Stored 'FN:Welcome Example' 'contacts')) 'no write on Not now'
 }
 
+Check 'Bring your data saves a reviewed file across two batches' {
+    $source = Join-Path $env:SS_FIXTURE_WORK 'welcome-batches.vcf'
+    $cards = 1..21 | ForEach-Object { New-ContactText "Batch$_" 'Example' }
+    [IO.File]::WriteAllText($source, ($cards -join ""))
+    Open-Preferences 'Import'
+    Invoke-Element (Wait-Id 'ResumeWelcome')
+    Open-WelcomeFiles
+    Choose-ImportFile 'Contact' $source
+    Invoke-Element (Wait-Id 'ContinueImport')
+    Wait-For 'both batches confirmed' {
+        (Find-Id 'ImportStatus').Current.Name -eq 'Import finished. 21 saved · 0 skipped · 0 pending · 0 refused'
+    } 70 | Out-Null
+    Assert (@(Get-Stored 'FN:Batch' 'contacts').Count -eq 21) 'each card saved once'
+    Invoke-Element (Wait-Id 'WelcomeLater')
+    Wait-For 'welcome closed' { -not (Find-Id 'WelcomeLater') } | Out-Null
+}
+
 Check 'review each local import and verify cancellation, copies and replacement from another client' {
     $source = Join-Path $env:SS_FIXTURE_WORK 'selection.vcf'
     $card = New-ContactText 'Imported' 'Sample'

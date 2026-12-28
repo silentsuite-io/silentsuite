@@ -223,7 +223,7 @@ public sealed partial class SettingsPage
         {
             if (destination is null || page.ImportRestriction(importApproved, true) is not null) return false;
             // A routine sync may start after approval. ImportStep checks access again at write time.
-            if (page.CopyStatus?.Phase == SyncPhase.Idle && !(await core.ImportDestinations()).Contains(destination))
+            if (!importApproved && !(await core.ImportDestinations()).Contains(destination))
                 return false;
         }
         var state = await core.SessionState();
