@@ -666,7 +666,7 @@ Check 'searching tasks' {
     Wait-NoLine 'Bake bread'
     Wait-Line 'Tax return' | Out-Null
     Send '^anothing like it'
-    Wait-Name 'No tasks' | Out-Null
+    Wait-Name 'No tasks match your search' | Out-Null
     Send '^a{DEL}'
     Wait-Line 'Tax return' | Out-Null
     Assert (-not (Get-Lines 'Bake bread')) 'completed tasks are out of the way again'

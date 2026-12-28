@@ -163,6 +163,16 @@ foreach ($theme in 'light', 'dark') {
                 Take 'tasks-quick-add-due'
                 Invoke-Element (Wait-Id 'RemoveDue')
                 Set-Text 'QuickTitle' ''
+                Send '^f'
+                Send 'plan'
+                Wait-NoLine 'Tax return'
+                Wait-Line 'Prepare the planning' | Out-Null
+                Take 'tasks-search'
+                Send '^axyz'
+                Wait-Name 'No tasks match your search' | Out-Null
+                Take 'tasks-search-none'
+                Send '^a{DEL}'
+                Wait-Line 'Tax return' | Out-Null
             }
             if ($page -eq 'Notes') {
                 Open-Line 'Lisbon in December' 'NoteBody'
@@ -175,6 +185,22 @@ foreach ($theme in 'light', 'dark') {
                 Send '{ESC}'
                 Wait-Closed
                 Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+                Hide-List 'Personal Notes'
+                Wait-NoLine 'Lisbon in December'
+                Wait-Line 'Planning' | Out-Null
+                Take 'notes-notebook'
+                Invoke-Element (Wait-Name 'All notebooks' $types::Button)
+                Wait-Line 'Lisbon in December' | Out-Null
+                Send '^f'
+                Send 'plan'
+                Wait-NoLine 'Empty page'
+                Wait-Line 'Planning' | Out-Null
+                Take 'notes-search'
+                Send '^axyz'
+                Wait-Name 'No matching notes' | Out-Null
+                Take 'notes-search-none'
+                Send '^a{DEL}'
+                Wait-Line 'Lisbon in December' | Out-Null
             }
         }
         Click-On 'Admin' $types::RadioButton
@@ -200,11 +226,22 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
         Take 'settings-export'
+        foreach ($route in ('Security', 'security'), ('Sharing', 'sharing'), ('Import', 'import'),
+                ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
+                ('Reportaproblem', 'report')) {
+            Show-SettingsSection $route[0]
+            Take "settings-$($route[1])"
+        }
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
         Wait-Id 'ListName' | Out-Null
         Set-Text 'ListName' 'Sport'
         Take 'calendar-add'
+        Send '{ESC}'
+        Invoke-Element (Wait-Name 'Open Work actions' $types::Button)
+        Invoke-Element (Wait-Name 'Rename' $types::MenuItem)
+        Assert ((Get-Text 'ListName') -eq 'Work') 'rename starts with the calendar name'
+        Take 'calendar-rename'
         Send '{ESC}'
 
         Click-On 'Collapse sidebar'
@@ -268,6 +305,12 @@ foreach ($theme in 'light', 'dark') {
         Take 'calendar-week'
         $button = (Wait-Id 'NewButton').Current.BoundingRectangle
         Assert ($button.Right -le $corner.Left + $width -and $button.Width -gt 0) 'new event fits'
+        Invoke-Element (Wait-Id 'NextButton')
+        $crossYear = Wait-Name 'December 28, 2026 – January 3, 2027'
+        Wait-For 'space for the entire cross-year heading' { $crossYear.Current.BoundingRectangle.Height -gt 56 } | Out-Null
+        Take 'calendar-new-year'
+        Invoke-Element (Wait-Id 'TodayButton')
+        Wait-Name 'Week 52' | Out-Null
         Send '^1'
         Wait-Event 'Zahnarzt Müller' | Out-Null
         Take 'calendar-month'

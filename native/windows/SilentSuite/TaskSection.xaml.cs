@@ -85,6 +85,7 @@ public sealed partial class TaskSection : Section
                 Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark))]);
             }
         });
+        EmptyText.Text = string.IsNullOrWhiteSpace(search) ? "No tasks" : "No tasks match your search";
         EmptyText.Visibility = VisibleIf(headings.Count == 0);
     }
 

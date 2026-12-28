@@ -237,7 +237,6 @@ public sealed partial class CalendarSection : Section
         PeriodTitle.LineStackingStrategy = compactWeek && !separate
             ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
         PeriodTitle.TextWrapping = compactWeek && !separate ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        PeriodTitle.MaxLines = 2;
         WeekNumber.MaxWidth = compactWeek && !separate ? 36 : double.PositiveInfinity;
         WeekNumber.TextWrapping = TextWrapping.Wrap;
     }

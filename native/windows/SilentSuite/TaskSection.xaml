@@ -86,12 +86,12 @@
       <ListView.Resources>
         <Style TargetType="ListViewHeaderItem">
           <Setter Property="MinHeight" Value="0" />
-          <Setter Property="Height" Value="36" />
+          <Setter Property="Height" Value="32" />
           <Setter Property="IsTabStop" Value="False" />
           <Setter Property="Template">
             <Setter.Value>
               <ControlTemplate TargetType="ListViewHeaderItem">
-                <ContentPresenter Height="36" Padding="0,10,0,0" Content="{TemplateBinding Content}"
+                <ContentPresenter Height="32" Padding="0,10,0,0" Content="{TemplateBinding Content}"
                     ContentTemplate="{TemplateBinding ContentTemplate}" VerticalContentAlignment="Center" />
               </ControlTemplate>
             </Setter.Value>
@@ -171,7 +171,7 @@
         </DataTemplate>
       </ListView.ItemTemplate>
     </ListView>
-    <TextBlock x:Name="EmptyText" Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+    <TextBlock x:Name="EmptyText" Grid.Row="3" HorizontalAlignment="Left" VerticalAlignment="Top" FontSize="16"
         Text="No tasks" Visibility="Collapsed" />
     <!-- Keep both preferences in the Tab order, even while their groups have no rows. -->
     <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8">
