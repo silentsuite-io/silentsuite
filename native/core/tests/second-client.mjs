@@ -139,7 +139,17 @@ if (command === 'signup') {
     const collections = await manager.list(type)
     const items = manager.getItemManager(collections.data.find(one => one.getMeta().name === listName))
     if (command === 'show') {
-      const all = (await items.list()).data.filter(item => !item.isDeleted)
+      // Large imports span several server pages. Verify the whole list.
+      const current = new Map()
+      let stoken
+      for (;;) {
+        const page = await items.list({ stoken })
+        for (const item of page.data) current.set(item.uid, item)
+        if (page.done) break
+        if (!page.stoken || page.stoken === stoken) throw new Error('Item listing did not advance')
+        stoken = page.stoken
+      }
+      const all = [...current.values()].filter(item => !item.isDeleted)
       console.log(JSON.stringify(await Promise.all(all.map(async item => (
         { uid: item.uid, meta: item.getMeta(), content: await item.getContent(Etebase.OutputFormat.String) })))))
     } else {
