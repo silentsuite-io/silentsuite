@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from etebase_server.cloud_backup.owner import router as cloud_backup_router
 from etebase_server.hosted_caldav.owner import HostedBoundary, router as hosted_router
 from etebase_server.outbound_caldav.boundary import ShareBoundary
 from etebase_server.outbound_caldav.config import enabled_origin
@@ -56,6 +57,7 @@ def create_application(prefix="", middlewares=[]):
     app.include_router(hosted_plan_router, prefix=f"{BASE_PATH}/hosted-plan", tags=["hosted plan"])
     app.include_router(calendar_wake_router, prefix=f"{BASE_PATH}/calendar-wake", tags=["calendar wake"])
     app.include_router(owner_router, prefix=f"{BASE_PATH}/owner", tags=["owner"])
+    app.include_router(cloud_backup_router, prefix=f"{BASE_PATH}/cloud-backup", tags=["cloud backup"])
     app.include_router(collection_router, prefix=f"{BASE_PATH}/collection", tags=["collection"])
     app.include_router(item_router, prefix=f"{BASE_PATH}/collection/{COLLECTION_UID_MARKER}", tags=["item"])
     app.include_router(member_router, prefix=f"{BASE_PATH}/collection/{COLLECTION_UID_MARKER}", tags=["member"])

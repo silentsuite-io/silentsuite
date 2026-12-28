@@ -15,6 +15,7 @@ on:
       - 'examples/connected-calendars/**'
       - 'contracts/self-host-server-image.schema.json'
       - 'contracts/umbrel-images.schema.json'
+      - 'contracts/cloud-backup/**'
       - 'scripts/umbrel_release_contract.py'
       - 'apps/docs/self-hosting/**'
       - 'scripts/build-self-host-bundle.py'
@@ -64,6 +65,7 @@ on:
       - 'examples/connected-calendars/**'
       - 'contracts/self-host-server-image.schema.json'
       - 'contracts/umbrel-images.schema.json'
+      - 'contracts/cloud-backup/**'
       - 'scripts/umbrel_release_contract.py'
       - 'apps/docs/self-hosting/**'
       - 'scripts/build-self-host-bundle.py'
@@ -366,6 +368,13 @@ jobs:
       - name: Run the calendar wake tests on PostgreSQL
         working-directory: server
         run: python -m pytest etebase_server/fastapi/test_calendar_wake.py -m "not postgres_only" -v --tb=short
+
+      # So do backup jobs: leases, and changes to a connection while a job runs.
+      - name: Run the backup job tests on PostgreSQL
+        working-directory: server
+        run: >-
+          python -m pytest etebase_server/cloud_backup/test_owner.py etebase_server/cloud_backup/test_worker.py
+          -m "not postgres_only" -v --tb=short
 
   self-host-contracts:
     name: Self-Host Release Contracts
