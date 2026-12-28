@@ -85,6 +85,7 @@
         ItemClick="OnOpen" PreviewKeyDown="OnListKey" SelectionMode="None">
       <ListView.Resources>
         <Style TargetType="ListViewHeaderItem">
+          <Setter Property="IsTabStop" Value="False" />
           <Setter Property="Template">
             <Setter.Value>
               <ControlTemplate TargetType="ListViewHeaderItem">
@@ -132,7 +133,8 @@
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
               <TextBlock Text="{x:Bind Title}" FontSize="15" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                   TextDecorations="{x:Bind Decoration}" />
-              <ItemsControl ItemsSource="{x:Bind Chips}" Visibility="{x:Bind HasLabels}">
+              <!-- The task row already announces its labels. The chips have no action. -->
+              <ItemsControl IsTabStop="False" ItemsSource="{x:Bind Chips}" Visibility="{x:Bind HasLabels}">
                 <ItemsControl.ItemsPanel>
                   <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>

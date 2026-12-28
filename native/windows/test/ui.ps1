@@ -1303,9 +1303,18 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     }
     Select-Item 'ExportEventList' 'Personal'
     Invoke-Element (Wait-Id 'ExportEvent')
-    Wait-For 'native save dialog' { -not $script:window.Current.IsEnabled } | Out-Null
+    # Windows disables the owner before the picker is ready to receive Escape.
+    Wait-For 'the native save dialog to focus the Personal calendar filename' {
+        $focus = $auto::FocusedElement
+        $focus -and -not $script:window.Current.IsEnabled -and
+            $focus.Current.ProcessId -eq $script:process.Id -and
+            $focus.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty) -match '^silentsuite-calendar-personal(\.ics)?$'
+    } | Out-Null
     Send '{ESC}'
     Wait-Name 'Export cancelled.' | Out-Null
+    Wait-For 'export available again' {
+        $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
+    } | Out-Null
 }
 
 Check 'keyboard navigation in Settings' {
@@ -1511,7 +1520,9 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Tasks'
-    Test-View 'Tasks' 'Search tasks', 'NewButton', 'CompletedButton', 'Tax return', 'Hide Personal', 'AccountButton'
+    Assert ((Wait-Line 'Tax return').Current.Name -match 'Money, Zuhause') 'the task row announces its labels'
+    Test-View 'Tasks' 'Search tasks', 'NewButton', 'QuickTitle', 'DueButton', 'CompletedButton', 'CancelledButton',
+        'Tax return', 'Hide Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
     Test-View 'Task' 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
