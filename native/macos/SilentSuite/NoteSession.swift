@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
-/// The sheet outlives refreshes of the list. Only a response to this editor's
+/// The editor outlives refreshes of the list. Only a response to this editor's
 /// own save can advance its revision. Sync never replaces text being typed.
 @MainActor @Observable
 final class NoteSession {

@@ -10,6 +10,7 @@ struct CalendarWindow: View {
     @FocusState private var contentFocused: Bool
 
     var body: some View {
+        let editingNote = state.noteInPane != nil
         HStack(spacing: 0) {
             Button("Skip to content", action: skipToContent)
                 .buttonStyle(WebButton(kind: .main))
@@ -25,17 +26,21 @@ struct CalendarWindow: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .offset(x: 8, y: 8)
                 .zIndex(1)
+                .disabled(editingNote)
             Sidebar(model: model, state: state)
                 .focusSection()
+                .disabled(editingNote)
+                .allowsHitTesting(!editingNote)
             VStack(spacing: 0) {
                 PageBar(model: model, state: state)
                     .focusSection()
-                AccessBar(model: model, state: state)
+                    .disabled(editingNote)
+                if !editingNote { AccessBar(model: model, state: state) }
                 PageTools(model: model, state: state, contentFocused: $contentFocused)
                 page
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay {
-                        if model.isLocked {
+                        if model.isLocked && !editingNote {
                             EmptyPage(.wifiOff, "No Connection", "Connect to the internet to see your data.") {
                                 Button("Try Again") { Task { try? await model.client.syncNow() } }
                             }
@@ -59,7 +64,7 @@ struct CalendarWindow: View {
                 catch { break }
             }
         }
-        .sheet(item: $state.editor) { target in editor(target) }
+        .sheet(item: $state.sheetEditor) { target in editor(target) }
         .sheet(isPresented: $state.isSigningInAgain) {
             SignInView(client: model.client, session: model.session, editing: model.preferences.value?.unsent == true,
                        isCovered: state.isAskingToQuit) {
@@ -98,11 +103,8 @@ struct CalendarWindow: View {
         case .tasks: TasksView(model: model, state: state)
         case .contacts: ContactsView(model: model, state: state)
         case .notes:
-            if model.isLocked {
-                Color.clear
-            } else {
-                // Invalidate both list and preview together after a sync or account change.
-                NotesView(model: model, state: state).id(model.notesGeneration)
+            if !model.isLocked || state.noteInPane != nil {
+                NotesView(model: model, state: state)
             }
         case .admin:
             if let account = model.account, !account.hosted, !model.isLocked, !model.hasEnded {

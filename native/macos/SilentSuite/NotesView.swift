@@ -3,10 +3,7 @@ import SwiftUI
 
 struct NotesView: View {
     let model: AppModel
-    @Bindable var state: WindowState
-    @State private var ready = false
-    @State private var failed = false
-    @State private var retry = 0
+    let state: WindowState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -17,13 +14,44 @@ struct NotesView: View {
                 if model.allowsNoteWrites {
                     Button("New note") { state.createNew() }
                         .buttonStyle(WebButton(kind: .main, isSmall: true))
-                        .disabled(!state.canCreateNew(model))
+                        .disabled(state.editor != nil || !state.canCreateNew(model))
                 } else {
                     Text("Read-only").line(.xs).foregroundStyle(Look.muted)
                 }
             }
             .frame(height: 40)
 
+            GeometryReader { proxy in
+                let editing = state.noteInPane != nil
+                HStack(spacing: 16) {
+                    // On resize, remove only the list. The editor keeps its draft and pending save.
+                    if !model.isLocked && (!editing || proxy.size.width >= 820) {
+                        // Only the list and preview are rebuilt by sync, including our own saves.
+                        NotesContent(model: model, state: state)
+                            .id(model.notesGeneration)
+                            .frame(width: editing ? 320 : nil)
+                            .disabled(editing)
+                            .allowsHitTesting(!editing)
+                    }
+                    if let target = state.noteInPane {
+                        NoteEditor(model: model, state: state, target: target, inline: true)
+                    }
+                }
+            }
+        }
+        .padding(16)
+    }
+}
+
+private struct NotesContent: View {
+    let model: AppModel
+    let state: WindowState
+    @State private var ready = false
+    @State private var failed = false
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
             if failed {
                 EmptyPage(.triangleAlert, "Couldn’t load your notes") {
                     Button("Try again") { retry += 1 }.buttonStyle(WebButton())
@@ -41,7 +69,6 @@ struct NotesView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(16)
         .task(id: retry) {
             failed = false
             do {
@@ -79,7 +106,8 @@ private struct NoteBrowser: View {
     var body: some View {
         let request = query
         GeometryReader { proxy in
-            let wide = proxy.size.width >= 680
+            let editing = state.noteInPane != nil
+            let wide = editing || proxy.size.width >= 680
             let current = loaded == request ? shown.first { $0.id == opened } : nil
             HStack(spacing: 16) {
                 if wide || current == nil {
@@ -104,14 +132,18 @@ private struct NoteBrowser: View {
                     .overlay(alignment: .trailing) { if wide { Look.border.frame(width: 1) } }
                     .focusSection()
                 }
-                if let current {
-                    NotePreview(model: model, note: current, wide: wide, edit: { state.editor = .note($0) }) {
+                if !editing, let current {
+                    NotePreview(model: model, note: current, wide: wide, edit: { details in
+                        guard state.editor == nil, !model.preferences.signingOut, !state.isAskingToQuit,
+                              !state.isSigningInAgain, !state.isChecking, model.allowsNoteWrites else { return }
+                        state.editor = .note(details)
+                    }) {
                         opened = nil
                         listFocused = true
                     }
                     .id(current.id)
                     .focusSection()
-                } else if wide {
+                } else if wide && !editing {
                     Text("Select a note to read.").line(.sm).foregroundStyle(Look.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
@@ -158,7 +190,7 @@ private struct NoteBrowser: View {
             ScrollViewReader { proxy in
                 List(shown, id: \.id, selection: $selection) { note in
                     let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
-                    NoteRow(note: note, book: book, display: state.display, selected: opened == note.id)
+                    NoteRow(note: note, book: book, display: state.display, selected: (state.activeNote?.id ?? opened) == note.id)
                         .contentShape(.rect)
                         .onTapGesture {
                             selection = note.id

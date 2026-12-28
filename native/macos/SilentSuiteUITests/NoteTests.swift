@@ -46,11 +46,103 @@ final class NoteTests: AppTestCase {
         screenshot(app, "notes-read-only")
     }
 
+    func testExistingNoteSurvivesResizeAndFailedQuit() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let trip = text("Lisbon in December", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        trip.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let title = titleField(app)
+        let body = app.textViews["note-body"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.sheets.firstMatch.exists)
+        XCTAssertGreaterThan(title.frame.minX, trip.frame.maxX)
+        XCTAssertFalse(app.buttons["Calendar"].isEnabled)
+        XCTAssertFalse(app.buttons["New note"].isEnabled)
+        XCTAssertFalse(app.buttons["User menu"].isEnabled)
+        replaceTitle("refused", in: app)
+        type("Keep my unsaved text", into: body)
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
+
+        app.typeKey("2", modifierFlags: [.command, .option])
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertFalse(app.sheets.firstMatch.exists)
+        app.menuBars.menuBarItems["Account"].click()
+        XCTAssertFalse(app.menuBars.menuItems["Sign Out"].isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+
+        // Cross the split-view breakpoint with an unsaved draft.
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: -350, dy: 0)))
+        XCTAssertLessThan(window.frame.width, 1050)
+        XCTAssertFalse(trip.exists)
+        XCTAssertEqual(title.value as? String, "refused")
+        XCTAssertEqual(body.value as? String, "Keep my unsaved text")
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, "Keep my unsaved text")
+
+        replaceTitle("Recovered trip", in: app)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        let saved = text("Recovered trip", in: app)
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.click()
+        let preview = app.staticTexts["note-text"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let shown = preview.value as? String ?? preview.label
+        XCTAssertEqual(shown.trimmingCharacters(in: .newlines), "Keep my unsaved text")
+    }
+
+    func testExistingNoteRecoveryStaysWithItsAccount() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = text("Planning", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        replaceTitle("ended", in: app)
+        let signIn = app.buttons["Sign In"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 6))
+        type("Still here", into: app.textViews["note-body"])
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        signIn.click()
+        let username = app.textFields["username"]
+        XCTAssertTrue(username.waitForExistence(timeout: 5))
+        type("another-account", into: username)
+        type("made-up", into: app.secureTextFields["password"])
+        app.buttons["submit"].click()
+        waitForProblem(containing: "Use the same account and server", in: app)
+        app.buttons["cancel-sign-in"].click()
+        XCTAssertTrue(username.waitForNonExistence(timeout: 5))
+        signIn.click()
+        let password = app.secureTextFields["password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        type("made-up", into: password)
+        app.buttons["submit"].click()
+        XCTAssertTrue(password.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "ended")
+        XCTAssertEqual(app.textViews["note-body"].value as? String, "Still here")
+        replaceTitle("Recovered plan", in: app)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Recovered plan", in: app).waitForExistence(timeout: 5))
+    }
+
     func testTypingDuringCreateUpdatesTheSameNote() {
         let app = launchDemo(arguments: ["--slow-note-response"])
         app.buttons["Notes"].click()
         XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
         create("First version", in: app)
+        XCTAssertTrue(app.sheets.firstMatch.exists)
         XCTAssertTrue(text("Saving…", in: app).waitForExistence(timeout: 5))
         replaceTitle("Newest version", in: app)
         type("## Keep this text", into: app.textViews["note-body"])

@@ -105,6 +105,19 @@ final class WindowState {
     var date = Clock.now
     var today = Clock.now
     var editor: EditorTarget?
+
+    // Keep an existing note in the same editor slot as a sheet. Commands, reminders and
+    // account changes must see it even while the note list is reloading.
+    var noteInPane: EditorTarget? {
+        if case .note = editor { return editor }
+        return nil
+    }
+
+    var sheetEditor: EditorTarget? {
+        get { noteInPane == nil ? editor : nil }
+        set { if noteInPane == nil { editor = newValue } }
+    }
+
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
     var listEditing = ListEditing()
@@ -232,7 +245,9 @@ final class WindowState {
         case .calendar: editor = .new(dayForNewEvent, minutes: nil)
         case .tasks: editor = .newTask
         case .contacts: editor = .newContact
-        case .notes: editor = .newNote
+        case .notes:
+            guard editor == nil else { return }
+            editor = .newNote
         case .admin, .settings: break
         }
     }
@@ -368,7 +383,7 @@ final class WindowState {
 
     func signOut(_ model: AppModel) async {
         let preferences = model.preferences
-        guard !preferences.signingOut else { return }
+        guard !preferences.signingOut, noteInPane == nil else { return }
         preferences.signingOut = true
         defer { preferences.signingOut = false }
         await preferences.pending?.value
