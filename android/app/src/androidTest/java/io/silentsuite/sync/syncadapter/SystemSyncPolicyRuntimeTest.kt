@@ -586,16 +586,6 @@ class SystemSyncPolicyRuntimeTest {
         assertTrue(context.contentResolver.query(calendar, arrayOf(Calendars._ID), null, null, null)
             ?.use { it.moveToFirst() } == true)
 
-        // Without managed modes, a schedule Android lost comes back, and a service set to manual stays manual.
-        ContentResolver.removePeriodicSync(account, authority, Bundle())
-        awaitSystemSync("calendar schedule lost") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.MISSING }
-        runBlocking {
-            AccountSyncInterval(context, ExactAccountIdentity(account.type, account.name, generation)).restore { true }
-        }
-        awaitSystemSync("calendar schedule restored") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.AUTOMATIC }
-        assertFalse(ContentResolver.getSyncAutomatically(account, App.addressBooksAuthority))
-        assertNull(manager.getUserData(account, SystemSyncPolicy.KEY))
-
         assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CALENDAR, Mode.ANDROID_ONLY))
         val validRecord = requireNotNull(manager.getUserData(account, SystemSyncPolicy.KEY))
         assertEquals(Result.UNAVAILABLE, policy.resetUnreadable(account, generation))
@@ -633,6 +623,22 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CONTACTS, Mode.BOTH))
         assertEquals(
             mapOf(Type.CALENDAR to Mode.BOTH, Type.CONTACTS to Mode.BOTH, Type.TASKS to Mode.ANDROID_ONLY), modes())
+
+        // Without managed modes, a schedule Android lost comes back, and a service set to manual stays manual.
+        // Android registers schedules only while its main sync switch is on; withAccount puts that back.
+        assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, null))
+        ContentResolver.setSyncAutomatically(account, App.addressBooksAuthority, false)
+        ContentResolver.setMasterSyncAutomatically(true)
+        ContentResolver.addPeriodicSync(account, authority, Bundle(), 3600)
+        awaitSystemSync("calendar schedule") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.AUTOMATIC }
+        ContentResolver.removePeriodicSync(account, authority, Bundle())
+        awaitSystemSync("calendar schedule lost") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.MISSING }
+        runBlocking {
+            AccountSyncInterval(context, ExactAccountIdentity(account.type, account.name, generation)).restore { true }
+        }
+        awaitSystemSync("calendar schedule restored") { policy.schedules(account, generation)[Type.CALENDAR] == SyncSchedule.AUTOMATIC }
+        assertFalse(ContentResolver.getSyncAutomatically(account, App.addressBooksAuthority))
+        assertNull(manager.getUserData(account, SystemSyncPolicy.KEY))
     }
 
     @Test fun releasingTheOnlyBirthdaysWriterSettlesContactsPauseWithoutManualReconcile() = withAccount { account ->
