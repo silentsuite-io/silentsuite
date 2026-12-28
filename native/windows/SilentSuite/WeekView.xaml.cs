@@ -217,7 +217,7 @@ public sealed partial class WeekView : UserControl
             if (height >= 60)
             {
                 button.VerticalContentAlignment = VerticalAlignment.Top;
-                button.Padding = new Thickness(9, 4, 8, 4);
+                button.Padding = new Thickness(9, 2, 2, 4);
             }
             // Shift the event two pixels while keeping the lanes at 95% of the day width.
             var lanes = new Grid
@@ -271,20 +271,28 @@ public sealed partial class WeekView : UserControl
         {
             var lines = new StackPanel { Spacing = 1 };
             lines.Children.Add(title);
-            lines.Children.Add(Detail("clock", EventButtons.TimesOn(item, day)));
+            lines.Children.Add(Detail("clock", EventButtons.TimesOn(item, day), EventButtons.StartOn(item, day)));
             if (height >= 92 && item.Location.Length > 0) lines.Children.Add(Detail("map-pin", item.Location));
             content.Children.Add(lines);
         }
         return content;
     }
 
-    private Grid Detail(string icon, string text)
+    private Grid Detail(string icon, string text, string? start = null)
     {
-        var line = new Grid { ColumnSpacing = 5 };
+        var line = new Grid { ColumnSpacing = 3 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
         Place(line, new Icon { Symbol = icon, Style = StyleFor("EventIcon") }, 0, 0);
-        Place(line, EventButtons.Text(text, 11.68), 0, 1);
+        var value = EventButtons.Text(text, 11.68);
+        Place(line, value, 0, 1);
+        if (start is not null)
+        {
+            // Keep AM/PM visible in a narrow lane. The accessible name and tooltip retain both times.
+            value.Measure(new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity));
+            var fullWidth = value.DesiredSize.Width;
+            value.SizeChanged += (_, e) => value.Text = e.NewSize.Width < fullWidth ? start : text;
+        }
         return line;
     }
 
