@@ -223,10 +223,12 @@
               <TextBlock Text="Try optional features that are still being developed." Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}">
+              <TextBlock x:Name="CopyUnavailable" Text="Offline copy setting unavailable" Visibility="Collapsed"
+                  FontWeight="Medium" TextWrapping="Wrap" />
               <ToggleSwitch x:Name="KeepOfflineCopy" Header="Keep an offline copy on this device" IsEnabled="False"
                   AutomationProperties.Name="Keep an offline copy on this device" Toggled="OnOfflineCopy" />
               <TextBlock x:Name="CopyGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap"
-                  Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. If you turn this off, queued changes stay on this device until they sync." />
+                  Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. With this off, you need a connection to load your data when you reopen the app. Queued changes stay on this device until they sync." />
               <TextBlock x:Name="CopyMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
             </StackPanel>
           </StackPanel>

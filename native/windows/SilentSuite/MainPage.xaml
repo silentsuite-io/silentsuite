@@ -60,11 +60,13 @@
             VerticalContentAlignment="Stretch"
             IsTabStop="False" />
         <TextBlock
-            x:Name="LockedText"
+            x:Name="UnavailableText"
             Grid.Row="1"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            Text="Connect to the internet to see your data."
+            AutomationProperties.LiveSetting="Polite"
+            TextAlignment="Center"
+            TextWrapping="Wrap"
             Visibility="Collapsed" />
       </Grid>
 

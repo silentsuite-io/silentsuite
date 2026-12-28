@@ -603,7 +603,8 @@ Check 'data that is locked until there is a connection' {
     Save-Screenshot 'locked'
     Open-Preferences 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
-    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'locked account cannot change the copy'
+    Wait-Name 'Offline copy setting unavailable' | Out-Null
+    Assert (-not (Find-Id 'KeepOfflineCopy')) 'a locked copy does not appear to be off'
     Choose-Page 'Calendar'
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Event 'Stand-up' | Out-Null
@@ -622,10 +623,11 @@ Check 'a remembered account refuses an edit when storage fails' {
     Wait-Name 'Changes on this device could not be read.' | Out-Null
     Open-Preferences 'Experimental'
     Wait-Name 'Windows could not store your data. Check device storage and sign in again.' | Out-Null
-    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'broken storage disables the switch'
+    Wait-Name 'Offline copy setting unavailable' | Out-Null
+    Assert (-not (Find-Id 'KeepOfflineCopy')) 'failed storage does not appear to be an opt-out'
     Choose-Page 'Calendar'
     New-Event 'unconfirmed'
-    Wait-Name 'The change was not saved. It could be neither sent nor kept on this device.' | Out-Null
+    Wait-Name 'The change was not saved. Check device storage and try again.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'unconfirmed') 'the refused edit stays open'
     Save-Screenshot 'full-disk'
     Close-Losing 'The open event is not saved.'
@@ -1573,6 +1575,7 @@ Check 'offline copy is opt-in and does not lose queued edits' {
     (Wait-Id 'KeepOfflineCopy').SetFocus()
     Send ' '
     Wait-OfflineCopy $true
+    Wait-For 'focus returns to the offline copy switch' { $auto::FocusedElement.Current.AutomationId -eq 'KeepOfflineCopy' } | Out-Null
     Wait-For 'last sync shown' { (Find-Id 'CopyMessage').Current.Name -like 'Offline copy enabled. Last synced *' } | Out-Null
     Choose-Page 'Calendar'
     Open-Agenda

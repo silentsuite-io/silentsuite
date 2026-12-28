@@ -50,7 +50,7 @@ internal static class Messages
             RefusalReason.RepeatDaysFixed => " Change the repeat days to move all events, or save only this event.",
             RefusalReason.NotWritable => " It is read-only now.",
             RefusalReason.PlanLimit => " Your plan does not allow it.",
-            RefusalReason.NotStored => " It could be neither sent nor kept on this device.",
+            RefusalReason.NotStored => " Check device storage and try again.",
             _ => "",
         };
         return $"{what} was not {(isDeletion ? "deleted" : "saved")}.{why}";

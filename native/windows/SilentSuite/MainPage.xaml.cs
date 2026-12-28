@@ -22,6 +22,7 @@ public sealed partial class MainPage : UserControl
     private bool isOffline = true; // Until the server has answered.
     private SessionState session = new SessionState.Opening();
     private bool isStored = true;
+    private bool awaitingFirstSync;
     private OfflineCopy copyState = OfflineCopy.NotKept;
     private int syncRequest;
     internal SyncStatus? CopyStatus { get; private set; }
@@ -212,11 +213,30 @@ public sealed partial class MainPage : UserControl
         AccountNote.IsOpen = note is not null && (!isWaiting || (isAccessLate && !isLocked));
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
-        // The lists are empty then, and an empty calendar would look like lost data.
         Tasks.ShowLock(isLocked);
-        var hideSection = isLocked && Current is not null && Notes.InlineEditor is null && Tasks.InlineEditor is null;
-        LockedText.Visibility = VisibleIf(hideSection);
-        SectionArea.Visibility = VisibleIf(!hideSection);
+        ShowSectionAvailability();
+    }
+
+    private void ShowSectionAvailability()
+    {
+        // An offline start can restore the queue without any lists. Keep Settings
+        // and open drafts reachable, and never hide data already read in this run.
+        var missing = awaitingFirstSync && Current is { Collections.Length: 0 };
+        var hide = (IsLocked || missing) && Current is not null && Notes.InlineEditor is null && Tasks.InlineEditor is null;
+        if (hide)
+        {
+            var queued = CopyStatus?.WaitingChanges ?? waiting.Length;
+            var count = queued switch
+            {
+                0 => "",
+                1 => " 1 change is queued.",
+                _ => $" {queued} changes are queued.",
+            };
+            UnavailableText.Text = IsLocked ? "Connect to the internet to see your data."
+                : $"You’re offline. Reconnect to load your data.{count}";
+        }
+        UnavailableText.Visibility = VisibleIf(hide);
+        SectionArea.Visibility = VisibleIf(!hide);
     }
 
     internal void OnCoreChanged(CoreChange change)
@@ -237,6 +257,9 @@ public sealed partial class MainPage : UserControl
         if (request != syncRequest) return;
         CopyStatus = status;
         var syncing = status.Phase == SyncPhase.Syncing;
+        // Keep the explanation visible during automatic retries. Turning on a
+        // copy while offline also cannot populate it until the first sync.
+        if (!syncing) awaitingFirstSync = status.Phase == SyncPhase.Offline && status.LastSynced is null;
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
@@ -245,7 +268,11 @@ public sealed partial class MainPage : UserControl
             if (IsLocked) Locked?.Invoke();
             else if (IsLoaded && Dates.Settings is null) ReadSettings();
         }
-        else if (SectionArea.Content is SettingsPage current) current.ShowOfflineCopy();
+        else
+        {
+            ShowSectionAvailability();
+            if (SectionArea.Content is SettingsPage current) current.ShowOfflineCopy();
+        }
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
         waiting = changes;
@@ -381,7 +408,13 @@ public sealed partial class MainPage : UserControl
     // Unless an editor is open: what was typed there comes first.
     internal void Open(ReminderTarget target) => Try(async () =>
     {
-        if (IsEditing || ChangingOfflineCopy) return;
+        if (IsEditing) return;
+        if (ChangingOfflineCopy)
+        {
+            // Resume the most recent reminder click only in this same session.
+            deferredReminder = target;
+            return;
+        }
         var (page, id) = target switch
         {
             ReminderTarget.ForTask task => (Place.Tasks, task.TaskId),
@@ -391,7 +424,8 @@ public sealed partial class MainPage : UserControl
         Side.Choose(page);
         // After a start without a window they may not be there yet.
         await sections[page].LoadCollections();
-        if (!ChangingOfflineCopy) await sections[page].Open(id);
+        if (ChangingOfflineCopy) deferredReminder ??= target;
+        else if (place == page && !IsEditing) await sections[page].Open(id);
     });
 
     internal bool ReminderSound => reminders.ReminderSound;
@@ -522,7 +556,9 @@ public sealed partial class MainPage : UserControl
     // The lists of this section, or how much is in them, may be others than before.
     internal void ShowCollections(Section section)
     {
-        if (section == Current) ShowLists();
+        if (section != Current) return;
+        ShowSectionAvailability();
+        ShowLists();
     }
 
     private void ShowLists()

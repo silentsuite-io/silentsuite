@@ -261,6 +261,41 @@ Check 'signing in to stay signed in' {
     Send-RecoveryCode $script:codes[1]
     Wait-Event 'Kept' | Out-Null
     Wait-Synced
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $false
+    Choose-Page 'Calendar'
+    Open-Event 'Kept'
+    Set-Text 'LocationBox' 'Room 4'
+    Set-Content $lose 'everything'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-For 'one edit queued without an offline copy' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null
+    Wait-Event 'Kept' | Out-Null
+    Assert (-not (Find-Id 'UnavailableText')) 'losing the connection keeps data loaded in this session'
+}
+
+$ready = { Wait-For 'offline restart with one edit' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null }
+Check 'an offline restart without a copy explains the missing lists and preserves the queue' {
+    foreach ($section in 'Calendar', 'Tasks', 'Contacts', 'Notes') {
+        Choose-Page $section
+        Wait-Name "You’re offline. Reconnect to load your data. 1 change is queued." | Out-Null
+        Assert (-not (Find-Id 'NewButton')) "$section does not show a misleading empty view"
+    }
+    Save-Screenshot 'real-offline-no-copy'
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $false
+    Assert (-not (Find-Id 'UnavailableText')) 'Settings stays reachable without data'
+    Choose-Page 'Calendar'
+    Wait-Id 'UnavailableText' | Out-Null
+    Assert (-not (Get-Stored 'LOCATION:Room 4')) 'the queued edit has not reached the server'
+    Remove-Item $lose
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Wait-Event 'Kept' | Out-Null
+    Assert (-not (Find-Id 'UnavailableText')) 'the calendar returns on reconnect'
+    Wait-Stored 'LOCATION:Room 4'
+    Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'the edited event was not duplicated'
+
     # The following offline restarts need synced records, not just a remembered session.
     Open-Preferences 'Experimental'
     Wait-OfflineCopy $false
@@ -269,6 +304,7 @@ Check 'signing in to stay signed in' {
     Wait-For 'last sync shown for the saved copy' { (Find-Id 'CopyMessage').Current.Name -like 'Offline copy enabled. Last synced *' } | Out-Null
 }
 
+Remove-Item $lose -ErrorAction Ignore
 $ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 Check 'the next start is signed in and can save' {
     Assert-Disk 'copy', 'session'
@@ -757,7 +793,7 @@ Check 'a session that cannot be read, and one that cannot be stored' {
     Save-Screenshot 'session-not-stored'
     Open-Preferences 'Experimental'
     Wait-Name 'Windows could not store your data. Check device storage and sign in again.' | Out-Null
-    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'failed session storage cannot enable an offline copy'
+    Assert ((Find-Id 'CopyUnavailable') -or -not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'failed session storage cannot enable an offline copy'
     Remove-Item "$folder/session.new"
 }
 

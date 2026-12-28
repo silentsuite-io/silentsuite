@@ -281,16 +281,35 @@ public sealed partial class SettingsPage : UserControl
         page.ChangeOfflineCopy(this, KeepOfflineCopy.IsOn);
     }
 
+    internal void CopyBusy(bool saving)
+    {
+        foreach (var link in links.Values) link.IsEnabled = !saving;
+        Back.IsEnabled = !saving;
+        ShowOfflineCopy();
+    }
+
+    internal bool CopyHasFocus => KeepOfflineCopy.FocusState is FocusState.Keyboard or FocusState.Programmatic;
+
+    internal void RestoreCopyFocus()
+    {
+        if (KeepOfflineCopy.IsEnabled) KeepOfflineCopy.Focus(FocusState.Keyboard);
+    }
+
     internal void ShowOfflineCopy()
     {
         if (selected != "Experimental") return;
         var status = page.CopyStatus;
         var restriction = page.CopyRestriction;
-        if (!page.ChangingOfflineCopy) KeepOfflineCopy.IsOn = status?.CopyState == OfflineCopy.Kept;
-        KeepOfflineCopy.IsEnabled = restriction is null && !page.IsSaving;
+        // Locked and failed are storage states, not the user's saved choice.
+        var known = status?.CopyState is OfflineCopy.Kept or OfflineCopy.NotKept;
+        KeepOfflineCopy.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
+        CopyUnavailable.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
+        if (known && !page.ChangingOfflineCopy) KeepOfflineCopy.IsOn = status?.CopyState == OfflineCopy.Kept;
+        KeepOfflineCopy.IsEnabled = known && restriction is null && !page.IsSaving;
         var message = page.ChangingOfflineCopy
             ? (KeepOfflineCopy.IsOn ? "Saving your offline copy…" : "Removing offline copy…")
             : restriction ?? CopyProgress(status);
+        if (page.ClosingAfterCopy) message = "Waiting for the offline copy change to finish before closing…";
         CopyMessage.Text = message;
         CopyMessage.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetHelpText(KeepOfflineCopy, (CopyGuidance.Text + " " + message).TrimEnd());

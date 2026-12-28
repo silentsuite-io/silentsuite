@@ -11,6 +11,15 @@ public sealed partial class MainPage
     internal bool HasDayBounds { get; private set; }
 
     internal bool ChangingOfflineCopy { get; private set; }
+    private ReminderTarget? deferredReminder;
+    internal bool ClosingAfterCopy { get; private set; }
+
+    internal void NotifyCopyClosing()
+    {
+        if (!ChangingOfflineCopy || SectionArea.Content is not SettingsPage settings) return;
+        ClosingAfterCopy = true;
+        settings.ShowOfflineCopy();
+    }
 
     internal string? CopyRestriction => session switch
     {
@@ -28,11 +37,12 @@ public sealed partial class MainPage
         bool Current() => IsLoaded && source.IsLoaded && SectionArea.Content == source && ReferenceEquals(session, owner);
         if (!Current()) return;
 
+        var restoreFocus = source.CopyHasFocus;
         ChangingOfflineCopy = true;
-        IsEnabled = false;
+        Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
         try
         {
-            source.ShowOfflineCopy();
+            source.CopyBusy(true);
             // The core applies this operation to its current account. Keep navigation
             // closed from the identity check until the new storage state is known.
             var state = await core.SessionState();
@@ -56,8 +66,13 @@ public sealed partial class MainPage
         finally
         {
             ChangingOfflineCopy = false;
-            IsEnabled = true;
-            if (SectionArea.Content == source) source.ShowOfflineCopy();
+            ClosingAfterCopy = false;
+            Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
+            var reminder = deferredReminder;
+            deferredReminder = null;
+            if (SectionArea.Content == source) source.CopyBusy(false);
+            if (Current() && reminder is not null && !IsLocked) Open(reminder);
+            else if (Current() && restoreFocus) source.RestoreCopyFocus();
         }
     });
 
