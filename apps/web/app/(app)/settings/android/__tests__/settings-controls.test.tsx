@@ -359,11 +359,12 @@ describe('Android Settings', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
   })
 
-  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready']) {
+  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready'],
+    status: AndroidSettingsResult<'readGuideStatus'> = { state: 'idle' }) {
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
         : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
-          : command.operation === 'readGuideStatus' ? { state: 'idle' }
+          : command.operation === 'readGuideStatus' ? status
           : command.operation === 'readTransfers' ? {
             ready, more: !command.args.offset,
             collections: command.args.offset
@@ -377,16 +378,41 @@ describe('Android Settings', () => {
     return bridge
   }
 
+  it('backs out of a running file import one level at a time without leaving transfers', async () => {
+    const id = 'a525d941-3a65-45df-9298-6285e807c280'
+    window.history.replaceState({}, '', '/settings/')
+    window.history.pushState({}, '', '/settings/android/#transfers')
+    const url = window.location.href
+    expect(acceptGuideOffer(bumpAccountEpoch())).toBe(true)
+    const bridge = installTransfers(['calendar'], { state: 'running', id, done: 1, total: 2 })
+    fireEvent.click(await screen.findByText('From a file'))
+    fireEvent.click(screen.getByText('Import calendars · ICS'))
+    await screen.findByText(/Copying/)
+    await waitFor(() => expect(window.history.state?.silentsuiteAndroidOverlays).toHaveLength(3))
+    window.history.back()
+    await screen.findByText('Import calendars · ICS')
+    expect(bridge.commands.at(-1)).toMatchObject({
+      operation: 'decideGuide', args: { type: 'calendar', file: true, id, choice: 'cancel' },
+    })
+    window.history.back()
+    await screen.findByText('From an account on this phone')
+    window.history.back()
+    await screen.findByText('Get started')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(window.location.href).toBe(url)
+  })
+
   it('opens the guide once even if two presentation reads overlap and keeps transfer tools after dismissal', async () => {
     const epoch = bumpAccountEpoch()
     expect(acceptGuideOffer(epoch)).toBe(true)
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers(['calendar'])
-    expect(await screen.findByText('Import calendars')).toBeVisible()
+    expect(await screen.findByText('Bring your data')).toBeVisible()
     fireEvent.click(screen.getByText('Not now'))
     expect(await screen.findByText('Family')).toBeVisible()
     expect(takeGuideOffer(epoch)).toBe(false)
     fireEvent.click(screen.getByText('Get started'))
+    fireEvent.click(screen.getByText('From an account on this phone'))
     expect(screen.getByText('Import contacts')).toBeVisible()
   })
 
@@ -397,7 +423,7 @@ describe('Android Settings', () => {
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers([])
     expect(await screen.findByText('Get started')).toBeVisible()
-    expect(screen.queryByText('Import calendars')).toBeNull()
+    expect(screen.queryByText('Bring your data')).toBeNull()
   })
 
   it('asks for no transfer list with the web app home disabled', async () => {

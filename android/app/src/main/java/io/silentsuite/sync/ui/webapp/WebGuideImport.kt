@@ -4,6 +4,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.withResumed
@@ -47,35 +48,47 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
     private val window = context.window
     private val account = Account(row.name, row.type)
     private val prefs by lazy { app.getSharedPreferences("import_guide", Context.MODE_PRIVATE) }
-    private fun pending(type: Type, uid: String?) = "${row.creationId}.pending.$type" + (uid?.let { ".$it" } ?: "")
-    private val finished = mutableMapOf<Pair<Type, String?>, JSONObject>()
+    internal data class Domain(val type: Type, val uid: String?, val file: Boolean) {
+        init { require(!file || uid == null) }
+        fun pending(generation: String) = "$generation.pending.$type" + when {
+            file -> ".guide.file"
+            uid != null -> ".$uid"
+            else -> ""
+        }
+    }
+
+    private val finished = mutableMapOf<Domain, JSONObject>()
     private var review: Review? = null
     private var active: Batch? = null
     private var job: Job? = null
 
     private var picking = false
     private var approved = false
-    val survivesPause get() = picking || (active?.uid != null && approved)
+    val survivesPause get() = picking || (active?.requiresConfirmation == true && approved)
 
     private class UpdateDeclined : Exception()
 
-    internal class Review(val type: Type, val uid: String? = null) {
+    internal class Review(val type: Type, val uid: String? = null, val file: Boolean = false) {
+        val domain = Domain(type, uid, file)
         var collection: WebCollectionImport? = null
         val id = UUID.randomUUID().toString()
         lateinit var data: GuideImport.Review
         private var consumed = false
 
-        fun verify(domain: Type, token: String, destination: String? = null) {
-            check(!consumed && domain == type && token == id && destination == uid)
+        fun verify(domain: Type, token: String, destination: String? = null, fromFile: Boolean = false) {
+            check(!consumed && domain == type && token == id && destination == uid && fromFile == file)
         }
 
-        fun consume(domain: Type, token: String, destination: String? = null) {
-            verify(domain, token, destination)
+        fun consume(domain: Type, token: String, destination: String? = null, fromFile: Boolean = false) {
+            verify(domain, token, destination, fromFile)
             consumed = true
         }
     }
 
-    internal class Batch(val type: Type, val id: String, val uid: String? = null, val confirmUpdate: (suspend () -> Boolean)? = null) {
+    internal class Batch(val type: Type, val id: String, val uid: String? = null, file: Boolean = false,
+                         val confirmUpdate: (suspend () -> Boolean)? = null) {
+        val domain = Domain(type, uid, file)
+        val requiresConfirmation get() = uid != null || domain.file
         @Volatile var progress = 0 to 0
             private set
         @Volatile private var prompt: CompletableDeferred<DuplicateChoice>? = null
@@ -108,13 +121,15 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
     suspend fun run(request: Request, current: () -> Boolean, routeCurrent: () -> Boolean): JSONObject {
         val uid = request.args["uid"] as? String
         check(context.isHome || uid != null)
+        val file = uid == null && request.args["file"] == true
         val type = when (request.string("type")) {
             "calendar" -> Type.CALENDAR
             "contacts" -> Type.CONTACTS
-            "tasks" -> Type.TASKS.also { require(uid != null) }
+            "tasks" -> Type.TASKS.also { require(uid != null || file) }
             else -> error("Invalid guide type")
         }
-        if (request.operation == Operation.readGuideStatus) return status(type, uid)
+        val domain = Domain(type, uid, file)
+        if (request.operation == Operation.readGuideStatus) return status(domain)
         val id = request.string("id")
         when (request.operation) {
             Operation.reviewGuide, Operation.importCollection -> {
@@ -123,7 +138,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                 if (offset == 0L) {
                     require(id.isEmpty())
                     job?.cancel()
-                    val ticket = Review(type, uid)
+                    val ticket = Review(type, uid, file)
                     review = ticket
                     val reason = coroutineScope {
                         job = coroutineContext.job
@@ -137,13 +152,13 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                     return page(ticket, 0)
                 }
                 val ticket = checkNotNull(review)
-                ticket.verify(type, id, uid)
+                ticket.verify(type, id, uid, file)
                 require(offset >= 6 && offset % 6 == 0L && (uid == null || ticket.collection?.file == request.args["file"]))
                 return page(ticket, offset.toInt())
             }
             Operation.startGuide -> {
                 val ticket = checkNotNull(review)
-                ticket.consume(type, id, uid)
+                ticket.consume(type, id, uid, file)
                 review = null
                 start(ticket, request, current, routeCurrent)
             }
@@ -152,24 +167,24 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                 val batch = active
                 if (batch == null) {
                     check(choice == "cancel")
-                    if (uid != null && finished[type to uid]?.optString("id") == id) {
-                        finished.remove(type to uid)
+                    if ((uid != null || file) && finished[domain]?.optString("id") == id) {
+                        finished.remove(domain)
                     } else {
-                        checkNotNull(review).verify(type, id, uid)
+                        checkNotNull(review).verify(type, id, uid, file)
                         review = null
                     }
                 } else {
-                    check(batch.type == type && batch.id == id && batch.uid == uid)
+                    check(batch.domain == domain && batch.id == id)
                     if (choice == "cancel") cancel()
                     else batch.decide(DuplicateChoice.valueOf(choice.uppercase()))
                 }
             }
             else -> error("Invalid guide operation")
         }
-        return status(type, uid)
+        return status(domain)
     }
 
-    private fun importer(type: Type) = GuideImport(app, account, row.creationId, type == Type.CALENDAR)
+    private fun importer(type: Type) = GuideImport(app, account, row.creationId, type)
 
     private fun load(ticket: Review, file: Boolean): String? = try {
         val type = ticket.type
@@ -183,6 +198,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
         when {
             !policy.readable -> "unavailable"
             !state.mode.allowsAndroid -> "appOnly"
+            ticket.file && type == Type.TASKS && !state.providerAvailable -> "taskApp"
             !state.permissionGranted -> "permission"
             !GuideImport.deviceReady(policy, type) || !WebTransfers.complete(store.status(
                 store.identity(account, row.creationId), SyncStatusStore.Service.valueOf(type.name))) -> "sync"
@@ -191,7 +207,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                 null
             }
             else -> {
-                val data = importer(type).review()
+                val data = importer(type).review(file = ticket.file)
                 when {
                     !data.hosted || data.targets.isEmpty() -> "unavailable"
                     data.targets.size > LIMIT || data.sources.size > LIMIT -> "overflow"
@@ -243,66 +259,73 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
         val uid = ticket.uid
         val index = request.integer("target")
         val source = request.string("sources")
-        val batch = if (collection == null) Batch(type, ticket.id) else Batch(type, ticket.id, uid) {
+        val domain = ticket.domain
+        val destination = collection?.name ?: ticket.data.targets.let {
+            require(index in 0L until it.size.toLong())
+            it[index.toInt()].label
+        }
+        val batch = if (collection == null && !ticket.file) Batch(type, ticket.id) else Batch(type, ticket.id, uid, ticket.file) {
             approved = false
-            approved = current() && confirm(context.getString(R.string.import_update), collection.name) && current()
+            approved = current() && confirm(context.getString(R.string.import_update), destination) && current()
             approved
         }
-        val pendingKey = pending(type, uid)
+        val pendingKey = domain.pending(row.creationId)
         var startedWriting = false
         fun firstWrite() {
             if (!prefs.edit().putBoolean(pendingKey, true).commit()) throw DeviceImporter.StaleRoute()
             startedWriting = true
         }
-        val selected = if (collection != null) {
-            require(index == 0L)
-            if (collection.file) {
+        if (collection != null) require(index == 0L)
+        val fromFile = ticket.file || collection?.file == true
+        val selected = when {
+            fromFile -> {
                 require(source == "file")
                 emptyList()
-            } else selection(source, collection.options.size, false)
-        } else {
-            val data = ticket.data
-            require(index in 0L until data.targets.size.toLong())
-            selection(source, data.sources.size, type == Type.CALENDAR && data.free != null)
+            }
+            collection != null -> selection(source, collection.options.size, false)
+            else -> selection(source, ticket.data.sources.size, type == Type.CALENDAR && ticket.data.free != null)
         }
         check(scope.isActive && writer.tryLock())
         active = batch
-        finished.remove(type to uid)
+        finished.remove(domain)
         job = scope.launch {
             val keepAwake = window?.takeIf { it.attributes.flags and FLAG_KEEP_SCREEN_ON == 0 }
             try {
                 keepAwake?.addFlags(FLAG_KEEP_SCREEN_ON)
-                val result = if (collection == null) {
-                    val data = ticket.data
-                    withContext(Dispatchers.IO) {
-                        importer(type).copy(data, data.targets[index.toInt()], selected.map { data.sources[it] },
-                            batch::choose, batch::update, ::firstWrite)
-                    }
-                } else {
-                    val uri = if (collection.file) pick(batch) else null
+                val uri = if (fromFile) pick(batch) else null
+                if (batch.requiresConfirmation) {
                     check(current())
-                    val from = if (collection.file) context.getString(R.string.import_button_file)
-                        else collection.options[selected.single()].label
-                    if ((collection.file && uri == null) || !confirm(from, collection.name)) {
-                        finished[type to uid] = JSONObject().put("state", "cancelled")
+                    val from = if (fromFile) context.getString(R.string.import_button_file)
+                        else checkNotNull(collection).options[selected.single()].label
+                    if ((fromFile && uri == null) || !confirm(from, destination)) {
+                        finished[domain] = JSONObject().put("state", "cancelled")
                         return@launch
                     }
                     check(current())
                     approved = true
-                    withContext(Dispatchers.IO) {
+                }
+                val result = withContext(Dispatchers.IO) {
+                    if (collection != null) {
                         collection.copy(selected.singleOrNull() ?: -1, uri, batch, routeCurrent, ::firstWrite)
+                    } else {
+                        val data = ticket.data
+                        importer(type).copy(data, data.targets[index.toInt()], selected.map { data.sources[it] },
+                            batch::choose, batch::update, ::firstWrite, uri) {
+                            routeCurrent() && (!ticket.file || WebHome.choice(app, row) == true &&
+                                WebCalendar.get().transferProfileCurrent(row, profile))
+                        }
                     }
                 }
                 if (result.failed == 0L) prefs.edit().remove(pendingKey).apply()
-                finished[type to uid] = JSONObject().put("state", "finished").put("id", batch.id)
+                finished[domain] = JSONObject().put("state", "finished").put("id", batch.id)
                     .put("total", result.total).put("added", result.added).put("updated", result.updated)
                     .put("failed", result.failed).put("ambiguous", result.ambiguous)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: UpdateDeclined) {
-                finished[type to uid] = JSONObject().put("state", "cancelled")
+                finished[domain] = JSONObject().put("state", "cancelled")
             } catch (e: Exception) {
-                finished[type to uid] = if (uid == null || startedWriting) {
+                finished[domain] = if (!batch.requiresConfirmation || startedWriting) {
                     JSONObject().put("state", "interrupted")
                 } else {
                     // Only a fixed reason crosses the channel, never a provider message or file path.
@@ -330,9 +353,13 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
         val picker = registry.register("import-" + batch.id, ActivityResultContracts.GetContent()) { result.complete(it) }
         picking = true
         return try {
-            picker.launch(if (batch.type == Type.CONTACTS) "text/x-vcard" else "text/calendar")
+            picker.launch(when {
+                batch.domain.file -> "*/*" // Providers often mislabel CSV, ICS and vCard files.
+                batch.type == Type.CONTACTS -> "text/x-vcard"
+                else -> "text/calendar"
+            })
             val uri = result.await()
-            context.withResumed { uri }
+            context.withResumed { uri?.takeIf { !batch.domain.file || it.scheme == ContentResolver.SCHEME_CONTENT } }
         } finally {
             picking = false
             picker.unregister()
@@ -353,14 +380,14 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
         return try { answer.await() } finally { dialog.dismiss() }
     }
 
-    private fun status(type: Type, uid: String?): JSONObject {
-        active?.takeIf { it.type == type && it.uid == uid }?.let {
+    private fun status(domain: Domain): JSONObject {
+        active?.takeIf { it.domain == domain }?.let {
             val (done, total) = it.progress
             return JSONObject().put("state", if (it.waiting) "choice" else "running")
                 .put("id", it.id).put("done", done).put("total", total)
         }
-        return finished[type to uid] ?: JSONObject().put("state",
-            if (prefs.getBoolean(pending(type, uid), false)) "interrupted" else "idle")
+        return finished[domain] ?: JSONObject().put("state",
+            if (prefs.getBoolean(domain.pending(row.creationId), false)) "interrupted" else "idle")
     }
 
     companion object {

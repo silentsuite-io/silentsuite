@@ -133,6 +133,7 @@ import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.utils.TaskProviderHandling
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -1344,13 +1345,13 @@ class WebAppActivityRuntimeTest {
             assertEquals("invalid", settingsCommand(scenario, "readGuideStatus", """{"type":"tasks"}""").getString("error"))
         }
         val profile = checkNotNull(WebCalendar.get().ownProfile(row)).name
-        val fake = FakeEtebaseServer(HOSTED_SERVER)
+        val fake = FakeEtebaseServer(HOSTED_SERVER).apply { signupToken = "a".repeat(40) }
         val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
         val server = com.etebase.client.Account.signup(
             client, User("transfer", "transfer@example.invalid"), "stand-in-server-only")
         val collections = server.collectionManager
         val cache = EtebaseLocalCache.getInstance(context, account.name)
-        fun seed(type: String, marker: String, vararg contents: String): String {
+        fun seed(type: String, marker: String, vararg contents: String, synced: Boolean = true): String {
             val collection = collections.create(type, ItemMetadata().apply { name = "Fixture" }, marker)
             collections.upload(collection)
             val items = collections.getItemManager(collection)
@@ -1359,7 +1360,7 @@ class WebAppActivityRuntimeTest {
                 for (content in contents) {
                     cache.itemSet(items, collection.uid, items.create(ItemMetadata().apply { mtime = 2000L }, content))
                 }
-                cache.collectionSaveStoken(collection.uid, "synced")
+                if (synced) cache.collectionSaveStoken(collection.uid, "synced")
             }
             return collection.uid
         }
@@ -1376,7 +1377,13 @@ class WebAppActivityRuntimeTest {
         val untouched = File.createTempFile("untouched", ".tmp", directory)
         try {
             WebAppActivity.resultRegistryForTesting = registry
-            HttpClient.testInterceptor = fake
+            HttpClient.testInterceptor = okhttp3.Interceptor { chain ->
+                val request = chain.request()
+                if (request.url.encodedPath == "/api/v1/hosted-plan/") {
+                    okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200).message("OK").body("""{"plan":"premium"}""".toResponseBody()).build()
+                } else fake.intercept(chain)
+            }
             AccountSettings(context, account).apply {
                 username("transfer")
                 etebaseSession = server.save(null)
@@ -1480,6 +1487,17 @@ class WebAppActivityRuntimeTest {
                 } finally {
                     local.delete()
                 }
+                // The test intercepts the adapter dispatch after the Settings import.
+                assertTrue(status.recordSuccess(account, SyncStatusStore.Service.CALENDAR))
+                val empty = seed(Constants.ETEBASE_TYPE_CALENDAR, "", synced = false)
+                fake.setMembers(empty, listOf("transfer" to 1L))
+                LocalCalendar.create(account, calendars, synchronized(cache) { cache.collectionGet(collections, empty) })
+                val target = checkNotNull(LocalCalendar.findByName(account, calendars, LocalCalendar.Factory, empty))
+                try {
+                    checkGuideFile(account, row, empty, target, registry, destination, fake)
+                } finally {
+                    target.delete()
+                }
             } finally {
                 calendars.release()
             }
@@ -1494,6 +1512,101 @@ class WebAppActivityRuntimeTest {
             authorities.forEach { ContentResolver.setIsSyncable(account, it, 0) }
             status.clear(account)
             EtebaseLocalCache.clearUserCache(context, account.name)
+        }
+    }
+
+    private fun checkGuideFile(account: Account, row: ExactAccountIdentity, uid: String, local: LocalCalendar,
+                               registry: ExportRegistry, file: File, fake: FakeEtebaseServer) {
+        val active = ActiveAccountManager.getActiveIdentity(context)
+        val previous = requestSyncDispatchOverride
+        val provider = TaskProviderHandling.wantedProviderResolver
+        val permission = SystemSyncPolicy.permissionGrantedForTesting
+        val prefs = context.getSharedPreferences("import_guide", Context.MODE_PRIVATE)
+        val pending = "${row.creationId}.pending.CALENDAR.guide.file"
+        val synced = AtomicBoolean()
+        try {
+            assertTrue(ActiveAccountManager.setActiveAccount(context, row))
+            requestSyncDispatchOverride = { owner, authority, _ ->
+                if (owner == account && authority == CalendarContract.AUTHORITY) synced.set(true)
+            }
+            launchWebHome(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                evaluate(scenario, "history.replaceState(null, '', '/settings/android/#transfers'); true")
+                val domain = "\"type\":\"calendar\",\"file\":true"
+                fun status(state: String) = await("file guide $state") {
+                    settingsCommand(scenario, "readGuideStatus", "{$domain}").getJSONObject("result")
+                        .takeIf { it.getString("state") == state }
+                }
+                fun start(): String {
+                    val page = settingsCommand(scenario, "reviewGuide", """{$domain,"offset":0,"id":""}""").getJSONObject("result")
+                    assertEquals(0, page.getJSONArray("sources").length())
+                    assertEquals(1, page.getJSONArray("targets").length())
+                    val id = page.getString("id")
+                    assertTrue(settingsCommand(scenario, "startGuide",
+                        """{$domain,"id":"$id","target":0,"sources":"file"}""").getBoolean("ok"))
+                    assertEquals("*/*", registry.importMime)
+                    return id
+                }
+                SystemSyncPolicy.permissionGrantedForTesting = { false }
+                for (type in listOf("calendar", "contacts", "tasks")) {
+                    assertEquals("permission", settingsCommand(scenario, "reviewGuide",
+                        """{"type":"$type","file":true,"id":"","offset":0}""").getJSONObject("result").getString("reason"))
+                }
+                TaskProviderHandling.wantedProviderResolver = { null }
+                assertEquals("taskApp", settingsCommand(scenario, "reviewGuide",
+                    """{"type":"tasks","file":true,"id":"","offset":0}""").getJSONObject("result").getString("reason"))
+                TaskProviderHandling.wantedProviderResolver = provider
+                SystemSyncPolicy.permissionGrantedForTesting = permission
+
+                prefs.edit().putBoolean(pending, true).commit()
+                status("interrupted")
+                assertEquals("idle", settingsCommand(scenario, "readGuideStatus",
+                    """{"type":"calendar"}""").getJSONObject("result").getString("state"))
+                start()
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.onActivity { registry.answer(Activity.RESULT_CANCELED, transferUri(file)) }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                status("cancelled")
+                assertFalse(synced.get())
+
+                // The collection picker requires a token. The guide can prove a new calendar empty.
+                start()
+                scenario.onActivity { registry.answer(Activity.RESULT_OK, transferUri(file)) }
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                assertEquals(1, status("finished").getInt("added"))
+                assertEquals("Edited", local.findByUid("fixture-import")?.event?.summary)
+                assertFalse(prefs.contains(pending))
+                assertTrue(synced.get())
+                synced.set(false)
+
+                assertEquals("sync", settingsCommand(scenario, "reviewGuide",
+                    """{$domain,"offset":0,"id":""}""").getJSONObject("result").getString("reason"))
+                assertTrue(SyncStatusStore(context).recordSuccess(account, SyncStatusStore.Service.CALENDAR))
+                val retry = start()
+                scenario.onActivity { registry.answer(Activity.RESULT_OK, transferUri(file)) }
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                status("choice")
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                assertEquals(retry, status("choice").getString("id"))
+                fake.setMembers(uid, listOf("transfer" to 1L, "other" to 0L))
+                assertTrue(settingsCommand(scenario, "decideGuide",
+                    """{$domain,"id":"$retry","choice":"update"}""").getBoolean("ok"))
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                status("nothing")
+                assertFalse(synced.get())
+                assertFalse(prefs.contains(pending))
+            }
+        } finally {
+            requestSyncDispatchOverride = previous
+            SystemSyncPolicy.permissionGrantedForTesting = permission
+            TaskProviderHandling.wantedProviderResolver = provider
+            prefs.edit().remove(pending).apply()
+            if (active == null) ActiveAccountManager.clearIfActive(context, row.name, row.creationId)
+            else ActiveAccountManager.setActiveAccount(context, active)
         }
     }
 

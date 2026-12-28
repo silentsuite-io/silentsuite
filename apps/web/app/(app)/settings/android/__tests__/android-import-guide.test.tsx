@@ -32,24 +32,74 @@ afterEach(() => {
 })
 
 describe('Android import guide', () => {
-  it('opens task instructions in the browser without routing to an unpackaged app page', () => {
-    mount()
-    click('Import tasks')
-    expect(screen.getByRole('link', { name: 'Task file instructions' })).toHaveAttribute('href',
-      'https://docs.silentsuite.io/user-guide/tasks#import')
-    expect(screen.getAllByRole('link')).toHaveLength(1)
+  it.each([
+    ['Import tasks · ICS / Todoist CSV', 'tasks'],
+    ['Import calendars · ICS', 'calendar'],
+    ['Import contacts · VCF', 'contacts'],
+  ])('offers %s in the system picker after choosing a destination', async (name, type) => {
+    const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ ...page, sources: [] })
+      .mockResolvedValueOnce({ state: 'cancelled' }).mockResolvedValueOnce({ ...page, sources: [] })
+    expect(screen.getByRole('dialog', { name: 'Bring your data' })).toBeVisible()
+    click('From a file')
+    expect(request).not.toHaveBeenCalled()
+    click(name)
+    fireEvent.click(await screen.findByText('Personal'))
+    expect(request).toHaveBeenLastCalledWith({ operation: 'startGuide', args: { type, file: true, id, sources: 'file', target: 0 } })
+    await screen.findByText('Personal')
+    expect(request).toHaveBeenCalledTimes(4)
+    request.mockResolvedValueOnce(idle)
+    click('Not now')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('explains how to install a task provider before picking a file', async () => {
+    mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'taskApp' })
+    click('From a file')
+    click('Import tasks · ICS / Todoist CSV')
+    await screen.findByText(/Install Tasks.org/)
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/settings/android#system-sync')
+    click('Back to steps')
+    click('Back')
+    expect(screen.getByText('From a file')).toBeVisible()
+  })
+
+  it('asks only for the selected permission after a tap and rechecks on return', async () => {
+    const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'permission' })
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
+    click('From an account on this phone')
+    click('Import contacts')
+    await screen.findByText('Review permissions')
+    expect(request).toHaveBeenCalledTimes(2)
+    await act(async () => { click('Review permissions') })
+    expect(request).toHaveBeenLastCalledWith({ operation: 'openIntegrationPermissions', args: { type: 'contacts' } })
+    fireEvent.focus(window)
+    await screen.findByText('Work')
+  })
+
+  it('dismisses the file result when leaving a failed import', async () => {
+    const request = mount().mockResolvedValueOnce({ state: 'nothing', id, problem: 'contactsFile' })
+      .mockResolvedValueOnce(idle)
+    click('From a file')
+    click('Import contacts · VCF')
+    await screen.findByText(/Export the contacts file again/)
+    click('Back to steps')
+    expect(request).toHaveBeenLastCalledWith({
+      operation: 'decideGuide', args: { type: 'contacts', file: true, id, choice: 'cancel' },
+    })
   })
 
   it('only reads a chosen domain and cancels on Not now before reopening', async () => {
     const request = mount(false).mockResolvedValueOnce(idle).mockResolvedValueOnce(page).mockResolvedValueOnce(idle)
     click('Get started')
     expect(request).not.toHaveBeenCalled()
+    click('From an account on this phone')
     click('Import calendars')
     await screen.findByText('Work')
     click('Not now')
     expect(request).toHaveBeenLastCalledWith({ operation: 'decideGuide', args: { type: 'calendar', id, choice: 'cancel' } })
     click('Get started')
     request.mockResolvedValueOnce({ state: 'interrupted' }).mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
+    click('From an account on this phone')
     click('Import calendars')
     await screen.findByText(/import may be incomplete/)
     click('Try again')
@@ -66,6 +116,7 @@ describe('Android import guide', () => {
       .mockResolvedValueOnce({ ...page, sources: first, more: true })
       .mockResolvedValueOnce({ ...page, targets: [] })
       .mockResolvedValueOnce({ ...running, state: 'choice' }).mockResolvedValueOnce(finished)
+    click('From an account on this phone')
     click('Import calendars')
     expect(await screen.findByLabelText('All into one calendar')).toBeChecked()
     expect(request).toHaveBeenLastCalledWith({ operation: 'reviewGuide', args: { type: 'calendar', offset: 6, id } })
@@ -83,6 +134,7 @@ describe('Android import guide', () => {
     const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
       .mockRejectedValueOnce(new Error()).mockResolvedValueOnce(running)
       .mockResolvedValueOnce(running).mockResolvedValueOnce(finished)
+    click('From an account on this phone')
     click('Import calendars')
     fireEvent.click(await screen.findByLabelText('Only one'))
     fireEvent.click(screen.getByRole('radio', { name: 'Family' }))
@@ -99,6 +151,7 @@ describe('Android import guide', () => {
 
   it.each(['running', 'choice'])('offers retry when %s becomes idle on return', async state => {
     mount().mockResolvedValueOnce({ ...running, state }).mockResolvedValueOnce(idle)
+    click('From an account on this phone')
     click('Import contacts')
     await screen.findByText(state === 'choice' ? /duplicates/ : /Copying/)
     fireEvent.focus(window)
@@ -108,6 +161,7 @@ describe('Android import guide', () => {
   it('refreshes after a permission handoff and offers one contact source at a time', async () => {
     const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'permission' })
       .mockResolvedValueOnce(idle).mockResolvedValueOnce({ ...page, phoneOnly: 3 }).mockResolvedValueOnce(finished)
+    click('From an account on this phone')
     click('Import contacts')
     expect(await screen.findByRole('link', { name: 'Open Sync settings' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#system-sync$/))
     fireEvent.focus(window)
@@ -123,6 +177,7 @@ describe('Android import guide', () => {
     let reply!: (value: typeof page) => void
     const late = new Promise<typeof page>(resolve => { reply = resolve })
     mount().mockResolvedValueOnce(idle).mockReturnValueOnce(late).mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'overflow' })
+    click('From an account on this phone')
     await act(async () => { click('Import calendars') })
     click('Back to steps')
     click('Import contacts')
@@ -196,6 +251,7 @@ describe('Android collection import', () => {
     await screen.findByText(/Export the contacts file again/)
     click('Back to transfers')
     expect(request).toHaveBeenCalledTimes(4)
+    request.mockResolvedValueOnce(idle)
     expect(request).toHaveBeenLastCalledWith({
       operation: 'decideGuide', args: { type: 'contacts', uid: 'mine', id, choice: 'cancel' },
     })

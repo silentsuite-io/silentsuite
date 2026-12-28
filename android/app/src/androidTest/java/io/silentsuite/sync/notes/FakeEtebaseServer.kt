@@ -45,6 +45,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * network stack consumes it.
  */
 class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") : Interceptor {
+    var signupToken = "fake-token"
+
     private val host = baseUrl.toHttpUrl().host
     private val lock = Any()
 
@@ -405,7 +407,7 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
             val input = TestMsgPack.decode(body!!) as Map<String, Any?>
             val user = input["user"] as Map<String, Any?>
             201 to TestMsgPack.encode(linkedMapOf(
-                "token" to "fake-token",
+                "token" to signupToken,
                 "user" to linkedMapOf(
                     "username" to user["username"],
                     "email" to user["email"],

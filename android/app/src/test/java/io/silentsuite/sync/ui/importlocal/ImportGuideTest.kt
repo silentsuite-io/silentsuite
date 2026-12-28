@@ -6,9 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ImportGuideTest {
-    @Test fun emptyCalendarAndAddressBookRequireACompleteFirstPageAgainBeforeCopy() {
-        for (provider in listOf("42", "address-book-generation")) {
+    @Test fun allThreeDestinationsRequireACompleteEmptyPageAgainBeforeCopy() {
+        for (provider in listOf("42", "address-book-generation", "org.dmfs.tasks:42")) {
             val target = GuideImport.Target("owned", "Personal", provider, needsEmptyListing = true)
+            assertFalse(target.readyForImport({ false }) { error("stale discovery") })
+            assertThrows(SecurityException::class.java) {
+                target.readyForImport({ true }) { throw SecurityException() }
+            }
             assertFalse(target.readyForImport({ true }) { false to 0 })
             assertFalse(target.readyForImport({ true }) { false to 1 })
             assertTrue(target.readyForImport({ true }) { true to 0 })
@@ -56,7 +60,7 @@ class ImportGuideTest {
     }
 
     @Test fun appOnlySelectionBlocksOnlyItsOwnProvider() {
-        val types = listOf(SystemSyncPolicy.Type.CALENDAR, SystemSyncPolicy.Type.CONTACTS)
+        val types = SystemSyncPolicy.Type.entries
         for (blocked in types) {
             val snapshot = SystemSyncPolicy.Snapshot(types.associateWith {
                 SystemSyncPolicy.Effective(
@@ -64,8 +68,10 @@ class ImportGuideTest {
                     providerAvailable = true, permissionGranted = true, manual = true, automatic = true, waiting = false)
             }, 0L, true)
             assertFalse(GuideImport.deviceReady(snapshot, blocked))
-            assertTrue(GuideImport.deviceReady(snapshot, types.single { it != blocked }))
-            assertFalse(GuideImport.deviceReady(snapshot.copy(readable = false), types.single { it != blocked }))
+            for (other in types.filter { it != blocked }) {
+                assertTrue(GuideImport.deviceReady(snapshot, other))
+                assertFalse(GuideImport.deviceReady(snapshot.copy(readable = false), other))
+            }
         }
     }
 

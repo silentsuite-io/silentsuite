@@ -11,6 +11,7 @@ import at.bitfire.ical4android.AndroidCalendar
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.importlocal.*
 import kotlinx.coroutines.ensureActive
@@ -37,7 +38,7 @@ internal class WebCollectionImport(
         check(current() && identity.collectionType != Constants.ETEBASE_TYPE_TASKS)
         if (!DeviceImportAccess.granted(app, DeviceImport.permissionsFor(identity.collectionType)))
             throw SecurityException()
-        return GuideImport(app, account, row.creationId, calendar).sources()
+        return GuideImport(app, account, row.creationId, if (calendar) Type.CALENDAR else Type.CONTACTS).sources()
     }
 
     val options = if (file) emptyList() else sources()
