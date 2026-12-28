@@ -1393,7 +1393,9 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
     // Force a sync after the first acknowledged batch. Only the original
     // confirmation may authorize the last task, even with a new sync cursor.
     block_on(client.sync_now()).unwrap();
-    wait_until("sync before task import", || phase(&client) == SyncPhase::Idle);
+    wait_until("sync before task import", || {
+        phase(&client) == SyncPhase::Idle
+    });
     let csv = ImportFile {
         name: "tasks.csv".into(),
         bytes: format!("CONTENT\n{}", "Task\n".repeat(21)).into_bytes(),
@@ -1428,5 +1430,7 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
     assert!(revision.is_none());
     assert_eq!(batches, [20, 1]);
     let stored = other_client(USER, &["tasks", "show"], "");
-    assert!(serde_json::from_str::<Vec<Value>>(&stored).unwrap().is_empty());
+    assert!(serde_json::from_str::<Vec<Value>>(&stored)
+        .unwrap()
+        .is_empty());
 }
