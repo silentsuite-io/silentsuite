@@ -10,6 +10,8 @@ const event = (page, title) => page.locator('.sx__event:visible', { hasText: tit
 const task = (page, title) => main(page).locator('div.group', { hasText: title }).first()
 const contact = (page, name) => main(page).getByRole('button', { name: new RegExp(`^(?!Add|Remove).*${name}`) }).first()
 const note = (page, title) => main(page).getByRole('list').getByRole('button', { name: title }).first()
+const moneyColor = page => main(page).locator('input[type=color][aria-label="Change label Money color"]')
+let previousMoneyColor
 const month = page => button(page, 'Month').click()
 
 async function openEvent(page, title) {
@@ -206,6 +208,21 @@ export const signedIn = [
     } },
   { name: 'tasks-open', path: '/tasks', what: 'A task opened in the list',
     open: async page => { await task(page, 'Tax return').getByText('Tax return').click() } },
+  { name: 'tasks-label-color', path: '/tasks', what: 'Light custom color and dark text on the Money label',
+    open: async page => {
+      await task(page, 'Tax return').getByText('Tax return').click()
+      const input = moneyColor(page)
+      previousMoneyColor = await input.inputValue()
+      await input.fill('#fef08a')
+      const chip = input.locator('..')
+      await page.waitForFunction(el => getComputedStyle(el).backgroundColor === "rgb(254, 240, 138)", await chip.elementHandle())
+      const colors = await chip.evaluate(element => {
+        const style = getComputedStyle(element)
+        return [style.backgroundColor, style.color]
+      })
+      if (colors.join('/') !== 'rgb(254, 240, 138)/rgb(15, 23, 42)') throw new Error('Unexpected label colors')
+    },
+    after: page => moneyColor(page).fill(previousMoneyColor) },
   { name: 'tasks-priority', path: '/tasks', what: 'Menu for the priority',
     open: async page => {
       await task(page, 'Tax return').getByText('Tax return').click()
