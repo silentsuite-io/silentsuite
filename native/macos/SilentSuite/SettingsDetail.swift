@@ -122,11 +122,14 @@ struct SettingsDetail: View {
                 Segments(choices: Theme.allCases.map { Choice(value: $0, title: $0.title) },
                          selection: Binding(get: { state.theme }, set: { state.choose($0, model.settings) }))
             }
+            Text("These choices stay on this Mac. Calendar and event colours keep their meaning.")
+                .paragraph(.sm).foregroundStyle(Look.muted)
+            Look.border.frame(height: 1)
             LocalColours()
         }
         card("Notification sound") {
             Toggle("Play sound when reminders fire", isOn: $reminders.playSound)
-                .toggleStyle(WebCheckbox(box: 20))
+                .toggleStyle(WebCheckbox(box: 20, trailing: true))
                 .accessibilityIdentifier("reminder-sound")
             HStack {
                 Text("Reminder snooze").line(.sm)

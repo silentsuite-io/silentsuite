@@ -244,11 +244,11 @@ struct LocalColours: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("Increase contrast", isOn: $palette.contrast)
-                .toggleStyle(WebCheckbox(box: 20))
+                .toggleStyle(WebCheckbox(box: 20, trailing: true))
                 .accessibilityIdentifier("moreContrast")
             Text("Stronger text, borders and focus outlines.").paragraph(.sm).foregroundStyle(Look.muted)
             Text("Accent colour").paragraph(.sm, .medium)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), alignment: .leading)], spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 218), alignment: .leading)], spacing: 4) {
                 ForEach(Look.accents.indices, id: \.self) { i in
                     let name = i == 0 ? "Emerald (original)" : Look.accents[i].capitalized
                     Button { palette.choose(i) } label: {

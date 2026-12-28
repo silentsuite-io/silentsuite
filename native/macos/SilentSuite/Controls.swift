@@ -212,10 +212,15 @@ struct SearchField: View {
 /// The box that the web app's browser draws, with the accent as the fill. A switch is only larger.
 struct WebCheckbox: ToggleStyle {
     var box: CGFloat = 16
+    var trailing = false
 
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 8) {
+                if trailing {
+                    configuration.label.inter(.sm)
+                    Spacer()
+                }
                 RoundedRectangle(cornerRadius: 3, style: .circular)
                     .fill(configuration.isOn ? Look.Shade.accent600 : Look.background)
                     .overlay {
@@ -226,7 +231,7 @@ struct WebCheckbox: ToggleStyle {
                         }
                     }
                     .frame(width: box, height: box)
-                configuration.label.inter(.sm)
+                if !trailing { configuration.label.inter(.sm) }
             }
             .contentShape(.rect)
             .focusMark(gap: 2, color: Look.focusRing)
