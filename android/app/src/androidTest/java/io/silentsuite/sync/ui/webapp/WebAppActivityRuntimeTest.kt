@@ -256,6 +256,11 @@ class WebAppActivityRuntimeTest {
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             onMain { home.onBackPressedDispatcher.onBackPressed() }
+            val options = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+            onMain {
+                assertEquals(home.taskId, options.taskId)
+                assertTrue(options.findViewById<View>(R.id.web_recovery_native).performClick())
+            }
             val dashboard = awaitNativeDashboard(account)
             onMain {
                 assertEquals(home.taskId, dashboard.taskId)
@@ -600,6 +605,28 @@ class WebAppActivityRuntimeTest {
                     val before = launches()
                     pauseAndResume(recovery)
                     assertEquals(before, launches())
+                    val previousDispatch = requestSyncDispatchOverride
+                    try {
+                        requestSyncDispatchOverride = { owner, _, _ -> assertEquals(account, owner) }
+                        onMain { assertTrue(recovery.findViewById<View>(R.id.web_recovery_sign_out).performClick()) }
+                        awaitSignOutReview(account)
+                        onView(withText(R.string.account_synchronize_now)).inRoot(isDialog()).perform(click())
+                        recovery = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                        assertEquals(before, launches())
+                    } finally {
+                        requestSyncDispatchOverride = previousDispatch
+                    }
+                    onMain { assertTrue(recovery.findViewById<View>(R.id.web_recovery_sign_out).performClick()) }
+                    awaitSignOutReview(account)
+                    onView(withText(account.name + "\n\n" + context.getString(R.string.device_sign_out_unknown)))
+                        .inRoot(isDialog()).check(matches(isDisplayed()))
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    recovery = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                    assertEquals(before, launches())
+                    assertFalse(onMain { DeviceSignOut.takeSyncFirst(row, profile.name) })
+                    assertNull(DeviceSignOut.readMarker(context))
+                    assertEquals(profile, WebCalendar.get().ownProfile(row))
+                    assertTrue(account in manager.getAccountsByType(App.accountType))
                     repeat(2) { tap ->
                         val previous = recovery
                         tapRetry(previous)
@@ -717,7 +744,7 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 assertStored(scenario, null)
                 // A failed navigation still has a working page behind it. Only the next Back
-                // should open the native overview from the initial sign-in page.
+                // should offer account actions from the initial sign-in page.
                 scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/never-bundled/") }
                 awaitPage(scenario, NOT_FOUND_TITLE)
                 UiDevice.getInstance(instrumentation).pressBack()
@@ -726,9 +753,37 @@ class WebAppActivityRuntimeTest {
                 await("the signed-out page to observe that it is offline") {
                     true.takeIf { evaluateOrNull(scenario, "navigator.onLine") == false }
                 }
+                assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput = true"))
                 UiDevice.getInstance(instrumentation).pressBack()
+                val options = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                onMain {
+                    assertEquals(row.name, options.findViewById<android.widget.TextView>(R.id.web_recovery_message).text.toString())
+                }
+                UiDevice.getInstance(instrumentation).pressBack()
+                await("return to sign-in") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
+                awaitPage(scenario, START_TITLE)
+                assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
+                UiDevice.getInstance(instrumentation).pressBack()
+                val beforeCancel = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                onMain { assertTrue(beforeCancel.findViewById<View>(R.id.web_recovery_sign_out).performClick()) }
+                awaitSignOutReview(account)
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                UiDevice.getInstance(instrumentation).pressBack()
+                await("Back after Cancel restores sign-in") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
+                assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
+                assertNull(DeviceSignOut.readMarker(context))
+                UiDevice.getInstance(instrumentation).pressBack()
+                val signIn = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                onMain { assertTrue(signIn.findViewById<View>(R.id.web_recovery_retry).performClick()) }
+                await("Sign in returns to the existing form") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
+                awaitPage(scenario, START_TITLE)
+                assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
+                UiDevice.getInstance(instrumentation).pressBack()
+                val reopened = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                onMain { assertTrue(reopened.findViewById<View>(R.id.web_recovery_native).performClick()) }
                 finishExactOverview(account)
-                assertTrue("native overview must work before the document issues a Settings command", replies.isEmpty())
+                assertTrue("account actions must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
             }
@@ -2269,6 +2324,13 @@ class WebAppActivityRuntimeTest {
             switchFrom(returned)
             val second = resumed(sibling).also { opened.add(it) }
             assertEquals(taskId, second.taskId)
+            await("the sibling sign-in form") {
+                onMain { second.webViewForTesting?.takeIf { it.title == START_TITLE } }
+            }
+            onMain { second.onBackPressedDispatcher.onBackPressed() }
+            val options = awaitRecovery(sibling, WebHome.RecoveryReason.SIGN_IN)
+            onMain { assertTrue(options.findViewById<View>(R.id.web_recovery_retry).performClick()) }
+            assertTrue("Sign in must preserve the sibling form in a shared task", resumed(sibling) === second)
             onMain { second.openNativeDashboard(sibling, leaveWeb = false) }
             val dashboard = awaitNativeDashboard(other)
             onMain {

@@ -33,8 +33,8 @@ internal object WebHome {
             field = value
         }
 
-    /** Why web home cannot run for a row that chose it. Shown by [WebRecoveryActivity]. */
-    enum class RecoveryReason { BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED }
+    /** Why we opened [WebRecoveryActivity]. SIGN_IN also offers account actions while offline. */
+    enum class RecoveryReason { BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN }
 
     fun choice(context: Context, row: ExactAccountIdentity): Boolean? =
         runCatching { AccountSettings.webHomeChoice(AccountManager.get(context), account(row), row.creationId) }.getOrNull()

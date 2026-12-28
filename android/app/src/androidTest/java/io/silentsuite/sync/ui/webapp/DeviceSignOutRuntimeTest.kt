@@ -145,14 +145,17 @@ class DeviceSignOutRuntimeTest {
     }
 
     // Use the app's IO dispatcher: awaiting logout inline blocks the main-thread certificate service binding.
-    private fun signOut(row: ExactAccountIdentity, keys: Set<String>?, begins: Int = 1): CurrentAccountSignOutState {
+    private fun signOut(row: ExactAccountIdentity, keys: Set<String>?, begins: Int = 1,
+                        reviewed: Boolean = false): CurrentAccountSignOutState {
         val store = ViewModelStore()
         lateinit var model: CurrentAccountSignOutViewModel
         try {
             instrumentation.runOnMainSync {
                 val factory = ViewModelProvider.AndroidViewModelFactory(context.applicationContext as Application)
                 model = ViewModelProvider(store, factory)[CurrentAccountSignOutViewModel::class.java]
-                val seams = DeviceSignOut.Seams(context, row, "webapp-v2-runtime-${row.creationId}", 1)
+                val profile = "webapp-v2-runtime-${row.creationId}"
+                if (reviewed) DeviceSignOut.putReview(DeviceSignOut.Review(row, profile, 0, null))
+                val seams = DeviceSignOut.Seams(context, row, profile, 1)
                 model.initialize(Account(row.name, row.type), row.creationId, seams)
                 model.confirmDevice(nothing, keys)
                 repeat(begins) { model.begin() }
@@ -373,7 +376,7 @@ class DeviceSignOutRuntimeTest {
                     assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(row))
                 } else {
                     assertFalse("Explicit sign-out could not verify logout",
-                        (signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
+                        (signOut(row, emptySet(), reviewed = true) as CurrentAccountSignOutState.Complete).sessionsUnverified)
                 }
                 assertEquals(false, presentAtLogout)
                 assertEquals(listOf("Refresh $grant"), fake.loggedOut)
@@ -395,13 +398,20 @@ class DeviceSignOutRuntimeTest {
                 .header("Authorization", "Token shared-token").post(ByteArray(0).toRequestBody()).build()).execute().close()
             DepartingSession.Outcome.ENDED
         }
-        assertFalse((signOut(row, emptySet()) as CurrentAccountSignOutState.Complete).sessionsUnverified)
+        assertFalse((signOut(row, emptySet(), reviewed = true) as CurrentAccountSignOutState.Complete).sessionsUnverified)
         assertEquals(false, presentAtRevoke)
         assertEquals(listOf("shared-token"), fake.loggedOut)
         val after = http.newCall(Request.Builder().url("${fake.baseUrl}api/v1/collection/list_multi/")
             .header("Authorization", "Token shared-token").post(ByteArray(0).toRequestBody()).build()).execute()
         assertEquals(401, after.code)
         after.close()
+
+        // Native logout can succeed even though the broken page could not confirm its own session.
+        val recovery = mainRow("recovery", session = "recovery-session")
+        DepartingSession.revoker = { _, _ -> DepartingSession.Outcome.ENDED }
+        val completed = signOut(recovery, emptySet()) as CurrentAccountSignOutState.Complete
+        assertTrue(completed.sessionsUnverified)
+        assertFalse(present(recovery))
     }
 
     @Test fun distinctWebTokenAndBillingSessionAreRevokedAfterRemoval() {
