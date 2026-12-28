@@ -63,9 +63,9 @@ fn identifier(id: &str) -> bool {
 
 fn rights(values: &[String]) -> bool {
     values.len() <= 4
-        && values.iter().all(|value| {
-            matches!(value.as_str(), "read" | "create" | "update" | "delete")
-        })
+        && values
+            .iter()
+            .all(|value| matches!(value.as_str(), "read" | "create" | "update" | "delete"))
 }
 
 fn parse(body: &[u8]) -> Option<CalendarConnections> {
