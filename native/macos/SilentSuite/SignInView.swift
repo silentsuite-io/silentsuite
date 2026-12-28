@@ -104,8 +104,7 @@ struct SignInView: View {
                     .frame(width: 448)
                     .padding(.vertical, 33)
                     .frame(width: 640)
-                    .panel(Color(light: 0xffffff, dark: 0x111b27), line: Look.border,
-                           radius: 12, shadows: Look.Shadows.xxl)
+                    .background(card)
                 }
                 .padding(.vertical, 40)
                 .frame(maxWidth: .infinity, minHeight: window.size.height)
@@ -115,12 +114,26 @@ struct SignInView: View {
         }
     }
 
+    private var card: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .circular)
+        let border = scheme == .dark ? Look.Shade.navy800 : Look.Shade.gray200
+        return ZStack {
+            // Keep the drop shadow outside the translucent panel.
+            Color.clear.panel(.clear, line: .clear, radius: 12, shadows: Look.Shadows.xxl)
+                .overlay { shape.fill(.black).blendMode(.destinationOut) }
+                .compositingGroup()
+            shape.fill((scheme == .dark ? Look.Shade.navy900 : Color.white).opacity(0.8))
+            shape.strokeBorder(LocalPalette.shared.contrast ? Look.border : border, lineWidth: 1)
+        }
+    }
+
     private func header(_ selectTheme: @escaping (Theme) -> Void) -> some View {
         VStack(spacing: 32) {
             VStack(spacing: 12) {
                 HStack(spacing: 10) {
                     Logo(size: 32)
                     Text(verbatim: "SilentSuite").tracking(-0.72).line(.lg, .semibold)
+                        .foregroundStyle(scheme == .dark ? Color.white : Look.Shade.gray900)
                 }
                 HStack(spacing: 6) {
                     Icon(.shieldCheck, 16)
@@ -153,7 +166,9 @@ struct SignInView: View {
     private func signal(_ icon: Lucide, _ text: LocalizedStringResource) -> some View {
         HStack(spacing: 6) {
             Icon(icon, 14).foregroundStyle(Look.successText)
-            Text(text).line(.xs).foregroundStyle(Look.muted)
+            Text(text).line(.xs)
+                .foregroundStyle(LocalPalette.shared.contrast ? Look.muted :
+                                 (scheme == .dark ? Look.Shade.navy400 : Look.Shade.gray500))
         }
     }
 
@@ -161,15 +176,31 @@ struct SignInView: View {
     private static let recovery = URL(string: "https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password")!
     private static let signup = URL(string: "https://app.silentsuite.io/signup/")!
 
+    private var credentialLabel: Color {
+        Look.foreground.opacity(LocalPalette.shared.contrast ? 1 : 0.8)
+    }
+
+    private func credential<Content: View>(_ field: Field, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .textFieldStyle(.plain)
+            .inter(.base)
+            .foregroundStyle(Look.foreground)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .panel(Look.surface, line: focus == field ? Look.focusRing : Look.border, radius: 6,
+                   shadows: Look.Shadows.sm)
+            .opacity(isBusy ? 0.5 : 1)
+    }
+
     private var credentials: some View {
         VStack(alignment: .leading, spacing: 40) {
             VStack(alignment: .leading, spacing: 8) {
-                usernameLabel.line(.sm, .medium)
-                usernameInput.field(isFocused: focus == .username)
+                usernameLabel.line(.sm, .medium).foregroundStyle(credentialLabel)
+                credential(.username) { usernameInput }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Password").line(.sm, .medium)
+                    Text("Password").line(.sm, .medium).foregroundStyle(credentialLabel)
                     Spacer()
                     Link(destination: Self.recovery) {
                         Text("Forgot password?").underline().line(.xs).foregroundStyle(Look.primaryText).focusMark()
@@ -178,14 +209,16 @@ struct SignInView: View {
                     .accessibilityIdentifier("password-help")
                     .accessibilityValue(Text(verbatim: Self.recovery.absoluteString))
                 }
-                HStack(spacing: 4) {
-                    passwordInput
-                    reveal
+                credential(.password) {
+                    HStack(spacing: 4) {
+                        passwordInput
+                        reveal
+                    }
                 }
-                .field(isFocused: focus == .password)
             }
             Toggle("Keep me signed in on this device", isOn: $keepsSession)
                 .toggleStyle(WebCheckbox())
+                .foregroundStyle(credentialLabel)
                 .accessibilityIdentifier("Keep me signed in")
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
                 .padding(13)
@@ -213,7 +246,7 @@ struct SignInView: View {
         if isOwnServer {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Own server URL").line(.xs, .medium).foregroundStyle(Look.muted)
-                serverInput.field(isFocused: focus == .server)
+                credential(.server) { serverInput }
             }
         }
     }
@@ -401,31 +434,66 @@ private struct SignInBackdrop: View {
         GeometryReader { bounds in
             let w = bounds.size.width
             let h = bounds.size.height
-            LinearGradient(colors: [Color(light: 0xf9fafb, dark: 0x0a1018),
-                                    Color(light: 0xffffff, dark: 0x111b27),
-                                    Color(light: 0xfafffd, dark: 0x0b191b)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Look.Shade.violet500.opacity(0.055), .clear],
-                           center: UnitPoint(x: 0.94, y: 0.09), startRadius: 0, endRadius: 200)
-            RadialGradient(colors: [Look.Shade.blue500.opacity(0.045), .clear],
-                           center: UnitPoint(x: 0.06, y: 0.91), startRadius: 0, endRadius: 200)
+            let dark = scheme == .dark
+            // The CSS diagonal crosses the other two corners at the same colour, even on a wide window.
+            let x = h * h / max(1, w * w + h * h)
+            LinearGradient(colors: [dark ? Look.Shade.navy950 : Color(0xf9fafb),
+                                    dark ? Look.Shade.navy900 : Color.white,
+                                    (dark ? Look.Shade.success950 : Look.Shade.success50).opacity(dark ? 0.2 : 0.3)],
+                           startPoint: UnitPoint(x: 0.5 - x, y: x - 0.5),
+                           endPoint: UnitPoint(x: 0.5 + x, y: 1.5 - x))
+                .background(dark ? Color(0x121212) : Color.white)
+            grid
+            glow([Look.success.opacity(dark ? 0.06 : 0.08), Look.Shade.blue500.opacity(dark ? 0.03 : 0.04)], radius: 300)
+                .position(x: w / 2, y: h / 2)
+            glow([Look.Shade.violet500.opacity(dark ? 0.05 : 0.06)], radius: 200)
+                .position(x: w - 72, y: 72)
+            glow([Look.Shade.blue500.opacity(dark ? 0.04 : 0.05)], radius: 200)
+                .position(x: 72, y: h - 72)
             Group {
-                Icon(.calendar, 32).foregroundStyle(Look.Shade.success500)
+                Icon(.calendar, 32).foregroundStyle(dark ? Look.Shade.success500 : Look.Shade.success600)
                     .rotationEffect(.degrees(-15)).position(x: w * 0.08 + 16, y: h * 0.12 + 16)
-                Icon(.squareCheckBig, 28).foregroundStyle(Look.Shade.blue500)
+                Icon(.squareCheckBig, 28).foregroundStyle(dark ? Look.Shade.blue400 : Look.Shade.blue500)
                     .rotationEffect(.degrees(10)).position(x: w * 0.88 - 14, y: h * 0.18 + 14)
-                Icon(.users, 28).foregroundStyle(Look.Shade.purple500)
+                Icon(.users, 28).foregroundStyle(dark ? Look.Shade.purple400 : Look.Shade.purple500)
                     .rotationEffect(.degrees(8)).position(x: w * 0.10 + 14, y: h * 0.80 - 14)
-                Icon(.calendar, 24).foregroundStyle(Look.Shade.success500)
+                Icon(.calendar, 24).foregroundStyle(Look.success)
                     .rotationEffect(.degrees(-8)).position(x: w * 0.92 - 12, y: h * 0.85 - 12)
-                Icon(.shieldCheck, 24).foregroundStyle(Look.Shade.success500)
+                Icon(.shieldCheck, 24).foregroundStyle(Look.success)
                     .rotationEffect(.degrees(12)).position(x: w * 0.05 + 12, y: h * 0.40 + 12)
-                Icon(.squareCheckBig, 20).foregroundStyle(Look.Shade.violet500)
+                Icon(.squareCheckBig, 20).foregroundStyle(dark ? Look.Shade.violet400 : Look.Shade.violet500)
                     .rotationEffect(.degrees(-12)).position(x: w * 0.94 - 10, y: h * 0.55 + 10)
+                Icon(.users, 20).foregroundStyle(dark ? Look.Shade.blue400 : Look.Shade.blue500)
+                    .rotationEffect(.degrees(20)).position(x: w * 0.45 + 10, y: h * 0.08 + 10)
+                Icon(.shield, 24).foregroundStyle(Look.success)
+                    .rotationEffect(.degrees(-5)).position(x: w * 0.60 - 12, y: h * 0.92 - 12)
             }
-            .opacity(scheme == .dark ? 0.08 : 0.12)
+            .opacity(dark ? 0.08 : 0.12)
         }
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private var grid: some View {
+        Canvas { context, size in
+            var lines = Path()
+            for x in stride(from: CGFloat.zero, to: size.width, by: 40) {
+                lines.move(to: CGPoint(x: x + 0.5, y: 0))
+                lines.addLine(to: CGPoint(x: x + 0.5, y: size.height))
+            }
+            for y in stride(from: CGFloat.zero, to: size.height, by: 40) {
+                lines.move(to: CGPoint(x: 0, y: y + 0.5))
+                lines.addLine(to: CGPoint(x: size.width, y: y + 0.5))
+            }
+            context.stroke(lines, with: .color(Look.success), lineWidth: 1)
+        }
+        .opacity(scheme == .dark ? 0.009 : 0.0045)
+    }
+
+    private func glow(_ colors: [Color], radius: CGFloat) -> some View {
+        RadialGradient(colors: colors + [.clear], center: .center, startRadius: 0, endRadius: radius)
+            .frame(width: radius * 2, height: radius * 2)
+            .blur(radius: 64)
     }
 }

@@ -22,10 +22,10 @@ final class PictureTests: AppTestCase {
         app.launch()
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
         let window = app.windows.firstMatch
-        func take(_ name: String, keepsPointer: Bool = false) {
+        func take(_ name: String, width: Int = 1280, keepsPointer: Bool = false) {
             if !keepsPointer { window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover() }
             Thread.sleep(forTimeInterval: 0.6)
-            screenshot(app, "\(name)-\(theme)-1280")
+            screenshot(app, "\(name)-\(theme)-\(width)")
         }
         func checkCalendar(gridTop: CGFloat, week: Bool) {
             // The picture job crops to the bottom 800 points. Search is 38 high with 12 below it.
@@ -236,19 +236,29 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         take("app-question")
         choose("Discard", in: app)
-        signOut(app)
-        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5), app.debugDescription)
-        take("signin-form")
-        app.buttons["Own server"].click()
-        XCTAssertTrue(app.textFields["server"].waitForExistence(timeout: 5))
-        take("signin-server")
-        app.buttons["use-hosted"].click()
-        XCTAssertTrue(app.textFields["server"].waitForNonExistence(timeout: 5))
-        type("Sample only", into: app.secureTextFields["password"])
-        app.buttons["Show password"].click()
-        XCTAssertTrue(app.buttons["Hide password"].waitForExistence(timeout: 5))
-        take("signin-reveal")
-        app.buttons["Hide password"].click()
+        func takeSignIn(width: Int) {
+            signOut(app)
+            let username = app.textFields["username"]
+            XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            XCTAssertEqual(username.frame.midX, window.frame.midX, accuracy: 2)
+            XCTAssertTrue(app.buttons["Show password"].isHittable)
+            take("signin-form", width: width)
+            if width == 1280 {
+                app.buttons["Own server"].click()
+                XCTAssertTrue(app.textFields["server"].waitForExistence(timeout: 5))
+                take("signin-server")
+                app.buttons["use-hosted"].click()
+                XCTAssertTrue(app.textFields["server"].waitForNonExistence(timeout: 5))
+            }
+            type("Sample only", into: app.secureTextFields["password"])
+            app.buttons["Show password"].click()
+            XCTAssertTrue(app.buttons["Hide password"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textFields["password"].value as? String, "Sample only")
+            take("signin-reveal", width: width)
+            app.buttons["Hide password"].click()
+        }
+        takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
         app.launch()
@@ -271,5 +281,6 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(window.frame.contains(app.buttons["Add"].frame))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "tasks-list-\(theme)-768")
+        takeSignIn(width: 768)
     }
 }
