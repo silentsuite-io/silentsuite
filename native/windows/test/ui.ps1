@@ -1459,6 +1459,44 @@ Check 'only a confirmed move changes a saved note notebook' {
     Wait-Closed
 }
 
+Check 'an expired session keeps the reader open and other local notes readable' {
+    New-Event 'ended later'
+    Wait-Closed
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'the open preview survived expiry'
+    Assert (-not (Find-Id 'EditButton')) 'no editing after expiry'
+    Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+    Open-Line 'Lisbon in December' 'NoteBody'
+    Assert ((Wait-Id 'Cell1_1').Current.Name -eq 'Castle') 'a new local preview renders after expiry'
+    Invoke-Element (Wait-Id 'SignInButton')
+    Invoke-Element (Wait-Id 'CancelButton')
+    Assert ((Wait-Id 'Cell1_1').Current.Name -eq 'Castle') 'cancel returns to the same reader'
+}
+
+Check 'an expired session keeps an unsaved Markdown preview and its source' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Set-Text 'BodyBox' '## Local draft'
+    Set-Text 'TitleBox' 'ended'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Wait-Name 'Your session ended. Sign in to save.' | Out-Null
+    Assert ((Wait-Id 'FormattedText').Current.Name -eq 'Local draft') 'preview still open after failed autosave'
+    Invoke-Element (Wait-Id 'SignInButton')
+    Invoke-Element (Wait-Id 'CancelButton')
+    Assert ((Wait-Id 'FormattedText').Current.Name -eq 'Local draft') 'cancel restores the draft preview'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Assert ((Get-Text 'BodyBox') -ceq '## Local draft') 'original draft retained'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Assert ((Wait-Id 'FormattedText').Current.Name -eq 'Local draft') 'preview can be reopened while expired'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'discard returns to the stored note'
+}
+
 Check 'native Markdown tables, read-only tasks and safe editor preview' {
     Open-Section 'Notes'
     Open-Line 'Lisbon in December' 'NoteBody'
@@ -1490,8 +1528,17 @@ Check 'native Markdown tables, read-only tasks and safe editor preview' {
     (Wait-Name 'Next preview page' $types::Button).SetFocus()
     Send '{ENTER}'
     Wait-For 'page advanced' { -not (Find-Id 'Cell1_0') -and (Find-Id 'Cell0_0') } | Out-Null
-    Invoke-Element (Wait-Name 'Previous preview page' $types::Button)
+    $second = (Wait-Id 'PageNumber').Current.Name
+    Send '{ENTER}'
+    Wait-For 'page advanced again' { (Find-Id 'PageNumber').Current.Name -ne $second } | Out-Null
+    (Wait-Name 'Previous preview page' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-For 'previous retains focus' {
+        (Find-Id 'PageNumber').Current.Name -eq $second -and (Find-Id 'Previous').Current.HasKeyboardFocus
+    } | Out-Null
+    Send '{ENTER}'
     Wait-Id 'Cell1_0' | Out-Null
+    Assert ((Wait-Name 'Next preview page' $types::Button).Current.HasKeyboardFocus) 'focus transfers at the first page'
     Toggle-Element (Wait-Id 'PreviewButton')
     Set-Text 'BodyBox' ($table + '|extra|')
     Toggle-Element (Wait-Id 'PreviewButton')

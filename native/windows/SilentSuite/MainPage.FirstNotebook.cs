@@ -25,7 +25,7 @@ public sealed partial class MainPage
         && (!readNotebooks || settingUpNotebook || notebookFailure is not null || NotebookReady);
 
     private bool NotebookReady => readNotebooks && IsLoaded && Current == Notes && Notes.IsLoaded && !sawNotebook
-        && Notes.Collections.Length == 0 && !IsEditing && !HoldingSettings && !writingList
+        && Notes.Collections.Length == 0 && !IsEditing && !HoldingSettings && !writingList && !Side.EditingNotebook
         && !unconfirmedLists.ContainsKey(Notes) && CanManageLists && !IsLocked
         && waiting.Length == 0 && SyncedForNotebook(CopyStatus);
 
@@ -125,6 +125,7 @@ public sealed partial class MainPage
             notebookFailure ??= ListFailed;
             if (notebookFailure == ListFailed)
             {
+                markerChecked = false;
                 try { await core.SetDeviceValue(NotebookMarker, "list"); }
                 catch (CoreException) { } // Keep the in-memory retry gate even without storage.
             }

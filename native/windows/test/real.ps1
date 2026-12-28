@@ -809,9 +809,31 @@ Check 'the color applied before closing the editor survives restart' {
 
 Check 'first notebook setup waits for explicit retry after a failed server listing' {
     Wait-Synced
+    # Open the name editor between sync attempts. The first collection read
+    # needs the core worker too, so do not hold a server request open here.
     Set-Content $lose 'everything'
     try {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Wait-For 'sync unavailable before opening Notes' {
+            $state = Get-Sync
+            $state -and $state -notmatch '^(Synced|Syncing)'
+        } 70 | Out-Null
         Open-Section 'Notes'
+        $add = Wait-For 'manual creation while disconnected' {
+            $button = Find-Name 'Add notebook' $types::Button
+            if ($button.Current.IsEnabled) { $button }
+        }
+        Invoke-Element $add
+        Set-Text 'ListName' 'My own notebook'
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Assert ((Get-Text 'ListName') -eq 'My own notebook') 'sync retained the notebook name'
+    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no automatic notebook while typing'
+    Set-Content $lose 'everything'
+    try {
+        (Wait-Id 'ListName').SetFocus()
+        Send '{ESC}'
         Wait-For 'failed first notebook listing' { Find-Id 'RetryNotebook' } 70 | Out-Null
         Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no notebook inferred from an incomplete listing'
         Assert (-not (Find-Name 'Hide Personal Notes')) 'no speculative creation'

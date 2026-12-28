@@ -29,7 +29,7 @@ public sealed partial class NoteSection : Section
         List.ItemsSource = lines;
         Loaded += (_, _) =>
         {
-            if (previewed is { } note && !Page.IsEditing) NoteBody.Show(Page, note.Draft.Text);
+            if (previewed is { } note) NoteBody.Show(Page, note.Draft.Text);
         };
     }
 
@@ -277,9 +277,13 @@ public sealed partial class NoteSection : Section
         var request = ++latestOpen;
         var owner = Page.TaskSession;
         var details = await Core.NoteDetails(line.Id);
-        if (!IsLoaded || Page.IsLocked || !ReferenceEquals(owner, Page.TaskSession)
+        if (!IsLoaded || !Page.CanReadNotes(owner)
             || request != latestOpen || Page.IsEditing || details.Revision != line.Revision
             || !lines.Any(current => current.Id == line.Id && current.Revision == line.Revision) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
+        // An access refresh can change CanWrite without changing the note.
+        // Leave the reader on its current page and keep any text selection.
+        var sameBody = !focus && previewed is { } prior && prior.NoteId == details.NoteId
+            && prior.Draft.Text == details.Draft.Text;
         Highlight(line.Id);
         selected = line;
         previewed = details;
@@ -293,7 +297,7 @@ public sealed partial class NoteSection : Section
         }
         NoteTitle.Text = line.Title;
         ArrangePanes();
-        NoteBody.Show(Page, details.Draft.Text);
+        if (!sameBody) NoteBody.Show(Page, details.Draft.Text);
         if (focus)
         {
             Reader.ChangeView(null, 0, null, true);

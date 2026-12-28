@@ -39,6 +39,11 @@ public sealed partial class NoteForm : EditorForm
             timer.Stop();
             if (IsLoaded && HasChanges(false)) SaveDue?.Invoke();
         };
+        // Signing in again temporarily detaches the form and unloads its preview.
+        Loaded += (_, _) =>
+        {
+            if (PreviewButton.IsChecked == true) ShowPreview();
+        };
         Unloaded += (_, _) => timer.Stop();
     }
 
@@ -71,7 +76,12 @@ public sealed partial class NoteForm : EditorForm
             if (PreviewButton.FocusState != FocusState.Unfocused) BodyBox.Focus(FocusState.Keyboard);
             return;
         }
-        if (PreviewPage is not { IsLocked: false, TaskSession: SessionState.SignedIn } page)
+        ShowPreview();
+    }
+
+    private void ShowPreview()
+    {
+        if (PreviewPage is not { } page || !page.CanReadNotes(page.TaskSession))
         {
             PreviewButton.IsChecked = false;
             return;

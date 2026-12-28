@@ -25,6 +25,8 @@ public sealed partial class Sidebar : UserControl
     }
     private Grid? nameEditor;
     private Place? editingPlace;
+    internal bool EditingNotebook => nameEditor is not null && editingPlace == Place.Notes;
+    internal event Action? NotebookNameCancelled;
     private Action? deferredLists;
 
     public Sidebar()
@@ -238,6 +240,7 @@ public sealed partial class Sidebar : UserControl
             deferredLists?.Invoke();
             if (focus) FocusList(row?.List.Id ?? "");
             if (accept && name.Length > 0 && name != row?.List.Name) save(name, color);
+            else if (place == Place.Notes && row is null) NotebookNameCancelled?.Invoke();
         }
 
         editor.KeyDown += (_, e) =>

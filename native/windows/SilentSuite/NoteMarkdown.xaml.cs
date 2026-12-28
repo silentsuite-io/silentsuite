@@ -42,19 +42,18 @@ public sealed partial class NoteMarkdown : UserControl
         ClearPreview();
         var ticket = request;
         var owner = page.TaskSession;
-        if (page.IsLocked || owner is not SessionState.SignedIn) return;
+        if (!page.CanReadNotes(owner)) return;
         var result = await Task.Run(() => NoteDocument.Read(source));
-        if (request != ticket || !page.IsLoaded || page.IsLocked ||
-            !ReferenceEquals(owner, page.TaskSession)) return;
+        if (request != ticket || !page.IsLoaded || !page.CanReadNotes(owner)) return;
         document = result;
         Display(0);
         Visibility = Visibility.Visible;
     }
 
-    private void OnPrevious(object sender, RoutedEventArgs args) => Display(index - 1);
-    private void OnNext(object sender, RoutedEventArgs args) => Display(index + 1);
+    private void OnPrevious(object sender, RoutedEventArgs args) => Display(index - 1, Previous);
+    private void OnNext(object sender, RoutedEventArgs args) => Display(index + 1, Next);
 
-    private void Display(int number)
+    private void Display(int number, Button? pressed = null)
     {
         if (document is null || number < 0 || number >= document.Pages.Count) return;
         index = number;
@@ -91,10 +90,10 @@ public sealed partial class NoteMarkdown : UserControl
             Blocks.Children.Add(new TextBlock { Text = summary.ToString() });
         }
         AutomationProperties.SetName(this, summary.Length == 0 ? "Note preview" : summary.ToString().TrimEnd());
-        if (Visibility == Visibility.Visible)
+        if (pressed is not null)
         {
             Pager.StartBringIntoView();
-            (Next.IsEnabled ? Next : Previous).Focus(FocusState.Keyboard);
+            (pressed.IsEnabled ? pressed : Next.IsEnabled ? Next : Previous).Focus(FocusState.Keyboard);
         }
     }
 
@@ -106,7 +105,7 @@ public sealed partial class NoteMarkdown : UserControl
 
     private FrameworkElement Render(BlockPlan block)
     {
-        if (block.Table is { } table) return RenderTable(table);
+        if (block.Table is { } table) return Frame(block, RenderTable(table));
         if (block.Rule)
             return new Border { Style = (Style)Resources["Line"], BorderThickness = new Thickness(0, 1, 0, 0) };
         var text = Selectable(block);
@@ -127,6 +126,12 @@ public sealed partial class NoteMarkdown : UserControl
             frame.CornerRadius = new CornerRadius(6);
             element = frame;
         }
+        if (block.Quote) text.Style = (Style)Resources["Quotation"];
+        return Frame(block, element);
+    }
+
+    private FrameworkElement Frame(BlockPlan block, FrameworkElement element)
+    {
         if (block.Indent > 0)
         {
             var row = new Grid();
@@ -150,7 +155,6 @@ public sealed partial class NoteMarkdown : UserControl
         }
         if (block.Quote)
         {
-            text.Style = (Style)Resources["Quotation"];
             element = Box(element, new Thickness(2, 0, 0, 0), new Thickness(12, 0, 0, 0));
         }
         return element;

@@ -81,6 +81,7 @@ public sealed partial class MainPage : UserControl
         };
         Side.ActionsRequested += row => Try(() => ListMenu(row));
         Side.AddRequested += AddList;
+        Side.NotebookNameCancelled += () => CheckFirstNotebook();
         Side.AllRequested += Notes.ShowAll;
         Notes.Loaded += (_, _) => CheckFirstNotebook();
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
@@ -140,6 +141,20 @@ public sealed partial class MainPage : UserControl
     internal NoteSection Notes => (NoteSection)sections[Place.Notes];
     private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
     internal SessionState TaskSession => session;
+
+    // A refreshed session object or an expired login does not change who owns
+    // locally readable notes. Use the same account boundary as MainWindow.
+    internal bool CanReadNotes(SessionState owner)
+    {
+        static (string User, string Server, bool Hosted)? Account(SessionState state) => state switch
+        {
+            SessionState.SignedIn s => (s.Username, s.ServerUrl, s.Hosted),
+            SessionState.Ended s => (s.Username, s.ServerUrl, s.Hosted),
+            _ => null,
+        };
+        return !IsLocked && Account(session) is { } account && Account(owner) is { } source && account == source;
+    }
+
     private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
     internal bool IsEditing => Editor is not null || WelcomePage is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
@@ -171,9 +186,9 @@ public sealed partial class MainPage : UserControl
         var wasSignedIn = session is SessionState.SignedIn;
         welcomeRequest++;
         WelcomeEntry.Visibility = Visibility.Collapsed;
-        if (!ReferenceEquals(session, newSession))
+        if (!ReferenceEquals(session, newSession)) CloseWelcome();
+        if (!CanReadNotes(newSession))
         {
-            CloseWelcome();
             Notes.ClearPreview();
             Editor?.ResetNotePreview();
         }

@@ -44,7 +44,7 @@ internal sealed class NoteDocument
         cost += weight;
     }
 
-    private void AddTable(NoteAlignment[] alignment, List<Block> cells, int depth, bool quote)
+    private void AddTable(NoteAlignment[] alignment, List<Block> cells, int depth, bool quote, string? marker)
     {
         var width = alignment.Length;
         if (width == 0 || cells.Count < width || cells.Count % width != 0) throw new InvalidDataException();
@@ -77,7 +77,8 @@ internal sealed class NoteDocument
                 // A single exceptionally dense row cannot be split vertically.
                 if (cost > 2048) throw new InvalidDataException();
                 var slice = new TableSlice(alignment, cells, left, columns, top, rows);
-                Add(new Block { Table = slice, Indent = depth, Quote = quote }, cost);
+                Add(new Block { Table = slice, Indent = depth, Quote = quote, Marker = marker }, cost);
+                marker = null;
                 top += rows;
             } while (top < height);
         }
@@ -115,7 +116,7 @@ internal sealed class NoteDocument
         var numbers = new Stack<ulong?>();
         var style = new Format();
         var quotes = 0;
-        string? marker = null;
+        string? marker = null, tableMarker = null;
         Block? current = null;
         List<Block>? cells = null;
         var length = 0;
@@ -173,7 +174,7 @@ internal sealed class NoteDocument
                     if (kind is Part.Item) marker = null;
                     if (kind is Part.Table table)
                     {
-                        document.AddTable(table.Alignment, cells!, numbers.Count, quotes > 0);
+                        document.AddTable(table.Alignment, cells!, numbers.Count, quotes > 0, tableMarker);
                         cells = null;
                     }
                     continue;
@@ -201,7 +202,12 @@ internal sealed class NoteDocument
                     marker = number is null ? "•" : $"{number}.";
                     numbers.Push(number + 1UL);
                     break;
-                case Part.Table: cells = []; break;
+                case Part.Table:
+                    // The marker belongs to the table, not its first header cell.
+                    tableMarker = marker;
+                    marker = null;
+                    cells = [];
+                    break;
                 case Part.Cell: Begin(); break; // Padded empty cells still occupy their column.
             }
         }

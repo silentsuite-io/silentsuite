@@ -92,6 +92,9 @@ await Check("note table pages preserve 10000 padded cells and fall back above th
         }
     }
     Equal(10000, seen.Count);
+    var numbered = NoteDocument.Read("3. |Day|Place|\n   |---|---|\n   |Sat|Castle|").Pages.Single().Single();
+    Equal("3.", numbered.Marker);
+    True(numbered.Table is { } grid && grid.Cells[0].Marker is null, "list marker belongs to the table");
     var above = source + "|extra|\n";
     var fallback = NoteDocument.Read(above);
     True(fallback.Plain, "above cell budget");
