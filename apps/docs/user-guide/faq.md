@@ -37,7 +37,7 @@ SilentSuite currently supports the web, Android, and compatible desktop clients.
 
 ### Can SilentSuite read my data?
 
-Your devices hold the keys to your encrypted SilentSuite collections. If you [connect a calendar](./connected-calendars.md), the server can read your provider login and the events in that calendar. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
+By default, SilentSuite cannot read the contents of your encrypted collections. Only your devices hold the keys. If you [connect a calendar](./connected-calendars.md), the server can read your provider login and the events in that calendar. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
 
 ### What encryption does SilentSuite use?
 
