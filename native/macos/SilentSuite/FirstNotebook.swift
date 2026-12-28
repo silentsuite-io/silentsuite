@@ -11,6 +11,7 @@ final class FirstNotebook {
     var settingUp: Bool { busy || confirmed }
     private var uncertain = false
     private let notConfirmed: LocalizedStringResource = "The server did not confirm your first notebook. Notes checks the server for it before it creates another one."
+    private let setupFailed: LocalizedStringResource = "Couldn’t set up your first notebook. Try again."
     private let listFailed: LocalizedStringResource = "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none."
 
     func restore(_ model: AppModel) async {
@@ -19,7 +20,11 @@ final class FirstNotebook {
             if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--pending-first-notebook") {
                 try await model.client.setDeviceValue(name: Self.key, value: "pending")
             }
-            guard try await model.client.deviceValue(name: Self.key) != nil else { return }
+            guard let marker = try await model.client.deviceValue(name: Self.key) else { return }
+            if marker == "retry" {
+                problem = setupFailed
+                return
+            }
         } catch { /* An unreadable marker cannot authorize an automatic write. */ }
         uncertain = true
         problem = notConfirmed
@@ -72,17 +77,31 @@ final class FirstNotebook {
             @MainActor func current() -> Bool {
                 owns(model, session) && generation == model.notesGeneration && eligible(model, state)
             }
+            // Definite failures still require an explicit Retry, but they must
+            // not look like a possibly successful create after a restart.
+            @MainActor func failed(_ message: LocalizedStringResource) async {
+                problem = uncertain ? notConfirmed : message
+                if !uncertain && owns(model, session) {
+                    try? await model.client.setDeviceValue(name: Self.key, value: "retry")
+                }
+            }
+            var checkingServer = false
             do {
                 guard current(), try await model.client.sessionState() == session, current() else { return }
-                // Sign-out clears account storage. A remembered login must also
-                // survive quitting between submission and the server's reply.
-                try await model.client.setDeviceValue(name: Self.key, value: "pending")
-                guard current(), try await model.client.notebooks().isEmpty,
+                guard try await model.client.notebooks().isEmpty,
                       synced(try await model.client.syncStatus()),
                       try await model.client.sessionState() == session, current() else {
-                    problem = uncertain ? notConfirmed : listFailed
+                    await failed(setupFailed)
                     return
                 }
+                // Mark only the interval when quitting could hide a server response.
+                try await model.client.setDeviceValue(name: Self.key, value: "pending")
+                guard current(), synced(try await model.client.syncStatus()),
+                      try await model.client.sessionState() == session, current() else {
+                    await failed(setupFailed)
+                    return
+                }
+                checkingServer = true
                 // The core checks every server page before creating, on Retry too.
                 let outcome = try await model.client.ensureFirstNotebook(session: session, name: name)
                 guard owns(model, session) else {
@@ -99,12 +118,11 @@ final class FirstNotebook {
                     uncertain = true
                     problem = notConfirmed
                 case .refused, .conflict:
-                    problem = uncertain ? notConfirmed : "Couldn’t set up your first notebook. Try again."
+                    await failed(setupFailed)
                 }
-                try? await model.client.syncNow()
+                if owns(model, session) { try? await model.client.syncNow() }
             } catch {
-                // This object belongs to the original login, even after a session change.
-                problem = uncertain ? notConfirmed : listFailed
+                await failed(checkingServer ? listFailed : setupFailed)
             }
         }
     }
@@ -120,15 +138,34 @@ struct FirstNotebookView: View {
         return false
     }
 
+    @State private var refreshing = false
+    private var needsRefresh: Bool {
+        model.sync?.phase == .failed || model.listChoices.failed || model.failed
+    }
+
+    private func refresh() {
+        guard !refreshing, let session = model.session else { return }
+        refreshing = true
+        Task {
+            defer { refreshing = false }
+            @MainActor func current() -> Bool {
+                setup === model.listChoices.firstNotebook && model.session == session &&
+                    !model.isLocked && !model.preferences.signingOut && state.area == .notes
+            }
+            guard current() else { return }
+            if model.listChoices.failed { await model.listChoices.load(model) }
+            if current() && model.failed { await model.show(state.sixWeeks) }
+            if current() && model.sync?.phase == .failed { try? await model.client.syncNow() }
+        }
+    }
+
     private var message: LocalizedStringResource? {
         if !writable {
             return "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored."
         }
         if model.sync?.phase == .offline { return "Connect to create your first notebook." }
         if let problem = setup.problem { return problem }
-        if model.sync?.phase == .failed || model.listChoices.failed || model.failed {
-            return "Couldn’t set up your first notebook. Try again."
-        }
+        if needsRefresh { return "Couldn’t load your notes" }
         return nil
     }
 
@@ -139,11 +176,14 @@ struct FirstNotebookView: View {
                 Text(state.language.text(message))
                     .paragraph(.sm).multilineTextAlignment(.center)
                     .accessibilityIdentifier("first-notebook-status")
-                if writable && setup.problem != nil {
-                    Button { setup.start(model, state, retry: true) } label: { Text(state.language.text("Retry")) }
+                if writable && (setup.problem != nil || needsRefresh) {
+                    Button {
+                        if needsRefresh { refresh() }
+                        else { setup.start(model, state, retry: true) }
+                    } label: { Text(state.language.text("Retry")) }
                         .buttonStyle(WebButton())
                         .accessibilityIdentifier("first-notebook-retry")
-                        .disabled(!eligible || setup.busy)
+                        .disabled(refreshing || setup.busy || (!needsRefresh && !eligible))
                 }
             } else if setup.settingUp || model.sync?.phase == .syncing || eligible {
                 ProgressView()

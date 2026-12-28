@@ -15,8 +15,10 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.click()
         XCTAssertTrue(app.buttons["Note actions"].waitForExistence(timeout: 5))
-        for _ in 0..<32 {
-            app.typeKey(.tab, modifierFlags: [])
+        // Plain Tab in the body can insert a tab and autosave the edit.
+        titleField(app).click()
+        for _ in 0..<8 {
+            app.typeKey(.tab, modifierFlags: .shift)
             if controls().contains(where: { $0.hasFocus && $0.text.contains("Note actions") }) {
                 app.typeKey(.return, modifierFlags: [])
                 XCTAssertTrue(app.buttons["Delete note…"].waitForExistence(timeout: 5))
@@ -26,7 +28,7 @@ final class KeyboardTests: AppTestCase {
                 return
             }
         }
-        XCTFail("Could not reach Note actions with Tab")
+        XCTFail("Could not reach Note actions with Shift-Tab")
     }
 
     func testCalendarModes() {
