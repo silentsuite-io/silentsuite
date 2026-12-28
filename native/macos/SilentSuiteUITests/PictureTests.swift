@@ -32,6 +32,10 @@ final class PictureTests: AppTestCase {
             let december = app.buttons["calendar-month-12"]
             XCTAssertTrue(december.waitForExistence(timeout: 5))
             XCTAssertTrue(window.frame.contains(december.frame))
+            let year = app.descendants(matching: .any)["calendar-year"].firstMatch.frame
+            XCTAssertEqual(year.width, 230, accuracy: 3)
+            XCTAssertEqual(year.height, 40, accuracy: 2)
+            XCTAssertEqual(year.minY - (window.frame.maxY - 800), width == 768 ? 125 : 126, accuracy: 3)
             take("calendar-picker", width: width)
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(december.waitForNonExistence(timeout: 5))
@@ -47,6 +51,7 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(today.height, 40, accuracy: 2)
             XCTAssertEqual(switcher.height, 40, accuracy: 2)
             if window.frame.width < 900 {
+                XCTAssertEqual(gridTop, 216, accuracy: 3)
                 XCTAssertGreaterThan(switcher.minY, today.maxY)
                 XCTAssertEqual(search.midY - switcher.maxY, 32, accuracy: 3)
             } else {
@@ -58,8 +63,29 @@ final class PictureTests: AppTestCase {
                 guard let first = meetings.min(by: { $0.frame.minX < $1.frame.minX }) else {
                     return XCTFail("Missing Stand-up in Week")
                 }
-                XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 150 : 334, accuracy: 3)
+                XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 151 : 335, accuracy: 3)
                 XCTAssertTrue(first.label.contains("9:30"), first.label)
+                let holiday = event("Office closed", in: app).frame
+                XCTAssertEqual(holiday.height, 20, accuracy: 1)
+                XCTAssertEqual(holiday.minY - (window.frame.maxY - 800), gridTop + 95, accuracy: 2)
+            } else {
+                // In the December fixture, Lisbon spans Fri–Sun, then Mon–Tue.
+                // Late train starts below it on Friday and spans two days.
+                let trip = buttons("Lisbon", in: app).allElementsBoundByIndex.map { $0.frame }.sorted { $0.minY < $1.minY }
+                guard trip.count == 2 else { return XCTFail("Expected both weeks of Lisbon") }
+                let train = event("Late train", in: app).frame
+                let appointment = event("Zahnarzt Müller", in: app).frame
+                let column = (window.frame.width - (window.frame.width < 900 ? 56 : 240) - 34) / 7
+                XCTAssertEqual(appointment.height, 22, accuracy: 1)
+                XCTAssertEqual(appointment.width, column - 23, accuracy: 2)
+                XCTAssertEqual(trip[0].minY - (window.frame.maxY - 800), window.frame.width < 900 ? 477 : 453, accuracy: 2)
+                XCTAssertEqual(trip[0].width, 3 * column - 49, accuracy: 2)
+                XCTAssertEqual(trip[1].width, 2 * column - 36, accuracy: 2)
+                XCTAssertEqual(train.minX, trip[0].minX, accuracy: 1)
+                XCTAssertEqual(train.minY - trip[0].minY, 30, accuracy: 1)
+                let planning = buttons("Planning", in: app).allElementsBoundByIndex.map { $0.frame }
+                guard let last = planning.max(by: { $0.minY < $1.minY }) else { return XCTFail("Missing Planning") }
+                XCTAssertEqual(last.minY - trip[1].minY, 24, accuracy: 1)
             }
         }
         func menu(_ name: String, _ button: String, _ item: String) {

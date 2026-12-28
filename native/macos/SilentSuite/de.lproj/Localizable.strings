@@ -14,12 +14,14 @@
 "Calendar views" = "Kalenderansichten";
 "Calendars" = "Kalender";
 "Collapse" = "Einklappen";
+"Collapsed" = "Eingeklappt";
 "Collapse sidebar" = "Seitenleiste einklappen";
 "Contacts" = "Kontakte";
 "Data" = "Daten";
 "Date, time zone and formats" = "Datum, Zeitzone und Formate";
 "Day hours and reminders" = "Tageszeiten und Erinnerungen";
 "Email address" = "E-Mail-Adresse";
+"Expanded" = "Ausgeklappt";
 "Expand sidebar" = "Seitenleiste ausklappen";
 "Experimental" = "Experimentell";
 "Export" = "Exportieren";

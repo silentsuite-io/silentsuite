@@ -252,7 +252,11 @@ private struct PageTools: View {
         let open = pickingDate
         Button { pickingDate = !open } label: {
             HStack(spacing: 6) {
-                Text(state.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
+                // Keep the Week range and time zone on one line at 768 points.
+                Text(state.title)
+                    .tracking(state.mode == .week ? -0.3 : 0)
+                    .line(.lg, .semibold)
+                    .foregroundStyle(Look.foreground)
                 Icon(pickingDate ? .chevronUp : .chevronDown, 16).foregroundStyle(Look.muted)
             }
             .padding(.horizontal, 10)
@@ -265,6 +269,8 @@ private struct PageTools: View {
         .focused(titleFocused)
         .onHover { hoveringTitle = $0 }
         .accessibilityLabel(state.title)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(Text(state.language.text(open ? "Expanded" : "Collapsed")))
         .accessibilityIdentifier("page-title")
         .help(state.title)
         if state.mode == .week {
@@ -497,7 +503,13 @@ private struct MonthYearPicker: View {
         VStack(spacing: 12) {
             Menu {
                 ForEach((year - 10)...(year + 10), id: \.self) { value in
-                    Button(String(value)) { select(value, month) }
+                    Button { select(value, month) } label: {
+                        if value == year {
+                            Label(String(value), systemImage: "checkmark")
+                        } else {
+                            Text(String(value))
+                        }
+                    }
                 }
             } label: {
                 HStack {

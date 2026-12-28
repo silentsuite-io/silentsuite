@@ -67,6 +67,10 @@ extension DayEvent {
 
 struct GridEventStyle: ButtonStyle {
     let event: DayEvent
+    // Schedule-X renders Week's all-day bars as date-grid-event, separate from timed and Month chips.
+    enum Kind { case timed, month, allDay, continuation }
+    var kind = Kind.timed
+    private var weekBar: Bool { kind == .allDay || kind == .continuation }
     @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
@@ -77,10 +81,16 @@ struct GridEventStyle: ButtonStyle {
             .clipped()
             .background(event.color.opacity(scheme == .dark ? 0.20 : 0.14))
             .background(Look.surface)
-            .overlay(alignment: .leading) { event.color.frame(width: 3) }
-            .clipShape(.rect(cornerRadius: 6))
+            .overlay(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if kind == .allDay { GridLook.today.frame(width: 4) }
+                    event.color.frame(width: 3)
+                }
+            }
+            .clipShape(.rect(cornerRadius: weekBar ? 4 : 6))
             .contentShape(.rect)
-            .brightness(hovered ? (scheme == .dark ? 0.08 : -0.03) : 0)
+            .opacity(weekBar || hovered ? 1 : 0.92)
+            .brightness(hovered && kind == .timed ? (scheme == .dark ? 0.08 : -0.03) : 0)
             .onHover { hovered = $0 }
             .focusMark(gap: 1, color: Look.focusRing)
     }
@@ -88,6 +98,7 @@ struct GridEventStyle: ButtonStyle {
 
 /// One bar per occurrence per week, even when the core returns it in several days.
 struct EventBar: Identifiable {
+    static let monthPitch: CGFloat = 30
     let event: DayEvent
     let first: Int
     var last: Int
@@ -145,9 +156,11 @@ struct EventBars: View {
                 let long = bar.first != bar.last
                 let left = !month && bar.continuesLeft
                 let right = !month && bar.continuesRight(in: days)
-                let inset: CGFloat = month ? 14 : 0
+                // Schedule-X sizes the bar from each spanned cell's content box.
+                let span = CGFloat(bar.last - bar.first + 1)
+                let inset: CGFloat = month ? 10 + 13 * span : 2
                 let tips: CGFloat = (left ? 10 : 0) + (right ? 10 : 0)
-                let length = width * CGFloat(bar.last - bar.first + 1) - inset - tips
+                let length = width * span - inset - tips
                 Button { state.editor = .existing(occurrenceID: event.id) } label: {
                     HStack(spacing: 4) {
                         if month && !long, let start = event.startText {
@@ -155,12 +168,12 @@ struct EventBars: View {
                         }
                         Text(verbatim: event.gridTitle)
                     }
-                    .font(Inter.font(11.68, month ? .medium : .semibold))
-                    .padding(.leading, 9)
-                    .padding(.trailing, 8)
-                    .frame(width: max(1, length), height: 22, alignment: .leading)
+                    .font(Inter.font(month ? 11.68 : 12, month ? .medium : .semibold))
+                    .padding(.leading, month ? 9 : left ? 4 : 8)
+                    .padding(.trailing, month ? 8 : 4)
+                    .frame(width: max(1, length), height: month ? 22 : 20, alignment: .leading)
                 }
-                .buttonStyle(GridEventStyle(event: event))
+                .buttonStyle(GridEventStyle(event: event, kind: month ? .month : left ? .continuation : .allDay))
                 .overlay(alignment: .leading) {
                     if left { tip.rotationEffect(.degrees(180)).offset(x: -10) }
                 }
@@ -170,19 +183,27 @@ struct EventBars: View {
                 .accessibilityLabel(event.spokenText + ", " + days[bar.first].formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .help(event.spokenText)
                 .offset(x: CGFloat(bar.first) * width + (month ? 7 : left ? 10 : 0),
-                        y: CGFloat(bar.row * 26 + 2))
+                        y: top(of: bar))
             }
         }
+    }
+
+    private func top(of bar: EventBar) -> CGFloat {
+        guard month else { return CGFloat(bar.row * 22) }
+        // A continuation in the cell above leaves a 24-point placeholder.
+        // Limit the adjustment to one gap so dense stacks can never overlap.
+        let above = bars.contains { $0.first < bar.first && $0.last >= bar.first && $0.row == bar.row - 1 }
+        return 2 + CGFloat(bar.row) * EventBar.monthPitch - (above ? EventBar.monthPitch - 24 : 0)
     }
 
     private var tip: some View {
         Path { path in
             path.move(to: .zero)
-            path.addLine(to: CGPoint(x: 10, y: 11))
-            path.addLine(to: CGPoint(x: 0, y: 22))
+            path.addLine(to: CGPoint(x: 10, y: 10))
+            path.addLine(to: CGPoint(x: 0, y: 20))
         }
         .fill(Look.primary.opacity(0.15))
-        .frame(width: 10, height: 22)
+        .frame(width: 10, height: 20)
         .allowsHitTesting(false)
     }
 }

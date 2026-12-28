@@ -19,7 +19,7 @@ struct WeekView: View {
                     headings(days)
                         .padding(.leading, gutter)
                     EventBars(bars: bars, state: state, days: days, month: false)
-                        .frame(height: max(0, CGFloat((bars.map(\.row).max() ?? -1) + 1) * 26))
+                        .frame(height: max(0, CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22 - 2))
                         .padding(.leading, gutter)
                     GridLook.outline.frame(height: 1)
                     ZStack(alignment: .topLeading) {
@@ -48,9 +48,9 @@ struct WeekView: View {
                 let today = state.isToday(day)
                 VStack(spacing: 4) {
                     Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
-                        .font(Inter.font(10.88, .semibold))
+                        .font(Inter.font(12, today ? .bold : .medium))
                         .frame(height: 18)
-                        .foregroundStyle(today ? GridLook.today : Look.muted)
+                        .foregroundStyle(today ? GridLook.today : GridLook.day)
                     Text(day, format: .dateTime.day())
                         .font(Inter.font(20, .medium))
                         .foregroundStyle(today ? Color.white : GridLook.day)
@@ -78,8 +78,8 @@ struct WeekView: View {
                     .overlay(alignment: .topLeading) {
                         if hour != hours.first {
                             Text(hours.label(hour))
-                                .font(Inter.font(10.88, .medium))
-                                .foregroundStyle(Look.muted)
+                                .inter(.xs)
+                                .foregroundStyle(GridLook.day)
                                 .offset(x: gutter > 60 ? 17 : 3, y: -8)
                         }
                     }
@@ -161,7 +161,7 @@ private struct WeekColumn: View {
                     .accessibilityLabel(block.event.spokenText + ", " + day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                     .highPriorityGesture(move(block, width: proxy.size.width, height: height),
                                          including: block.event.occurrence.canMove ? .all : .subviews)
-                    .offset(x: width * CGFloat(block.lane) + 2, y: hours.y(block.start) + 1)
+                    .offset(x: width * CGFloat(block.lane) + 3, y: hours.y(block.start) + 1)
                 }
                 if state.isToday(day) { nowLine.allowsHitTesting(false) }
                 if let selection {
@@ -347,7 +347,7 @@ private struct BlockLabel: View {
 
     private func detail(_ icon: Lucide, _ text: String) -> some View {
         HStack(spacing: 4) {
-            Icon(icon, 15)
+            Icon(icon, 15).foregroundStyle(Look.primaryText)
             Text(text).font(Inter.font(11.68, .medium)).minimumScaleFactor(0.85)
         }
     }

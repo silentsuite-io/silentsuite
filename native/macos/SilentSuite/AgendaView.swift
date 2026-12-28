@@ -90,7 +90,7 @@ private struct AgendaCard: View {
         HStack(alignment: .top, spacing: 12) {
             ColorDot(color: event.color, isWaiting: item.waiting, size: 10).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Text(event.title).paragraph(.sm, .medium).foregroundStyle(Look.foreground)
                     Spacer(minLength: 0)
                     Text(date).line(.xs, .medium).monospacedDigit().fixedSize()
