@@ -9,19 +9,20 @@ struct SettingsDetail: View {
     let loading: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: topic == .appearance ? 16 : 24) {
             switch topic {
             case .account:
                 card("Profile") {
                     VStack(alignment: .leading, spacing: 12) {
-                        value("Email address", model.username)
+                        // Self-hosted logins may be usernames rather than email addresses.
+                        value("Email address", model.username.flatMap { $0.contains("@") ? $0 : nil })
                         value("Member since", nil)
                         value("Status", status)
                         value("Connected server", model.isHosted ? "silentsuite.io" : model.account?.server)
                     }
                 }
             case .region, .calendar:
-                card(topic.title) {
+                card(topic.title, size: .base) {
                     if topic == .region { LanguagePicker(state: state) }
                     PreferencesForm(model: model, topic: topic)
                 }
@@ -115,23 +116,18 @@ struct SettingsDetail: View {
 
     @ViewBuilder private var appearance: some View {
         @Bindable var reminders = model.reminders
-        card("Appearance", surface: true) {
-            HStack {
-                Text("Theme on this Mac").line(.sm)
-                Spacer()
-                Segments(choices: Theme.allCases.map { Choice(value: $0, title: $0.title) },
-                         selection: Binding(get: { state.theme }, set: { state.choose($0, model.settings) }))
-            }
-            Text("These choices stay on this Mac. Calendar and event colours keep their meaning.")
+        card("Appearance", surface: true, size: .base, spacing: 12) {
+            Text("Changes how the app looks on this Mac only. Your choices are not synced to your account or other devices, and they work with Light, Dark and System. Event and calendar colours and status colours such as synced, warning and error keep their meaning.")
                 .paragraph(.sm).foregroundStyle(Look.muted)
             Look.border.frame(height: 1)
             LocalColours()
         }
-        card("Notification sound") {
+        card("Notification sound", size: .xs, spacing: 8) {
             Toggle("Play sound when reminders fire", isOn: $reminders.playSound)
-                .toggleStyle(WebCheckbox(box: 20, trailing: true))
+                .toggleStyle(WebCheckbox(trailing: true))
+                .frame(minHeight: 20)
                 .accessibilityIdentifier("reminder-sound")
-            HStack {
+            HStack(spacing: 16) {
                 Text("Reminder snooze").line(.sm)
                 Spacer()
                 Picker("Reminder snooze", selection: $reminders.snoozeMinutes) {
@@ -141,10 +137,31 @@ struct SettingsDetail: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .buttonStyle(.borderless)
+                .inter(.sm)
                 .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(minWidth: 109, minHeight: 48)
+                .panel(.clear, radius: 8)
                 .accessibilityIdentifier("reminder-snooze")
             }
-            SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
+            if !reminders.isOn {
+                HStack(spacing: 16) {
+                    detailText("Turn on reminder notifications so reminders can reach you. The app will keep running when the window is closed.")
+                    Spacer(minLength: 0)
+                    Button("Enable notifications") { reminders.turnOn() }
+                        .buttonStyle(WebButton())
+                        .fixedSize()
+                        .disabled(!reminders.canBeOn || model.hasEnded || model.isLocked)
+                        .accessibilityIdentifier("enable-notifications")
+                }
+            } else {
+                HStack {
+                    if reminders.isBlocked { detailText("Notifications are off for this app.") }
+                    Spacer()
+                    SettingsLink { Text("Reminders") }.buttonStyle(WebButton())
+                }
+            }
         }
     }
 
@@ -175,9 +192,12 @@ struct SettingsDetail: View {
     }
 
     private func card(_ title: LocalizedStringResource, surface: Bool = false,
+                      size: TextSize = .sm, spacing: CGFloat = 16,
                       @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(state.language.text(title)).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: spacing) {
+            Text(state.language.text(title)).line(size, size == .xs ? .normal : .semibold)
+                .foregroundStyle(size == .xs ? Look.muted : Look.foreground)
+                .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier(String(localized: state.language.text(title)))
             content()
         }

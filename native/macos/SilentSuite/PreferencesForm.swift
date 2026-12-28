@@ -9,6 +9,10 @@ struct PreferencesForm: View {
     @State private var search = ""
     private var preferences: AccountPreferences { model.preferences }
 
+    private var needsRecovery: Bool {
+        preferences.problem != nil || !preferences.reachedServer || preferences.needsRefresh
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let value = preferences.value {
@@ -22,8 +26,7 @@ struct PreferencesForm: View {
                                 ForEach(["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"],
                                         id: \.self) { Text($0).tag($0) }
                             }
-                            .labelsHidden()
-                            .accessibilityIdentifier("date-format")
+                            .preferenceMenu("date-format")
                         }
                         field("Default timezone") {
                             Button {
@@ -31,12 +34,20 @@ struct PreferencesForm: View {
                                 showZones = true
                             } label: {
                                 HStack {
-                                    Text(zoneName(value.defaultTimezone))
+                                    Text(zoneName(value.defaultTimezone)).line(.sm)
                                     Spacer()
                                     Icon(.chevronDown, 14)
                                 }
+                                .padding(.leading, 17)
+                                .padding(.trailing, 6)
+                                .frame(height: 37)
+                                .panel(Look.surface, radius: 6)
+                                .contentShape(.rect)
+                                .focusMark()
                             }
-                            .buttonStyle(WebButton())
+                            .buttonStyle(Bare())
+                            .accessibilityLabel("Default timezone")
+                            .accessibilityValue(Text(zoneName(value.defaultTimezone)))
                             .accessibilityIdentifier("default-zone")
                             .popover(isPresented: $showZones) { zonePicker }
                         }
@@ -49,19 +60,19 @@ struct PreferencesForm: View {
                                 hours("End", key: "dayEndHour", value: value.dayEndHour, range: (value.dayStartHour + 1)..<25)
                             }
                             .disabled(!preferences.reachedServer)
+                            Text("Choose 00:00–24:00 to show the full day.").paragraph(.xs).foregroundStyle(Look.muted)
                         }
                         field("Default reminder for new events") {
                             Picker("Default reminder for new events", selection: setting("defaultReminder", value.defaultReminder)) {
                                 ReminderOptions.timed
                             }
-                            .labelsHidden()
-                            .accessibilityIdentifier("default-reminder")
+                            .preferenceMenu("default-reminder")
                         }
                     }
                 }
                 .disabled(preferences.busy || model.hasEnded || model.isLocked)
-                .pickerStyle(.menu)
-                .controlSize(.large)
+            } else if preferences.busy {
+                ProgressView().controlSize(.small).accessibilityLabel("Loading preferences")
             }
             if let problem = preferences.problem {
                 Text(problem).paragraph(.xs).foregroundStyle(Look.dangerText)
@@ -69,33 +80,9 @@ struct PreferencesForm: View {
             if let status = preferences.status {
                 Text(status).line(.xs, .medium).foregroundStyle(Look.primaryText)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Account preference sync").line(.xs, .medium)
-                if preferences.canSend(model) {
-                    Text("Save these preferences to your encrypted vault to use them on other devices.")
-                        .paragraph(.xs).foregroundStyle(Look.muted)
-                } else {
-                    Text("Changes stay on this Mac.").paragraph(.xs).foregroundStyle(Look.muted)
-                }
-                if !preferences.reachedServer && !preferences.busy {
-                    Text("Couldn’t load the latest preferences from the server.").paragraph(.xs).foregroundStyle(Look.muted)
-                }
-                HStack {
-                    if preferences.canSend(model) {
-                        Button("Sync account preferences") { preferences.send(model) }
-                            .buttonStyle(WebButton())
-                            .accessibilityIdentifier("send-settings")
-                            .disabled(preferences.value?.unsent != true || preferences.needsRefresh)
-                    }
-                    Button("Refresh") { preferences.read(model) }
-                        .buttonStyle(WebButton(kind: .quiet))
-                    if preferences.busy { ProgressView().controlSize(.small) }
-                }
-                .disabled(preferences.busy || model.hasEnded || model.isLocked)
+            if topic == .region || needsRecovery {
+                syncPanel
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .panel(Look.surface, radius: 6)
         }
         .task {
             guard topic == .region else { return }
@@ -103,12 +90,46 @@ struct PreferencesForm: View {
         }
     }
 
+    private var syncPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Account preference sync").line(.xs, .medium)
+                if preferences.canSend(model) {
+                    Text("Save your account preferences to your encrypted vault so your other SilentSuite sessions can use them. Notification sound stays local to this device.")
+                        .paragraph(.xs).foregroundStyle(Look.muted)
+                } else {
+                    Text("Changes stay on this Mac.").paragraph(.xs).foregroundStyle(Look.muted)
+                }
+                if !preferences.reachedServer && !preferences.busy {
+                    Text("Couldn’t load the latest preferences from the server.").paragraph(.xs).foregroundStyle(Look.muted)
+                }
+            }
+            HStack {
+                if preferences.canSend(model) {
+                    Button("Sync account preferences") { preferences.send(model) }
+                        .buttonStyle(WebButton())
+                        .accessibilityIdentifier("send-settings")
+                        .disabled(preferences.value?.unsent != true || preferences.needsRefresh)
+                }
+                if needsRecovery {
+                    Button("Refresh") { preferences.read(model) }
+                        .buttonStyle(WebButton(kind: .quiet))
+                }
+                if preferences.busy && preferences.value != nil { ProgressView().controlSize(.small) }
+            }
+            .disabled(preferences.busy || model.hasEnded || model.isLocked)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(13)
+        .panel(Look.surface, radius: 6)
+    }
+
     private func setting(_ key: String, _ value: String) -> Binding<String> {
         Binding(get: { value }, set: { preferences.change(key, $0, model: model) })
     }
 
-    private func field(_ label: LocalizedStringResource, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func field(_ label: LocalizedStringResource, spacing: CGFloat = 8, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
             Text(label).line(.xs).foregroundStyle(Look.muted)
             content()
         }
@@ -116,12 +137,11 @@ struct PreferencesForm: View {
     }
 
     private func hours(_ title: LocalizedStringResource, key: String, value: UInt32, range: Range<UInt32>) -> some View {
-        field(title) {
+        field(title, spacing: 4) {
             Picker(String(localized: title), selection: setting(key, String(value))) {
                 ForEach(range, id: \.self) { hour in Text(String(format: "%02d:00", hour)).tag(String(hour)) }
             }
-            .labelsHidden()
-            .accessibilityIdentifier(key)
+            .preferenceMenu(key)
         }
     }
 
@@ -142,7 +162,7 @@ struct PreferencesForm: View {
             if !chosen { preferences.change(key, option.key, model: model) }
         } label: {
             HStack(spacing: 8) {
-                Text(option.name).line(.sm)
+                Text(option.name).line(.sm, .medium)
                 if !option.example.isEmpty { Text(option.example).line(.xs).opacity(0.9) }
             }
             .frame(maxWidth: .infinity, minHeight: 38)
@@ -157,7 +177,8 @@ struct PreferencesForm: View {
     }
 
     private func zoneName(_ zone: String) -> String {
-        zone == "system" ? String(localized: "System (\(deviceZone()))") : zone.replacingOccurrences(of: "_", with: " ")
+        let name = (zone == "system" ? deviceZone() : zone).replacingOccurrences(of: "_", with: " ")
+        return zone == "system" ? String(localized: "System default (\(name))") : name
     }
 
     private var zonePicker: some View {
@@ -175,6 +196,20 @@ struct PreferencesForm: View {
         }
         .padding(12)
         .frame(width: 320, height: 360)
+    }
+}
+
+private extension View {
+    func preferenceMenu(_ identifier: String) -> some View {
+        labelsHidden()
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
+            .inter(.sm)
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, minHeight: 37)
+            .panel(Look.surface, radius: 6)
+            .accessibilityIdentifier(identifier)
     }
 }
 

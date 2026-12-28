@@ -6,10 +6,12 @@
 "Account fingerprint" = "Account-Fingerabdruck";
 "Address Books" = "Adressbücher";
 "Admin" = "Admin";
+"Administration" = "Verwaltung";
 "Advanced" = "Erweitert";
 "Agenda" = "Agenda";
 "All notebooks" = "Alle Notizbücher";
 "Appearance" = "Darstellung";
+"Back to Settings" = "Zurück zu den Einstellungen";
 "Calendar" = "Kalender";
 "Calendar views" = "Kalenderansichten";
 "Calendars" = "Kalender";
@@ -17,6 +19,7 @@
 "Collapsed" = "Eingeklappt";
 "Collapse sidebar" = "Seitenleiste einklappen";
 "Contacts" = "Kontakte";
+"Contrast, colour and sound" = "Kontrast, Farbe und Ton";
 "Data" = "Daten";
 "Date, time zone and formats" = "Datum, Zeitzone und Formate";
 "Day hours and reminders" = "Tageszeiten und Erinnerungen";
@@ -45,13 +48,13 @@
 "Reminders" = "Erinnerungen";
 "Report a problem" = "Problem melden";
 "Security" = "Sicherheit";
+"Server administration" = "Serververwaltung";
 "Settings" = "Einstellungen";
 "Sharing" = "Freigaben";
 "Skip to content" = "Zum Inhalt springen";
 "Task Lists" = "Aufgabenlisten";
 "Tasks" = "Aufgaben";
 "Theme on this Mac" = "Design auf diesem Mac";
-"Theme, colour and notifications" = "Design, Farbe und Mitteilungen";
 "Today" = "Heute";
 "Try optional features that are still being developed." = "Probiere optionale Funktionen aus, die noch in Entwicklung sind.";
 "Two-factor authentication" = "Zwei-Faktor-Authentifizierung";

@@ -78,6 +78,22 @@ final class ReminderTests: AppTestCase {
         XCTAssertTrue(text(off, in: app).waitForNonExistence(timeout: 60), app.debugDescription)
     }
 
+    func testEnableNotificationsFromAppearance() {
+        let app = launchDemo()
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-appearance"].click()
+        let enable = app.buttons["enable-notifications"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        enable.click()
+        XCTAssertTrue(enable.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text(off, in: app).waitForNonExistence(timeout: 60))
+        openSettings(app)
+        XCTAssertTrue(isOn("reminders", in: app))
+        set("reminders", to: false, in: app)
+        closeSettings(app)
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+    }
+
     func testClickOpensTheItem() {
         let app = launchDemo()
         turnRemindersOn(app)

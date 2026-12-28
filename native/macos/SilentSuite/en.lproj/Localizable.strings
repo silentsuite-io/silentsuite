@@ -6,10 +6,12 @@
 "Account fingerprint" = "Account fingerprint";
 "Address Books" = "Address Books";
 "Admin" = "Admin";
+"Administration" = "Administration";
 "Advanced" = "Advanced";
 "Agenda" = "Agenda";
 "All notebooks" = "All notebooks";
 "Appearance" = "Appearance";
+"Back to Settings" = "Back to Settings";
 "Calendar" = "Calendar";
 "Calendar views" = "Calendar views";
 "Calendars" = "Calendars";
@@ -17,6 +19,7 @@
 "Collapsed" = "Collapsed";
 "Collapse sidebar" = "Collapse sidebar";
 "Contacts" = "Contacts";
+"Contrast, colour and sound" = "Contrast, colour and sound";
 "Data" = "Data";
 "Date, time zone and formats" = "Date, time zone and formats";
 "Day hours and reminders" = "Day hours and reminders";
@@ -45,13 +48,13 @@
 "Reminders" = "Reminders";
 "Report a problem" = "Report a problem";
 "Security" = "Security";
+"Server administration" = "Server administration";
 "Settings" = "Settings";
 "Sharing" = "Sharing";
 "Skip to content" = "Skip to content";
 "Task Lists" = "Task Lists";
 "Tasks" = "Tasks";
 "Theme on this Mac" = "Theme on this Mac";
-"Theme, colour and notifications" = "Theme, colour and notifications";
 "Today" = "Today";
 "Try optional features that are still being developed." = "Try optional features that are still being developed.";
 "Two-factor authentication" = "Two-factor authentication";

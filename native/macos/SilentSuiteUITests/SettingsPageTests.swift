@@ -44,6 +44,51 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
     }
 
+    func testNarrowSettingsNavigationAndFullDay() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        let window = app.windows.firstMatch
+        XCTAssertEqual(window.frame.width, 768, accuracy: 1)
+        app.buttons["Settings"].firstMatch.click()
+        let account = app.buttons["settings-account"]
+        let calendar = app.buttons["settings-calendar"]
+        let back = app.buttons["settings-back"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Profile"].exists)
+        XCTAssertFalse(app.buttons["settings-subscription"].exists)
+        account.click()
+        XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+        XCTAssertFalse(calendar.exists)
+        XCTAssertTrue(back.isHittable)
+        back.click()
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        calendar.click()
+        let start = app.popUpButtons["dayStartHour"]
+        let end = app.popUpButtons["dayEndHour"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.frame.contains(start.frame))
+        XCTAssertTrue(window.frame.contains(end.frame))
+        XCTAssertFalse(app.buttons["send-settings"].exists)
+        pick("00:00", from: "dayStartHour", in: app)
+        XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
+        pick("24:00", from: "dayEndHour", in: app)
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "24:00"), evaluatedWith: end)], timeout: 5)
+        back.click()
+        app.buttons["settings-region"].click()
+        XCTAssertTrue(app.buttons["send-settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["send-settings"].isEnabled)
+        let dateFormat = app.popUpButtons["date-format"]
+        XCTAssertTrue(dateFormat.isHittable)
+        pick("YYYY-MM-DD", from: "date-format", in: app)
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "YYYY-MM-DD"), evaluatedWith: dateFormat)], timeout: 5)
+        back.click()
+        calendar.click()
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertEqual(start.value as? String, "00:00")
+        XCTAssertEqual(end.value as? String, "24:00")
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+    }
+
     func testPreferencesChangeTheWeekAndSendOnlyOnRequest() {
         let app = XCUIApplication()
         app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
@@ -128,6 +173,8 @@ final class SettingsPageTests: AppTestCase {
         let sound = app.checkBoxes["reminder-sound"]
         let snooze = app.popUpButtons["reminder-snooze"]
         XCTAssertTrue(blue.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["enable-notifications"].isHittable)
+        XCTAssertTrue(app.buttons["Toggle theme"].exists)
         blue.click()
         XCTAssertTrue(blue.isSelected)
         contrast.click()

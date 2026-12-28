@@ -56,6 +56,7 @@ struct Sidebar: View {
     private func link(_ area: WindowArea) -> some View {
         SidebarRow(icon: area.icon, title: state.language.text(area.title), isActive: state.area == area, isCollapsed: state.isCollapsed) {
             state.area = area
+            if area == .settings { state.settingsTopic = nil }
         }
         .accessibilityAddTraits(state.area == area ? .isSelected : [])
     }

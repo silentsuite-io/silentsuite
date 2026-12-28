@@ -327,6 +327,22 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(window.frame.contains(app.buttons["Add"].frame))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "tasks-list-\(theme)-768")
+        app.buttons["Settings"].firstMatch.click()
+        let back = app.buttons["settings-back"]
+        for name in ["account", "calendar", "region", "appearance"] {
+            let topic = app.buttons["settings-" + name]
+            XCTAssertTrue(topic.waitForExistence(timeout: 5))
+            topic.click()
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            switch name {
+            case "account": XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+            case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
+            case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
+            default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
+            }
+            take("settings-" + name, width: 768)
+            back.click()
+        }
         takeSignIn(width: 768)
     }
 }

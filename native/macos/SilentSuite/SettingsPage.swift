@@ -28,7 +28,7 @@ enum SettingsTopic: String {
         case .account: "Profile"
         case .region: "Date, time zone and formats"
         case .calendar: "Day hours and reminders"
-        case .appearance: "Theme, colour and notifications"
+        case .appearance: "Contrast, colour and sound"
         case .extras: "Calendar views"
         case .security: "Password & account fingerprint"
         case .subscription: "Plan & billing"
@@ -63,17 +63,18 @@ struct SettingsPage: View {
                             Button { state.settingsTopic = nil } label: {
                                 HStack(spacing: 4) {
                                     Icon(.chevronLeft, 16)
-                                    Text("Settings").line(.sm, .medium)
+                                    Text(state.language.text("Settings")).line(.sm, .medium)
                                 }
                                 .foregroundStyle(Look.muted)
                                 .frame(height: 44)
                                 .focusMark()
                             }
                             .buttonStyle(Bare())
-                            .accessibilityLabel("Back to Settings")
+                            .accessibilityLabel(Text(state.language.text("Back to Settings")))
+                            .accessibilityIdentifier("settings-back")
                             .focused(contentFocused)
                         } else {
-                            Text("Settings").line(.lg, .semibold).accessibilityAddTraits(.isHeader)
+                            Text(state.language.text("Settings")).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
                         }
                         HStack(alignment: .top, spacing: 32) {
                             if wide || state.settingsTopic == nil {
@@ -89,13 +90,16 @@ struct SettingsPage: View {
                             }
                         }
                     }
-                    .frame(maxWidth: wide ? 896 : 672, alignment: .leading)
+                    .frame(maxWidth: wide || state.settingsTopic != nil ? 896 : 672, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 40)
                     .frame(maxWidth: .infinity)
                     .id("settings-top")
                 }
-                .onChange(of: state.settingsTopic) { reader.scrollTo("settings-top", anchor: .top) }
+                .onChange(of: state.settingsTopic) {
+                    reader.scrollTo("settings-top", anchor: .top)
+                    if !wide && KeyUse.shared.isOn { contentFocused.wrappedValue = true }
+                }
             }
         }
         .task {
@@ -117,17 +121,43 @@ struct SettingsPage: View {
             group("Get the apps", [.mobile, .desktop], wide, topic)
             group("Advanced", [.experimental], wide, topic)
             group("Help", [.report], wide, topic)
+            if !wide && !model.isHosted && !model.hasEnded && !model.isLocked {
+                VStack(alignment: .leading, spacing: 8) {
+                    groupTitle("Administration")
+                    Button { state.area = .admin } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(state.language.text("Admin")).line(.sm, .medium)
+                                Text(state.language.text("Server administration")).paragraph(.xs).foregroundStyle(Look.muted)
+                            }
+                            Spacer()
+                            Icon(.chevronRight, 16).foregroundStyle(Look.muted)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .panel(Look.surface, radius: 16)
+                        .contentShape(.rect)
+                        .focusMark()
+                    }
+                    .buttonStyle(Bare())
+                    .accessibilityIdentifier("settings-admin")
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func groupTitle(_ title: LocalizedStringResource) -> some View {
+        Text(state.language.text(title)).textCase(.uppercase).tracking(0.6)
+            .line(.xs, .semibold).foregroundStyle(Look.muted)
+            .padding(.horizontal, 12)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func group(_ title: LocalizedStringResource, _ topics: [SettingsTopic], _ wide: Bool,
                        _ current: SettingsTopic) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(state.language.text(title)).textCase(.uppercase).tracking(0.3)
-                .line(.xs, .semibold).foregroundStyle(Look.muted)
-                .padding(.horizontal, wide ? 12 : 0)
-                .accessibilityAddTraits(.isHeader)
+            groupTitle(title)
             VStack(spacing: wide ? 4 : 0) {
                 ForEach(topics, id: \.self) { topic in
                     let selected = wide && current == topic
@@ -139,12 +169,19 @@ struct SettingsPage: View {
                                 HStack(spacing: 4) {
                                     Text(state.language.text(topic.title)).line(.sm, selected || !wide ? .medium : .normal)
                                         .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
-                                    if topic == .subscription, let days = details?.trialDaysLeft {
+                                    if wide, topic == .subscription, let days = details?.trialDaysLeft {
                                         Text(days == 1 ? "· 1 day left" : "· \(days) days left")
                                             .line(.xs).foregroundStyle(Look.Shade.amber500)
                                     }
                                 }
-                                if !wide { Text(state.language.text(topic.hint)).paragraph(.xs).foregroundStyle(Look.muted) }
+                                if !wide {
+                                    if topic == .subscription, let days = details?.trialDaysLeft {
+                                        Text(days == 1 ? "Free trial · 1 day left" : "Free trial · \(days) days left")
+                                            .line(.xs).foregroundStyle(Look.muted)
+                                    } else {
+                                        Text(state.language.text(topic.hint)).paragraph(.xs).foregroundStyle(Look.muted)
+                                    }
+                                }
                             }
                             Spacer(minLength: 0)
                             if !wide { Icon(.chevronRight, 16).foregroundStyle(Look.muted) }
@@ -152,7 +189,7 @@ struct SettingsPage: View {
                         .padding(.horizontal, wide ? 14 : 16)
                         .padding(.vertical, wide ? 0 : 12)
                         .frame(minHeight: 44)
-                        .background(selected ? Look.primary.opacity(0.1) : over ? Look.surface : .clear)
+                        .background(selected ? Look.primary.opacity(0.1) : over ? (wide ? Look.surface : Look.primary.opacity(0.05)) : .clear)
                         .overlay(alignment: .leading) { if selected { Look.primaryText.frame(width: 2) } }
                         .clipShape(.rect(cornerRadius: 6))
                         .contentShape(.rect)
@@ -167,7 +204,7 @@ struct SettingsPage: View {
                     .onHover { hovered = $0 ? topic : nil }
                 }
             }
-            .panel(wide ? .clear : Look.surface, line: wide ? .clear : Look.border, radius: 8)
+            .panel(wide ? .clear : Look.surface, line: wide ? .clear : Look.border, radius: wide ? 8 : 16)
         }
     }
 }
