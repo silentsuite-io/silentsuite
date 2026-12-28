@@ -194,6 +194,19 @@ class AppTestCase: XCTestCase {
         app.popUpButtons[picker].menuItems[choice].click()
     }
 
+    func addCustomReminder(in app: XCUIApplication) {
+        app.buttons["add-reminder"].click()
+        let second = app.popUpButtons["event-reminder-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertEqual(second.value as? String, "15 minutes before")
+        pick("Custom…", from: "event-reminder-2", in: app)
+        let minutes = app.textFields["reminder-minutes-2"]
+        XCTAssertTrue(minutes.waitForExistence(timeout: 5))
+        XCTAssertEqual(minutes.value as? String, "10")
+        type("45", into: minutes)
+        XCTAssertEqual(minutes.value as? String, "45")
+    }
+
     func choose(_ button: String, in app: XCUIApplication) {
         // Dialog buttons are in the Touch Bar as well, so a click needs one of them.
         let shown = app.windows.buttons[button].firstMatch

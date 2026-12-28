@@ -146,6 +146,8 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["Europe/Berlin"].exists)
         screenshot(app, "drag-in-event-zone")
         replaceTitle("Moved meeting", in: app)
+        app.buttons["add-reminder"].click()
+        pick("30 minutes before", from: "event-reminder", in: app)
         type("Follow up", into: app.textFields["label"])
         app.buttons["Save"].click()
         choose("Only This Event", in: app)
@@ -157,11 +159,13 @@ final class CalendarTests: AppTestCase {
         edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -24)))
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Remove Follow up"].exists)
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "30 minutes before")
         app.buttons["Save"].click()
         choose("Only This Event", in: app)
         XCTAssertEqual(moved.frame.height, 48, accuracy: 2)
         moved.click()
         XCTAssertTrue(app.buttons["Remove Follow up"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "30 minutes before")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
         app.typeKey(.rightArrow, modifierFlags: .command)
@@ -293,6 +297,85 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Picnic", in: app).waitForNonExistence(timeout: 5))
     }
 
+    func testReminderRowsSurviveSwitchingAndEditing() {
+        let app = launchDemo()
+        create("Concert", in: app)
+        let first = app.popUpButtons["event-reminder"]
+        let second = app.popUpButtons["event-reminder-2"]
+        let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
+        XCTAssertEqual(first.value as? String, "15 minutes before")
+        addCustomReminder(in: app)
+        allDay.click()
+        XCTAssertEqual(first.value as? String, "On the day")
+        XCTAssertEqual(second.value as? String, "On the day")
+        pick("1 day before", from: "event-reminder", in: app)
+        allDay.click()
+        XCTAssertEqual(first.value as? String, "1 day before")
+        XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
+        save(in: app)
+
+        let concert = event("Concert", in: app)
+        XCTAssertTrue(concert.waitForExistence(timeout: 5))
+        concert.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(first.value as? String, "1 day before")
+        XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
+        app.buttons["remove-reminder-1"].click()
+        XCTAssertEqual(app.textFields["reminder-minutes-1"].value as? String, "45")
+        allDay.click()
+        app.buttons["add-reminder"].click()
+        XCTAssertEqual(second.value as? String, "On the day")
+        pick("2 days before", from: "event-reminder-2", in: app)
+        let clock = app.datePickers["reminder-time-2"]
+        XCTAssertTrue(clock.waitForExistence(timeout: 5))
+        let original = String(describing: clock.value)
+        clock.click()
+        app.typeKey(.upArrow, modifierFlags: [])
+        titleField(app).click()
+        let edited = String(describing: clock.value)
+        XCTAssertNotEqual(edited, original)
+        save(in: app)
+        XCTAssertTrue(concert.waitForExistence(timeout: 5))
+        concert.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(first.value as? String, "On the day")
+        XCTAssertEqual(second.value as? String, "2 days before")
+        XCTAssertEqual(String(describing: clock.value), edited)
+        app.buttons["remove-reminder-2"].click()
+        app.buttons["remove-reminder-1"].click()
+        save(in: app)
+        XCTAssertTrue(concert.waitForExistence(timeout: 5))
+        concert.click()
+        XCTAssertTrue(text("No reminders", in: app).waitForExistence(timeout: 5))
+    }
+
+    func testCustomReminderValidationAndLimit() {
+        let app = launchDemo()
+        create("Concert", in: app)
+        pick("Custom…", from: "event-reminder", in: app)
+        let minutes = app.textFields["reminder-minutes-1"]
+        let save = app.buttons["Save"]
+        for invalid in ["-1", "2.5", "525601"] {
+            type(invalid, into: minutes)
+            XCTAssertFalse(save.isEnabled)
+            XCTAssertTrue(text("Enter whole minutes from 0 to 525600.", in: app).exists)
+        }
+        for valid in ["0", "525600"] {
+            type(valid, into: minutes)
+            XCTAssertTrue(save.isEnabled)
+        }
+        let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
+        allDay.click()
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "365 days before")
+        allDay.click()
+        XCTAssertEqual(minutes.value as? String, "525600")
+        let add = app.buttons["add-reminder"]
+        for _ in 1..<16 { add.click() }
+        XCTAssertFalse(add.isEnabled)
+        app.buttons["remove-reminder-1"].click()
+        XCTAssertTrue(add.isEnabled)
+    }
+
     func testSeriesWarningsBeforeSaving() {
         let app = launchDemo()
         event("Stand-up", in: app).click()
@@ -345,9 +428,11 @@ final class CalendarTests: AppTestCase {
     func testFailedSavesKeepTheFields() {
         let app = launchDemo()
         create("refused", in: app)
+        addCustomReminder(in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(problem(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
 
         replaceTitle("conflict", in: app)
         app.buttons["Save"].click()
@@ -390,6 +475,7 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         failToSave("Zahnarzt Müller", in: app)
         editAgain(app)
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "30 minutes before")
         XCTAssertTrue(app.buttons["Remove Follow up"].exists)
         XCTAssertTrue(app.buttons["Discard and Reload"].exists, app.debugDescription)
         screenshot(app, "edit-again")
@@ -411,6 +497,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Stand-up", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
 
         editAgain(app)
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "30 minutes before")
         XCTAssertFalse(app.buttons["Discard and Reload"].exists, app.debugDescription)
         replaceTitle("Rescued", in: app)
         app.buttons["Save"].click()
@@ -425,6 +512,9 @@ final class CalendarTests: AppTestCase {
         event(title, in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         replaceTitle("unconfirmed conflict", in: app)
+        XCTAssertTrue(text("No reminders", in: app).exists)
+        app.buttons["add-reminder"].click()
+        pick("30 minutes before", from: "event-reminder", in: app)
         type("Follow up", into: app.textFields["label"])
         app.buttons["Save"].click()
         if let scope {
@@ -574,7 +664,7 @@ final class CalendarTests: AppTestCase {
         app.windows.buttons["Edit"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "Planning and review")
-        XCTAssertTrue(text("Date and repeat were reset. Check them before you save.", in: app).exists,
+        XCTAssertTrue(text("The schedule changed. Review the date, repeat and reminders before saving.", in: app).exists,
                       app.debugDescription)
         screenshot(app, "date-reset")
         app.buttons["Save"].click()

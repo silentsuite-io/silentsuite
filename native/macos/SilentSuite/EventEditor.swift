@@ -11,10 +11,7 @@ struct EventEditor: View {
     @State private var form: EventForm?
     /// What the fields were filled with.
     @State private var filled: EventDraft?
-    // Only a fresh event has a choice here. Existing and kept events retain their own alarms.
-    @State private var reminder: String?
-    @State private var initialReminder: String?
-    /// The date and the rule in a kept draft are not the ones the user chose.
+    /// The core fitted a kept change to a different schedule or conflicting reminders.
     @State private var isScheduleReset = false
     /// Those a new event can be in. Taken once: when the session ends, none can be changed.
     @State private var calendars: [Calendar] = []
@@ -30,11 +27,12 @@ struct EventEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, hasTyped: (form.map { $0.draft != filled } ?? false) || reminder != initialReminder,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.validReminders == true,
+                    hasTyped: form.map { !$0.validReminders || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved) {
             if let form = Binding($form) {
-                EventFields(model: editor.model, form: form, reminder: $reminder, calendars: calendars, fixedCalendar: fixedCalendar,
+                EventFields(model: editor.model, form: form, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
@@ -67,11 +65,10 @@ struct EventEditor: View {
             case .new(let day, let minutes):
                 await editor.model.preferences.pending?.value
                 guard !Task.isCancelled else { return }
-                initialReminder = editor.model.preferences.value?.defaultReminder ?? "15"
-                reminder = initialReminder
                 let preferred = editor.model.listChoices.defaults[.calendar]
                 guard let calendar = calendars.first(where: { $0.id == preferred }) ?? calendars.first else { return editor.close() }
-                fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id, display: editor.model.display))
+                fill(EventForm(newOn: day, minutes: minutes, calendarID: calendar.id, display: editor.model.display,
+                               defaultReminder: editor.model.preferences.value?.defaultReminder ?? "15"))
                 isTitleFocused = true
             case .existing(let id):
                 await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
@@ -145,8 +142,9 @@ struct EventEditor: View {
             // In a calendar that became read-only it is as good as gone.
             guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
             use(now)
-            // Older kept drafts have no label field. Show the current values without claiming an edit.
+            // Older kept drafts omit these fields. Show current values without claiming an edit.
             if draft.labels == nil { draft.labels = now.draft.labels }
+            if draft.reminders == nil { draft.reminders = now.draft.reminders }
             // The date and the rule of the draft belong to this version, which can be older.
             if let revision { editor.revision = revision }
         } catch CoreError.NotFound {
@@ -200,25 +198,20 @@ struct EventEditor: View {
     }
 
     private func save(_ scope: EditScope) {
-        guard var draft = form?.draft else { return }
+        guard let form, form.validReminders else { return }
+        var draft = form.draft
         // nil preserves the stored categories, including occurrence overrides.
         // An explicit empty array removes the last label.
         if let details, details.draft.labels == draft.labels { draft.labels = nil }
-        let selection = reminder
+        // Compare with the server because the initial form can contain a kept edit.
+        if let details, details.draft.reminders == draft.reminders { draft.reminders = nil }
         editor.run { [draft] in
             if let details {
                 return try await client.updateEvent(
                     occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, draft: draft,
                     scope: scope, replaces: editor.keptID)
             }
-            guard let selection, editor.keptID == nil else {
-                return try await client.createEvent(draft: draft, replaces: editor.keptID)
-            }
-            var minutes = Int32(selection)
-            if case .allDay = draft.span, let offset = minutes {
-                minutes = try switchReminder(minutes: offset, toAllDay: true)
-            }
-            return try await client.createEventWithReminder(draft: draft, replaces: nil, minutes: minutes)
+            return try await client.createEvent(draft: draft, replaces: editor.keptID)
         }
     }
 
@@ -235,14 +228,25 @@ struct EventEditor: View {
 private struct EventFields: View {
     let model: AppModel
     @Binding var form: EventForm
-    @Binding var reminder: String?
     let calendars: [Calendar]
     /// Set if the event stays in the calendar it is in.
     let fixedCalendar: String?
     let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
+    @State private var conversionFailed = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            if isScheduleReset {
+                Text("The schedule changed. Review the date, repeat and reminders before saving.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+            }
+            fields
+        }
+    }
+
+    private var fields: some View {
         Form {
             Section {
                 TextField("Title", text: $form.title)
@@ -260,11 +264,17 @@ private struct EventFields: View {
                 }
             }
             Section {
-                if isScheduleReset {
-                    Text("Date and repeat were reset. Check them before you save.")
+                Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { next in
+                    do {
+                        try form.setAllDay(next)
+                        conversionFailed = false
+                    } catch { conversionFailed = true }
+                }))
+                .disabled(!form.validReminders)
+                .accessibilityIdentifier("eventAllDay")
+                if conversionFailed {
+                    Text("Check your reminders before switching event types.").foregroundStyle(Look.dangerText)
                 }
-                Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { form.setAllDay($0) }))
-                    .accessibilityIdentifier("eventAllDay")
                 DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
                            displayedComponents: components)
                 DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
@@ -272,31 +282,8 @@ private struct EventFields: View {
                     LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
                 }
             }
-            if let choice = Binding($reminder) {
-                Section {
-                    if form.isAllDay {
-                        Picker("Reminder", selection: Binding(get: {
-                            switch choice.wrappedValue {
-                            case "none": "none"
-                            case "1440": "1440"
-                            default: "0"
-                            }
-                        }, set: { choice.wrappedValue = $0 })) {
-                            Text("None").tag("none")
-                            Text("On the day at 9:00 AM").tag("0")
-                            Text("1 day before at 9:00 AM").tag("1440")
-                        }
-                        .accessibilityIdentifier("event-reminder")
-                    } else {
-                        Picker("Reminder", selection: choice) {
-                            if choice.wrappedValue == "0" { Text("At start").tag("0") }
-                            ReminderOptions.timed
-                        }
-                        .accessibilityIdentifier("event-reminder")
-                    }
-                }
-            }
             Section { repeatFields }
+            EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
             Section { LabelsFields(model: model, form: $form.labels) }
             Section {
                 TextField("Notes", text: $form.notes, axis: .vertical)

@@ -69,6 +69,41 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
         }
+        func takeEventEditor(width: Int) {
+            let title = titleField(app)
+            let first = app.popUpButtons["event-reminder"]
+            let second = app.popUpButtons["event-reminder-2"]
+            func centerReminders() {
+                let sheet = app.sheets.firstMatch
+                let delta = sheet.frame.midY - (first.frame.midY + second.frame.midY) / 2
+                sheet.scroll(byDeltaX: 0, deltaY: delta)
+                XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            }
+            app.typeKey("n", modifierFlags: .command)
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            take("calendar-new", width: width)
+            replaceTitle("Concert", in: app)
+            addCustomReminder(in: app)
+            centerReminders()
+            XCTAssertEqual(first.value as? String, "15 minutes before")
+            XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
+            take("calendar-reminders", width: width)
+            app.descendants(matching: .any)["eventAllDay"].firstMatch.click()
+            pick("1 day before", from: "event-reminder-2", in: app)
+            centerReminders()
+            XCTAssertEqual(first.value as? String, "On the day")
+            XCTAssertEqual(second.value as? String, "1 day before")
+            take("calendar-reminders-all-day", width: width)
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+            event("Zahnarzt Müller", in: app).click()
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertEqual(title.value as? String, "Zahnarzt Müller")
+            take("calendar-edit", width: width)
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        }
         func takePicker(width: Int) {
             app.buttons["page-title"].click()
             let december = app.buttons["calendar-month-12"]
@@ -155,6 +190,7 @@ final class PictureTests: AppTestCase {
         assertFullMonthRow(app)
         take("calendar-month")
         checkCalendar(week: false)
+        takeEventEditor(width: 1280)
         app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")
         app.buttons["Week"].click()
@@ -379,6 +415,7 @@ final class PictureTests: AppTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-month-\(theme)-768")
         checkCalendar(week: false)
+        takeEventEditor(width: 768)
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["quick-task"].isHittable)

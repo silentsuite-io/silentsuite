@@ -83,7 +83,10 @@ try {
   management('tasks make')
   for (let i = 0; i < 20; i++) management('tasks add', task('Clear ' + i))
   otherClient('signup')
-  otherClient('add', event('First', 10).replace('END:VEVENT', 'CATEGORIES:Money,Quarterly\r\nEND:VEVENT'))
+  const imported = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M',
+    'DESCRIPTION:Keep original', 'X-KEPT:yes', 'END:VALARM'].join('\r\n')
+  otherClient('add', event('First', 10).replace('END:VEVENT',
+    'CATEGORIES:Money,Quarterly\r\n' + imported + '\r\nEND:VEVENT'))
   const before = requests().length
   const tests = spawn(command, commandArguments, {
     stdio: 'inherit',
@@ -137,8 +140,10 @@ try {
 
     const alarms = title => events.find(({ content }) => content.includes('SUMMARY:' + title + '\r\n'))
       .content.match(/^TRIGGER[;:].*$/gm) ?? []
-    assert.deepEqual(alarms('Changed'), [], 'editing an event must not add an alarm')
-    assert.deepEqual(alarms('Third'), ['TRIGGER:-PT30M'], 'the new event has its chosen alarm')
+    assert.deepEqual(alarms('Changed'), ['TRIGGER;RELATED=END:-PT5M'], 'a rename must not add a default alarm')
+    assert.ok(events.some(({ content }) => content.includes('SUMMARY:Changed\r\n') && content.includes(imported)),
+      'a rename preserves the entire imported alarm')
+    assert.deepEqual(alarms('Third'), ['TRIGGER:-PT45M', 'TRIGGER:-PT30M'], 'the edited reminders survive in order')
     assert.deepEqual(alarms('Picnic'), ['TRIGGER;X-SILENTSUITE-LOCAL=TRUE:PT9H'], 'the queued all-day event has one alarm at 09:00')
 
     const tasks = items('tasks', 'SUMMARY')

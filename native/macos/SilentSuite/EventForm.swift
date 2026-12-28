@@ -17,6 +17,10 @@ struct EventForm {
     var notes: String
     var labels = LabelsForm(labels: [])
     private var originalLabels: [String]?
+    var reminders: [EventReminder] = []
+    // Fresh events and explicit removals send a list, even when empty.
+    private var hadReminderList = true
+    var validReminders: Bool { reminders.allSatisfy(\.valid) }
     var calendarID: String
     var isAllDay: Bool
     /// Clock times in the event's own zone, as dates in GMT. See `SystemCalendar.gmt`.
@@ -31,7 +35,7 @@ struct EventForm {
     var count: Int32 = 10
     var lastDay: Date
 
-    init(newOn day: Date, minutes: Range<Int>?, calendarID: String, display: CalendarDisplay) {
+    init(newOn day: Date, minutes: Range<Int>?, calendarID: String, display: CalendarDisplay, defaultReminder: String) {
         let calendar = display.clock
         let now = Clock.now
         let time = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
@@ -42,6 +46,9 @@ struct EventForm {
         notes = ""
         self.calendarID = calendarID
         isAllDay = false
+        if let offset = Int32(defaultReminder) {
+            reminders = [EventReminder(ReminderRow(storedRow: nil, minutes: offset), allDay: false)]
+        }
         start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound) * 60)
         end = start.addingTimeInterval(Double(slot.count) * 60)
         zone = display.zone
@@ -68,6 +75,9 @@ struct EventForm {
             self.end = end.gmtDate
             self.zone = zone
         }
+        hadReminderList = draft.reminders != nil
+        let allDay = isAllDay
+        reminders = (draft.reminders ?? []).map { EventReminder($0, allDay: allDay) }
         lastDay = start
         switch draft.repeat {
         case .never: break
@@ -91,7 +101,8 @@ struct EventForm {
     var draft: EventDraft {
         let all = labels.all
         return EventDraft(calendarId: calendarID, title: title, location: location, description: notes,
-                          span: span, repeat: rule, labels: all == (originalLabels ?? []) ? originalLabels : all)
+                          span: span, repeat: rule, labels: all == (originalLabels ?? []) ? originalLabels : all,
+                          reminders: reminders.isEmpty && !hadReminderList ? nil : reminders.map(\.row))
     }
 
     private var span: EventSpan {
@@ -126,7 +137,12 @@ struct EventForm {
 
     /// An event that ends at midnight is not on the day that starts then. The second is given back
     /// when the event gets its times again.
-    mutating func setAllDay(_ allDay: Bool) {
+    mutating func setAllDay(_ allDay: Bool) throws {
+        guard allDay != isAllDay, validReminders else { return }
+        // Convert every editable row before changing any part of the schedule.
+        var converted = reminders
+        for index in converted.indices { try converted[index].switchType(toAllDay: allDay) }
+        reminders = converted
         let time = SystemCalendar.gmt.dateComponents([.hour, .minute, .second], from: end)
         if allDay && !isAllDay && time == DateComponents(hour: 0, minute: 0, second: 0) && end > start {
             end.addTimeInterval(-1)

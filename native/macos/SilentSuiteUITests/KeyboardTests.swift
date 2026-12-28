@@ -146,6 +146,29 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(pageTitle(app), title)
     }
 
+    func testReminderKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        create("Concert", in: app)
+        func press(_ id: String) {
+            for _ in 0..<45 {
+                app.typeKey(.tab, modifierFlags: [])
+                if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) {
+                    app.typeKey(.space, modifierFlags: [])
+                    return
+                }
+            }
+            XCTFail("Could not reach " + id + " with Tab")
+        }
+        press("add-reminder")
+        let second = app.popUpButtons["event-reminder-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        press("remove-reminder-2")
+        XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "15 minutes before")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+    }
+
     func testLabelColorPickerKeyboard() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: [.command, .option])
