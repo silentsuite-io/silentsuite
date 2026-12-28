@@ -19,6 +19,7 @@ public sealed partial class NoteSection : Section
     private string? chosenBook;
     private SessionState? menuOwner;
     private string? requestedBook;
+    private (string Id, string Target, SessionState Owner)? moved;
 
     internal NoteSection(CoreClient core, MainPage page) : base(core, page)
     {
@@ -38,6 +39,8 @@ public sealed partial class NoteSection : Section
         ReadOnlyLabel.Visibility = VisibleIf(!Page.CanManageLists);
         EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
     }
+
+    internal bool IsPending(NoteDetails note) => lines.Any(line => line.Id == note.NoteId && line.Waiting);
 
     internal ItemEditor? InlineEditor => InlineHost.Content as ItemEditor;
 
@@ -159,6 +162,21 @@ public sealed partial class NoteSection : Section
         Page.Edit(new NoteForm(Core, Collections, note, note.Draft));
     }
 
+    internal void AfterMove(string id, string target, SessionState owner)
+    {
+        ClearPreview();
+        if (!ReferenceEquals(owner, Page.TaskSession) || Page.IsLocked || !IsLoaded) return;
+        // A changed title or body might no longer match the search that opened the note.
+        SearchBox.Text = "";
+        if (Collections.FirstOrDefault(b => b.Id == target) is { IsShown: false } book)
+        {
+            book.IsShown = true;
+            Toggle(book);
+            Page.ShowCollections(this);
+        }
+        moved = (id, target, owner);
+    }
+
     internal override void OnEditorClosed()
     {
         ShowItems();
@@ -187,6 +205,7 @@ public sealed partial class NoteSection : Section
     internal override void ShowItems()
     {
         ShowBooks();
+        InlineEditor?.RefreshNoteMoves();
         Page.Try(LoadItems);
     }
 
@@ -202,6 +221,17 @@ public sealed partial class NoteSection : Section
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
         EmptyText.Text = now.Length > 0 ? "" : books.Count == 0 ? "No visible notes"
             : string.IsNullOrWhiteSpace(query) ? "No notes yet" : "No matching notes";
+        if (moved is { } next && !Page.IsEditing)
+        {
+            moved = null;
+            if (IsLoaded && !Page.IsLocked && ReferenceEquals(next.Owner, Page.TaskSession)
+                && lines.FirstOrDefault(line => line.Id == next.Id && line.BookId == next.Target) is { } movedLine)
+            {
+                List.ScrollIntoView(movedLine);
+                await ReadNote(movedLine, focus: true);
+            }
+            return;
+        }
         if (selected is null) return;
         var match = lines.FirstOrDefault(line => line.Id == selected.Id);
         if (match is null) ClearPreview();
@@ -216,14 +246,17 @@ public sealed partial class NoteSection : Section
     internal override async Task Open(string id)
     {
         if (!await Page.LeaveNote()) return;
+        moved = null;
         if (lines.FirstOrDefault(line => line.Id == id) is { } line) await ReadNote(line, focus: true);
     }
 
     private async Task ReadNote(NoteLine line, bool focus)
     {
         var request = ++latestOpen;
+        var owner = Page.TaskSession;
         var details = await Core.NoteDetails(line.Id);
-        if (request != latestOpen || Page.IsEditing || details.Revision != line.Revision
+        if (!IsLoaded || Page.IsLocked || !ReferenceEquals(owner, Page.TaskSession)
+            || request != latestOpen || Page.IsEditing || details.Revision != line.Revision
             || !lines.Any(current => current.Id == line.Id && current.Revision == line.Revision) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
         Highlight(line.Id);
         selected = line;
@@ -287,7 +320,11 @@ public sealed partial class NoteSection : Section
         Prompt.Visibility = VisibleIf(wide && browsing);
     }
 
-    private void OnSearch(object sender, TextChangedEventArgs e) => ShowItems();
+    private void OnSearch(object sender, TextChangedEventArgs e)
+    {
+        if (SearchBox.Text.Length != 0) moved = null;
+        ShowItems();
+    }
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {
@@ -304,7 +341,7 @@ internal sealed partial record NotebookChoice(Collection Book, bool Current)
 }
 
 internal sealed partial record NoteLine(string Id, string Revision, string Title, string Excerpt, string Edited,
-    string BookId, string Book, SolidColorBrush Color, bool ShowBook, bool CanWrite) : ILine
+    string BookId, string Book, SolidColorBrush Color, bool ShowBook, bool CanWrite, bool Waiting) : ILine
 {
     public bool Active { get; init; }
 
@@ -324,7 +361,7 @@ internal sealed partial record NoteLine(string Id, string Revision, string Title
         }
         var title = string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title;
         var excerpt = string.Join(" ", note.Excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return new(note.Id, note.Revision, title, excerpt.Length == 0 ? "Empty note" : excerpt, edited, book.Id, book.Name, book.Brush, showBook, note.CanWrite);
+        return new(note.Id, note.Revision, title, excerpt.Length == 0 ? "Empty note" : excerpt, edited, book.Id, book.Name, book.Brush, showBook, note.CanWrite, note.Waiting);
     }
 
     public override string ToString() => $"{Title}, {Book}, {Edited}, {Excerpt}";

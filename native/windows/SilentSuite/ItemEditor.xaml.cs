@@ -238,6 +238,7 @@ public sealed partial class ItemEditor : UserControl
         if (form is EventForm calendar) calendar.RefreshMoves();
         if (form is NoteForm note)
         {
+            RefreshNoteMoves();
             if (!isBusy && !note.NeedsCopy && note.QueuedId is { } id
                 && waiting.Any(w => w.ChangeId == id && w.State is (WaitingState.Conflict or WaitingState.Refused)))
             {
@@ -358,6 +359,7 @@ public sealed partial class ItemEditor : UserControl
         isBusy = busy;
         Fields.IsEnabled = SaveButton.IsEnabled = DeleteButton.IsEnabled = CloseButton.IsEnabled = !busy;
         if (form is EventForm calendar) ShowMoveAction(calendar);
+        if (!busy && form is NoteForm) RefreshNoteMoves();
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
     }
 
@@ -365,7 +367,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true }) return;
+        if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true } or NoteForm { NotebookOpen: true }) return;
         args.Handled = true;
         if (noteActions is { } menu)
         {

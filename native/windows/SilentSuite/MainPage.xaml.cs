@@ -136,7 +136,7 @@ public sealed partial class MainPage : UserControl
 
     internal bool IsLocked => copyState == OfflineCopy.Locked;
 
-    private NoteSection Notes => (NoteSection)sections[Place.Notes];
+    internal NoteSection Notes => (NoteSection)sections[Place.Notes];
     private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
     internal SessionState TaskSession => session;
     private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
@@ -332,9 +332,17 @@ public sealed partial class MainPage : UserControl
             && (pending.Revision == item.Revision || pending.OccurrenceId == item.OccurrenceId));
 
     internal bool CanMoveEvent(SessionState owner, EventDetails item) =>
+        CanMoveBetweenLists(owner) && CanChangeOccurrence(item)
+        && Current is CalendarSection calendar && !unconfirmedLists.ContainsKey(calendar);
+
+    internal bool CanMoveNote(SessionState owner, NoteDetails note) =>
+        CanMoveBetweenLists(owner) && Current == Notes && !unconfirmedLists.ContainsKey(Notes)
+        && note.CanWrite && !Notes.IsPending(note) && !waiting.Any(change => change.Content is WaitingContent.ForNote pending
+            && (pending.NoteId == note.NoteId || pending.Revision == note.Revision));
+
+    private bool CanMoveBetweenLists(SessionState owner) =>
         ReferenceEquals(owner, session) && CanManageLists && owner is SessionState.SignedIn { Remembered: true }
-        && isStored && !writingList && !HoldingSettings && CanChangeOccurrence(item)
-        && Current is CalendarSection calendar && !unconfirmedLists.ContainsKey(calendar)
+        && isStored && !writingList && !HoldingSettings && !IsLocked
         && CopyStatus is { LastSynced: not null, Phase: SyncPhase.Idle, WaitingChanges: 0,
             CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
 
@@ -368,6 +376,7 @@ public sealed partial class MainPage : UserControl
         }
         if (form is NoteForm && Current == Notes)
         {
+            if (replaces is null) editor.ConnectNote(this);
             Notes.Host(editor);
             return;
         }

@@ -1414,11 +1414,47 @@ Check 'new note notebook choice and actions keep keyboard focus' {
     Wait-Closed
 }
 
+Check 'only a confirmed move changes a saved note notebook' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Select-NoteDestination 'Personal Notes'
+    (Wait-Id 'CollectionBox').SetFocus()
+    Send '{TAB}'
+    Assert ((Wait-Line 'Planning').Current.Name.Contains('Work')) 'tabbing does not move'
+    Select-NoteDestination 'Work'
+    Wait-For 'original clears Move' { -not (Find-Id 'MoveNoteButton') } | Out-Null
+    Select-NoteDestination 'Personal Notes'
+    Set-Text 'BodyBox' 'Edited in Work'
+    Wait-Name 'Saved' | Out-Null
+    Wait-For 'autosave still in Work' { (Wait-Line 'Planning').Current.Name.Contains('Work, Edited in Work') } | Out-Null
+    (Wait-Id 'MoveNoteButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Move note' $types::Button | Out-Null
+    Save-Screenshot 'notes-move'
+    Send '{ESC}'
+    Wait-For 'cancel keeps move focus' { (Find-Id 'MoveNoteButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq 'Edited in Work') 'cancel keeps text'
+    Assert ((Wait-Line 'Planning').Current.Name.Contains('Work')) 'cancel keeps the original'
+    Set-Text 'BodyBox' '## Last change'
+    Invoke-Element (Wait-Id 'MoveNoteButton')
+    Invoke-Element (Wait-Name 'Move note' $types::Button)
+    Wait-Closed
+    Wait-For 'destination preview' { (Find-Id 'PreviewBook').Current.Name -eq 'Personal Notes' } | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Last change')) 'flushed before moving'
+    Assert (@(Get-Lines 'Planning').Count -eq 1) 'only one copy'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Assert ((Get-Text 'BodyBox') -eq '## Last change') 'destination read before editing'
+    Send '{ESC}'
+    Wait-Closed
+}
+
 Check 'create, edit and delete a Markdown note' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
     (Wait-Id 'NewButton').SetFocus()
     Send '^n'
+    Assert (-not (Find-Id 'MoveNoteButton')) 'no move on an unsaved note'
     Set-Text 'TitleBox' 'Train tickets'
     Set-Text 'BodyBox' '![badge](https://example.invalid/image)'
     Toggle-Element (Wait-Id 'PreviewButton')
@@ -1493,6 +1529,7 @@ Check 'a conflicting autosave can only create an explicit copy' {
     Set-Text 'BodyBox' 'Keep these words'
     Wait-Name 'Save as a copy' $types::Button | Out-Null
     Assert (-not (Find-Id 'DeleteButton')) 'no deletion against another revision'
+    Assert (-not (Find-Id 'MoveNoteButton')) 'no move of a conflict copy'
     Set-Text 'TitleBox' 'Planning (conflicted copy)'
     Start-Sleep -Milliseconds 1800
     Invoke-Element (Wait-Name 'Save as a copy' $types::Button)
@@ -1512,6 +1549,7 @@ Check 'recover a queued note and protect newer typing' {
     Invoke-Element (Wait-Name 'Check again' $types::Button)
     Invoke-Element (Wait-Name 'Open' $types::Button)
     Assert ((Get-Text 'BodyBox') -eq 'Original draft') 'the kept note'
+    Assert (-not (Find-Id 'MoveNoteButton')) 'no move of a kept note'
     Set-Text 'BodyBox' 'Later draft'
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Keep editing' $types::Button)

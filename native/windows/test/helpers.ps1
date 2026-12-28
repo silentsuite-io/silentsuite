@@ -180,6 +180,12 @@ function Select-Item([string] $Box, [string] $Item) {
     $pattern.Collapse()
 }
 
+function Select-NoteDestination([string] $Name) {
+    Wait-For 'eligible notebook picker' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Select-Item 'CollectionBox' $Name
+    Wait-For 'selected notebook' { (Get-Choice 'Notebook') -eq $Name } | Out-Null
+}
+
 function Open-EventZone {
     $field = Wait-For 'event time zones loaded' {
         $box = Find-Id 'EventZone'

@@ -1271,6 +1271,60 @@ Check 'delete only a newly created empty calendar from Import' {
     Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'original event intact'
 }
 
+Check 'a stale note stays in its original notebook on the isolated server' {
+    Open-Section 'Notes'
+    Wait-Line 'Shopping' | Out-Null
+    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Set-Text 'ListName' 'Archive notes'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-For 'notebook created' { Find-Name 'Open Archive notes actions' $types::Button } 70 | Out-Null
+    Wait-Synced
+    Open-Line 'Shopping' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    $source = Get-Stored '- Oats' 'notes'
+    'Changed elsewhere' | node $otherClient notes edit $source.uid | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'other revision appears in list' { (Wait-Line 'Shopping').Current.Name.Contains('Changed elsewhere') } 70 | Out-Null
+    Wait-Synced
+    Select-NoteDestination 'Archive notes'
+    Invoke-Element (Wait-Id 'MoveNoteButton')
+    Invoke-Element (Wait-Name 'Move note' $types::Button)
+    Wait-Name 'The note or destination changed. Sync and review both notebooks before trying again.' | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq '- Oats') 'stale editor retained its original revision'
+    Wait-Stored 'Changed elsewhere' 'notes'
+}
+
+Check 'move a note with pending text on the isolated server' {
+    Open-Section 'Notes'
+    Open-Line 'Shopping' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Select-NoteDestination 'Archive notes'
+    Assert ((Get-Stored 'Changed elsewhere' 'notes').meta.name -eq 'Shopping') 'selection left the source alone'
+    Set-Text 'BodyBox' '## Packed oats'
+    Invoke-Element (Wait-Id 'MoveNoteButton')
+    Invoke-Element (Wait-Name 'Move note' $types::Button)
+    Wait-Closed
+    Wait-Synced
+    Wait-For 'new item selected' { (Find-Id 'PreviewBook').Current.Name -eq 'Archive notes' } | Out-Null
+    Assert (-not (Get-Stored 'Changed elsewhere' 'notes') -and -not (Get-Stored 'Packed oats' 'notes')) 'original gone'
+}
+
+Check 'moved note survives restart and returns with the same Markdown' {
+    Open-Section 'Notes'
+    Wait-Synced
+    Assert ((Wait-Line 'Shopping').Current.Name.Contains('Archive notes')) 'reopened the destination'
+    Open-Line 'Shopping' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Assert ((Get-Text 'BodyBox') -ceq '## Packed oats') 'Markdown survived restart'
+    Select-NoteDestination 'Fixture notes'
+    Invoke-Element (Wait-Id 'MoveNoteButton')
+    Invoke-Element (Wait-Name 'Move note' $types::Button)
+    Wait-Closed
+    Wait-Synced
+    Wait-Stored '## Packed oats' 'notes'
+    Assert ((Get-Stored '## Packed oats' 'notes').meta.name -eq 'Shopping') 'title preserved on return'
+}
+
 Check 'move an event to a second owned calendar on the isolated server' {
     Invoke-Element (Wait-Name 'Add calendar' $types::Button)
     Set-Text 'ListName' 'Move destination'

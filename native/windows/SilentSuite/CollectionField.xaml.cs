@@ -30,6 +30,8 @@ public sealed partial class CollectionField : UserControl
         if (Id is not null) changed();
     };
 
+    internal bool IsOpen => CollectionBox.IsDropDownOpen;
+
     internal string? Id => (CollectionBox.SelectedItem as Collection)?.Id;
 
     internal void Fill(string header, Collection[] collections, string id, bool isNew, bool allowFallback = true)

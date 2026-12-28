@@ -85,7 +85,39 @@ public sealed partial class NoteForm : EditorForm
     internal override Control FirstField => TitleBox;
     internal override string? Mistake => Notebook.Id is null ? "Choose a notebook." : null;
 
-    private NoteDraft Read() => new(Notebook.Id ?? safe.NotebookId, title.Value, body.Value);
+    // A proposed move must never be embedded in an autosave or a conflict copy.
+    private NoteDraft Read() => new(IsNew || NeedsCopy ? Notebook.Id ?? safe.NotebookId : safe.NotebookId,
+        title.Value, body.Value);
+
+    internal bool NotebookOpen => Notebook.IsOpen;
+    internal NoteDetails? Stored => opened;
+    internal string? Destination => !IsNew && !NeedsCopy && Notebook.Id != safe.NotebookId ? Notebook.Id : null;
+    internal event Action<string>? MoveRequested;
+
+    internal void EnableMoves()
+    {
+        Notebook.OnChoice(() => MoveNoteButton.Visibility = VisibleIf(Destination is not null));
+    }
+
+    internal void ShowDestinations(Collection[] choices)
+    {
+        var selected = Destination;
+        var id = choices.Any(c => c.Id == selected) ? selected! : safe.NotebookId;
+        Notebook.SetDestinations(choices, id, choices.Length > 1);
+        Notebook.IsEnabled = choices.Length > 1;
+        MoveNoteButton.Visibility = VisibleIf(Destination is not null);
+    }
+
+    internal void FocusMove()
+    {
+        if (!MoveNoteButton.Focus(FocusState.Keyboard)) TitleBox.Focus(FocusState.Keyboard);
+    }
+
+    private void OnMove(object sender, RoutedEventArgs args)
+    {
+        if (Destination is { } id) MoveRequested?.Invoke(id);
+    }
+
     internal override bool HasChanges(bool isKept) => Read() != safe;
 
     internal void Conflict()
@@ -98,6 +130,7 @@ public sealed partial class NoteForm : EditorForm
         }
         Notebook.IsEnabled = true;
         NeedsCopy = true;
+        MoveNoteButton.Visibility = Visibility.Collapsed;
         StatusText.Text = "Not saved";
     }
 
@@ -121,7 +154,7 @@ public sealed partial class NoteForm : EditorForm
             draft = draft with { Title = draft.Title + suffix };
         StatusText.Text = copy ? "Saving a copy…" : "Saving…";
         // Keep typing during an autosave. The notebook cannot change under a pending creation.
-        Notebook.IsEnabled = false;
+        Notebook.IsEnabled = MoveNoteButton.IsEnabled = false;
         NoteSave answer;
         try
         {
@@ -131,7 +164,7 @@ public sealed partial class NoteForm : EditorForm
         }
         finally
         {
-            Notebook.IsEnabled = true;
+            Notebook.IsEnabled = MoveNoteButton.IsEnabled = true;
         }
         if (answer.Result is not (SaveResult.Saved or SaveResult.Waiting)) return answer.Result;
         // Only the submitted snapshot is safe. A later keystroke still belongs to the next save.
@@ -141,8 +174,8 @@ public sealed partial class NoteForm : EditorForm
         if (copy) TitleBox.Text = draft.Title;
         if (answer.Current is { } current)
         {
+            if (opened is null || copy) Notebook.IsEnabled = false;
             opened = current;
-            Notebook.IsEnabled = false;
         }
         else
         {

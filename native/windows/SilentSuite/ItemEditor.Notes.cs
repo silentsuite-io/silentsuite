@@ -79,9 +79,9 @@ public sealed partial class ItemEditor
         Tell(InfoBarSeverity.Warning, "This note could not be saved over the stored version. Your text is still here.");
     }
 
-    private async Task<bool> SaveNote(NoteForm note, bool automatic)
+    private async Task<bool> SaveNote(NoteForm note, bool automatic, bool forMove = false)
     {
-        if (isBusy || note.MissingRevision || !note.CanWrite || (automatic && note.NeedsCopy)) return false;
+        if ((isBusy && !forMove) || note.MissingRevision || !note.CanWrite || (automatic && note.NeedsCopy)) return false;
         if (note.Mistake is { } mistake)
         {
             Tell(InfoBarSeverity.Error, mistake);
@@ -134,7 +134,7 @@ public sealed partial class ItemEditor
         }
         finally
         {
-            SetBusy(false);
+            if (!forMove) SetBusy(false);
         }
         note.StopSave();
         return false;

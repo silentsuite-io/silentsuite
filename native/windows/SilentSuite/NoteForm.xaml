@@ -20,6 +20,8 @@
           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"
           Style="{StaticResource text-xs}" ToolTipService.ToolTip="{Binding Text, ElementName=StatusText}" />
       <StackPanel x:Name="Commands" Grid.Column="2" Orientation="Horizontal" Spacing="4">
+        <Button x:Name="MoveNoteButton" Content="Move" Height="40" Visibility="Collapsed"
+            Style="{StaticResource OutlineButton}" Click="OnMove" ToolTipService.ToolTip="Move note" />
         <ToggleButton x:Name="PreviewButton" AutomationProperties.Name="Preview" Height="40"
             CornerRadius="8" Checked="OnPreview" Unchecked="OnPreview">
           <StackPanel Orientation="Horizontal" Spacing="6">
