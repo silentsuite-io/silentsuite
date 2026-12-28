@@ -225,10 +225,12 @@ foreach ($theme in 'light', 'dark') {
         Take 'settings-extras'
         Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+        Take 'settings-export'
+        # The button becomes enabled before the list controls have their final bounds.
         $picker = (Wait-Id 'ExportEventList').Current.BoundingRectangle
         $download = (Wait-Id 'ExportEvent').Current.BoundingRectangle
-        Assert ([Math]::Abs($picker.Left - $download.Left) -lt 2 -and $picker.Width -le 321) 'calendar export picker is left aligned'
-        Take 'settings-export'
+        Assert ($picker.Width -gt 0 -and $picker.Width -le 321 -and
+            [Math]::Abs($picker.Left - $download.Left) -lt 2) "calendar export picker is left aligned ($picker vs $download)"
         foreach ($route in ('Security', 'security'), ('Sharing', 'sharing'), ('Import', 'import'),
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
