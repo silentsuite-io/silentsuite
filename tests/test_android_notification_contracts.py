@@ -8,12 +8,11 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_MANIFEST = ROOT / "android/app/src/main/AndroidManifest.xml"
 CERT_MANIFEST = ROOT / "android/cert4android/src/main/AndroidManifest.xml"
 APP_NOTIFICATIONS = ROOT / "android/app/src/main/java/io/silentsuite/sync/utils/NotificationUtils.kt"
-ACCOUNT_ACTIVITY = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt"
+WEB_HOME = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/webapp/WebAppActivity.kt"
 CERT_SERVICE = ROOT / "android/cert4android/src/main/java/at/bitfire/cert4android/CustomCertService.kt"
 ANDROID_BUILD = ROOT / "android/build.gradle"
 APP_BUILD = ROOT / "android/app/build.gradle"
 DESUGAR_APK_GUARD = ROOT / "android/scripts/verify-androidtest-desugar-runtime.py"
-RECREATION_TEST = ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/ui/AccountActivityRecreationTest.kt"
 
 # These are the only permitted boundaries that call NotificationManagerCompat.notify directly.
 NOTIFY_BOUNDARIES = {
@@ -61,18 +60,17 @@ def _direct_notification_posts(source: str) -> list[str]:
 def test_notification_permission_prompt_is_foreground_only_and_one_time():
     manifest = APP_MANIFEST.read_text(encoding="utf-8")
     notifications = APP_NOTIFICATIONS.read_text(encoding="utf-8")
-    account_activity = ACCOUNT_ACTIVITY.read_text(encoding="utf-8")
+    web_home = WEB_HOME.read_text(encoding="utf-8")
 
     assert 'android.permission.POST_NOTIFICATIONS' in manifest
     assert 'Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU' in notifications
     assert 'KEY_POST_NOTIFICATIONS_REQUESTED' in notifications
     assert 'putBoolean(KEY_POST_NOTIFICATIONS_REQUESTED, true)' in notifications
     assert 'ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS)' not in notifications
-    assert 'outState.putBoolean(KEY_NOTIFICATION_PERMISSION_PENDING' in account_activity
-    assert 'savedInstanceState?.getBoolean(KEY_NOTIFICATION_PERMISSION_PENDING' in account_activity
-    assert 'ActivityResultContracts.RequestPermission()' in account_activity
-    assert 'KEY_NOTIFICATION_PERMISSION_PENDING' in account_activity
-    assert 'PermissionsActivity.requestAllPermissions(this)' in account_activity
+    assert 'outState.putBoolean(STATE_NOTIFICATION_PENDING' in web_home
+    assert 'savedInstanceState?.getBoolean(STATE_NOTIFICATION_PENDING' in web_home
+    assert 'ActivityResultContracts.RequestPermission()' in web_home
+    assert 'PermissionsActivity.requestForAccount(this, account, row.creationId)' in web_home
 
 
 def test_all_app_notification_posts_use_the_central_policy():
@@ -173,6 +171,3 @@ def test_keeper_desugar_guard_checks_single_runtime_ownership_not_source_anchors
     assert "apply plugin: 'com.slack.keeper'" in app_build
     assert "KeeperVariantMarker.class, KeeperVariantMarker.INSTANCE" in app_build
     assert "selector().withBuildType('debug')" in app_build
-    recreation_test = RECREATION_TEST.read_text(encoding="utf-8")
-    assert 'Collections.synchronizedMap' not in recreation_test
-    assert 'Keeper assigns the shared desugared runtime' in recreation_test
