@@ -12,9 +12,13 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Application
+import android.app.NotificationManager
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -29,11 +33,16 @@ import io.silentsuite.sync.AccountSessionStore
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.DepartingSession
+import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.SessionGrant
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.resource.LocalContact
+import io.silentsuite.sync.resource.LocalEvent
+import io.silentsuite.sync.resource.UPLOAD_MARKER_PREFIX
+import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
@@ -52,6 +61,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -102,12 +112,13 @@ class DeviceSignOutRuntimeTest {
     }
 
     /** A contact edited on the phone and not uploaded yet: the provider row is marked dirty. */
-    private fun dirtyContact(book: Account): Long = ContentUris.parseId(context.contentResolver.insert(
+    private fun dirtyContact(book: Account, dirty: Int = 1, marker: String? = null): Long = ContentUris.parseId(context.contentResolver.insert(
         ContactsContract.RawContacts.CONTENT_URI.buildUpon()
             .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build(), ContentValues().apply {
             put(ContactsContract.RawContacts.ACCOUNT_NAME, book.name)
             put(ContactsContract.RawContacts.ACCOUNT_TYPE, book.type)
-            put(ContactsContract.RawContacts.DIRTY, 1)
+            put(ContactsContract.RawContacts.DIRTY, dirty)
+            put(LocalContact.COLUMN_UPLOAD, marker)
         })!!)
 
     private fun asAdapter(uri: Uri, account: Account) = uri.buildUpon()
@@ -177,6 +188,11 @@ class DeviceSignOutRuntimeTest {
         android.content.ContentResolver.setIsSyncable(book, ContactsContract.AUTHORITY, 0)
         val contact = dirtyContact(book)
         assertTrue("con:$contact" in DeviceSignOut.nativeKeys(context, row)!!)
+        // An upload clears the dirty flag before it sends. One that never finished is still only on the phone.
+        val interrupted = dirtyContact(book, dirty = 0, marker = "${UPLOAD_MARKER_PREFIX}one")
+        val clean = dirtyContact(book, dirty = 0)
+        assertEquals(setOf("con:$contact", "con:$interrupted"), DeviceSignOut.nativeKeys(context, row))
+        assertFalse("con:$clean" in DeviceSignOut.nativeKeys(context, row)!!)
         // A switch to web-only after the edit keeps the copy: once the pause has settled it is still counted.
         val account = Account(row.name, row.type)
         val policy = SystemSyncPolicy(context)
@@ -220,6 +236,47 @@ class DeviceSignOutRuntimeTest {
             put(CalendarContract.Events.TITLE, "moved")
         })!!)
         assertTrue("cal:$exception" in DeviceSignOut.nativeKeys(context, row)!!)
+
+        // The same for an event whose upload never finished, and for changes a connected calendar kept outside its rows.
+        fun syncedEvent(marker: String?) = ContentUris.parseId(context.contentResolver.insert(
+            asAdapter(CalendarContract.Events.CONTENT_URI, account), ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, calendar)
+                put(CalendarContract.Events.TITLE, "single")
+                put(CalendarContract.Events.DTSTART, 1_800_000_000_000L)
+                put(CalendarContract.Events.DTEND, 1_800_003_600_000L)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                put(CalendarContract.Events.DIRTY, 0)
+                put(LocalEvent.COLUMN_UPLOAD, marker)
+            })!!)
+        val interrupted = syncedEvent("${UPLOAD_MARKER_PREFIX}one")
+        val clean = syncedEvent(null)
+        assertTrue("cal:$interrupted" in DeviceSignOut.nativeKeys(context, row)!!)
+        assertFalse("cal:$clean" in DeviceSignOut.nativeKeys(context, row)!!)
+        val before = DeviceSignOut.nativeKeys(context, row)!!
+        val hosted = File(EtebaseLocalCache.hostedDraftsDirectory(context, row.name), "binding/source")
+        val linked = EtebaseLocalCache.linkedDirectory(context, row.name, "https://example.invalid/", row.creationId)
+        try {
+            for (directory in listOf(hosted, linked)) assertTrue(directory.mkdirs() || directory.isDirectory)
+            File(hosted.parentFile, "key").writeText("key")
+            File(hosted, "900000001").writeText("sealed")
+            File(hosted, "900000002.bak").writeText("sealed")
+            val journal = File(linked, "calendar.db")
+            SQLiteDatabase.openOrCreateDatabase(journal, null).use {
+                it.execSQL("CREATE TABLE drafts (uid TEXT, rowId INTEGER)")
+                it.execSQL("CREATE TABLE edits (uid TEXT, rowId INTEGER, status TEXT)")
+                it.execSQL("INSERT INTO drafts VALUES('kept',NULL),('bound',900000003)")
+                it.execSQL("INSERT INTO edits VALUES('old',-1,'superseded'),('open',900000004,'conflict')")
+            }
+            assertEquals(before + setOf("cal:900000001", "cal:900000002", "cal:900000003", "cal:900000004", "link:calendar.db:kept"),
+                DeviceSignOut.nativeKeys(context, row))
+            // A file that cannot be read is an unknown count, never none, and it stays.
+            val broken = File(linked, "broken.db").apply { writeText("not a database, and long enough to be read as one".repeat(40)) }
+            assertNull(DeviceSignOut.nativeKeys(context, row))
+            assertTrue(broken.length() > 0)
+        } finally {
+            EtebaseLocalCache.clearUserCache(context, row.name)
+        }
+        assertEquals(before, DeviceSignOut.nativeKeys(context, row))
     }
 
     @Test fun webCountTravelsBeforePauseAndMissingCountIsUnknown() {
@@ -309,6 +366,18 @@ class DeviceSignOutRuntimeTest {
         val siblingBook = addressBook(sibling)
         calendar(row)
         calendar(sibling)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        fun posted() = notifications.activeNotifications.mapNotNull { it.tag }.filter { it.startsWith("sign-out-") }.toSet()
+        for (owner in listOf(row, sibling)) SyncNotification(context, "sign-out-${owner.creationId}", 11, owner.name)
+            .notify("Calendar", owner.name, null, Intent(context, WebAppActivity::class.java))
+        SyncNotification(context, "sign-out-error", 10).apply {
+            setThrowable(IllegalStateException("test"), ContactsContract.AUTHORITY)
+            setAccount(book, row.creationId)
+            notify("Contacts", "test")
+        }
+        waitUntil("the notifications to show") { posted().size == 3 }
         assertTrue(signOut(row, null) is CurrentAccountSignOutState.Complete)
         assertFalse(present(row))
         assertFalse(book in manager.getAccountsByType(book.type))
@@ -316,6 +385,11 @@ class DeviceSignOutRuntimeTest {
         assertTrue(present(sibling))
         assertTrue(siblingBook in manager.getAccountsByType(siblingBook.type))
         assertEquals(1, calendarRows(sibling))
+        try {
+            waitUntil("the removed account's notifications to go") { posted() == setOf("sign-out-${sibling.creationId}") }
+        } finally {
+            SyncNotification(context, "sign-out-${sibling.creationId}", 11).cancel()
+        }
     }
 
     @Test fun renewalGrantSurvivesRefusalAndIsRevokedOnlyAfterRemoval() {

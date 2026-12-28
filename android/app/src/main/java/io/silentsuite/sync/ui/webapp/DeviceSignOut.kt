@@ -28,12 +28,20 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.externalcaldav.UnsentDrafts
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalContact
+import io.silentsuite.sync.resource.LocalEvent
+import io.silentsuite.sync.resource.LocalTask
+import io.silentsuite.sync.resource.UPLOAD_MARKER_PATTERN
+import io.silentsuite.sync.resource.pendingUpload
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -182,7 +190,8 @@ internal object DeviceSignOut {
     /**
      * One key per local copy of [row] that removing the account would drop and that has not been sent: dirty or
      * deleted rows of every calendar, task list and address book the row owns in a [countedTypes] type, recurring
-     * exceptions included. Null when any provider that exists cannot be read.
+     * exceptions included, rows whose upload was interrupted (no longer dirty, but still marked), and connected-calendar
+     * changes that wait or were kept back. Null when any provider that exists, or a kept change, cannot be read.
      */
     fun nativeKeys(context: Context, row: ExactAccountIdentity): Set<String>? = runCatching {
         val resolver = context.contentResolver
@@ -198,14 +207,20 @@ internal object DeviceSignOut {
             uri.buildUpon().appendQueryParameter("caller_is_syncadapter", "true")
                 .appendQueryParameter(paramName, owner.name).appendQueryParameter(paramType, owner.type).build()
 
-        val calendars = mutableListOf<Long>()
-        if (SystemSyncPolicy.Type.CALENDAR in counted) resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID),
+        val calendars = mutableMapOf<Long, Boolean>()
+        if (SystemSyncPolicy.Type.CALENDAR in counted) resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CAL_SYNC3),
             "${CalendarContract.Calendars.ACCOUNT_NAME}=? AND ${CalendarContract.Calendars.ACCOUNT_TYPE}=?",
-            arrayOf(row.name, row.type), null)!!.use { while (it.moveToNext()) calendars += it.getLong(0) }
-        for (calendar in calendars)
+            arrayOf(row.name, row.type), null)!!.use {
+                while (it.moveToNext()) calendars[it.getLong(0)] = it.getString(1) == LocalCalendar.HOSTED_MARKER
+            }
+        for ((calendar, hosted) in calendars) {
+            // A connected calendar's row holds a change that was kept back, or its operation until it is confirmed.
+            val kept = if (hosted) " OR ${CalendarContract.Events.SYNC_DATA4} LIKE 'held:%' OR ${CalendarContract.Events.SYNC_DATA5} IS NOT NULL" else ""
             collect("cal", asAdapter(CalendarContract.Events.CONTENT_URI, account),
-                "${CalendarContract.Events.CALENDAR_ID}=? AND (${CalendarContract.Events.DIRTY}!=0 OR ${CalendarContract.Events.DELETED}!=0)",
-                arrayOf(calendar.toString()))
+                "${CalendarContract.Events.CALENDAR_ID}=? AND (${CalendarContract.Events.DELETED}!=0 OR " +
+                    "${pendingUpload(CalendarContract.Events.DIRTY, LocalEvent.COLUMN_UPLOAD)}$kept)",
+                arrayOf(calendar.toString(), UPLOAD_MARKER_PATTERN))
+        }
         val manager = AccountManager.get(context)
         for (child in manager.getAccountsByType(App.addressBookAccountType)) {
             if (SystemSyncPolicy.Type.CONTACTS !in counted) break
@@ -213,7 +228,8 @@ internal object DeviceSignOut {
                 manager.getUserData(child, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_TYPE) != row.type) continue
             collect("con", asAdapter(ContactsContract.RawContacts.CONTENT_URI, child,
                 ContactsContract.RawContacts.ACCOUNT_NAME, ContactsContract.RawContacts.ACCOUNT_TYPE),
-                "${ContactsContract.RawContacts.DIRTY}!=0 OR ${ContactsContract.RawContacts.DELETED}!=0", null)
+                "${ContactsContract.RawContacts.DELETED}!=0 OR ${pendingUpload(ContactsContract.RawContacts.DIRTY, LocalContact.COLUMN_UPLOAD)}",
+                arrayOf(UPLOAD_MARKER_PATTERN))
             collect("grp", asAdapter(ContactsContract.Groups.CONTENT_URI, child,
                 ContactsContract.Groups.ACCOUNT_NAME, ContactsContract.Groups.ACCOUNT_TYPE),
                 "${ContactsContract.Groups.DIRTY}!=0 OR ${ContactsContract.Groups.DELETED}!=0", null)
@@ -224,8 +240,10 @@ internal object DeviceSignOut {
             if (context.packageManager.resolveContentProvider(provider.authority, 0) == null) continue
             collect("task:${provider.authority}",
                 asAdapter(Uri.parse("content://${provider.authority}/tasks"), account),
-                "_dirty!=0 OR _deleted!=0", null)
+                "_deleted!=0 OR ${pendingUpload("_dirty", LocalTask.COLUMN_UPLOAD)}", arrayOf(UPLOAD_MARKER_PATTERN))
         }
+        val server = manager.getUserData(account, AccountSettings.KEY_URI)?.toHttpUrlOrNull()?.toString()
+        keys += UnsentDrafts.keys(context, row.name, server, row.creationId)
         keys
     }.getOrNull()
 
