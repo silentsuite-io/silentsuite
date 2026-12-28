@@ -41,7 +41,7 @@ internal object WebSettingsProtocol {
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation(Shape.PRESENTATION), readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
-        refreshAfterInvitation, syncAll, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
+        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
@@ -153,7 +153,7 @@ internal object WebSettingsProtocol {
         }
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
+            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"

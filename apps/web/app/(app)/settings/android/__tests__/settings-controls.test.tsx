@@ -337,13 +337,12 @@ describe('Android Settings', () => {
     expect(bridge.commands).toHaveLength(count)
   })
 
-  it('waits for resume before refreshing after opening the sync overview', async () => {
-    const bridge = repairBridge(() => healthy)
-    const overview = await screen.findByRole('button', { name: 'Sync overview' })
-    await waitFor(() => expect(overview).toBeEnabled())
-    fireEvent.click(overview)
+  it('keeps the overview in Settings and waits for resume after a battery repair', async () => {
+    const bridge = repairBridge(() => ({ ...healthy, repairs: { ...repairs, batteryRestricted: true } }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Battery settings' }))
+    expect(screen.queryByRole('button', { name: 'Sync overview' })).toBeNull()
     const request = bridge.commands.at(-1)!
-    expect(request.operation).toBe('openSyncOverview')
+    expect(request.operation).toBe('openBatterySettings')
     const count = bridge.commands.length
     await act(async () => bridge.reply({ version: 1, id: request.id, ok: true, result: null }))
     expect(bridge.commands).toHaveLength(count)
@@ -902,7 +901,7 @@ describe('Android Settings', () => {
     install(bridge)
     renderSettings()
     await waitFor(() => expect(bridge.commands).toHaveLength(2))
-    expect(screen.getByRole('button', { name: 'Sync overview' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sync interval' })).toBeDisabled()
   })
 
   it('ignores a mismatched reply and rejects replies after an account boundary change', async () => {
@@ -910,7 +909,7 @@ describe('Android Settings', () => {
     install(bridge)
     const client = connectAndroidSettings()!
     try {
-      const pending = client.request({ operation: 'openSyncOverview', args: {} })
+      const pending = client.request({ operation: 'syncAll', args: {} })
       const outcome = expect(pending).rejects.toMatchObject({ code: 'stale' })
       bridge.reply({ version: 1, id: crypto.randomUUID(), ok: true, result: null })
       bumpAccountEpoch()

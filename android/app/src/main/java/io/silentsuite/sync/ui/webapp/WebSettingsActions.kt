@@ -406,8 +406,6 @@ internal class WebSettingsActions(
                     requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
                     done()
                 }
-                WebSettingsProtocol.Operation.openSyncOverview ->
-                    done(open(AccountActivity.newIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openAccountPicker -> {
                     if (dialog != null) return unavailable()
                     // Other account names stay on the device side of the settings channel.

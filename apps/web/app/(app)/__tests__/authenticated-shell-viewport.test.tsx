@@ -3,6 +3,8 @@ import { fireEvent, render } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import AuthenticatedShell from '@/app/(app)/authenticated-shell'
 
+const router = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => "/calendar/" }))
 const platform = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', async (original) => ({
   ...await original<typeof import('@/app/lib/android-bundle')>(),
@@ -69,4 +71,21 @@ it('keeps the active Android dialog field in view when the keyboard resizes the 
   unmount()
   fireEvent.resize(window)
   expect(scroll).toHaveBeenCalledTimes(1)
+})
+
+it('handles Android status buttons only with a mounted shell and no open editor', () => {
+  const request = (name: string) => window.dispatchEvent(new Event(name, { cancelable: true }))
+  const browser = render(<AuthenticatedShell><div /></AuthenticatedShell>)
+  expect(request('androidsyncsettings')).toBe(true)
+  browser.unmount()
+  platform.android = true
+  onTestFinished(() => { platform.android = false })
+  const app = render(<AuthenticatedShell><div /></AuthenticatedShell>)
+  expect(request('androidsyncsettings')).toBe(false)
+  expect(request('androidaccountsettings')).toBe(false)
+  app.rerender(<AuthenticatedShell><div role="dialog">Draft</div></AuthenticatedShell>)
+  expect(request('androidsyncsettings')).toBe(true)
+  app.unmount()
+  expect(request('androidaccountsettings')).toBe(true)
+  expect(router.push.mock.calls).toEqual([['/settings/android/#system-sync'], ['/settings/account/']])
 })

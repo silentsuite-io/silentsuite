@@ -652,6 +652,18 @@ class WebAppActivity : BaseActivity() {
             .show()
     }
 
+    internal fun openStatusSettings(row: ExactAccountIdentity, subscription: Boolean) {
+        if (!matchesBoundRow(row)) return
+        val view = webView ?: return
+        // Login and restore have no settings router. Keep repairs reachable during either.
+        if (settingsChannel?.onAppPage() != true) return openNativeDashboard(row, leaveWeb = false)
+        val event = if (subscription) "androidaccountsettings" else "androidsyncsettings"
+        view.evaluateJavascript("window.dispatchEvent(new Event('$event', { cancelable: true }))") { unhandled ->
+            if (unhandled == "true" && view === webView && matchesBoundRow(row) && settingsChannel?.onAppPage() == true)
+                openNativeDashboard(row, leaveWeb = false)
+        }
+    }
+
     internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {
         startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
         if (leaveWeb) closeProfile()

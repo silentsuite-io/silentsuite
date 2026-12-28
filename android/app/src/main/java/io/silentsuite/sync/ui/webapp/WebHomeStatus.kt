@@ -47,7 +47,7 @@ internal class WebHomeStatus(
     private val sync = activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button
     private val subscription = (activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button).apply {
         setOnClickListener {
-            if (current()) activity.openNativeDashboard(row, leaveWeb = false)
+            if (current()) activity.openStatusSettings(row, subscription = true)
         }
     }
     private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
@@ -124,7 +124,7 @@ internal class WebHomeStatus(
             if (!current()) return@setOnClickListener
             when (presentation.action) {
                 AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
-                else -> activity.openNativeDashboard(row, leaveWeb = false)
+                else -> activity.openStatusSettings(row, subscription = false)
             }
         }
     }

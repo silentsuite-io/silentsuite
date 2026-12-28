@@ -338,7 +338,7 @@ class WebAppActivityRuntimeTest {
                     })
                 }
                 calendarState(SyncStatusStore.FailureCategory.NETWORK)
-                launchWebHome(account).use { openStatusOverview(it, account, R.string.dashboard_status_network) }
+                launchWebHome(account).use { openStatusSettings(it, R.string.dashboard_status_network, "androidsyncsettings") }
 
                 // The next attempt is ordinary progress, which only the page's header shows.
                 launchWebHome(account).use { scenario ->
@@ -384,7 +384,7 @@ class WebAppActivityRuntimeTest {
                 granted.set(true)
 
                 billing.set("past_due")
-                launchWebHome(account).use { openStatusOverview(it, account, R.string.subscription_status_past_due) }
+                launchWebHome(account).use { openStatusSettings(it, R.string.subscription_status_past_due, "androidaccountsettings") }
                 billing.set("active")
 
                 val taskAdvisory = R.string.dashboard_status_task_app_needed
@@ -1459,6 +1459,18 @@ class WebAppActivityRuntimeTest {
             scenario.onActivity { button = homeButton(it, label) }
             button
         }
+
+    private fun openStatusSettings(scenario: ActivityScenario<WebAppActivity>, label: Int, event: String) {
+        awaitPage(scenario, START_TITLE)
+        evaluate(scenario, "location.href = '/calendar/'; 'asked'")
+        awaitPage(scenario, SECOND_TITLE)
+        evaluate(scenario, "window.addEventListener('$event', e => { e.preventDefault(); window.openedSettings = true }); true")
+        val button = awaitHomeButton(scenario, label)
+        onMain { assertTrue(button.performClick()) }
+        await("settings in the current web home") {
+            true.takeIf { evaluate(scenario, "window.openedSettings === true") == true }
+        }
+    }
 
     private fun openStatusOverview(scenario: ActivityScenario<WebAppActivity>, account: Account, label: Int) {
         val button = awaitHomeButton(scenario, label)
@@ -2539,8 +2551,8 @@ class WebAppActivityRuntimeTest {
             assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"calendar"}""").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "syncAll", """{"account":"sibling"}""").getString("error"))
             assertTrue(settingsCommand(scenario, "syncAll").getBoolean("ok"))
-            postSettings(scenario, "openSyncOverview", "{}")
-            finishExactOverview(account)
+            // Older pages cannot reopen the standalone dashboard, even from a verified document.
+            assertEquals("unavailable", settingsCommand(scenario, "openSyncOverview").getString("error"))
             val finished = AtomicReference<(() -> Unit)?>()
             val holding = AtomicBoolean(true)
             scenario.onActivity { activity ->
