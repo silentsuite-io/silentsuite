@@ -205,8 +205,12 @@ impl RealAccount {
             return Ok(self.conflict());
         };
         let content = match (scope, key) {
-            (EditScope::ThisAndFuture, Some(key)) => Some(with_stamp(|stamp| edit::truncate(&opened.text, key, stamp))?),
-            (EditScope::ThisOccurrence, Some(key)) => Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?),
+            (EditScope::ThisAndFuture, Some(key)) => Some(with_stamp(|stamp| {
+                edit::truncate(&opened.text, key, stamp)
+            })?),
+            (EditScope::ThisOccurrence, Some(key)) => {
+                Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?)
+            }
             _ => {
                 edit::read_for_write(&opened.text)?;
                 None

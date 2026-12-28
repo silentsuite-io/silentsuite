@@ -578,10 +578,15 @@ impl View {
         // A refused split must never apply a new cutoff to a changed series.
         // Recover the later half as a copy. A deletion needs a fresh review.
         if change.scope == EditScope::ThisAndFuture && !change.is_waiting() {
-            let later = change.items.get(1).and_then(|item| item.text.as_deref()).and_then(Event::read);
-            let draft = later.as_ref().zip(change.draft.as_ref()).map(|(event, typed)| {
-                kept::as_new(event, typed, host).0
-            });
+            let later = change
+                .items
+                .get(1)
+                .and_then(|item| item.text.as_deref())
+                .and_then(Event::read);
+            let draft = later
+                .as_ref()
+                .zip(change.draft.as_ref())
+                .map(|(event, typed)| kept::as_new(event, typed, host).0);
             return WaitingContent::ForEvent {
                 occurrence_id: None,
                 revision: None,
@@ -773,7 +778,7 @@ impl View {
         let occurrence = event.occurrence(key, device);
         let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
-            future_changes: occurrence.future_changes(device),
+            future_changes: occurrence.future_changes(&stored.content, device),
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
             repeats: event.repeats(),

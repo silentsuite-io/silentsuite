@@ -553,14 +553,30 @@ impl Shown<'_> {
             .unwrap_or_default()
     }
 
-    pub(crate) fn future_changes(&self, host: &TimeZone) -> Option<u32> {
+    pub(crate) fn future_changes(&self, content: &str, host: &TimeZone) -> Option<u32> {
         let first = self.series.start_at(host);
-        if !self.can_move() || self.key.is_none() || self.start <= first || self.event.replaces.is_some()
+        if !self.can_move()
+            || self.key.is_none()
+            || self.start <= first
+            || self.event.replaces.is_some()
             || !self.series.fewer_dates.is_empty()
         {
             return None;
         }
-        let count = self.series.replaced(host).iter().filter(|(at, _)| *at >= self.start).count();
+        // Preview the exact cut only when opening a candidate in the editor.
+        // Saving repeats this check against the current revision.
+        let stamp = edit::Stamp {
+            uid: "preview",
+            now: self.start,
+            host,
+        };
+        edit::truncate(content, self.key?, &stamp).ok()?;
+        let count = self
+            .series
+            .replaced(host)
+            .iter()
+            .filter(|(at, _)| *at >= self.start)
+            .count();
         u32::try_from(count).ok()
     }
 

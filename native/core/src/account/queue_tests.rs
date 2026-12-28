@@ -981,16 +981,28 @@ fn a_split_waits_as_one_change_and_does_not_cut_a_conflicting_series() {
         device.sync_once();
         let mut account = device.start_offline();
         let third = occurrences(&account).remove(2);
-        waits(edit(&mut account, &third, EditScope::ThisAndFuture, None, |draft| {
-            draft.title = "New".into();
-        }));
+        waits(edit(
+            &mut account,
+            &third,
+            EditScope::ThisAndFuture,
+            None,
+            |draft| {
+                draft.title = "New".into();
+            },
+        ));
         drop(account);
         let mut account = device.start_offline();
         assert_eq!(entries(&account).len(), 1);
-        let names: Vec<_> = occurrences(&account).into_iter().map(|one| one.title).collect();
+        let names: Vec<_> = occurrences(&account)
+            .into_iter()
+            .map(|one| one.title)
+            .collect();
         assert_eq!(names, ["Old", "Old", "New", "New", "New"]);
         if conflict {
-            device.other.edit(&device.calendar, &id, &weekly("Theirs", 9));
+            waits(rename(&mut account, "New", "Edited"));
+            device
+                .other
+                .edit(&device.calendar, &id, &weekly("Theirs", 9));
         }
         device.line.loses.set(Loses::Nothing);
         assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -999,7 +1011,7 @@ fn a_split_waits_as_one_change_and_does_not_cut_a_conflicting_series() {
             let kept = entry(&account);
             assert!(kept.occurrence_id.is_none());
             assert!(kept.revision.is_none());
-            assert_eq!(kept.draft.title, "New");
+            assert_eq!(kept.draft.title, "Edited");
         } else {
             assert_eq!(on_server(&device), ["New", "Old"]);
             assert!(entries(&account).is_empty());

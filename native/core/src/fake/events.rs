@@ -244,7 +244,9 @@ impl FakeAccount {
         let mut event = event.clone();
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
         if scope == EditScope::ThisAndFuture {
-            return Err(CoreError::Unsupported { detail: "the demo cannot split a series".to_owned() });
+            return Err(CoreError::Unsupported {
+                detail: "the demo cannot split a series".to_owned(),
+            });
         }
         let scope = event.scope(scope);
         if draft.labels.is_none() {
@@ -305,7 +307,9 @@ impl FakeAccount {
         let mut event = event.clone();
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
         if scope == EditScope::ThisAndFuture {
-            return Err(CoreError::Unsupported { detail: "the demo cannot split a series".to_owned() });
+            return Err(CoreError::Unsupported {
+                detail: "the demo cannot split a series".to_owned(),
+            });
         }
         let scope = event.scope(scope);
         let after = if scope == EditScope::ThisOccurrence {

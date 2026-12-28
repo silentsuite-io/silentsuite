@@ -452,9 +452,12 @@ pub(crate) fn update(
         {
             Err(invalid("edit the reminders on an unchanged occurrence"))
         }
-        (Some(key), EditScope::ThisAndFuture) if shown.event.replaces.is_none() =>
-            split::cut(&event, document, key, stamp)?.edit(&before, draft, stamp),
-        (_, EditScope::ThisAndFuture) => Err(unsupported("choose an unchanged occurrence in the series")),
+        (Some(key), EditScope::ThisAndFuture) if shown.event.replaces.is_none() => {
+            split::cut(&event, document, key, stamp)?.edit(&before, draft, stamp)
+        }
+        (_, EditScope::ThisAndFuture) => {
+            Err(unsupported("choose an unchanged occurrence in the series"))
+        }
         _ => update_all(&event, document, &before, draft, stamp),
     }
 }

@@ -191,14 +191,23 @@ impl Component {
 
     /// Partition comma-separated dates without changing their parameters or
     /// timezone spelling. Never touch properties inside alarms.
-    pub(crate) fn retain_dates(&mut self, mut keep: impl FnMut(&Property, &str) -> Option<bool>) -> Option<()> {
+    pub(crate) fn retain_dates(
+        &mut self,
+        mut keep: impl FnMut(&Property, &str) -> Option<bool>,
+    ) -> Option<()> {
         let mut lines = Vec::new();
-        for index in self.lines_of("EXDATE").into_iter().chain(self.lines_of("RDATE")) {
+        for index in self
+            .lines_of("EXDATE")
+            .into_iter()
+            .chain(self.lines_of("RDATE"))
+        {
             let line = &self.0[index];
             let property = Property::read(line);
             let mut kept = Vec::new();
             for date in property.value.split(',') {
-                if keep(&property, date)? { kept.push(date); }
+                if keep(&property, date)? {
+                    kept.push(date);
+                }
             }
             if !kept.is_empty() {
                 let prefix = line.strip_suffix(property.value)?;
@@ -207,7 +216,9 @@ impl Component {
         }
         self.remove("EXDATE");
         self.remove("RDATE");
-        for line in lines { self.add(line); }
+        for line in lines {
+            self.add(line);
+        }
         Some(())
     }
 
@@ -420,8 +431,9 @@ impl Document {
     pub(crate) fn splittable(&self) -> bool {
         self.main().property("RECURRENCE-ID").is_none()
             && self.components.iter().enumerate().all(|(at, component)| {
-                at == self.main || component.is_a("VTIMEZONE") ||
-                    (component.is_a("VEVENT") && component.property("RECURRENCE-ID").is_some())
+                at == self.main
+                    || component.is_a("VTIMEZONE")
+                    || (component.is_a("VEVENT") && component.property("RECURRENCE-ID").is_some())
             })
     }
 
