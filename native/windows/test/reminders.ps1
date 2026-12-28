@@ -58,6 +58,7 @@ try {
         Set-Notifications $true
         Send '{F5}' # The app looks again with every sync.
         $shown = Wait-Reminders
+        Assert ($shown.Contains('arguments="snooze"') -and $shown.Contains('arguments="dismiss"')) 'snooze and dismiss actions'
         Assert ($shown.Contains('<text>Stand-up</text>')) 'the reminder that was not taken before'
         Assert (-not (Find-Name $noNotifications)) 'no warning any more'
         Open-Settings

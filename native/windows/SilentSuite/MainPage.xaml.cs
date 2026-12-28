@@ -359,6 +359,9 @@ public sealed partial class MainPage : UserControl
         await sections[page].Open(id);
     });
 
+    internal int SnoozeMinutes => reminders.SnoozeMinutes;
+    internal bool SetSnoozeMinutes(int minutes) => reminders.SetSnoozeMinutes(minutes);
+
     private async void OpenReminders() => await Messages.Show(XamlRoot, "Reminders", new SettingsView(reminders));
 
     // Shows what was typed on top of what is there now.

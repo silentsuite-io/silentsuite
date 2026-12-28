@@ -23,6 +23,24 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     private readonly string key = $@"Software\Classes\AppUserModelId\{id}";
     private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
     private readonly Dictionary<string, ToastNotification> shown = []; // A click is only heard while they are kept.
+    // Keep postponements in memory only. Switching accounts or quitting cancels them.
+    private readonly HashSet<DispatcherQueueTimer> snoozed = [];
+
+    public int SnoozeMinutes
+    {
+        get
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey($@"Software\{id}");
+            return entry?.GetValue("SnoozeMinutes") is int minutes and (10 or 60) ? minutes : 5;
+        }
+    }
+
+    public bool SetSnoozeMinutes(int minutes) => minutes is (5 or 10 or 60) && Store(() =>
+    {
+        using var entry = Registry.CurrentUser.CreateSubKey($@"Software\{id}");
+        entry.SetValue("SnoozeMinutes", minutes);
+    });
+
     private bool isLooking; // The core looks for reminders once it was asked.
     private bool isStopped;
     private Task<bool>? asking;
@@ -130,6 +148,8 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     // Removes what is shown.
     public void Clear()
     {
+        foreach (var timer in snoozed) timer.Stop();
+        snoozed.Clear();
         shown.Clear();
         try
         {
@@ -209,11 +229,13 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         toast.Activated += (_, e) =>
         {
             // The Dismiss button of Windows comes as a click, too.
-            var isClick = (e as ToastActivatedEventArgs)?.Arguments != "dismiss";
+            var action = (e as ToastActivatedEventArgs)?.Arguments;
             queue.TryEnqueue(() =>
             {
+                if (!shown.TryGetValue(tag, out var current) || !ReferenceEquals(current, toast)) return;
                 shown.Remove(tag);
-                if (isClick) Opened?.Invoke(reminder.Target);
+                if (action == "snooze") Snooze(reminder);
+                else if (action != "dismiss") Opened?.Invoke(reminder.Target);
             });
         };
         shown[tag] = toast;
@@ -227,6 +249,19 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         }
     }
 
+    private void Snooze(Reminder reminder)
+    {
+        var timer = queue.CreateTimer();
+        timer.IsRepeating = false;
+        timer.Interval = TimeSpan.FromMinutes(SnoozeMinutes);
+        timer.Tick += (_, _) =>
+        {
+            if (snoozed.Remove(timer) && IsOn && !isStopped && !IsBlocked) Show(reminder);
+        };
+        snoozed.Add(timer);
+        timer.Start();
+    }
+
     // With a button of its own it stays until the user dismisses it, and not for a few seconds only.
     private static XmlDocument Content(string title, string text)
     {
@@ -235,7 +270,10 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
             $"""
             <toast scenario="reminder" launch="open">
               <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual>
-              <actions><action activationType="system" arguments="dismiss" content=""/></actions>
+              <actions>
+                <action activationType="foreground" arguments="snooze" content="Snooze"/>
+                <action activationType="system" arguments="dismiss" content=""/>
+              </actions>
             </toast>
             """);
         return content;
