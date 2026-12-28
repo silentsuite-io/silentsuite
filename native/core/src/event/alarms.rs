@@ -16,7 +16,11 @@ pub(crate) enum Alarm {
     /// It rings once, also for a series.
     At(i64),
     /// Before or after each occurrence.
-    From { is_end: bool, offset: i64 },
+    From {
+        is_end: bool,
+        offset: i64,
+        local_clock: bool,
+    },
 }
 
 /// An alarm at the time it rings.
@@ -34,7 +38,10 @@ impl Alarm {
     /// Those that show something and whose time can be read.
     fn read_all(component: &Component, is_task: bool) -> Vec<Self> {
         let alarms = component.inner("VALARM").into_iter();
+        // Each trigger requires a separate expansion. Keep the full stored
+        // document but use the same scheduling bound as the web app.
         alarms
+            .take(16)
             .filter_map(|alarm| Self::read(&alarm, is_task))
             .collect()
     }
@@ -71,6 +78,7 @@ impl Alarm {
         Some(Self::From {
             is_end: related.as_deref() == Some("END"),
             offset: read_offset(trigger.value)?,
+            local_clock: !is_task && parameter("X-SILENTSUITE-LOCAL").as_deref() == Some("TRUE"),
         })
     }
 }
@@ -98,7 +106,7 @@ fn read_utc(text: &str) -> Option<i64> {
 }
 
 /// Of a duration with its sign, in milliseconds. A day has 24 hours here.
-fn read_offset(text: &str) -> Option<i64> {
+pub(super) fn read_offset(text: &str) -> Option<i64> {
     let text = text.to_ascii_uppercase();
     let (sign, text) = match text.strip_prefix('-') {
         Some(text) => (-1, text),
@@ -219,7 +227,7 @@ pub(crate) fn rings<'a>(
     }
     let by_the_clock = after.by_the_clock(host);
     for (index, alarm) in alarms.iter().enumerate() {
-        let (is_end, offset) = match *alarm {
+        let (is_end, offset, local_clock) = match *alarm {
             Alarm::At(at) => {
                 if after.at < at && at <= until {
                     let near = |event: &'a Event| {
@@ -235,20 +243,33 @@ pub(crate) fn rings<'a>(
                 }
                 continue;
             }
-            Alarm::From { is_end, offset } => (is_end, offset),
+            Alarm::From {
+                is_end,
+                offset,
+                local_clock,
+            } => (is_end, offset, local_clock),
         };
         let Some(event) = event else {
             continue;
         };
-        let range = after.at.min(by_the_clock) - offset..until - offset + 1;
+        let local = local_clock && event.all_day && !is_end;
+        // An elapsed offset alone could miss the date entirely when the
+        // clocks change inside a narrow reminder window.
+        let margin = if local { 2 * DAY_MS } else { 0 };
+        let range = after.at.min(by_the_clock) - offset - margin..until - offset + margin + 1;
         if range.is_empty() || range.start < -MAX_MS || range.end > MAX_MS {
             continue;
         }
         let anchor = |start: i64, end: i64| if is_end { end } else { start };
         let is_wanted = |start: i64, end: i64| range.contains(&anchor(start, end));
         for occurrence in event.occurrences(&range, host, is_wanted) {
-            let at = anchor(occurrence.start, occurrence.end) + offset;
-            let after = if occurrence.event.is_by_the_clock(is_end) {
+            let at = if local {
+                let wall = wall_time_in_zone(host, occurrence.start);
+                wall_time_to_instant(host, wall.div_euclid(DAY_MS) * DAY_MS + offset)
+            } else {
+                anchor(occurrence.start, occurrence.end) + offset
+            };
+            let after = if local || occurrence.event.is_by_the_clock(is_end) {
                 by_the_clock
             } else {
                 after.at
@@ -304,5 +325,54 @@ impl Shown<'_> {
             at: time_of(wall_time_in_zone(zone, at)),
             zone: Some(zone_name.to_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_sixteen_alarm_slots_are_scheduled() {
+        let alarm = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
+        let content = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20260308T140000Z\r\n\
+             {}END:VEVENT\r\nEND:VCALENDAR\r\n",
+            alarm.repeat(20)
+        );
+        let event = Event::read(&content).unwrap();
+        assert_eq!(event.alarms.len(), 16);
+        let document = crate::ical::Document::read(&content, "VEVENT").unwrap();
+        assert_eq!(document.main().inner("VALARM").len(), 20);
+    }
+
+    #[test]
+    fn chosen_hours_follow_the_clock_but_imported_durations_stay_elapsed() {
+        let host = TimeZone::get("America/New_York").unwrap();
+        for (day, offset, expected) in [
+            ("20260308", "PT9H", "20260308T130000Z"),
+            ("20261101", "PT9H", "20261101T140000Z"),
+            ("20260311", "-PT159H", "20260304T140000Z"),
+            ("20261104", "-PT159H", "20261028T130000Z"),
+        ] {
+            for rule in ["", "RRULE:FREQ=DAILY;COUNT=3\r\n"] {
+                let trigger = format!("TRIGGER;X-SILENTSUITE-LOCAL=TRUE:{offset}");
+                check(&host, day, rule, &trigger, expected);
+            }
+        }
+        check(&host, "20260308", "", "TRIGGER:PT9H", "20260308T140000Z");
+    }
+
+    fn check(host: &TimeZone, day: &str, rule: &str, trigger: &str, expected: &str) {
+        let content = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;VALUE=DATE:{day}\r\n\
+             {rule}BEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let event = Event::read(&content).unwrap();
+        let at = read_utc(expected).unwrap();
+        let after = Mark::new(at - 1000, host);
+        let found = rings(&event.alarms, Some(&event), after, at + 1000, host);
+        assert_eq!(found.len(), 1, "{day} {rule} {trigger}");
+        assert_eq!(found[0].at, at);
     }
 }

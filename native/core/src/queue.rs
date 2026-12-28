@@ -226,6 +226,9 @@ fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
         return Some(Folded::Into(Box::new(both)));
     }
     let mut draft = newer.draft.clone()?;
+    if draft.labels.is_none() {
+        draft.labels = older.draft.as_ref().and_then(|d| d.labels.clone());
+    }
     if newer.scope != EditScope::AllOccurrences || newer.items.len() > 1 {
         return None;
     }
@@ -430,8 +433,14 @@ impl Queue {
     /// What it is based on is gone or cannot be read.
     fn lose_base(&mut self, id: u32) {
         let older = self.get(id).and_then(|change| self.get(change.after?));
+        let labels = older.and_then(|c| c.draft.as_ref()?.labels.clone());
         let older = older.map(|older| older.origins.clone());
         if let Some(change) = self.edit(id) {
+            if let Some(draft) = &mut change.draft {
+                if draft.labels.is_none() {
+                    draft.labels = labels;
+                }
+            }
             if change.items.first().is_some_and(|item| item.base.is_some()) {
                 // It failed with the older one, so this is the base of that. One step is enough: only
                 // contacts have origins, and their edits go into one that was not sent, so that at
