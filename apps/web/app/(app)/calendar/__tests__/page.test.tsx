@@ -278,8 +278,8 @@ describe('CalendarPage calendar visibility', () => {
     storeMock.calendarState.events.push({ id: 'other-event', title: 'Other event', calendarId: 'other' } as CalendarEvent)
     try {
       renderWithIntl(<CalendarPage />)
-      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
-      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
+      fireEvent.change(picker, { target: { value: 'custom:Sprint' } })
       const agenda = screen.getByTestId('mobile-agenda')
       expect(agenda).toHaveAttribute('data-mode', '14')
       expect(agenda).toHaveTextContent('Visible event')
@@ -287,7 +287,8 @@ describe('CalendarPage calendar visibility', () => {
       expect(agenda).not.toHaveTextContent('Other event')
       fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[1]!)
       expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date('2026-06-15T12:00:00Z'))
-      fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+      expect(screen.queryByRole('button', { name: 'Agenda' })).toBeNull()
+      fireEvent.change(picker, { target: { value: 'agenda' } })
       expect(screen.getByTestId('mobile-agenda')).toHaveTextContent('Other event')
     } finally {
       sessionStorage.removeItem('silentsuite-calendar-views')
@@ -305,8 +306,8 @@ describe('CalendarPage calendar visibility', () => {
     }))
     try {
       renderWithIntl(<CalendarPage />)
-      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
-      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
+      fireEvent.change(picker, { target: { value: 'custom:Sprint' } })
       expect(screen.getAllByRole('button', { name: /Visible event/ })).toHaveLength(2)
       expect(screen.queryByText('Hidden event')).not.toBeInTheDocument()
       expect(screen.getByText('The calendars in this view are hidden or no longer available.')).toBeVisible()
