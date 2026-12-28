@@ -27,20 +27,38 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
-        func checkCalendar(gridTop: CGFloat, week: Bool) {
+        func takePicker(width: Int) {
+            app.buttons["page-title"].click()
+            let december = app.buttons["calendar-month-12"]
+            XCTAssertTrue(december.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(december.frame))
+            take("calendar-picker", width: width)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(december.waitForNonExistence(timeout: 5))
+        }
+        func checkCalendar(week: Bool) {
             // The picture job crops to the bottom 800 points. Search is 38 high with 12 below it.
             let search = app.textFields["search"].frame
-            XCTAssertEqual(search.midY + 19 + 12 - (window.frame.maxY - 800), gridTop, accuracy: 3)
-            let title = app.staticTexts["page-title"].frame
+            let switcher = app.buttons["Week"].frame
+            let gridTop = search.midY + 19 + 12 - (window.frame.maxY - 800)
+            let title = app.buttons["page-title"].frame
             let today = app.buttons["Today"].frame
             XCTAssertEqual(title.midY, today.midY, accuracy: 3)
+            XCTAssertEqual(today.height, 40, accuracy: 2)
+            XCTAssertEqual(switcher.height, 40, accuracy: 2)
+            if window.frame.width < 900 {
+                XCTAssertGreaterThan(switcher.minY, today.maxY)
+                XCTAssertEqual(search.midY - switcher.maxY, 32, accuracy: 3)
+            } else {
+                XCTAssertEqual(gridTop, 168, accuracy: 3)
+            }
             if week {
                 // Monday's 09:30 appointment starts just inside the first column after the hour labels.
                 let meetings = buttons("Stand-up", in: app).allElementsBoundByIndex
                 guard let first = meetings.min(by: { $0.frame.minX < $1.frame.minX }) else {
                     return XCTFail("Missing Stand-up in Week")
                 }
-                XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 151 : 335, accuracy: 3)
+                XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 150 : 334, accuracy: 3)
                 XCTAssertTrue(first.label.contains("9:30"), first.label)
             }
         }
@@ -54,7 +72,8 @@ final class PictureTests: AppTestCase {
 
         XCTAssertTrue(app.staticTexts["week-number"].exists, app.debugDescription)
         take("calendar-week")
-        checkCalendar(gridTop: 160, week: true)
+        checkCalendar(week: true)
+        takePicker(width: 1280)
         event("Planning", in: app).hover()
         take("calendar-hover-event", keepsPointer: true)
         app.buttons["Today"].hover()
@@ -67,7 +86,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         assertFullMonthRow(app)
         take("calendar-month")
-        checkCalendar(gridTop: 160, week: false)
+        checkCalendar(week: false)
         app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")
         app.buttons["Week"].click()
@@ -268,13 +287,14 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-week-\(theme)-768")
-        checkCalendar(gridTop: 182, week: true)
+        checkCalendar(week: true)
+        takePicker(width: 768)
         app.buttons["Month"].click()
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         assertFullMonthRow(app)
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-month-\(theme)-768")
-        checkCalendar(gridTop: 160, week: false)
+        checkCalendar(week: false)
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["quick-task"].isHittable)

@@ -91,9 +91,9 @@ private struct AgendaCard: View {
             ColorDot(color: event.color, isWaiting: item.waiting, size: 10).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(event.title).line(.sm, .medium).foregroundStyle(Look.foreground)
+                    Text(event.title).paragraph(.sm, .medium).foregroundStyle(Look.foreground)
                     Spacer(minLength: 0)
-                    Text(date).line(.xs).fixedSize()
+                    Text(date).line(.xs, .medium).monospacedDigit().fixedSize()
                 }
                 HStack(spacing: 8) {
                     if let calendar = event.calendar {
@@ -112,7 +112,7 @@ private struct AgendaCard: View {
                 }
                 HStack(spacing: 4) {
                     if !event.isAllDay { Icon(.clock, 12) }
-                    Text(time).line(.xs)
+                    Text(time).line(.xs, .medium).monospacedDigit()
                     if let ownTime { Text(ownTime).line(.px10, .medium).padding(.horizontal, 4) }
                 }
                 if !item.location.isEmpty {
@@ -136,8 +136,9 @@ private struct AgendaCard: View {
             }
         }
         .foregroundStyle(Look.muted)
-        .padding(12)
-        .panel(Look.surface, line: hovered ? Look.primary : Look.border, radius: 8)
+        .padding(14)
+        .frame(minHeight: 48)
+        .panel(Look.surface, line: hovered ? Look.primary : Look.border, radius: 12)
         .onHover { hovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)

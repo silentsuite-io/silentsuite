@@ -50,6 +50,7 @@ struct WebButton: ButtonStyle {
     /// As at the head of a page.
     var isSmall = false
     var radius = Look.Radius.lg
+    var calendar = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -57,10 +58,10 @@ struct WebButton: ButtonStyle {
             configuration.label
                 .line(.sm, .medium)
                 .foregroundStyle(isFilled ? .white : Look.foreground)
-                .padding(.horizontal, isSmall ? 12 : 16)
+                .padding(.horizontal, calendar ? (kind == .outline ? 15 : 14) : isSmall ? 12 : 16)
                 .padding(.vertical, padding)
                 .panel(fill(isHovered && isEnabled), line: kind == .outline ? Look.border : .clear,
-                       radius: isMarked ? Look.Radius.base : radius)
+                       radius: calendar ? Look.Radius.xl : isMarked ? Look.Radius.base : radius)
         }
         .focusMark(gap: 2, color: Look.focusRing)
         .opacity(isEnabled ? 1 : 0.5)
@@ -69,7 +70,7 @@ struct WebButton: ButtonStyle {
     private var isFilled: Bool { kind == .main || kind == .danger }
 
     /// The line around it is one more on each side.
-    private var padding: CGFloat { (isSmall ? 6 : 8) + (kind == .outline ? 1 : 0) }
+    private var padding: CGFloat { calendar ? 10 : (isSmall ? 6 : 8) + (kind == .outline ? 1 : 0) }
 
     private func fill(_ isHovered: Bool) -> Color {
         switch kind {
@@ -82,7 +83,7 @@ struct WebButton: ButtonStyle {
 
 /// Only an icon. In the bar the pointer fills its square, on the sidebar it makes the icon darker.
 struct IconButton: View {
-    enum Kind { case bar, quiet, tiny }
+    enum Kind { case bar, quiet, tiny, calendar }
     let icon: Lucide
     let name: LocalizedStringResource
     var kind = Kind.bar
@@ -108,9 +109,10 @@ struct IconFace: ButtonStyle {
             configuration.label
                 .foregroundStyle(kind == .bar || isHovered ? Look.foreground : Look.muted)
                 .background(kind != .tiny && isHovered ? Look.surface : .clear,
-                            in: .rect(cornerRadius: isMarked || kind == .tiny ? Look.Radius.base : Look.Radius.md))
+                            in: .rect(cornerRadius: kind == .calendar ? Look.Radius.xl :
+                                isMarked || kind == .tiny ? Look.Radius.base : Look.Radius.md))
         }
-        .focusMark()
+        .focusMark(gap: kind == .calendar ? 2 : 0, color: kind == .calendar ? Look.focusRing : Look.accentLine500)
     }
 }
 
@@ -125,37 +127,40 @@ struct Choice<Value: Hashable>: Identifiable {
 struct Segments<Value: Hashable>: View {
     let choices: [Choice<Value>]
     @Binding var selection: Value
+    var calendar = false
+    private var radius: CGFloat { calendar ? Look.Radius.xl : Look.Radius.lg }
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(choices) { choice in
                 let isActive = choice.value == selection
                 Button { selection = choice.value } label: { Text(choice.title) }
-                    .buttonStyle(SegmentFace(isActive: isActive))
+                    .buttonStyle(SegmentFace(isActive: isActive, calendar: calendar))
                     .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
         .padding(1)
-        .clipShape(.rect(cornerRadius: Look.Radius.lg, style: .circular))
+        .clipShape(.rect(cornerRadius: radius, style: .circular))
         .overlay {
-            RoundedRectangle(cornerRadius: Look.Radius.lg, style: .circular).strokeBorder(Look.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: radius, style: .circular).strokeBorder(Look.border, lineWidth: 1)
         }
     }
 }
 
 private struct SegmentFace: ButtonStyle {
     let isActive: Bool
+    let calendar: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         Face { isHovered, _ in
             configuration.label
                 .line(.sm, .medium)
                 .foregroundStyle(isActive ? .white : isHovered ? Look.foreground : Look.muted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, calendar ? 14 : 12)
+                .padding(.vertical, calendar ? 10 : 6)
                 .background(isActive ? Look.primaryStrong : configuration.isPressed ? Look.border : Look.surface)
         }
-        .focusMark(gap: -4, color: isActive ? .white : Look.accentLine500)
+        .focusMark(gap: -4, color: isActive ? .white : calendar ? Look.focusRing : Look.accentLine500)
     }
 }
 

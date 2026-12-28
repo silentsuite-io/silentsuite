@@ -6,6 +6,9 @@ struct CalendarWindow: View {
     let model: AppModel
     @Bindable var state: WindowState
     @State private var layers = Layers()
+    @State private var navigationFrame = CGRect.zero
+    @State private var pickingDate = false
+    @FocusState private var titleFocused: Bool
     @FocusState private var skipFocused: Bool
     @FocusState private var contentFocused: Bool
 
@@ -36,7 +39,8 @@ struct CalendarWindow: View {
                     .focusSection()
                     .disabled(editingInPlace)
                 if !editingInPlace { AccessBar(model: model, state: state) }
-                PageTools(model: model, state: state, contentFocused: $contentFocused)
+                PageTools(model: model, state: state, contentFocused: $contentFocused,
+                          titleFocused: $titleFocused, navigationFrame: $navigationFrame, pickingDate: $pickingDate)
                     .disabled(state.editingTaskRow)
                 page
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -52,6 +56,20 @@ struct CalendarWindow: View {
             }
         }
         .background(ScrollBars(page: state.area))
+        .simultaneousGesture(TapGesture().onEnded { pickingDate = false },
+                             including: pickingDate ? .all : .subviews)
+        .overlay(alignment: .topLeading) {
+            if pickingDate {
+                MonthYearPicker(state: state) {
+                    pickingDate = false
+                    titleFocused = true
+                }
+                .offset(x: navigationFrame.maxX - 256, y: navigationFrame.maxY + 8)
+            }
+        }
+        .onChange(of: state.area) { pickingDate = false }
+        .onChange(of: state.mode) { pickingDate = false }
+        .onChange(of: state.editor != nil) { pickingDate = false }
         .layered(layers)
         .navigationTitle("\(String(localized: state.language.text(state.area.title))) | \(AppInfo.name)")
         .task(id: GridRequest(days: state.sixWeeks, zone: state.display.zone)) { await model.show(state.sixWeeks) }
@@ -152,46 +170,39 @@ private struct PageTools: View {
     @Bindable var state: WindowState
 
     var contentFocused: FocusState<Bool>.Binding
+    var titleFocused: FocusState<Bool>.Binding
+    @Binding var navigationFrame: CGRect
+    @Binding var pickingDate: Bool
     @State private var width: CGFloat = 1040
-
-    // A 768-point window leaves 680 points with the sidebar collapsed, 496 with it open.
-    private var inlineDate: Bool { width >= (state.mode == .agenda ? 720 : 620) }
-    private var wrapWeek: Bool { state.mode == .week && inlineDate && width < 760 }
+    @State private var hoveringTitle = false
 
     var body: some View {
         if let new = state.area.newTitle {
             VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    if state.area == .calendar {
-                        steps.fixedSize()
-                        if inlineDate { dateLabel }
-                    } else {
+                if state.area == .calendar {
+                    ToolbarRows(spread: true) {
+                        ToolbarRows {
+                            steps
+                            dateLabel
+                        }
+                        .place($navigationFrame)
+                        HStack(spacing: 8) {
+                            // View > Agenda and Command-3 stay available from both grid modes.
+                            let modes = state.mode == .agenda ? CalendarMode.allCases : [.week, .month]
+                            Segments(choices: modes.map { Choice(value: $0, title: state.language.text($0.title)) },
+                                     selection: $state.mode, calendar: true)
+                            if model.canCreate { addButton(new) }
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
                         Text(state.language.text(state.area.title))
                             .line(.lg, .semibold)
                             .foregroundStyle(Look.foreground)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("page-title")
-                    }
-                    Spacer(minLength: 0)
-                    if state.area == .calendar {
-                        // View > Agenda and Command-3 stay available from both grid modes.
-                        let modes = state.mode == .agenda ? CalendarMode.allCases : [.week, .month]
-                        Segments(choices: modes.map { Choice(value: $0, title: state.language.text($0.title)) }, selection: $state.mode)
-                            .fixedSize()
-                    }
-                    if state.area != .calendar || model.canCreate {
-                        Button { state.createNew() } label: {
-                            HStack(spacing: 6) {
-                                Icon(.plus, 16)
-                                if state.area == .tasks { Text("New task") }
-                                else if state.area != .calendar { Text(new) }
-                                else if width >= 880 { Text("New event") }
-                            }
-                        }
-                        .buttonStyle(WebButton(kind: .main, isSmall: true))
-                        .accessibilityLabel(Text(new))
-                        .disabled(!state.canCreateNew(model))
-                        .fixedSize()
+                        Spacer(minLength: 0)
+                        addButton(new)
                     }
                 }
                 if state.area == .tasks {
@@ -199,12 +210,6 @@ private struct PageTools: View {
                 } else if state.area != .calendar {
                     SearchField(text: $state.search, requests: state.searchRequests)
                 } else {
-                    if !inlineDate {
-                        HStack(spacing: 8) {
-                            dateLabel
-                            Spacer(minLength: 0)
-                        }
-                    }
                     VStack(alignment: .leading, spacing: 8) {
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")
                             .disabled(model.isLocked)
@@ -226,23 +231,45 @@ private struct PageTools: View {
         }
     }
 
+    private func addButton(_ new: LocalizedStringResource) -> some View {
+        let calendar = state.area == .calendar
+        let sidebar = state.isCollapsed ? Look.Layout.sidebarCollapsed : Look.Layout.sidebarExpanded
+        return Button { state.createNew() } label: {
+            HStack(spacing: 6) {
+                Icon(.plus, 16)
+                if state.area == .tasks { Text("New task") }
+                else if !calendar { Text(new) }
+                else if width + sidebar + 2 * Look.Layout.contentPadding >= 1024 { Text("New event") }
+            }
+        }
+        .buttonStyle(WebButton(kind: .main, isSmall: true, calendar: calendar))
+        .accessibilityLabel(Text(new))
+        .disabled(!state.canCreateNew(model))
+        .fixedSize()
+    }
+
     @ViewBuilder private var dateLabel: some View {
-        Text(state.title)
-            // A week crossing New Year can need both years and a third line.
-            .lineLimit(wrapWeek ? nil : 1)
-            .paragraph(.lg, .semibold)
-            .frame(width: wrapWeek ? 142 : nil, alignment: .leading)
-            .frame(minHeight: TextSize.lg.height * (wrapWeek ? 2 : 1), alignment: .leading)
-            .foregroundStyle(Look.foreground)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("page-title")
-            .help(state.title)
-            .layoutPriority(1)
+        let open = pickingDate
+        Button { pickingDate = !open } label: {
+            HStack(spacing: 6) {
+                Text(state.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
+                Icon(pickingDate ? .chevronUp : .chevronDown, 16).foregroundStyle(Look.muted)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 40)
+            .background(hoveringTitle ? Look.surface : .clear, in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+            .focusMark(gap: 2, color: Look.focusRing)
+        }
+        .buttonStyle(Bare())
+        .focused(titleFocused)
+        .onHover { hoveringTitle = $0 }
+        .accessibilityLabel(state.title)
+        .accessibilityIdentifier("page-title")
+        .help(state.title)
         if state.mode == .week {
             Text("Week \(state.weekNumber)")
-                .lineLimit(wrapWeek ? 2 : 1)
-                .paragraph(.xs, .medium)
-                .frame(width: wrapWeek ? 36 : nil)
+                .line(.xs, .medium)
                 .foregroundStyle(Look.muted)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
@@ -261,9 +288,9 @@ private struct PageTools: View {
         HStack(spacing: 8) {
             Button(state.language.string("Today")) { state.date = state.display.today }
                 .focused(contentFocused)
-                .buttonStyle(WebButton(isSmall: true, radius: Look.Radius.md))
-            IconButton(icon: .chevronLeft, name: "Previous", kind: .quiet, size: 20) { state.move(by: -1) }
-            IconButton(icon: .chevronRight, name: "Next", kind: .quiet, size: 20) { state.move(by: 1) }
+                .buttonStyle(WebButton(isSmall: true, calendar: true))
+            IconButton(icon: .chevronLeft, name: "Previous", kind: .calendar, size: 20, box: 40) { state.move(by: -1) }
+            IconButton(icon: .chevronRight, name: "Next", kind: .calendar, size: 20, box: 40) { state.move(by: 1) }
         }
     }
 }
@@ -404,5 +431,153 @@ private struct EventResult: View {
         .onHover { hovered = $0 }
         .accessibilityLabel(event.title + ", " + detail)
         .accessibilityIdentifier("event-result")
+    }
+}
+
+/// Wrap the navigation controls first, then move the view switcher and Add together.
+/// Keep the same button instances as a new date changes the title's width and focus.
+private struct ToolbarRows: Layout {
+    var spread = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(for: subviews, width: proposal.width ?? .infinity)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? frames.map(\.maxX).max() ?? 0
+        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(for: subviews, width: bounds.width)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(for views: Subviews, width: CGFloat) -> [CGRect] {
+        let sizes = views.map { view in
+            let ideal = view.sizeThatFits(.unspecified)
+            return ideal.width > width ? view.sizeThatFits(.init(width: width, height: nil)) : ideal
+        }
+        var frames: [CGRect] = []
+        var y: CGFloat = 0
+        var start = 0
+        while start < sizes.count {
+            var end = start + 1
+            var length = sizes[start].width
+            var height = sizes[start].height
+            while end < sizes.count, length + 8 + sizes[end].width <= width {
+                length += 8 + sizes[end].width
+                height = max(height, sizes[end].height)
+                end += 1
+            }
+            var x: CGFloat = 0
+            for index in start..<end {
+                let size = sizes[index]
+                if spread && index > start && width.isFinite { x = width - size.width }
+                frames.append(CGRect(x: x, y: y + (height - size.height) / 2, width: size.width, height: size.height))
+                x += size.width + 8
+            }
+            y += height + 8
+            start = end
+        }
+        return frames
+    }
+}
+
+private struct MonthYearPicker: View {
+    let state: WindowState
+    let close: () -> Void
+    @State private var hovered: Int?
+    @FocusState private var focused: Int?
+    @State private var keys: Any?
+
+    var body: some View {
+        let calendar = pickerCalendar
+        let year = calendar.component(.year, from: state.date)
+        let month = calendar.component(.month, from: state.date)
+        VStack(spacing: 12) {
+            Menu {
+                ForEach((year - 10)...(year + 10), id: \.self) { value in
+                    Button(String(value)) { select(value, month) }
+                }
+            } label: {
+                HStack {
+                    Text(String(year)).line(.sm, .medium)
+                    Spacer()
+                    Icon(.chevronDown, 16)
+                }
+                .foregroundStyle(Look.foreground)
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .panel(Look.background, radius: 12)
+                .focusMark(color: Look.focusRing)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(Bare())
+            .accessibilityLabel(Text(state.language.text("Year")))
+            .accessibilityValue(String(year))
+            .accessibilityIdentifier("calendar-year")
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<4, id: \.self) { row in
+                    GridRow {
+                        ForEach(1...3, id: \.self) { column in
+                            let number = row * 3 + column
+                            monthButton(number, year: year, selected: month == number)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .frame(width: 256)
+        .panel(Look.surface, radius: 16, shadows: Look.Shadows.xl)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.title)
+        .onAppear {
+            focused = month
+            // Escape still closes the picker after Tab has moved past the last month.
+            let window = NSApp.keyWindow
+            keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, event.window === window else { return event }
+                close()
+                return nil
+            }
+        }
+        .onDisappear { keys.map(NSEvent.removeMonitor) }
+    }
+
+    private var pickerCalendar: SystemCalendar {
+        var calendar = SystemCalendar(identifier: .gregorian)
+        calendar.locale = state.language.locale
+        return calendar
+    }
+
+    private func monthButton(_ number: Int, year: Int, selected: Bool) -> some View {
+        let name = pickerCalendar.standaloneMonthSymbols[number - 1]
+        return Button {
+            select(year, number)
+            close()
+        } label: {
+            Text(String(name.prefix(3)))
+                .line(.xs, .medium)
+                .foregroundStyle(selected ? .white : Look.foreground)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(selected ? Look.primaryStrong : hovered == number ? Look.background : .clear,
+                            in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+                .focusMark(color: Look.focusRing)
+        }
+        .buttonStyle(Bare())
+        .focused($focused, equals: number)
+        .onHover { hovered = $0 ? number : nil }
+        .accessibilityLabel(name)
+        .accessibilityIdentifier("calendar-month-\(number)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func select(_ year: Int, _ month: Int) {
+        if let date = pickerCalendar.date(from: DateComponents(year: year, month: month, day: 1)) {
+            state.date = date
+        }
     }
 }

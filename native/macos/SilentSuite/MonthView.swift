@@ -27,7 +27,7 @@ struct MonthView: View {
                         .frame(height: max(week.height, share))
                         .overlay {
                             EventBars(bars: week.bars, state: state, days: week.days, month: true)
-                                .padding(.top, week.first ? 58.5 : 42)
+                                .padding(.top, week.first ? 56.5 : 40)
                         }
                     }
                 }
@@ -67,8 +67,7 @@ private struct MonthWeek: Identifiable {
         let rows = (shown.map(\.row).max() ?? -1) + 1
         let header: CGFloat = first ? 56.5 : 40
         let footer: CGFloat = hidden.contains(where: { $0 > 0 }) ? 31 : 1
-        let longRows = Set(shown.filter { $0.first != $0.last }.map(\.row))
-        height = max(91, header + CGFloat(rows * 28 + longRows.count) + footer)
+        height = max(104, header + CGFloat(rows * 26) + footer)
     }
 }
 
@@ -79,6 +78,7 @@ private struct MonthCell: View {
     let hidden: Int
     @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
+    @State private var hoveringMore = false
 
     var body: some View {
         let today = state.isToday(day)
@@ -86,14 +86,17 @@ private struct MonthCell: View {
             if first {
                 Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
                     .line(.px11)
-                    .foregroundStyle(GridLook.day)
+                    .foregroundStyle(Look.muted)
                     .accessibilityHidden(true)
             }
             Text(day, format: .dateTime.day())
-                .inter(.xs)
+                .font(Inter.font(12.8, today ? .bold : .normal))
                 .foregroundStyle(today ? Color.white : Look.muted)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
                 .background(today ? GridLook.today : .clear, in: .circle)
+                .overlay {
+                    if today { Circle().strokeBorder(Look.primary.opacity(0.22), lineWidth: 2).padding(-2) }
+                }
                 .accessibilityIdentifier(today ? "month-today" : "month-day")
                 .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .accessibilityAddTraits(.isHeader)
@@ -101,17 +104,21 @@ private struct MonthCell: View {
             if hidden > 0 {
                 Button(action: open) {
                     Text(hidden == 1 ? "+ 1 event" : "+ \(hidden) events")
-                        .line(.xs)
-                        .foregroundStyle(Look.muted)
+                        .line(.px11, .semibold)
+                        .foregroundStyle(Look.primaryText)
+                        .padding(.horizontal, 6)
                         .frame(height: 26)
+                        .background(hoveringMore ? Look.surface : .clear, in: .rect(cornerRadius: 6))
+                        .focusMark(gap: 1, color: Look.focusRing)
                 }
-                .buttonStyle(.plain)
-                .focusMark()
+                .buttonStyle(Bare())
+                .onHover { hoveringMore = $0 }
                 .accessibilityLabel("Show week, \(hidden) more events")
-                .padding(.top, 119)
+                .padding(.top, 109)
             }
         }
-        .padding(.top, 9)
+        .padding(.top, 7)
+        .opacity(SystemCalendar.current.isDate(day, equalTo: state.date, toGranularity: .month) ? 1 : 0.42)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
         .overlay { Rectangle().strokeBorder(GridLook.frame(scheme)) }

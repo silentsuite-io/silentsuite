@@ -34,6 +34,53 @@ final class CalendarTests: AppTestCase {
         assertFullMonthRow(app)
     }
 
+    func testMonthYearPicker() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchArguments = ["--demo", "--narrow-window"]
+        app.launch()
+        let title = app.buttons["page-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 30))
+        func assertFirstDay(_ month: String) {
+            let headings = app.descendants(matching: .any).matching(identifier: "week-day").allElementsBoundByIndex
+            let dates = headings.map { $0.label + " " + ($0.value as? String ?? "") }
+            XCTAssertTrue(dates.contains { $0.contains(month + " 1, 2027") || $0.contains(" 1 " + month + " 2027") },
+                          dates.joined(separator: ", "))
+        }
+        let initial = pageTitle(app)
+        let march = app.buttons["calendar-month-3"]
+        title.click()
+        XCTAssertTrue(march.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(march.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(pageTitle(app), initial)
+
+        // Space reopens the picker only if Escape returned focus to the date title.
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(march.waitForExistence(timeout: 5))
+        app.descendants(matching: .any)["calendar-year"].firstMatch.click()
+        let year = app.menuItems["2027"].firstMatch
+        XCTAssertTrue(year.waitForExistence(timeout: 5))
+        year.click()
+        XCTAssertTrue(pageTitle(app).contains("2027"), pageTitle(app))
+        assertFirstDay("December")
+        XCTAssertTrue(march.isHittable)
+        march.click()
+        XCTAssertTrue(march.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pageTitle(app).contains("March"), pageTitle(app))
+        XCTAssertTrue(pageTitle(app).contains("2027"), pageTitle(app))
+        assertFirstDay("March")
+        XCTAssertTrue(app.staticTexts["week-number"].exists)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(march.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["Month"].click()
+        XCTAssertEqual(pageTitle(app), "March 2027")
+        app.buttons["Today"].click()
+        XCTAssertEqual(pageTitle(app), "December 2026")
+    }
+
     func testWeekNavigationAndSlot() {
         continueAfterFailure = false
         let app = XCUIApplication()
