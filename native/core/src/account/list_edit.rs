@@ -68,6 +68,17 @@ impl RealAccount {
             });
         }
         let result = match edit {
+            ListEdit::FirstNotebook(session, name) => {
+                if lock(&self.view).session != session {
+                    return Err(CoreError::SessionEnded);
+                }
+                if !open.queue.is_empty() || open.copy.is_unread() {
+                    return Err(CoreError::WaitingChanges {
+                        count: open.queue.count().max(1) as i32,
+                    });
+                }
+                open.first_notebook(&name)
+            }
             ListEdit::Create(kind, name, color) => open.create_list(kind, &name, &color),
             ListEdit::Change(id, revision, name, color) => {
                 self.change_list(id, &revision, name.as_deref(), color.as_deref())?
@@ -104,6 +115,43 @@ impl RealAccount {
 }
 
 impl Open {
+    fn first_notebook(&self, name: &str) -> Attempt<ListOutcome> {
+        // A previous create may have reached the server without an answer.
+        // Never infer absence from the device cache or an incomplete page.
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let mut token: Option<String> = None;
+        for _ in 0..MOST_COLLECTION_PAGES {
+            let options = FetchOptions::new().stoken(token.as_deref());
+            let page = manager
+                .list_multi([Kind::Note.collection_type()].into_iter(), Some(&options))
+                .map_err(|e| self.failure(&e))?;
+            self.admit(page.data())?;
+            for root in page.data() {
+                if !matches!(root.verify(), Ok(true)) || kind_of(root) != Some(Kind::Note) {
+                    return Err(Failure::Other);
+                }
+                if !root.is_deleted() {
+                    return Ok(ListOutcome {
+                        id: root.uid().to_owned(),
+                        status: ListStatus::Done,
+                    });
+                }
+            }
+            if page.done() {
+                return self.create_list(ListKind::Note, name, crate::lists::NOTEBOOK_COLOR);
+            }
+            let next = page.stoken().map(str::to_owned);
+            if next.is_none() || next == token {
+                return Err(Failure::Other);
+            }
+            token = next;
+        }
+        Err(Failure::Other)
+    }
+
     fn create_list(&self, kind: ListKind, name: &str, color: &str) -> Attempt<ListOutcome> {
         let kind = match kind {
             ListKind::Event => Kind::Event,

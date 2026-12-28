@@ -591,6 +591,7 @@ impl FakeAccount {
             self.calendars.truncate(1);
             self.task_lists.truncate(1);
             self.address_books.truncate(1);
+            self.notebooks.clear();
         } else if self.gives_reminders {
             self.ring_later();
         }

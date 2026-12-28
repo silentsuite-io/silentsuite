@@ -1022,3 +1022,44 @@ fn retrying_an_unsent_move_keeps_the_raw_note_and_import_stays_opt_in() {
     assert_eq!(device.other.contents(&to).len(), 1);
     assert!(entries(&account).is_empty());
 }
+
+#[test]
+fn first_notebook_checks_the_server_even_before_the_next_sync() {
+    use crate::lists::ListEdit::FirstNotebook;
+
+    let device = Device::new(false);
+    let mut account = started(&device);
+    let session = lock(&account.view).session.clone();
+    let setup = |name: &str| FirstNotebook(session.clone(), name.to_owned());
+    let first = account.edit_list(setup("Note personali")).unwrap();
+    assert_eq!(first.status, ListStatus::Done);
+    let retry = account.edit_list(setup("Personal Notes")).unwrap();
+    assert_eq!(retry.id, first.id);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let books = lock(&account.view).lists(Kind::Note, "Notes").unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].name, "Note personali");
+    assert_eq!(books[0].color, "#F59E0B");
+}
+
+#[test]
+fn first_notebook_does_not_replace_a_peer_book_or_create_after_a_failed_read() {
+    use crate::lists::ListEdit::FirstNotebook;
+
+    let device = Device::new(false);
+    let mut account = started(&device);
+    let session = lock(&account.view).session.clone();
+    let setup = || FirstNotebook(session.clone(), "Personal Notes".to_owned());
+    device.line.loses.set(Loses::Everything);
+    assert!(account.edit_list(setup()).is_err());
+    drop(account);
+    let mut account = started(&device);
+    let books = lock(&account.view).lists(Kind::Note, "Notes").unwrap();
+    assert!(books.is_empty());
+    let peer = device.other.add_collection(Kind::Note, "Work");
+    assert_eq!(account.edit_list(setup()).unwrap().id, peer);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let books = lock(&account.view).lists(Kind::Note, "Notes").unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].name, "Work");
+}
