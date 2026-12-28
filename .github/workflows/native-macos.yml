@@ -93,9 +93,10 @@ jobs:
         timeout-minutes: 12
         run: |
           # GitHub's image has it switched off, and then macOS neither asks nor shows anything.
+          swift native/macos/test/screen.swift & screen=$!
           launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
           while :; do osascript native/macos/test/allow-notifications.applescript || true; sleep 2; done & allows=$!
-          trap 'kill "$allows"' EXIT
+          trap 'kill "$allows" "$screen"' EXIT
           xcodebuild test-without-building -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
             -destination 'platform=macOS,arch=arm64' -only-testing:SilentSuiteUITests/ReminderTests \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/reminders.xcresult"

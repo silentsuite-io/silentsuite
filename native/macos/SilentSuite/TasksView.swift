@@ -28,6 +28,7 @@ struct TaskTools: View {
             TextField(destination == nil ? "Read-only" : "Add a task...", text: $title)
                 .focused($adding)
                 .field(isFocused: adding)
+                .accessibilityLabel("Add a task")
                 .accessibilityIdentifier("quick-task")
                 .onSubmit(add)
             dueControl
@@ -47,6 +48,7 @@ struct TaskTools: View {
         TextField("Search tasks", text: $state.search)
             .focused($searching)
             .field(isFocused: searching)
+            .accessibilityLabel("Search tasks")
             .accessibilityIdentifier("search")
             .onChange(of: state.searchRequests) { searching = true }
             .onExitCommand { state.search = "" }
@@ -375,6 +377,7 @@ private struct TaskCheck: ToggleStyle {
                     if configuration.isOn { Icon(.check, 12).foregroundStyle(.white) }
                 }
                 .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
                 .focusMark()
         }
         .buttonStyle(Bare())

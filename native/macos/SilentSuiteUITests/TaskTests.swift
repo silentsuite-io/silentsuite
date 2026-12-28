@@ -15,7 +15,7 @@ final class TaskTests: AppTestCase {
         let input = app.textFields["quick-task"]
         let add = app.buttons["Add"]
         XCTAssertFalse(add.isEnabled)
-        type("  Buy flowers  ", into: input)
+        type(" Buy flowers ", into: input)
         app.buttons["quick-due"].click()
         app.buttons["Choose date..."].click()
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
@@ -52,6 +52,9 @@ final class TaskTests: AppTestCase {
         let waiting = app.checkBoxes["unconfirmed refused"]
         XCTAssertTrue(waiting.waitForExistence(timeout: 5))
         XCTAssertFalse(waiting.isEnabled)
+        // The new task is below the fold on shorter screens.
+        type("unconfirmed refused", into: app.textFields["search"])
+        XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
         openTask("unconfirmed refused", in: app)
         XCTAssertFalse(titleField(app).isEnabled)
         XCTAssertFalse(app.buttons["Save"].exists)
