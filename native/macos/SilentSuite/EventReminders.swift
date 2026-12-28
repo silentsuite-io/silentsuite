@@ -194,7 +194,7 @@ struct EventReminders: View {
                 }
                 if enabled {
                     Button { rows.removeAll { $0.id == id } } label: {
-                        Icon(.x, 16).frame(width: 24, height: 24).contentShape(.rect).focusMark()
+                        Icon(.x, 16, label: "Remove reminder \(number)").frame(width: 24, height: 24).contentShape(.rect).focusMark()
                     }
                     .buttonStyle(Bare())
                     .accessibilityLabel("Remove reminder \(number)")

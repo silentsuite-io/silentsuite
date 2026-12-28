@@ -81,14 +81,28 @@ class AppTestCase: XCTestCase {
         field.typeText(text)
     }
 
+    // A sheet may have no hit point of its own. Send the wheel event to a visible
+    // field inside the scroll area so the fixed header cannot intercept it.
+    func scrollEditor(_ sheet: XCUIElement, by delta: CGFloat) {
+        let area = sheet.scrollViews.firstMatch
+        let bounds = area.frame
+        let fields = area.descendants(matching: .any).allElementsBoundByIndex
+        let anchor = fields.first {
+            [.textField, .staticText, .button].contains($0.elementType)
+                && bounds.contains($0.frame) && $0.isHittable
+        }
+        (anchor ?? area).scroll(byDeltaX: 0, deltaY: delta)
+    }
+
     // A zone, weekdays or reminders can put the label controls below the fixed sheet footer.
     func revealEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
         let sheet = app.sheets.firstMatch
         let viewport = sheet.scrollViews.firstMatch.frame
         if !viewport.contains(control.frame) || !control.isHittable {
-            sheet.scroll(byDeltaX: 0, deltaY: viewport.midY - control.frame.midY)
+            scrollEditor(sheet, by: viewport.midY - control.frame.midY)
         }
         XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(viewport.contains(control.frame), "\(control.frame) outside \(viewport)")
     }
 
     func clickEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
@@ -256,7 +270,7 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         let sheet = app.sheets.firstMatch
         let viewport = sheet.scrollViews.firstMatch.frame
-        sheet.scroll(byDeltaX: 0, deltaY: viewport.midY - count.frame.midY)
+        scrollEditor(sheet, by: viewport.midY - count.frame.midY)
         let after = app.radioButtons["After"]
         XCTAssertTrue(after.wait(for: \.isHittable, toEqual: true, timeout: 5))
         let never = app.radioButtons["Never"]

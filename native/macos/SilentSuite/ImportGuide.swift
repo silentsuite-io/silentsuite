@@ -101,7 +101,12 @@ struct ImportGuide: View {
         .frame(maxWidth: 576, alignment: .leading)
         .panel(Look.surface, radius: 12)
         .frame(maxWidth: .infinity)
-        .onChange(of: step, initial: true) { focusStep() }
+        .task(id: step) {
+            // Let the old button leave the key loop before focusing its replacement.
+            await Task.yield()
+            guard !Task.isCancelled, model.importID == nil else { return }
+            focusStep()
+        }
         .onChange(of: model.importID) {
             if model.importID == nil { focusStep() }
         }

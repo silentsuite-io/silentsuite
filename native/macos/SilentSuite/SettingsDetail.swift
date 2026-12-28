@@ -145,7 +145,7 @@ struct SettingsDetail: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: guiding) {
-            guideFocused = !guiding && KeyUse.shared.isOn
+            if !guiding && KeyUse.shared.isOn { guideFocused = true }
         }
     }
 

@@ -989,7 +989,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertLessThan(sheet.buttons["Cancel"].frame.maxY, title.frame.minY)
         XCTAssertTrue(app.textFields["label"].isHittable)
         XCTAssertTrue(app.textFields["location"].isHittable)
-        sheet.scroll(byDeltaX: 0, deltaY: -1200)
+        scrollEditor(sheet, by: -1200)
         XCTAssertTrue(app.buttons["add-reminder"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(save.isHittable)
         app.typeKey(.escape, modifierFlags: [])

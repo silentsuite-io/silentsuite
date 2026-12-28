@@ -318,6 +318,13 @@ final class KeyboardTests: AppTestCase {
             app.typeKey("n", modifierFlags: .command)
             XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
             problems += try look(through: place, of: app)
+            // Escape dismisses an open suggestion list before it closes the editor.
+            let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'")).firstMatch
+            if suggestions.exists {
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(suggestions.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(titleField(app).exists)
+            }
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         }

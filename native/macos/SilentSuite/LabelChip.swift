@@ -26,7 +26,7 @@ struct LabelChip: View {
                     Button {
                         selection = Selection(owner: choices, current: style.background)
                     } label: {
-                        Icon(.palette, 12).frame(width: 20, height: 20).contentShape(.rect).focusMark()
+                        Icon(.palette, 12, label: "Change color for \(label)").frame(width: 20, height: 20).contentShape(.rect).focusMark()
                     }
                     .buttonStyle(Bare())
                     .accessibilityLabel("Change color for \(label)")
@@ -46,7 +46,7 @@ struct LabelChip: View {
                     }
                 }
                 Button(action: remove) {
-                    Icon(.x, 12).frame(width: 20, height: 20).contentShape(.rect).focusMark()
+                    Icon(.x, 12, label: "Remove \(label)").frame(width: 20, height: 20).contentShape(.rect).focusMark()
                 }
                 .buttonStyle(Bare())
                 .accessibilityLabel("Remove \(label)")

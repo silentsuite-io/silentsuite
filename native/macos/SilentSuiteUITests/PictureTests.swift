@@ -126,7 +126,7 @@ final class PictureTests: AppTestCase {
             func centerReminders() {
                 let sheet = app.sheets.firstMatch
                 let delta = sheet.frame.midY - (first.frame.midY + second.frame.midY) / 2
-                sheet.scroll(byDeltaX: 0, deltaY: delta)
+                scrollEditor(sheet, by: delta)
                 XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
             }
