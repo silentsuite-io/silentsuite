@@ -31,7 +31,9 @@ internal fun readGuideTasks(reader: Reader, missingUid: (String) -> String): Lis
     val isCalendar = calendar.all { input.read().toChar().equals(it, ignoreCase = true) } &&
         input.read().toChar() in "\r\n"
     input.reset()
-    if (isCalendar) return Task.tasksFromReader(input, missingUid)
+    // The iCalendar preprocessor rewinds after scanning the whole file. The short
+    // header mark on the buffered reader expires on refill, even for small files.
+    if (isCalendar) return Task.tasksFromReader(input.readText().reader(), missingUid)
 
     val header = input.csvRecord()?.map { it.trim().uppercase() } ?: invalidCsv()
     if ("TYPE" !in header || "CONTENT" !in header || header.distinct().size != header.size) invalidCsv()
