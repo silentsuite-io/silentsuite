@@ -267,6 +267,9 @@ class MtlsRuntimeTest {
             return done
         }
         choose("Allowed device")
+        // Android's permission question would cover the home, which hands over nothing while it is behind it.
+        check(AccountSettings.writeVerified(AccountManager.get(context), Account(row.name, row.type),
+            AccountSettings.KEY_LIMITED_INTEGRATIONS, "true"))
         WebAppActivity.assetsOverride = instrumentation.context.assets
         try {
             assertFalse("off by default", setHome(true))
