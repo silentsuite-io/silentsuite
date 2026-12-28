@@ -151,16 +151,19 @@ final class Reminders {
             guard let self, !Task.isCancelled, self.isOn else { return }
             self.postponed[id] = nil
             let generic = info["task"] == nil ? String(localized: "Event") : String(localized: "Task due")
-            self.deliver(id: id, title: self.showsTitles ? title : generic, body: body, info: info)
+            // With titles hidden the heading may already be “Event at 10:00” and the body empty.
+            let keepHeading = self.showsTitles || info["generic"] == "1"
+            self.deliver(id: id, title: keepHeading ? title : generic, body: body, info: info)
         }
     }
 
     private func show(_ reminder: Reminder) {
         let (title, body) = words(for: reminder)
-        let info: [String: String] = switch reminder.target {
+        var info: [String: String] = switch reminder.target {
         case .forEvent(let id): ["event": id]
         case .forTask(let id): ["task": id]
         }
+        if !showsTitles || reminder.title.isEmpty { info["generic"] = "1" }
         deliver(id: reminder.id, title: title, body: body, info: info)
     }
 

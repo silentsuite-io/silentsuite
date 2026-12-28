@@ -91,8 +91,8 @@ struct SignInView: View {
                         if !needsCode {
                             HStack(spacing: 4) {
                                 Text("Don't have an account?").line(.sm).foregroundStyle(Look.muted)
-                                Link("Sign up", destination: Self.signup)
-                                    .buttonStyle(Bare()).focusMark()
+                                Link(destination: Self.signup) { Text("Sign up").line(.sm).focusMark() }
+                                    .buttonStyle(Bare())
                                     .foregroundStyle(Look.primaryText)
                                     .accessibilityIdentifier("signup")
                                     .accessibilityValue(Text(verbatim: Self.signup.absoluteString))
@@ -170,9 +170,9 @@ struct SignInView: View {
                     Text("Password").line(.sm, .medium)
                     Spacer()
                     Link(destination: Self.recovery) {
-                        Text("Forgot password?").underline().line(.xs).foregroundStyle(Look.primaryText)
+                        Text("Forgot password?").underline().line(.xs).foregroundStyle(Look.primaryText).focusMark()
                     }
-                    .buttonStyle(Bare()).focusMark()
+                    .buttonStyle(Bare())
                     .accessibilityIdentifier("password-help")
                     .accessibilityValue(Text(verbatim: Self.recovery.absoluteString))
                 }
@@ -247,6 +247,7 @@ struct SignInView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!isComplete)
             .accessibilityLabel("Sign In")
+            .accessibilityInputLabels([Text(isOwnServer ? "Log in to own server" : "Log in"), Text("Sign In")])
             .accessibilityIdentifier("submit")
         }
         .disabled(isBusy || isCovered)
