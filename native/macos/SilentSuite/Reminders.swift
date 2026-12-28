@@ -21,6 +21,10 @@ final class Reminders {
     /// Called when `areShown` may have changed.
     @ObservationIgnored var changed: () -> Void = {}
     private(set) var startsAtLogin = SMAppService.mainApp.status == .enabled
+    var playSound: Bool {
+        didSet { settings.set(playSound, forKey: "reminderSound") }
+    }
+
     var snoozeMinutes: Int {
         didSet { settings.set(snoozeMinutes, forKey: "snoozeMinutes") }
     }
@@ -45,6 +49,7 @@ final class Reminders {
     init(_ client: CoreClient, _ settings: UserDefaults) {
         self.client = client
         self.settings = settings
+        playSound = settings.object(forKey: "reminderSound") as? Bool ?? true
         let minutes = settings.integer(forKey: "snoozeMinutes")
         snoozeMinutes = [10, 60].contains(minutes) ? minutes : 5
         onFor = settings.string(forKey: Self.accountKey)
@@ -134,9 +139,8 @@ final class Reminders {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
-    func snooze(_ request: UNNotificationRequest) {
-        guard isOn, request.content.userInfo["generation"] as? String == generation else { return }
-        let id = request.identifier
+    func snooze(id: String, title: String, body: String, info: [String: String]) {
+        guard isOn, info["generation"] == generation else { return }
         postponed[id]?.cancel()
         let seconds = snoozeMinutes * 60
         postponed[id] = Task { [weak self] in
@@ -144,22 +148,29 @@ final class Reminders {
             guard let self, !Task.isCancelled else { return }
             self.postponed[id] = nil
             guard self.areShown else { return }
-            UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+            self.deliver(id: id, title: title, body: body, info: info)
         }
     }
 
     private func show(_ reminder: Reminder) {
-        let content = UNMutableNotificationContent()
-        (content.title, content.body) = words(for: reminder)
-        content.sound = .default
-        content.categoryIdentifier = "reminder"
-        switch reminder.target {
-        case .forEvent(let id): content.userInfo = ["event": id]
-        case .forTask(let id): content.userInfo = ["task": id]
+        let (title, body) = words(for: reminder)
+        let info: [String: String] = switch reminder.target {
+        case .forEvent(let id): ["event": id]
+        case .forTask(let id): ["task": id]
         }
+        deliver(id: reminder.id, title: title, body: body, info: info)
+    }
+
+    private func deliver(id: String, title: String, body: String, info: [String: String]) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if playSound { content.sound = .default }
+        content.categoryIdentifier = "reminder"
+        content.userInfo = info
         content.userInfo["generation"] = generation
         UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: reminder.id, content: content, trigger: nil))
+            UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     private func words(for reminder: Reminder) -> (String, String) {

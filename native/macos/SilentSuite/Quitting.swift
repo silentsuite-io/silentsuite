@@ -185,7 +185,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     ) {
         let request = response.notification.request
         if response.actionIdentifier == "snooze" {
-            Task { @MainActor in model?.reminders.snooze(request) }
+            let (id, title, body) = (request.identifier, request.content.title, request.content.body)
+            let info = request.content.userInfo as? [String: String] ?? [:]
+            Task { @MainActor in model?.reminders.snooze(id: id, title: title, body: body, info: info) }
             done()
             return
         }
