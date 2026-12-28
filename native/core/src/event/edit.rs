@@ -242,8 +242,15 @@ fn pattern_line(
     form: &Form,
     written: Option<&RepeatRule>,
 ) -> Result<String> {
-    let (RepeatRule::Pattern { frequency: old, .. },
-        RepeatRule::Pattern { frequency, interval, ends }) = (before, after) else {
+    let (
+        RepeatRule::Pattern { frequency: old, .. },
+        RepeatRule::Pattern {
+            frequency,
+            interval,
+            ends,
+        },
+    ) = (before, after)
+    else {
         return Err(invalid("a pattern requires the original rule"));
     };
     if old != frequency || !(1..=999).contains(interval) {
@@ -251,7 +258,8 @@ fn pattern_line(
     }
     let raw = event.rule.as_deref().ok_or_else(damaged)?;
     // A new clock time can put the last occurrence on the other side of UNTIL.
-    let keep_limit = matches!(written, Some(RepeatRule::Pattern { ends: current, .. }) if current == ends);
+    let keep_limit =
+        matches!(written, Some(RepeatRule::Pattern { ends: current, .. }) if current == ends);
     let mut parts = Vec::new();
     for part in raw.split(';') {
         let (key, _) = part.split_once('=').ok_or_else(damaged)?;
@@ -265,7 +273,11 @@ fn pattern_line(
         frequency: *frequency,
         interval: *interval,
         weekdays: Vec::new(),
-        ends: if keep_limit { RepeatEnd::Forever } else { *ends },
+        ends: if keep_limit {
+            RepeatEnd::Forever
+        } else {
+            *ends
+        },
     };
     let written = rule_line(&plain, form)?.ok_or_else(damaged)?;
     parts.extend(written.split(';').skip(1));
@@ -357,7 +369,10 @@ pub(crate) fn create_with_reminder(
     minutes: Option<i32>,
     kept: Option<&str>,
 ) -> Result<String> {
-    if matches!(draft.repeat, RepeatRule::Custom | RepeatRule::Pattern { .. }) {
+    if matches!(
+        draft.repeat,
+        RepeatRule::Custom | RepeatRule::Pattern { .. }
+    ) {
         return Err(invalid("a new event cannot have a custom repeat rule"));
     }
     let form = match &draft.span {
@@ -594,7 +609,10 @@ fn update_all(
     // Older queued drafts used Custom for the patterns we now recognize.
     let mut repeat = draft.repeat.clone();
     if repeat == RepeatRule::Custom {
-        if !matches!(before.repeat, RepeatRule::Custom | RepeatRule::Pattern { .. }) {
+        if !matches!(
+            before.repeat,
+            RepeatRule::Custom | RepeatRule::Pattern { .. }
+        ) {
             return Err(invalid("only a stored rule can be custom"));
         }
         repeat = before.repeat.clone();
@@ -676,8 +694,13 @@ fn update_all(
 
     let ends_on_a_day = matches!(
         repeat,
-        RepeatRule::Every { ends: RepeatEnd::OnDate { .. }, .. }
-            | RepeatRule::Pattern { ends: RepeatEnd::OnDate { .. }, .. }
+        RepeatRule::Every {
+            ends: RepeatEnd::OnDate { .. },
+            ..
+        } | RepeatRule::Pattern {
+            ends: RepeatEnd::OnDate { .. },
+            ..
+        }
     );
     // As long as the rule says what it should, it stays as it was written.
     let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
@@ -685,14 +708,22 @@ fn update_all(
     if is_new_rule {
         let main = document.main_mut();
         if !main.can_replace_value("RRULE") {
-            return Err(unsupported("multiple or parameterized rules cannot be edited"));
+            return Err(unsupported(
+                "multiple or parameterized rules cannot be edited",
+            ));
         }
         if before.repeat == RepeatRule::Custom {
             main.remove("RDATE");
         }
         let line = if matches!(repeat, RepeatRule::Pattern { .. }) {
             let written = written.as_ref().filter(|_| form == old_form);
-            Some(pattern_line(event, &before.repeat, &repeat, &form, written)?)
+            Some(pattern_line(
+                event,
+                &before.repeat,
+                &repeat,
+                &form,
+                written,
+            )?)
         } else {
             let mut line = rule_line(&repeat, &form)?;
             if let (RepeatRule::Pattern { .. } | RepeatRule::Every { .. }, Some(line), Some(raw)) =
@@ -700,7 +731,10 @@ fn update_all(
             {
                 // A new frequency replaces day selectors, not the week start.
                 for part in raw.split(';') {
-                    if part.split_once('=').is_some_and(|(key, _)| key.eq_ignore_ascii_case("WKST")) {
+                    if part
+                        .split_once('=')
+                        .is_some_and(|(key, _)| key.eq_ignore_ascii_case("WKST"))
+                    {
                         line.push(';');
                         line.push_str(part);
                     }
@@ -845,7 +879,8 @@ mod tests {
                 };
                 *interval = 3;
             });
-            assert!(changed.contains(&format!("RRULE:{rule};INTERVAL=3")));
+            let expected = format!("{rule};INTERVAL=3");
+            assert_eq!(Event::read(&changed).unwrap().rule, Some(expected));
             let ended = change_all(&changed, 1, |draft| {
                 let RepeatRule::Pattern { ends, .. } = &mut draft.repeat else {
                     panic!("lost pattern");
@@ -865,10 +900,15 @@ mod tests {
             ("20260615T075959Z", vec![1]),
             ("20260615T080000Z", vec![1, 15]),
         ] {
-            let item = weekly(&format!("FREQ=WEEKLY;WKST=SU;BYDAY=MO;INTERVAL=2;UNTIL={limit}"));
+            let item = weekly(&format!(
+                "FREQ=WEEKLY;WKST=SU;BYDAY=MO;INTERVAL=2;UNTIL={limit}"
+            ));
             for hour in [6, 11, 22] {
                 let edited = change_all(&item, 1, |draft| draft.span = timed(1, hour));
-                assert_eq!(times_of(&edited), days.iter().map(|&day| (day, hour)).collect::<Vec<_>>());
+                assert_eq!(
+                    times_of(&edited),
+                    days.iter().map(|&day| (day, hour)).collect::<Vec<_>>()
+                );
             }
         }
     }
@@ -878,9 +918,15 @@ mod tests {
         let series = weekly("FREQ=WEEKLY;WKST=SU;BYDAY=MO;COUNT=3");
         for day in [2, 8] {
             let edited = change_all(&series, 1, |draft| draft.span = timed(day, 10));
-            assert_eq!(times_of(&edited), [(day, 10), (day + 7, 10), (day + 14, 10)]);
+            assert_eq!(
+                times_of(&edited),
+                [(day, 10), (day + 7, 10), (day + 14, 10)]
+            );
             assert!(edited.contains("WKST=SU"));
-            assert!(matches!(shown(&edited)[0].2.repeat, RepeatRule::Every { .. }));
+            assert!(matches!(
+                shown(&edited)[0].2.repeat,
+                RepeatRule::Every { .. }
+            ));
         }
         let edited = change_all(&series, 1, |draft| {
             if let RepeatRule::Every { interval, .. } = &mut draft.repeat {
@@ -898,8 +944,12 @@ mod tests {
             draft.title = "Old draft".into();
             draft.repeat = RepeatRule::Custom;
         });
-        let Ok(Edited::Content(content, _)) = edited else { panic!("legacy edit failed") };
-        assert!(content.contains("SUMMARY:Old draft"));
+        let Ok(Edited::Content(content, Some(detached))) = edited else {
+            panic!("legacy edit failed")
+        };
+        assert!(detached.contains("SUMMARY:Old draft"));
+        assert!(!detached.contains("RRULE:"));
+        assert!(content.contains("SUMMARY:Daily"));
         assert!(content.contains("RRULE:FREQ=MONTHLY;BYDAY=1MO"));
         for prefix in ["RRULE;X-KEEP=1:", "RRULE:FREQ=WEEKLY\nRRULE:"] {
             let original = item(&series.replace("RRULE:", prefix));

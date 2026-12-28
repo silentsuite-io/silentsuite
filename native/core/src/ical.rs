@@ -246,7 +246,9 @@ impl Component {
     pub(crate) fn can_replace_value(&self, name: &str) -> bool {
         match self.lines_of(name).as_slice() {
             [] => true,
-            [at] => self.0[*at].split_once(':').is_some_and(|(left, _)| left.eq_ignore_ascii_case(name)),
+            [at] => self.0[*at]
+                .split_once(':')
+                .is_some_and(|(left, _)| left.eq_ignore_ascii_case(name)),
             _ => false,
         }
     }
