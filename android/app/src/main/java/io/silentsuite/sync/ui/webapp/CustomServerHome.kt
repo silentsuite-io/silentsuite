@@ -18,11 +18,8 @@ import io.silentsuite.sync.ui.setup.PostLoginSetupState
 
 /** The bundled web home for accounts on the user's own server. */
 internal object CustomServerHome {
-    /**
-     * Off until the transport, private trust and an existing account's first open have passed on a
-     * device in CI. Only a test in a debug build can turn it on before that.
-     */
-    private val compiled = false
+    /** On: the earlier Android screens are gone, so without it an account on its own server has no home. */
+    private val compiled = true
 
     fun enabled(): Boolean = compiled || WebHomeGateOverride.customServers
 

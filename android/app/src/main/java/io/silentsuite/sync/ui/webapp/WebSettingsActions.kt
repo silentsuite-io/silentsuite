@@ -84,17 +84,12 @@ import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.StringReader
-import java.util.UUID
 
 /** All dispatch, confirmation and writes run on the UI thread, including across WebViews. */
 internal class WebSettingsActions(
     private val activity: WebAppActivity,
     private val profile: String,
 ) {
-    private data class WebAttempt(val id: String, val issued: Long, val allowed: () -> Boolean) {
-        fun valid() = clock() - issued < 60_000L && allowed()
-    }
-
     val profileName get() = profile
     private val licenses = WebLicenses(activity)
     private val reminders = ReminderBridge(activity, profile)
@@ -107,9 +102,6 @@ internal class WebSettingsActions(
         ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
     }
 
-    private var webAttempt: WebAttempt? = null
-    private var switchingToWeb = false
-
     private fun notesEditor(row: ExactAccountIdentity): String {
         val account = Account(row.name, row.type)
         return when (AccountSettings.notesEditor(manager, account, row.creationId)) {
@@ -118,10 +110,6 @@ internal class WebSettingsActions(
                 "web" else "transition"
             NotesEditor.UNKNOWN -> "transition"
         }
-    }
-
-    fun invalidateNotesAttempt() {
-        webAttempt = null
     }
 
     /** Commits only while the native store is clean and unused, and [canSwitch] still holds. */
@@ -145,7 +133,7 @@ internal class WebSettingsActions(
      * so the move happens when that run is done. Held text stays in Unsynced Notes.
      */
     private suspend fun startNotesInWebHome(row: ExactAccountIdentity, canSwitch: () -> Boolean): Unit = startingNotes.withLock {
-        fun native() = !switchingToWeb && canSwitch() && notesEditor(row) == "native"
+        fun native() = canSwitch() && notesEditor(row) == "native"
         if (!activity.hasBundledNotes() || !native()) return@withLock
         if (moveNotesToWeb(row, ::native)) io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
         else if (native()) sendWaitingNotes(row)
@@ -571,64 +559,6 @@ internal class WebSettingsActions(
                         open(Intent(Intent.ACTION_VIEW, Uri.parse(BillingManager.BILLING_MANAGE_URL))
                             .addCategory(Intent.CATEGORY_BROWSABLE))
                     }
-                WebSettingsProtocol.Operation.beginNotesHandoff -> {
-                    val target = request.string("owner")
-                    val from = notesEditor(row)
-                    if (switchingToWeb || webAttempt?.valid() == true || target == from || from == "transition" ||
-                        !activity.hasBundledNotes() || !canSwitchNotes()) {
-                        unavailable()
-                        return
-                    }
-                    val message = if (target == "web") R.string.web_notes_confirm_web else R.string.web_notes_confirm_android
-                    confirmAction(R.string.web_notes_confirm_title, activity.getString(message), R.string.web_notes_switch_editor) {
-                        if (!canSwitchNotes() || notesEditor(row) != from || webAttempt?.valid() == true || switchingToWeb) {
-                            unavailable()
-                        } else if (target == "native") {
-                            val attempt = WebAttempt(UUID.randomUUID().toString(), clock(), ::canSwitchNotes)
-                            webAttempt = attempt
-                            complete(JSONObject().put("attemptId", attempt.id), null)
-                        } else {
-                            switchingToWeb = true
-                            activity.lifecycleScope.launch {
-                                try {
-                                    val switched = moveNotesToWeb(row, ::canSwitchNotes)
-                                    io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
-                                    if (allowed()) {
-                                        if (switched || notesEditor(row) == "web") done()
-                                        else complete(null, if (notesEditor(row) == "native")
-                                            WebSettingsProtocol.Error.BLOCKED else WebSettingsProtocol.Error.FAILED)
-                                    }
-                                } finally {
-                                    switchingToWeb = false
-                                }
-                            }
-                        }
-                    }
-                }
-                WebSettingsProtocol.Operation.settleWebNotesHandoff -> {
-                    val attempt = webAttempt
-                    if (attempt == null || attempt.id != request.string("attemptId")) {
-                        complete(null, WebSettingsProtocol.Error.STALE)
-                        return
-                    }
-                    webAttempt = null
-                    if (!attempt.valid() || notesEditor(row) != "web") {
-                        complete(null, WebSettingsProtocol.Error.STALE)
-                    } else if (request.string("result") == "blocked") {
-                        complete(null, WebSettingsProtocol.Error.BLOCKED)
-                    } else {
-                        runCatching {
-                            AccountSettings.writeNotesEditor(manager, account, row.creationId, profile,
-                                NotesEditor.NATIVE, enableNative = true)
-                        }
-                        io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
-                        val switched = notesEditor(row) == "native"
-                        if (switched) runCatching {
-                            NotesSyncCoordinator.request(activity, account, row.creationId, NotesSyncPolicy.Trigger.TOGGLE)
-                        }
-                        done(switched)
-                    }
-                }
                 WebSettingsProtocol.Operation.syncNativeNotesForHandoff -> {
                     val admission = NativeNotesCustody.acquire(activity, account, row.creationId)
                     if (admission == null) {
@@ -1236,13 +1166,7 @@ internal class WebSettingsActions(
     }
 
     companion object {
-        internal var notesClockForTesting: (() -> Long)? = null
-            set(value) {
-                check(BuildConfig.DEBUG)
-                field = value
-            }
-
-        private fun clock() = notesClockForTesting?.invoke() ?: SystemClock.elapsedRealtime()
+        private fun clock() = SystemClock.elapsedRealtime()
 
         private const val PERMISSIONS_REQUEST = 4740
 

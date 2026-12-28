@@ -103,6 +103,26 @@ internal object AppRoutes {
     fun active(context: Context, page: Page): Intent =
         base(context, page.path ?: HOME, "active")
 
+    /**
+     * Where an intent leads that an earlier version left in a notification, or null for any other intent. The manifest
+     * keeps the removed screens' names as private aliases, so only this app's own intents can carry them.
+     */
+    fun earlier(context: Context, intent: Intent): Intent? {
+        val account = runCatching { intent.getParcelableExtra<Account>(HomeActivity.EXTRA_ACCOUNT) }.getOrNull()
+        return when (intent.component?.className) {
+            EARLIER_SETTINGS -> {
+                val page = page(SettingsCategory.fromRoute(intent.getStringExtra("settings_category")))
+                when {
+                    intent.getBooleanExtra("unsynced_notes", false) -> UnsyncedNotesActivity.newIntent(context)
+                    account == null -> active(context, page)
+                    else -> exact(context, account, intent.getStringExtra(HomeActivity.EXTRA_CREATION_ID), page)
+                }
+            }
+            EARLIER_COLLECTION -> exact(context, account, intent.getStringExtra("creationId"), Page.SYNC)
+            else -> null
+        }
+    }
+
     /** The destination of an intent made here, or null. An exported alias can never carry one. */
     internal fun destination(intent: Intent): String? =
         intent.takeIf { it.action == ACTION_OPEN_ROUTE && it.component?.className == HomeActivity::class.java.name }
@@ -134,6 +154,8 @@ internal object AppRoutes {
 
     private fun account(row: ExactAccountIdentity) = Account(row.name, row.type)
 
+    private const val EARLIER_SETTINGS = "io.silentsuite.sync.ui.AppSettingsActivity"
+    private const val EARLIER_COLLECTION = "io.silentsuite.sync.ui.etebase.CollectionActivity"
     private const val ANDROID = "/settings/android/"
     internal const val ACTION_OPEN_ROUTE = "io.silentsuite.sync.action.OPEN_ROUTE"
     private const val EXTRA_DESTINATION = "destination"

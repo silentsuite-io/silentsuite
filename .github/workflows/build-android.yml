@@ -218,7 +218,6 @@ jobs:
               $app/main/java/io/silentsuite/sync/syncadapter/SyncManager.kt \
               $app/main/java/io/silentsuite/sync/syncadapter/SyncNotification.kt \
               $app/main/java/io/silentsuite/sync/notes/NotesSyncRunner.kt \
-              $app/main/java/io/silentsuite/sync/ui/AppSettingsActivity.kt \
               $app/main/java/io/silentsuite/sync/ui/ClientCertificateActivity.kt \
               $app/main/res/layout/activity_client_certificate.xml \
               $app/main/java/io/silentsuite/sync/ui/setup/SessionDestinationGuard.kt \
@@ -232,7 +231,7 @@ jobs:
               $app/main/java/io/silentsuite/sync/ui/ChangeEncryptionPasswordActivity.kt \
               $app/main/java/io/silentsuite/sync/ui/setup/BaseConfigurationFinder.kt \
               $app/main/java/io/silentsuite/sync/ui/setup/LoginFailureMessagePolicy.kt \
-              $app/main/res/xml/settings_advanced.xml $app/main/res/xml/network_security_config.xml || status=$?
+              $app/main/res/xml/network_security_config.xml || status=$?
             case "$status" in
               0) mtls=false ;;
               1) ;;
@@ -1064,9 +1063,6 @@ jobs:
         include:
           - api-level: 29
             arch: x86
-            shard: mixed
-          - api-level: 29
-            arch: x86
             shard: account-dashboard
             # Without a profile this lane ran on a generic 320x640, 160 dpi AVD and the app hit a
             # 16 MiB heap growth limit. This lane runs on the named pixel profile instead.
@@ -1252,17 +1248,14 @@ jobs:
           if raw != canonical_bytes: raise SystemExit('focused runtime ledger is not canonical compact sorted UTF-8/LF JSON')
           if ledger.get('schema') != 1: raise SystemExit('unsupported focused runtime ledger schema')
           canonical={(class_name,method) for class_name,methods in ledger['classes'].items() for method in methods}
-          mixed={tuple(pair) for pair in ledger['shards']['29:mixed']}
-          requested={pair for pair in canonical if pair[1] == 'requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention'}
           owned=lambda group: {pair for pair in canonical if pair[0] in set(ledger['shards'][group])}
           api29={
-            '29:mixed':mixed,
-            '29:account-dashboard':(owned('36:account-dashboard')|owned('36:launcher-recovery'))-mixed,
+            '29:account-dashboard':owned('36:account-dashboard')|owned('36:launcher-recovery'),
             '29:first-run-setup':owned('36:first-run-setup'),
             '29:status-routes':owned('36:status-routes'),
             '29:sibling-routes':owned('36:sibling-routes'),
           }
-          if ledger['shards']['29:remaining'] != 'canonical-minus-mixed' or not requested <= api29['29:account-dashboard'] or sum(len(part) for part in api29.values()) != len(canonical) or set().union(*api29.values()) != canonical:
+          if sum(len(part) for part in api29.values()) != len(canonical) or set().union(*api29.values()) != canonical:
             raise SystemExit('API 29 execution shards are not a disjoint cover of the canonical runtime ledger')
           shard='${{ matrix.shard }}'
           api='${{ matrix.api-level }}'
@@ -1276,10 +1269,10 @@ jobs:
             expected={pair for pair in canonical if pair[0] in owners}
           else:
             raise SystemExit(f'unsupported API/shard {key}')
-          expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}
+          expected_sizes={'29:account-dashboard':30,'29:first-run-setup':41,'29:status-routes':225,'29:sibling-routes':136,'35:all':432,'36:account-dashboard':22,'36:first-run-setup':41,'36:launcher-recovery':8,'36:sibling-routes':136,'36:status-routes':225}
           # Floors, not exact sizes: new runtime tests can land in the same PR as their ledger entries,
           # while a shrinking ledger still fails here. The runner script checks exact counts.
-          if len(canonical) < 346 or len(expected) < expected_sizes[key]:
+          if len(canonical) < 432 or len(expected) < expected_sizes[key]:
             raise SystemExit(f'bad expected ledger size for {key}: canonical={len(canonical)} expected={len(expected)}')
           seen=[]
           for path in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml', recursive=True):

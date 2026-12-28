@@ -74,8 +74,6 @@ export interface AndroidSettingsArgs {
   reviewWebAppData: { offset: number }
   confirmWebDataDeletion: { offer: string }
   syncNativeNotesForHandoff: NoArgs
-  beginNotesHandoff: { owner: 'native' | 'web' }
-  settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
   setConnectedCalendarsEnabled: { enabled: boolean }
   setNotesEnabled: { enabled: boolean }
   setNotesAutomaticNetwork: { policy: NotesNetwork }
@@ -333,7 +331,6 @@ const androidSettingsResults = {
   // The account's own session for an empty web home of an account made by the web sign-in.
   adoptSession: z.object({ session: z.string().max(7000).regex(/^[A-Za-z0-9_\-+/=]+$/) }).strict(),
   // Web → native returns the token that the bound view must settle.
-  beginNotesHandoff: z.object({ attemptId: z.string().uuid() }).strict().nullable(),
 }
 type OperationWithResult = keyof typeof androidSettingsResults
 export type AndroidSettingsResult<O extends AndroidSettingsOperation> =

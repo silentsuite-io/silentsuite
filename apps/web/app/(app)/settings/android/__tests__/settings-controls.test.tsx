@@ -994,18 +994,6 @@ describe('Android Settings', () => {
       expect.objectContaining({ operation: 'openUnsyncedNotes', args: {} })))
   })
 
-  it('keeps the Notes editor choice off until Android has confirmed the owner', async () => {
-    const view = renderSettings('notes')
-    expect(screen.queryByRole('button', { name: 'Notes editor' })).toBeNull()
-    view.unmount()
-    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
-      result: command.operation === 'readDeviceSettings' ? device : { ...account, notesEditor: 'transition' } }))
-    install(bridge)
-    renderSettings('notes')
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Android notes' })).toBeEnabled())
-    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
-  })
-
   it('reads the Android language independently of the web locale and writes only from Appearance', async () => {
     let language: AndroidDeviceSettings['appLanguage'] = 'system'
     const bridge = new FakeBridge(command => {
@@ -1206,33 +1194,6 @@ describe('Android Settings', () => {
       renderSettings('experimental')
       expect(replace).toHaveBeenCalledWith('/settings/android/#notes')
     } finally {
-      window.history.replaceState(null, '', '/')
-    }
-  })
-
-  it('returns from the Notes tab only after the switch and a verified web session', async () => {
-    window.history.replaceState(null, '', '/settings/android/#notes')
-    replace.mockClear()
-    let switched = false
-    const bridge = new FakeBridge(command => {
-      if (command.operation === 'beginNotesHandoff') switched = true
-      const result = command.operation === 'readDeviceSettings' ? device
-        : command.operation === 'readAccountSettings' ? { ...account, notesEditor: switched ? 'web' : 'native' }
-        : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
-      bridge.reply({ version: 1, id: command.id, ok: true, result })
-    })
-    install(bridge)
-    try {
-      renderSettings('notes')
-      const editor = await screen.findByRole('button', { name: 'Notes editor' })
-      await waitFor(() => expect(editor).toHaveAccessibleDescription('Android'))
-      choose(editor, 'This app')
-      await waitFor(() => expect(editor).toHaveAccessibleDescription('This app'))
-      expect(replace).not.toHaveBeenCalled()
-      act(() => publishAndroidNotesOwner('web', () => 'verified'))
-      expect(replace).toHaveBeenCalledWith('/notes/')
-    } finally {
-      act(() => publishAndroidNotesOwner('native', () => null))
       window.history.replaceState(null, '', '/')
     }
   })

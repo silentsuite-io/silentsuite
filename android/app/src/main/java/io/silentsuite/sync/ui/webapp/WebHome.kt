@@ -99,8 +99,8 @@ internal object WebHome {
 
     /**
      * A device problem that keeps an opted-in row out of web home, or null. Null also covers
-     * every case that is not a device problem (choice off, setup, stale row, kept data, the
-     * build switch, accounts on another server): those keep the routing they had before.
+     * every case that is not a device problem (choice off, setup, stale row, kept data,
+     * accounts on another server): those get the way in instead.
      */
     fun recoveryReason(context: Context, row: ExactAccountIdentity): RecoveryReason? =
         if (optedIn(context, row)) capabilityFailure(context, row) else null
@@ -113,8 +113,7 @@ internal object WebHome {
     }.getOrDefault(false)
 
     /**
-     * Like [recoveryReason], also for a finished row that never chose web home or lives on another server:
-     * what sends it to recovery once no native overview is left to fall back to.
+     * Like [recoveryReason], also for a finished row that never chose web home or lives on another server.
      */
     fun deviceFailure(context: Context, row: ExactAccountIdentity): RecoveryReason? =
         if (!finished(context, row)) null
@@ -132,7 +131,7 @@ internal object WebHome {
     /** The device problem, if any, regardless of the row's choice. */
     fun capabilityFailure(context: Context, row: ExactAccountIdentity): RecoveryReason? =
         when (runCatching { WebCalendar.get().availability(row) }.getOrDefault(WebCalendar.Availability.UNAVAILABLE)) {
-            WebCalendar.Availability.MISSING_BUNDLE -> RecoveryReason.BUNDLE
+            WebCalendar.Availability.BUILD_DISABLED, WebCalendar.Availability.MISSING_BUNDLE -> RecoveryReason.BUNDLE
             WebCalendar.Availability.UNSUPPORTED_WEBVIEW -> webViewFailure(context)
             WebCalendar.Availability.AVAILABLE -> if (runCatching {
                     settingsChannelSupportedForTesting ?: WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -157,13 +156,6 @@ internal object WebHome {
                 PostLoginSetupState.ACCOUNT_CREATED &&
             choice(context, row) == true && !SystemSyncPolicy(context).hasManagedModes(account(row))
     }.getOrNull()
-
-    /**
-     * Accounts the web app cannot open at all in this build. Only these still use the old overview.
-     * With web homes for the user's own server on, none are left: recovery is there for every account.
-     */
-    fun needsOldOverview(context: Context, row: ExactAccountIdentity): Boolean =
-        !WebHomeBuildFlag.allowsEntry() || (!CustomServerHome.enabled() && !serverSupported(context, row))
 
     /** The web app accepts this server, and at most this device stands in the way. */
     fun serverSupported(context: Context, row: ExactAccountIdentity): Boolean = runCatching {

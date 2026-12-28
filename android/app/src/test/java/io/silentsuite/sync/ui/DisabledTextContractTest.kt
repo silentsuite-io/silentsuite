@@ -47,10 +47,5 @@ class DisabledTextContractTest {
         val layout = source("res/layout/unsynced_notes_row.xml")
         assertTrue(layout.contains("android:textColor=\"@color/semantic_on_surface\""))
         assertFalse(layout.contains("android:enabled=\"false\""))
-
-        val settings = source("java/io/silentsuite/sync/ui/AppSettingsActivity.kt")
-        val none = settings.substring(settings.indexOf("key = RECOVERY_NONE_KEY"), settings.indexOf("key = RECOVERY_NONE_KEY") + 250)
-        assertTrue(none.contains("isSelectable = false"))
-        assertFalse(none.contains("isEnabled = false"))
     }
 }

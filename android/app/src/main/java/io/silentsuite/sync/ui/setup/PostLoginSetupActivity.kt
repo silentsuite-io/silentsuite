@@ -782,7 +782,7 @@ class PostLoginSetupActivity : BaseActivity() {
         )
         findViewById<Button>(R.id.setup_done).visibility =
             visible(exact && !web && current == PostLoginSetupState.READY)
-        // The sync overview asks for notification permission right after this step; say why first.
+        // The web home asks for notification permission right after this step; say why first.
         findViewById<View>(R.id.setup_notification_hint).visibility = visible(
             current == PostLoginSetupState.READY && NotificationUtils.shouldRequestPermission(this)
         )

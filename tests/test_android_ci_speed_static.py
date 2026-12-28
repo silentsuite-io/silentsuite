@@ -333,12 +333,12 @@ RUNTIME_LEDGER_JOB = "account-recreation-runtime"
 RUNTIME_LEDGER_MATRIX_ANCHOR = {"api-level": 36, "arch": "x86_64", "shard": "first-run-setup"}
 RUNTIME_LEDGER_MATRIX_ROW = {"api-level": 36, "arch": "x86_64", "shard": "launcher-recovery"}
 RUNTIME_LEDGER_COUNT_LINES = (
-    "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}\n",
-    "if len(canonical) < 346 or len(expected) < expected_sizes[key]:\n"
+    "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':41,'29:status-routes':225,'29:sibling-routes':136,'35:all':432,'36:account-dashboard':22,'36:first-run-setup':41,'36:launcher-recovery':8,'36:sibling-routes':136,'36:status-routes':225}\n",
+    "if len(canonical) < 432 or len(expected) < expected_sizes[key]:\n"
     "  raise SystemExit(f'bad expected ledger size for {key}: canonical={len(canonical)} expected={len(expected)}')\n",
     "missing=expected-set(counts)\n"
     "if missing: raise SystemExit(f'missing {sorted(missing)}')\n",
-    "'29:account-dashboard':(owned('36:account-dashboard')|owned('36:launcher-recovery'))-mixed,\n",
+    "'29:account-dashboard':owned('36:account-dashboard')|owned('36:launcher-recovery'),\n",
     "elif key in {'36:account-dashboard','36:first-run-setup','36:launcher-recovery','36:sibling-routes','36:status-routes'}:\n",
 )
 RUNTIME_PROFILE_MATRIX_ROWS = [

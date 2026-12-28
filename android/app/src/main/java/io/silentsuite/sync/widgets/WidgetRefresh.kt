@@ -88,7 +88,6 @@ object WidgetRefresh {
                 }
                 override fun onActivityStopped(activity: Activity) {
                     if (activity is PermissionsActivity) main.post { refresh(app); schedule(app, replaceContentJob = true) }
-                    if (activity is io.silentsuite.sync.ui.notes.NotesActivity) notesChanged(app)
                     // Notes written in the web app reach the note widgets through a fetch.
                     if (activity is io.silentsuite.sync.ui.webapp.WebAppActivity) thread { WidgetNotes.requestCopies(app) }
                 }

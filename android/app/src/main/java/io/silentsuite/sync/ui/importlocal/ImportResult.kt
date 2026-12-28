@@ -16,12 +16,6 @@ class ImportResult : Serializable {
     var failed: Long = 0
     var ambiguous: Boolean = false
     var e: Exception? = null
-    var failureMessage: String? = null
-    /** Refused on purpose before anything was copied (say, a destination this account can't edit): no report offered. */
-    var refused: Boolean = false
-
-    val isFailed: Boolean
-        get() = e != null
 
     val changed: Boolean
         get() = added + updated > 0

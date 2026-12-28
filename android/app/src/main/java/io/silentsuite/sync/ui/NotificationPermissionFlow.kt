@@ -2,7 +2,7 @@ package io.silentsuite.sync.ui
 
 /**
  * Saved-state controller for the ordered startup permission sequence.  The pending bit is owned
- * by AccountActivity's ActivityResultRegistry registration; it is deliberately distinct from the
+ * by WebAppActivity's ActivityResultRegistry registration; it is deliberately distinct from the
  * permanent "asked" preference, which prevents notification-permission nagging after denial.
  */
 internal class NotificationPermissionFlow(

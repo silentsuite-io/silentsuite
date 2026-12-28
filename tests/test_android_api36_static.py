@@ -6,7 +6,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_BUILD = ROOT / "android/app/build.gradle"
 WEBVIEW = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/WebViewActivity.kt"
-IMPORT = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt"
 RUNTIME = ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/ui/SiblingRoutesRuntimeTest.kt"
 DRAWER_RUNTIME = ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/ui/AccountDrawerSignOutRuntimeTest.kt"
 WORKFLOW = ROOT / ".github/workflows/build-android.yml"
@@ -22,19 +21,15 @@ def test_final_app_targets_api_36_with_the_android_10_floor():
 
 def test_affected_activities_use_dispatcher_back_not_legacy_key_events():
     webview = WEBVIEW.read_text(encoding="utf-8")
-    import_activity = IMPORT.read_text(encoding="utf-8")
 
-    for source in (webview, import_activity):
-        assert "KeyEvent" not in source
-        assert "onKeyDown(" not in source
-        assert "OnBackPressedCallback" in source
-        assert "onBackPressedDispatcher.addCallback(this" in source
-
+    assert "KeyEvent" not in webview
+    assert "onKeyDown(" not in webview
+    assert "OnBackPressedCallback" in webview
+    assert "onBackPressedDispatcher.addCallback(this" in webview
     assert "mWebView!!.canGoBack()" in webview
     assert "mWebView!!.goBack()" in webview
     assert "isEnabled = false" in webview
     assert "onBackPressedDispatcher.onBackPressed()" in webview
-    assert "popBackStack()" in import_activity
 
 
 def test_debug_only_local_webview_initial_content_keeps_production_allowlisting():
@@ -57,9 +52,6 @@ def test_runtime_sources_characterize_dispatcher_toolbar_and_system_back_routes(
     drawer_runtime = DRAWER_RUNTIME.read_text(encoding="utf-8")
 
     for method in (
-        "importDispatcherBackPopsNestedStackThenFinishesWithCanceledResult",
-        "importToolbarUpPopsNestedStackThenFinishesWithCanceledResult",
-        "importSystemBackPopsNestedStackThenFinishesWithCanceledResult",
         "webViewDispatcherBackConsumesLocalHistoryThenFinishes",
         "webViewToolbarUpFinishesInsteadOfTraversingLocalHistory",
         "webViewSystemBackConsumesLocalHistoryThenFinishes",
@@ -78,24 +70,7 @@ def test_runtime_sources_characterize_dispatcher_toolbar_and_system_back_routes(
     assert "Manifest.permission.WRITE_CONTACTS" in runtime
     assert "private fun grantCalendarPermissions" not in runtime
     assert "private fun grantDashboardPermissions" not in runtime
-    fingerprint_cancel = runtime.split(
-        "fun fingerprintCancelAfterRecreationReturnsToExactDashboard()", 1
-    )[1].split("@Test", 1)[0]
-    assert "originalActivity.get().recreate()" in fingerprint_cancel
-    assert "ActivityLifecycleMonitorRegistry.getInstance()" in fingerprint_cancel
-    assert "Stage.PAUSED" in fingerprint_cancel
-    assert "Stage.RESUMED" in fingerprint_cancel
-    assert "assertFalse(activity.isFinishing)" in fingerprint_cancel
-    assert "recreated dashboard resumed after fingerprint cancel" not in fingerprint_cancel
-    assert "setPrimaryClip" not in fingerprint_cancel
     assert "assertTrue(UiDevice" not in runtime
-    assert "fun systemBackClosesDrawerWithoutFinishing()" in drawer_runtime
-    assert "UiDevice.getInstance" in drawer_runtime
-    assert "pressBack()" in drawer_runtime
-    drawer_system_back = drawer_runtime.split("fun systemBackClosesDrawerWithoutFinishing()", 1)[1].split(
-        "@Test fun delayedRemovalFailureSurvivesRecreationAndDuplicateTapStartsOnce", 1
-    )[0]
-    assert "assertTrue(UiDevice" not in drawer_system_back
     assert 'val replacementGeneration = "replacement-successor-generation"' in drawer_runtime
     assert "assertNotEquals(fixture.creationId, replacementGeneration)" in drawer_runtime
 

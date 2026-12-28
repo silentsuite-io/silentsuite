@@ -30,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -44,7 +44,7 @@ internal object WebSettingsProtocol {
         openSignInAgain,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
         refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription,
-        reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
+        reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff,
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
@@ -170,9 +170,6 @@ internal object WebSettingsProtocol {
                     args.keys == setOf("webCount", "webToken") &&
                     ((args["webToken"] as? String)?.toByteArray()?.size ?: -1) in 1..512)
                 Shape.ENABLED -> args.keys == setOf("enabled") && args["enabled"] is Boolean
-                Shape.OWNER -> args.keys == setOf("owner") && (args["owner"] == "native" || args["owner"] == "web")
-                Shape.HANDOFF -> args.keys == setOf("attemptId", "result") &&
-                    id(args["attemptId"]) != null && (args["result"] == "clean" || args["result"] == "blocked")
                 Shape.NETWORK -> args.keys == setOf("policy") && (args["policy"] == "wifiOnly" || args["policy"] == "any")
                 Shape.MODE -> args.keys == setOf("type", "mode") && type &&
                     (args["mode"] as? String) in setOf("both", "androidOnly", "webOnly")

@@ -18,7 +18,6 @@ const paused = new Map<WritableDomain, number>()
 const active = new Map<string, Set<Promise<unknown>>>()
 let notesPresentationVersion = 0
 let notesUnverified = false
-let settlingWebNotes = false
 let notesOwner: { epoch: number; readFingerprint: () => string | null } | null = null
 
 // Only a committed web home receives the native binding. Never persist it in
@@ -46,7 +45,7 @@ export function publishAndroidNotesOwner(
   readFingerprint: () => string | null,
   fromVersion = notesPresentationVersion,
 ) {
-  if (fromVersion !== notesPresentationVersion || (owner === 'web' && settlingWebNotes)) return
+  if (fromVersion !== notesPresentationVersion) return
   const epoch = getAccountEpoch()
   if (owner === 'web' && notesOwner?.epoch === epoch && notesOwner.readFingerprint === readFingerprint) return
   if (owner !== 'web' && !notesOwner) return
@@ -62,19 +61,6 @@ export function androidNotesPresentationVersion() {
 // wait for a fresh native read before using it again.
 export function setAndroidNotesUnverified(value: boolean) {
   notesUnverified = value
-}
-
-export async function settleRevokedAndroidNotes(settle: () => Promise<void>): Promise<void> {
-  settlingWebNotes = true
-  notesPresentationVersion++
-  publishAndroidNotesOwner('native', () => null)
-  try {
-    await settle()
-  } finally {
-    notesPresentationVersion++
-    settlingWebNotes = false
-    window.dispatchEvent(new Event('focus'))
-  }
 }
 
 function androidNotesFingerprint() {

@@ -49,7 +49,7 @@ class CalendarWakeRuntimeTest {
     private val generation = "calendar-wake-generation"
     private val authority = CalendarContract.AUTHORITY
 
-    @Test fun turningOnInExperimentalEnrolsAndAnEncryptedWakeReachesTheCalendarAdapter() = withAccount { account ->
+    @Test fun turningItOnEnrolsAndAnEncryptedWakeReachesTheCalendarAdapter() = withAccount { account ->
         val synced = calendar(account, "calendar-hidden-but-synced", visible = false, synced = true)
         calendar(account, "calendar-visible-not-synced", visible = true, synced = false)
         calendar(account, "calendar-from-a-hosted-source", visible = true, synced = true, hosted = true)
@@ -113,13 +113,9 @@ class CalendarWakeRuntimeTest {
                 val extras = wakeExtras(account)
                 try {
                     obstacle.start(fixture)
-                    fixture.settings { scenario ->
-                        awaitSystemSync("$name: the switch stays on and usable") {
-                            fixture.switch(scenario) == Triple(true, true, true)
-                        }
-                        fixture.click(scenario)
-                        awaitSystemSync("$name: the switch turns off") { !fixture.switch(scenario).first }
-                    }
+                    awaitSystemSync("$name: the switch stays on and usable") { fixture.switch() == Triple(true, true, true) }
+                    fixture.turnOff()
+                    assertFalse("$name: the switch turns off", fixture.switch().first)
                     fixture.settle()
                     assertFalse(name, fixture.connectorEnabled())
                     // Online, Android may already have run the cleanup.
@@ -146,11 +142,9 @@ class CalendarWakeRuntimeTest {
             assertTrue(CalendarWake.turnOn(context, account, generation, WAKE_ORIGIN))
             fixture.settle()
             assertTrue(fixture.connectorEnabled())
-            fixture.settings { scenario ->
-                awaitSystemSync("the enrolling switch") { fixture.switch(scenario) == Triple(true, true, true) }
-                fixture.click(scenario)
-                awaitSystemSync("the switch to turn off") { !fixture.switch(scenario).first }
-            }
+            awaitSystemSync("the enrolling switch") { fixture.switch() == Triple(true, true, true) }
+            fixture.turnOff()
+            assertFalse("the switch turns off", fixture.switch().first)
             fixture.endpoint("$WAKE_ORIGIN/upAAAAbbbb1234?up=1")
             fixture.reconcile()
             assertEquals(WakePhase.OFF, fixture.record?.phase)

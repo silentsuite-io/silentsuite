@@ -529,13 +529,10 @@
     "openContactFailed": "Questo contatto collegato non è disponibile."
   },
   "AndroidNotes": {
-    "nativeOwns": "Su questo dispositivo le note si aprono nell’editor Android. Per usare Note qui, cambia l’editor delle note.",
+    "nativeOwns": "Le note si stanno ancora spostando qui dall’editor Android.",
     "sendingFirst": "Le modifiche dell’editor Android vengono inviate per prime. Poi Note si apre qui.",
-    "checking": "Verifica delle modifiche alle note non sincronizzate…",
-    "nativeBlocked": "Sincronizza o controlla le note in Android prima di cambiare editor.",
     "syncNow": "Sincronizza ora",
     "unsyncedNotes": "Note non sincronizzate",
-    "webBlocked": "Apri l’editor web per completare la sincronizzazione o controllare le modifiche alle note, poi riprova.",
     "checkFailed": "Impossibile verificare se ci sono modifiche alle note non sincronizzate. Riprova.",
     "nativeRefusal": "Su questo dispositivo Note usa l’editor web.",
     "setupOffline": "Connettiti per creare il tuo primo taccuino.",
@@ -543,10 +540,7 @@
     "setupReadOnly": "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.",
     "setupListFailed": "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.",
     "setupNotConfirmed": "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.",
-    "retry": "Riprova",
-    "editor": "Editor delle note",
-    "editorWeb": "Questa app",
-    "editorAndroid": "Android"
+    "retry": "Riprova"
   },
   "Notes": {
     "title": "Note",
@@ -1112,7 +1106,7 @@
     "signOut": "Esci",
     "checkingSignOut": "Verifica delle modifiche non sincronizzate…",
     "loadingSettings": "Caricamento delle impostazioni Android…",
-    "settingsLoadFailed": "Le impostazioni Android non sono disponibili. Riprova o apri il riepilogo della sincronizzazione Android.",
+    "settingsLoadFailed": "Le impostazioni Android non sono disponibili. Riprova.",
     "retry": "Riprova",
     "offline": "Se apri l’app web offline, gli elementi saranno visibili quando torni online. Per creare o modificare elementi serve una connessione. Le eliminazioni salvate offline vengono inviate quando torni online con l’app web aperta.",
     "subscription": "Abbonamento",

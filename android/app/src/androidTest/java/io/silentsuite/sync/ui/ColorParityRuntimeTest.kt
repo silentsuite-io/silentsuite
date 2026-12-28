@@ -13,7 +13,6 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.appcompat.graphics.drawable.DrawerArrowDrawable
 import androidx.appcompat.widget.ActionMenuView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
@@ -25,7 +24,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.viewpager.widget.ViewPager
 import io.silentsuite.sync.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,32 +42,10 @@ class ColorParityRuntimeTest {
         instrumentation.waitForIdleSync()
     }
 
-    private fun waitForAbout(scenario: ActivityScenario<AboutActivity>) {
-        repeat(40) {
-            var ready = false
-            scenario.onActivity { activity ->
-                val pager = activity.findViewById<ViewPager>(R.id.viewpager)
-                ready = pager.isAttachedToWindow && pager.isShown && (pager.adapter?.count ?: 0) > 0
-            }
-            if (ready) return
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            SystemClock.sleep(50)
-        }
-        throw AssertionError("AboutActivity viewpager was not attached, shown, and populated")
-    }
-
-    private fun <T> about(block: (ActivityScenario<AboutActivity>) -> T): T {
-        return ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
-            waitForAbout(scenario)
-            block(scenario)
-        }
-    }
-
-    private fun assertRoles(activity: AboutActivity, expected: Array<Pair<Int, String>>) {
+    private fun assertRoles(activity: BaseActivity, expected: Array<Pair<Int, String>>) {
         expected.forEach { (resource, color) ->
             assertEquals(color, Color.parseColor(color), ContextCompat.getColor(activity, resource))
         }
-        assertNotNull(activity.findViewById<ViewPager>(R.id.viewpager).adapter)
     }
 
     private val dayRoles = arrayOf(
@@ -149,73 +125,49 @@ class ColorParityRuntimeTest {
         val prior = AppCompatDelegate.getDefaultNightMode()
         try {
             setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
-            about { scenario ->
-                scenario.onActivity { assertRoles(it, dayRoles) }
-                scenario.onActivity { assertDashboardToolbar(it, "dashboard toolbar (day)") }
-                // The real About toolbar: navy, white title, and a white up-arrow glyph checked on its own.
+            // A real screen with the window action bar: navy, white title, and a white up arrow checked on its own.
+            screen { scenario ->
                 scenario.onActivity {
-                    val toolbar = it.findViewById<Toolbar>(R.id.toolbar)
-                    assertToolbarGlyphs("about toolbar (day)", toolbar, minimumActionViews = 0)
-                    assertNavyBarWithWhiteForeground("about toolbar (day)", toolbar)
+                    assertRoles(it, dayRoles)
+                    assertActionBar(it, "action bar (day)")
                 }
                 setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_YES)
                 scenario.recreate()
-                waitForAbout(scenario)
-                scenario.onActivity { assertRoles(it, nightRoles) }
-                scenario.onActivity { assertDashboardToolbar(it, "dashboard toolbar (night)") }
+                waitForActionBar(scenario)
                 scenario.onActivity {
-                    val toolbar = it.findViewById<Toolbar>(R.id.toolbar)
-                    assertToolbarGlyphs("about toolbar (night)", toolbar, minimumActionViews = 0)
-                    assertNavyBarWithWhiteForeground("about toolbar (night)", toolbar)
+                    assertRoles(it, nightRoles)
+                    assertActionBar(it, "action bar (night)")
                 }
                 setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
                 scenario.recreate()
-                waitForAbout(scenario)
-                scenario.onActivity { assertRoles(it, dayRoles) }
+                waitForActionBar(scenario)
                 scenario.onActivity {
-                    val toolbar = it.findViewById<Toolbar>(R.id.toolbar)
-                    assertToolbarGlyphs("about toolbar (day, recreated)", toolbar, minimumActionViews = 0)
-                    assertNavyBarWithWhiteForeground("about toolbar (day, recreated)", toolbar)
+                    assertRoles(it, dayRoles)
+                    assertActionBar(it, "action bar (day, recreated)")
                 }
-            }
-            // The real legacy Settings window action bar, through day -> night -> day recreation.
-            val settingsIntent = AppSettingsActivity.newIntent(InstrumentationRegistry.getInstrumentation().targetContext)
-            ActivityScenario.launch<AppSettingsActivity>(settingsIntent).use { scenario ->
-                waitForSettingsBar(scenario)
-                scenario.onActivity { assertSettingsBar(it, "settings action bar (day)") }
-                setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_YES)
-                scenario.recreate()
-                waitForSettingsBar(scenario)
-                scenario.onActivity { assertSettingsBar(it, "settings action bar (night)") }
-                setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
-                scenario.recreate()
-                waitForSettingsBar(scenario)
-                scenario.onActivity { assertSettingsBar(it, "settings action bar (day, recreated)") }
             }
         } finally {
             setNightModeOnMainThread(prior)
         }
     }
 
-    private fun waitForSettingsBar(scenario: ActivityScenario<AppSettingsActivity>) {
+    private fun waitForActionBar(scenario: ActivityScenario<LoggingControlsActivity>) {
         repeat(40) {
             var ready = false
             scenario.onActivity { activity ->
                 val bar = activity.findViewById<View>(androidx.appcompat.R.id.action_bar_container)
-                ready = bar != null && bar.isAttachedToWindow && bar.isShown && bar.width > 0 && bar.height > 0 &&
-                    activity.supportFragmentManager.findFragmentById(android.R.id.content) != null
+                ready = bar != null && bar.isAttachedToWindow && bar.isShown && bar.width > 0 && bar.height > 0
             }
             if (ready) return
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             SystemClock.sleep(50)
         }
-        throw AssertionError("AppSettingsActivity window action bar was not attached, shown, and laid out")
+        throw AssertionError("LoggingControlsActivity window action bar was not attached, shown, and laid out")
     }
 
-    private fun assertSettingsBar(activity: AppSettingsActivity, label: String) {
+    private fun assertActionBar(activity: BaseActivity, label: String) {
         val toolbar = activity.findViewById<Toolbar>(androidx.appcompat.R.id.action_bar)
-        // Settings has no options menu; its up arrow comes from parentActivityName.
-        assertToolbarGlyphs(label, toolbar, minimumActionViews = 0)
+        assertToolbarGlyphs(label, toolbar)
         assertNavyBarWithWhiteForeground(label, activity.findViewById(androidx.appcompat.R.id.action_bar_container))
     }
 
@@ -224,7 +176,7 @@ class ColorParityRuntimeTest {
      * colour, the navigation button, and every visible enabled action-menu child (action items and
      * the overflow button) are each rendered on their own and must have a white glyph.
      */
-    private fun assertToolbarGlyphs(label: String, toolbar: Toolbar, minimumActionViews: Int) {
+    private fun assertToolbarGlyphs(label: String, toolbar: Toolbar) {
         val children = (0 until toolbar.childCount).map { toolbar.getChildAt(it) }
         val titleText = toolbar.title?.toString()
         assertTrue("$label title is set", !titleText.isNullOrEmpty())
@@ -239,7 +191,6 @@ class ColorParityRuntimeTest {
         val actions = children.filterIsInstance<ActionMenuView>()
             .flatMap { menu -> (0 until menu.childCount).map { menu.getChildAt(it) } }
             .filter { it.visibility == View.VISIBLE && it.isEnabled && it.width > 0 && it.height > 0 }
-        assertTrue("$label has ${actions.size} action views, expected at least $minimumActionViews", actions.size >= minimumActionViews)
         actions.forEachIndexed { index, view ->
             assertWhiteGlyph("$label action view $index (${view.javaClass.simpleName} ${view.contentDescription})", view.renderOnTransparent())
         }
@@ -295,32 +246,6 @@ class ColorParityRuntimeTest {
     }
 
     /**
-     * AccountActivity needs a signed-in account, so this inflates its real layout in an activity
-     * with the same AppTheme.Material3.NoActionBar theme and mirrors its wiring: the drawer toggle
-     * sets a DrawerArrowDrawable built from the toolbar context, and the support action bar inflates
-     * the options menu with that same themed context. It is not a launched dashboard.
-     */
-    private fun assertDashboardToolbar(activity: AboutActivity, label: String) {
-        val root = activity.layoutInflater.inflate(R.layout.activity_account, null, false)
-        val toolbar = root.findViewById<Toolbar>(R.id.toolbar)
-        toolbar.title = activity.getString(R.string.app_name)
-        toolbar.navigationIcon = DrawerArrowDrawable(toolbar.context)
-        toolbar.inflateMenu(R.menu.activity_account)
-        assertNotNull("$label overflow icon", toolbar.overflowIcon)
-        val width = activity.window.decorView.width
-        val height = toolbar.layoutParams.height
-        assertTrue("$label has a laid-out size", width > 0 && height > 0)
-        toolbar.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        toolbar.layout(0, 0, width, height)
-        // R.menu.activity_account: sync_now is showAsAction="always"; the other two go to overflow.
-        assertToolbarGlyphs(label, toolbar, minimumActionViews = 2)
-        assertNavyBarWithWhiteForeground(label, toolbar)
-    }
-
-    /**
      * Renders the bar and requires a navy background with every pixel on the navy-to-white blend
      * line, so the title, navigation, action and overflow glyphs are all white (or their
      * antialiased edges) and nothing else is painted on the bar.
@@ -361,10 +286,9 @@ class ColorParityRuntimeTest {
         )
         val decorLocation = IntArray(2)
         decor.getLocationOnScreen(decorLocation)
-        // Toolbar-based (NoActionBar) screens such as About have no window action bar, so their
-        // content top is exactly the status/cutout inset. Legacy AppTheme screens such as Settings
-        // have AppCompat's window action bar above the content; ActionBarOverlayLayout adds its
-        // height to the insets the content receives. Derive that from the bar's actual bounds:
+        // NoActionBar screens have no window action bar, so their content top is exactly the
+        // status/cutout inset. Other screens have AppCompat's window action bar above the content;
+        // ActionBarOverlayLayout adds its height to the insets the content receives. Derive that from the bar's actual bounds:
         // it must sit directly on the safe-drawing top edge, and content starts at its bottom.
         val windowActionBar = activity.findViewById<View>(androidx.appcompat.R.id.action_bar_container)
             ?.takeIf { it.isShown && it.height > 0 }
@@ -478,10 +402,10 @@ class ColorParityRuntimeTest {
         }
     }
 
-    private fun <T> settings(block: (ActivityScenario<AppSettingsActivity>) -> T): T {
-        val intent = AppSettingsActivity.newIntent(InstrumentationRegistry.getInstrumentation().targetContext)
-        return ActivityScenario.launch<AppSettingsActivity>(intent).use { scenario ->
-            waitForSettingsBar(scenario)
+    private fun screen(block: (ActivityScenario<LoggingControlsActivity>) -> Unit) {
+        val intent = LoggingControlsActivity.newIntent(InstrumentationRegistry.getInstrumentation().targetContext, row = null)
+        ActivityScenario.launch<LoggingControlsActivity>(intent).use { scenario ->
+            waitForActionBar(scenario)
             block(scenario)
         }
     }
@@ -490,28 +414,16 @@ class ColorParityRuntimeTest {
         val prior = AppCompatDelegate.getDefaultNightMode()
         try {
             setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
-            about { scenario ->
-                scenario.onActivity { assertSystemBars(it, "about (day)", night = false) }
+            screen { scenario ->
+                scenario.onActivity { assertSystemBars(it, "day", night = false) }
                 setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_YES)
                 scenario.recreate()
-                waitForAbout(scenario)
-                scenario.onActivity { assertSystemBars(it, "about (night)", night = true) }
+                waitForActionBar(scenario)
+                scenario.onActivity { assertSystemBars(it, "night", night = true) }
                 setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
                 scenario.recreate()
-                waitForAbout(scenario)
-                scenario.onActivity { assertSystemBars(it, "about (day, recreated)", night = false) }
-            }
-            // Settings is the screen from the customer screenshot.
-            settings { scenario ->
-                scenario.onActivity { assertSystemBars(it, "settings (day)", night = false) }
-                setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_YES)
-                scenario.recreate()
-                waitForSettingsBar(scenario)
-                scenario.onActivity { assertSystemBars(it, "settings (night)", night = true) }
-                setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
-                scenario.recreate()
-                waitForSettingsBar(scenario)
-                scenario.onActivity { assertSystemBars(it, "settings (day, recreated)", night = false) }
+                waitForActionBar(scenario)
+                scenario.onActivity { assertSystemBars(it, "day, recreated", night = false) }
             }
         } finally {
             setNightModeOnMainThread(prior)
@@ -536,7 +448,7 @@ class ColorParityRuntimeTest {
         val prior = AppCompatDelegate.getDefaultNightMode()
         try {
             setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO)
-            about { scenario ->
+            screen { scenario ->
                 var before: Rect? = null
                 var paddingBefore: Rect? = null
                 scenario.onActivity { activity ->
@@ -546,12 +458,12 @@ class ColorParityRuntimeTest {
                 }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 scenario.recreate()
-                waitForAbout(scenario)
+                waitForActionBar(scenario)
                 scenario.onActivity { assertStableContentAndScrims(it, "day recreation", before, paddingBefore) }
                 // A theme switch recolours the bars but must not move the content or duplicate scrims.
                 setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_YES)
                 scenario.recreate()
-                waitForAbout(scenario)
+                waitForActionBar(scenario)
                 scenario.onActivity { assertStableContentAndScrims(it, "night recreation", before, paddingBefore) }
             }
         } finally {

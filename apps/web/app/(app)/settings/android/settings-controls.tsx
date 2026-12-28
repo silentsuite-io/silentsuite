@@ -12,7 +12,6 @@ import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
-import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { AndroidSignOutReview } from '@/app/components/android-sign-out-review'
 import { captureSignOutAccount, type SignOutAccount } from '@/app/lib/local-only-changes'
 import { getAccountEpoch, isCurrentAccountEpoch, readLogoutGeneration } from '@/app/lib/account-epoch'
@@ -44,7 +43,6 @@ import {
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
 
-const notesEditors = ['web', 'native'] as const
 
 interface SettingsSnapshot { device: AndroidDeviceSettings; account: AndroidAccountSettings }
 
@@ -133,11 +131,9 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [openAfterSwitch, setOpenAfterSwitch] = useState(false)
   const waitingForNotes = useRef(false)
   useEffect(() => {
-    // The Notes tab links here for consent. Wait for the shell to verify the new owner and session.
+    // The Notes tab links here while notes still move. Wait for the shell to verify the new owner and session.
     if (openAfterSwitch && notesVisible && window.location.hash === '#notes') router.replace('/notes/')
   }, [openAfterSwitch, notesVisible, router])
-  const [checkingNotes, setCheckingNotes] = useState(false)
-  const [blockedNotes, setBlockedNotes] = useState<'native' | 'web' | null>(null)
   const [error, setError] = useState('')
   const [proxyHost, setProxyHost] = useState('')
   const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>()
@@ -251,7 +247,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     readSequence.current++
     setBusy(true)
     setError('')
-    if (command.operation === 'beginNotesHandoff') setBlockedNotes(null)
     const epoch = getAccountEpoch()
     const stillCurrent = () => clientRef.current === client && isCurrentAccountEpoch(epoch)
     const updateSnapshot = async () => {
@@ -300,15 +295,6 @@ export function AndroidSettingsControls({ topic, plan }: {
           await updateSnapshot()
           if (stillCurrent()) window.dispatchEvent(new Event('focus'))
         })
-      } else if (command.operation === 'beginNotesHandoff') {
-        setCheckingNotes(true)
-        const attempt = await client.request(command)
-        if (!stillCurrent()) return
-        if (attempt) await finishWebNotesHandoff(client, attempt.attemptId, stillCurrent)
-        const next = await updateSnapshot()
-        if (!stillCurrent()) return
-        setOpenAfterSwitch(command.args.owner === 'web' && next.account.notesEditor === 'web' && window.location.hash === '#notes')
-        window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
         if (command.operation === 'confirmWebDataDeletion' && stillCurrent()) setWebData(null)
@@ -330,11 +316,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     } catch (failure) {
       if (!stillCurrent()) return
       const code = failure instanceof AndroidSettingsError ? failure.code : 'failed'
-      if (command.operation === 'beginNotesHandoff') {
-        if (code === 'blocked') setBlockedNotes(command.args.owner === 'web' ? 'native' : 'web')
-        else if (code !== 'cancelled') setError(notes('checkFailed'))
-        return
-      }
       if (code === 'webNotes') {
         setError(notes('nativeRefusal'))
         return
@@ -362,7 +343,6 @@ export function AndroidSettingsControls({ topic, plan }: {
       changing.current = false
       if (clientRef.current === client) {
         setBusy(false)
-        setCheckingNotes(false)
         const refresh = pendingRefresh.current
         pendingRefresh.current = null
         void refresh?.()
@@ -568,14 +548,9 @@ export function AndroidSettingsControls({ topic, plan }: {
       <>
         <Group>
           {/* The web home moves Notes over by itself once every change is sent. */}
-          {account && !account.useWebHome && <ChoiceRow label={notes('editor')} value={editor === 'transition' ? undefined : editor} disabled={editor === 'transition'} placeholder={placeholder}
-            options={notesEditors} labels={{ web: notes('editorWeb'), native: notes('editorAndroid') }}
-            onChange={owner => void run({ operation: 'beginNotesHandoff', args: { owner } })} />}
           {account?.useWebHome && editor === 'native' && <div role="status"><NoticeRow>{notes('sendingFirst')}</NoticeRow></div>}
-          {checkingNotes ? <div role="status"><NoticeRow>{notes('checking')}</NoticeRow></div>
-            : editor === 'transition' && <div role="status"><NoticeRow>{notes('checkFailed')}</NoticeRow></div>}
-          {blockedNotes && <div role="alert"><NoticeRow>{notes(blockedNotes === 'native' ? 'nativeBlocked' : 'webBlocked')}</NoticeRow></div>}
-          {(blockedNotes === 'native' || (account?.useWebHome && editor === 'native')) && account?.notesEnabled &&
+          {editor === 'transition' && <div role="status"><NoticeRow>{notes('checkFailed')}</NoticeRow></div>}
+          {account?.useWebHome && editor === 'native' && account.notesEnabled &&
             <Row label={notes('syncNow')} onClick={open({ operation: 'syncNativeNotesForHandoff', args: {} })} />}
         </Group>
         {/* Android refuses these while the web editor owns Notes. */}

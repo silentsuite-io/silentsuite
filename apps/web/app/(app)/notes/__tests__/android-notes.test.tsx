@@ -5,9 +5,8 @@ import NotesPage from '../page'
 import { BrowserExperiments } from '../../settings/experimental/browser-experiments'
 import { AndroidHomePolicy } from '@/app/components/android-home-policy'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
-import { ANDROID_SETTINGS_BRIDGE, AndroidSettingsError, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
-import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
-import { androidDomainCanWrite, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
+import { androidDomainCanWrite, androidDomainVisible } from '@/app/lib/android-presentation'
 import { clearAll, enqueue, getAll } from '@/app/lib/offline-queue'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { registerNoteEditor, useNoteStore, type StoredNote } from '@/app/stores/use-note-store'
@@ -223,7 +222,7 @@ describe('Notes in the Android bundle', () => {
     const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }
     await enqueue({ type: 'delete', collectionType: 'notes', collectionUid: notebook.uid, itemUid: item.uid }, guard)
     bundle()
-    await screen.findByText('Notes opens in the Android editor on this device. To use Notes here, change the Notes editor.')
+    await screen.findByText('Notes is still moving here from the Android editor.')
     expect(screen.queryByRole('button', { name: 'New note' })).toBeNull()
     await expect(useEtebaseStore.getState().fetchAllItems('notes')).resolves.toEqual([])
     await expect(useEtebaseStore.getState().refreshCollection('notes')).resolves.toEqual([])
@@ -271,39 +270,6 @@ describe('Notes in the Android bundle', () => {
     } finally {
       remove()
     }
-  })
-
-  it('waits for admitted Notes writes, blocks on queued notes and revokes before clean settlement', async () => {
-    bundle()
-    await screen.findByRole('button', { name: 'New note' })
-    const attemptId = '95d76315-34ad-41ff-b194-69ed314378b8'
-    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }
-    await enqueue({ type: 'delete', collectionType: 'notes', collectionUid: notebook.uid, itemUid: item.uid }, guard)
-    let release!: () => void
-    const admitted = runAndroidDomainWrite('notes', false, () => new Promise<true>(resolve => {
-      release = () => resolve(true)
-    }))
-    await waitFor(() => expect(release).toBeDefined())
-    const request = vi.fn(async () => { throw new AndroidSettingsError('blocked') })
-    const client = { request, close: vi.fn() } as AndroidSettingsClient
-    const blocked = finishWebNotesHandoff(client, attemptId, () => true)
-    expect(androidDomainCanWrite('notes')).toBe(false)
-    expect(request).not.toHaveBeenCalled()
-    release()
-    await admitted
-    await expect(blocked).rejects.toMatchObject({ code: 'blocked' })
-    expect(request).toHaveBeenCalledWith({ operation: 'settleWebNotesHandoff', args: { attemptId, result: 'blocked' } })
-    expect(androidDomainCanWrite('notes')).toBe(true)
-
-    await clearAll()
-    request.mockImplementationOnce(async () => {
-      expect(androidDomainVisible('notes')).toBe(false)
-      owner = 'native'
-      return null as never
-    })
-    await act(async () => { await finishWebNotesHandoff(client, attemptId, () => true) })
-    expect(request).toHaveBeenLastCalledWith({ operation: 'settleWebNotesHandoff', args: { attemptId, result: 'clean' } })
-    expect(androidDomainCanWrite('notes')).toBe(false)
   })
 
   it('shows no Experimental label in the Android app', async () => {

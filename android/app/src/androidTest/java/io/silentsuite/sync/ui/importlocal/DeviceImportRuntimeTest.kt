@@ -9,7 +9,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -20,29 +19,20 @@ import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
-import android.view.View
-import android.widget.ExpandableListView
-import android.widget.TextView
-import androidx.fragment.app.DialogFragment
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import at.bitfire.ical4android.AndroidCalendar
 import at.bitfire.ical4android.AndroidEvent.Companion.EXT_CATEGORIES
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
-import io.silentsuite.sync.R
-import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -54,7 +44,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -658,131 +647,34 @@ class DeviceImportRuntimeTest {
         LocalAddressBook(context, bookAccount, contactsProvider).readOnly = true
         assertSame(DeviceImporter.Destination.ReadOnly,
             DeviceImporter.destinationAddressBook(context, main, contactsProvider, "book-uid"))
-
-        // The picker says why and lists no source to copy from.
-        assertPickerRefuses(main, creationId, "no-such-calendar", R.string.import_device_destination_missing)
-        assertPickerRefuses(main, creationId, "read-only-calendar", R.string.edit_owner_only_anon)
     }
 
     /** The copies are written past the sync framework, so without a request they wait for the periodic sync. */
     @Test
-    fun copyingFromAnotherAccountRequestsASyncAndTheResultSaysWhenTheEntriesAppear() {
-        checkCalendarCopy(recreate = false)
-    }
-
-    @Test
-    fun recreatingDuringACopyFinishesTheBatchAndRequestsSync() {
-        checkCalendarCopy(recreate = true)
-    }
-
-    private fun checkCalendarCopy(recreate: Boolean) {
+    fun onlyACopyThatChangedSomethingRequestsASync() {
         val source = sourceCalendar("Personal")
         seedSeries(source, seriesUid, "series-sync")
-        val creationId = "device-import-${System.nanoTime()}"
-        val main = mainAccount(creationId)
+        val main = mainAccount("device-import-${System.nanoTime()}")
         val destination = calendar(main, "own-calendar")
-        if (recreate) seedSeries(source, "second-series", "second-sync")
-        val info = CollectionInfo().apply {
-            uid = "own-calendar"
-            enumType = CollectionInfo.Type.CALENDAR
-        }
         val requests = CopyOnWriteArrayList<Pair<Account?, String>>()
         val previousDispatch = requestSyncDispatchOverride
         requestSyncDispatchOverride = { account, authority, _ -> requests += account to authority }
         try {
-            ActivityScenario.launch<ImportActivity>(ImportActivity.newIntent(context, main, creationId, info)).use { scenario ->
-                val first = CountDownLatch(1)
-                val resume = CountDownLatch(1)
-                try {
-                    selectCalendar(scenario, source, beforePick = { picker ->
-                        assertTrue("nothing is requested before the copy: $requests", requests.isEmpty())
-                        if (recreate) picker.afterRowForTest = { done ->
-                            if (done == 1) {
-                                first.countDown()
-                                check(resume.await(20, TimeUnit.SECONDS))
-                            }
-                        }
-                    })
-                    if (recreate) {
-                        assertTrue(first.await(10, TimeUnit.SECONDS))
-                        assertEquals(1, rows(destination).count { it.originalId == null })
-                        scenario.recreate()
-                    }
-                } finally {
-                    resume.countDown()
-                }
-                waitUntil("import result") {
-                    var shown = false
-                    scenario.onActivity { activity ->
-                        val dialog = (activity.supportFragmentManager.findFragmentByTag("importResult") as? DialogFragment)?.dialog
-                        shown = dialog?.findViewById<TextView>(android.R.id.message)?.text?.toString()
-                            ?.endsWith(context.getString(R.string.import_dialog_after_sync)) == true
-                    }
-                    shown
-                }
+            fun copy() = runBlocking {
+                DeviceImporter.copyCalendar(installation, source, destination, { true }, { DuplicateChoice.SKIP })
             }
-            if (recreate) assertEquals(setOf(seriesUid, "second-series"),
-                rows(destination).filter { it.originalId == null }.map { it.uid }.toSet())
+            val copied = copy()
+            assertTrue("$copied", copied.changed)
+            assertTrue("copying alone requests nothing: $requests", requests.isEmpty())
+            ImportResult.syncAfterImport(context, main, copied)
             assertTrue("the copies are uploaded right away: $requests", (main to CalendarContract.AUTHORITY) in requests)
+            requests.clear()
+            val skipped = copy()
+            assertFalse("$skipped", skipped.changed)
+            ImportResult.syncAfterImport(context, main, skipped)
+            assertTrue("nothing to upload: $requests", requests.isEmpty())
         } finally {
             requestSyncDispatchOverride = previousDispatch
-        }
-    }
-
-    @Test
-    fun dismissingTheDuplicatePromptLeavesTheSourcePickerAndResetsSkip() {
-        val source = sourceCalendar("Personal")
-        seedSeries(source, seriesUid, "series-sync")
-        val creationId = "device-import-${System.nanoTime()}"
-        val main = mainAccount(creationId)
-        val destination = calendar(main, "own-calendar")
-        seedSeries(destination, seriesUid, "existing")
-        val before = rows(destination)
-        val info = CollectionInfo().apply {
-            uid = "own-calendar"
-            enumType = CollectionInfo.Type.CALENDAR
-        }
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val skip = By.text(context.getString(R.string.import_skip))
-        val copies = By.text(context.getString(R.string.import_copies))
-        ActivityScenario.launch<ImportActivity>(ImportActivity.newIntent(context, main, creationId, info)).use { scenario ->
-            repeat(2) { attempt ->
-                selectCalendar(scenario, source, openPicker = attempt == 0)
-                assertTrue(checkNotNull(device.wait(Until.findObject(skip), 5_000)).isChecked)
-                checkNotNull(device.findObject(copies)).click()
-                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.import_copies)).checked(true)), 5_000))
-                device.pressBack()
-                assertTrue(device.wait(Until.gone(skip), 5_000))
-                assertEquals(before, rows(destination))
-            }
-        }
-    }
-
-    private fun selectCalendar(
-        scenario: ActivityScenario<ImportActivity>, source: LocalCalendar, openPicker: Boolean = true,
-        beforePick: (LocalCalendarImportFragment) -> Unit = {},
-    ) {
-        if (openPicker) waitUntil("import chooser") {
-            var shown = false
-            scenario.onActivity { shown = it.findViewById<View>(R.id.import_account)?.isShown == true }
-            shown
-        }
-        if (openPicker) scenario.onActivity { it.findViewById<View>(R.id.import_account).performClick() }
-        waitUntil("source calendar") {
-            var picked = false
-            scenario.onActivity { activity ->
-                val list = activity.findViewById<ExpandableListView>(android.R.id.list) ?: return@onActivity
-                val adapter = list.expandableListAdapter ?: return@onActivity
-                val group = (0 until adapter.groupCount).firstOrNull {
-                    (adapter.getGroup(it) as CalendarAccount).account == source.account
-                } ?: return@onActivity
-                beforePick(activity.supportFragmentManager.fragments.filterIsInstance<LocalCalendarImportFragment>().single())
-                list.expandGroup(group)
-                val position = list.getFlatListPosition(ExpandableListView.getPackedPositionForChild(group, 0))
-                list.performItemClick(list, position, adapter.getChildId(group, 0))
-                picked = true
-            }
-            picked
         }
     }
 
@@ -827,33 +719,6 @@ class DeviceImportRuntimeTest {
             flags
         }
         assertEquals("both copies are dirty for the contacts sync", listOf(1, 1), dirty)
-    }
-
-    private fun assertPickerRefuses(main: Account, creationId: String, collectionUid: String, message: Int) {
-        val info = CollectionInfo().apply {
-            uid = collectionUid
-            enumType = CollectionInfo.Type.CALENDAR
-        }
-        ActivityScenario.launch<ImportActivity>(ImportActivity.newIntent(context, main, creationId, info)).use { scenario ->
-            waitUntil("import chooser") {
-                var shown = false
-                scenario.onActivity { shown = it.findViewById<View>(R.id.import_account)?.isShown == true }
-                shown
-            }
-            scenario.onActivity { it.findViewById<View>(R.id.import_account).performClick() }
-            val expected = context.getString(message)
-            waitUntil("refusal for $collectionUid") {
-                var refused = false
-                scenario.onActivity { activity ->
-                    refused = activity.supportFragmentManager.fragments.any { it is LocalCalendarImportFragment } &&
-                        activity.findViewById<TextView>(R.id.import_notice)?.text?.toString() == expected
-                }
-                refused
-            }
-            scenario.onActivity { activity ->
-                assertNull("no source is listed", activity.findViewById<ExpandableListView>(android.R.id.list).expandableListAdapter)
-            }
-        }
     }
 
     private data class Row(
@@ -1043,14 +908,4 @@ class DeviceImportRuntimeTest {
     private fun contactsSyncUri(uri: Uri): Uri = uri.buildUpon()
         .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true")
         .build()
-
-    private fun waitUntil(description: String, timeoutMillis: Long = 10_000, predicate: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + timeoutMillis
-        while (SystemClock.uptimeMillis() < deadline) {
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            if (predicate()) return
-            SystemClock.sleep(25)
-        }
-        assertTrue("Timed out waiting for $description", predicate())
-    }
 }

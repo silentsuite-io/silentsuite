@@ -32,12 +32,10 @@ fun requestSync(
     account: Account?,
     forceCollectionRefresh: Boolean = false,
     explicitRequestId: String? = null,
-    notesOnly: Boolean = false,
     userInitiated: Boolean = true,
     expectedCreationId: String? = null,
 ): Boolean {
-    // Notes alone, with no adapter recorded or dispatched: Sync now while an adapter sync runs.
-    val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else systemAuthorities(context)
+    val authorities = systemAuthorities(context)
     val policy = SystemSyncPolicy(context)
     val requestId = explicitRequestId ?: UUID.randomUUID().toString()
     val statusStore = account?.let { SyncStatusStore(context) }

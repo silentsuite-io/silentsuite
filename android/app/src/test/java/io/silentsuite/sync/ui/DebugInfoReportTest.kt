@@ -165,8 +165,6 @@ class DebugInfoReportTest {
         assertTrue(host.contains("DiagnosticsPreview(this, ::current)"))
         assertTrue(host.contains("diagnostics.showReport(text, ::finish)"))
         assertTrue(host.contains("ExactAccountRouting.validate("))
-        val settings = File("src/main/java/io/silentsuite/sync/ui/AppSettingsActivity.kt").readText()
-        assertTrue(settings.contains("DebugInfoActivity.newSettingsIntent("))
         val webReports = File("src/main/java/io/silentsuite/sync/ui/webapp/WebReports.kt").readText()
         assertTrue(webReports.contains("DebugInfoActivity.ReportBuilder(app).buildReport(null)"))
         assertTrue(host.contains("if (!deviceOnly) appendAccounts(report, now)"))

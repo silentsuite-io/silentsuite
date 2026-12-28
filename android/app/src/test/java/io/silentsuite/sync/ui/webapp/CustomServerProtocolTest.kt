@@ -200,9 +200,9 @@ class CustomServerProtocolTest {
         assertEquals(old, SessionBlob.token(store.session))
     }
 
-    @Test fun theShippedAppKeepsTheOwnServerHomeOff() {
+    @Test fun theShippedAppHasTheOwnServerHome() {
         assertTrue(File("src/main/java/io/silentsuite/sync/ui/webapp/CustomServerHome.kt").readText()
-            .contains("private val compiled = false\n"))
+            .contains("private val compiled = true\n"))
         assertTrue(File("src/release/java/io/silentsuite/sync/ui/webapp/WebHomeGateOverride.kt").readText()
             .contains("const val customServers = false\n"))
     }

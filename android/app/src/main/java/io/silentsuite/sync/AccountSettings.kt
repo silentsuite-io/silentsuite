@@ -387,7 +387,6 @@ constructor(internal val context: Context, internal val account: Account) {
 
         internal fun writeNotesEditor(
             manager: AccountManager, account: Account, creationId: String, profile: String, target: NotesEditor,
-            enableNative: Boolean = false,
         ): Boolean = synchronized(io.silentsuite.sync.ui.setup.AccountCreationRegistry.ROW_LOCK) {
             val value = when (target) {
                 NotesEditor.WEB -> {
@@ -396,11 +395,6 @@ constructor(internal val context: Context, internal val account: Account) {
                     "$creationId:web:$profile"
                 }
                 NotesEditor.NATIVE -> {
-                    if (!notesOwnsWebProfile(manager, account, creationId, profile)) return false
-                    // Choosing the Android editor opts this row into native Notes. The flag cannot
-                    // admit writers without the verified owner below.
-                    if (enableNative && !notesEnabled(manager, account) &&
-                        !writeNotesEnabled(manager, account, true)) return false
                     if (!notesOwnsWebProfile(manager, account, creationId, profile)) return false
                     "$creationId:native"
                 }
