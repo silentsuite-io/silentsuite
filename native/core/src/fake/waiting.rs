@@ -288,7 +288,7 @@ impl FakeAccount {
                 shown: WaitingChange {
                     change_id: id.clone(),
                     state: WaitingState::Waiting,
-                    stored: self.copy_state == OfflineCopy::Kept,
+                    stored: self.remembered() && self.copy_state != OfflineCopy::Failed,
                     title,
                     content,
                 },

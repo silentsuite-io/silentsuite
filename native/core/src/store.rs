@@ -47,6 +47,7 @@ const LIST_AGAIN: &str = "
 const EMPTY_THE_LOG: &str = "PRAGMA wal_checkpoint(TRUNCATE);";
 const LIST_STOKEN: &str = "stoken";
 const LAST_SYNCED: &str = "synced";
+const KEEP_COPY: &str = "keep copy";
 const LOOKED: &str = "looked";
 const LOOKED_CLOCK: &str = "looked clock";
 /// A virus scanner can hold a file for a moment. This is on the core's thread.
@@ -206,6 +207,10 @@ impl Store {
         Ok(contents)
     }
 
+    pub(crate) fn keep_copy(&self) -> rusqlite::Result<Option<bool>> {
+        self.info(KEEP_COPY)
+    }
+
     fn looked(&self) -> rusqlite::Result<Option<Mark>> {
         let (at, clock) = (self.info(LOOKED)?, self.info(LOOKED_CLOCK)?);
         Ok(at.zip(clock).map(|(at, clock)| Mark { at, clock }))
@@ -234,6 +239,33 @@ impl Store {
         Ok(())
     }
 
+    /// Switch the policy and replace cached records as one transaction. Neither
+    /// the sealed queue nor the reminder watermark is part of the cache.
+    pub(crate) fn switch_copy(
+        &mut self,
+        keep: bool,
+        refill: impl FnOnce(&Writer) -> rusqlite::Result<()>,
+    ) -> Result<(), StoreError> {
+        self.write(|copy| {
+            copy.0.execute("DELETE FROM items", [])?;
+            copy.0.execute("DELETE FROM collections", [])?;
+            copy.0.execute(
+                "DELETE FROM info WHERE name IN (?1, ?2)",
+                [LIST_STOKEN, LAST_SYNCED],
+            )?;
+            copy.0.execute(
+                "INSERT OR REPLACE INTO info (name, value) VALUES (?1, ?2)",
+                params![KEEP_COPY, keep],
+            )?;
+            if keep {
+                refill(copy)?;
+            }
+            Ok(())
+        })?;
+        self.db.execute_batch(EMPTY_THE_LOG)?;
+        Ok(())
+    }
+
     /// From now on there is no more space than what is in use.
     #[cfg(test)]
     pub(crate) fn fill_disk(&self) {
@@ -247,7 +279,7 @@ impl Store {
         self.write(|copy| {
             copy.0.execute("DELETE FROM items", [])?;
             copy.0.execute("DELETE FROM collections", [])?;
-            copy.0.execute("DELETE FROM info", [])?;
+            copy.0.execute("DELETE FROM info WHERE name != ?1", [KEEP_COPY])?;
             Ok(())
         })?;
         self.db.execute_batch(EMPTY_THE_LOG)?;

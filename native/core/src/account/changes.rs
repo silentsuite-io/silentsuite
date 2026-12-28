@@ -332,12 +332,18 @@ impl Open {
         }
     }
 
+    // A remembered session must survive a restart, even if opening its file failed.
+    // An older queue still on disk needs the same protection after signing in again.
+    fn must_store(&self) -> bool {
+        self.kept.is_saved.get() || self.copy.has_store() || self.copy.is_unread()
+    }
+
     fn save(&mut self, change: Change, view: &SharedView) -> Attempt<SaveResult> {
         let host = TimeZone::system();
         let before = self.queue.clone();
         // It has to wait for the one it is based on, so it may as well become a part of that.
         if let Some(id) = self.queue.fold_in(&change, &host) {
-            if !self.store_queue("", &[]) && self.copy.has_store() {
+            if !self.store_queue("", &[]) && self.must_store() {
                 return Ok(self.not_stored(before));
             }
             return Ok(self.result(id));
@@ -347,7 +353,7 @@ impl Open {
         if has_older || !self.is_connected {
             // The next sync sends it.
             self.queue.drop_replaced(id);
-            if !self.store_queue("", &[]) && self.copy.has_store() {
+            if !self.store_queue("", &[]) && self.must_store() {
                 return Ok(self.not_stored(before));
             }
             return Ok(self.result(id));
@@ -357,8 +363,9 @@ impl Open {
             self.queue.remove(id);
             return Err(Failure::Other);
         };
-        // On a full disk it is sent from memory.
-        let is_stored = self.store_queue("", &[]);
+        if !self.store_queue("", &[]) && self.must_store() {
+            return Ok(self.not_stored(before));
+        }
         let sent = match self.send(id, &calendar, &items) {
             // A definite conflict followed by an offline refresh. No retry went out.
             Err(Failure::Offline) => {
@@ -367,12 +374,7 @@ impl Open {
             }
             result => result,
         };
-        let is_refused = match &sent {
-            Ok(Sent::Conflict | Sent::Refused(_)) | Err(_) => true,
-            Ok(Sent::Unsent) => !is_stored && self.copy.has_store(),
-            Ok(Sent::Saved | Sent::Unanswered) => false,
-        };
-        if is_refused {
+        if matches!(&sent, Ok(Sent::Conflict | Sent::Refused(_)) | Err(_)) {
             // The editor still has what the user typed. The entry this was to replace stays.
             self.queue.remove(id);
             self.store_queue("", &[]);
@@ -384,15 +386,11 @@ impl Open {
             }
             Sent::Conflict => return Ok(SaveResult::Conflict),
             Sent::Refused(reason) => return Ok(refused(reason)),
-            Sent::Unsent if is_refused => return Ok(refused(RefusalReason::NotStored)),
             Sent::Unsent => self.queue.unsend(id),
             Sent::Unanswered => {}
         }
-        // If it is only in memory, the entry it replaces is still needed when the app closes.
-        if is_stored || !self.copy.has_store() {
-            self.queue.drop_replaced(id);
-            self.store_queue("", &[]);
-        }
+        self.queue.drop_replaced(id);
+        self.store_queue("", &[]);
         Ok(self.result(id))
     }
 
@@ -497,7 +495,7 @@ impl Open {
             return Ok(());
         };
         let is_in_file = self.queue.get(id).is_some_and(|change| change.is_stored);
-        if !was_sent && !self.store_queue("", &[]) && is_in_file {
+        if !was_sent && !self.store_queue("", &[]) && (is_in_file || self.must_store()) {
             // After a crash nobody would know that the server may have it.
             self.queue.unsend(id);
             return Ok(());

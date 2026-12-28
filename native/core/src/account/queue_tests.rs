@@ -703,7 +703,7 @@ fn an_event_the_server_does_not_know_any_more_is_not_shown() {
 }
 
 #[test]
-fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
+fn remembered_edits_must_be_stored_before_sending() {
     let (device, lunch) = with_lunch();
     device.sync_once();
     let mut account = device.start_offline();
@@ -719,26 +719,30 @@ fn an_edit_that_cannot_be_stored_is_sent_or_refused() {
         ..draft
     };
     let swim = long(draft(&device.calendar, "Swim"));
-    assert_eq!(account.create_event(&swim, None), SAVED);
+    let refused = |result: Result<SaveResult>| {
+        assert!(matches!(
+            result,
+            Ok(SaveResult::Refused {
+                reason: RefusalReason::NotStored,
+                ..
+            })
+        ));
+    };
+    refused(account.create_event(&swim, None));
+    assert_eq!(on_server(&device), ["Theirs"]);
     account.show_state();
     assert_eq!(copy_state(&account), OfflineCopy::Failed);
 
-    // While the new one is only in memory, the old one stays in the file, but nobody sees it.
-    let kept = entry(&account);
+    // Replacing a kept draft cannot hide the old one if the replacement does not fit.
     let mine = Kept {
-        draft: long(kept.draft.clone()),
+        draft: long(entry(&account).draft),
         ..entry(&account)
     };
+    refused(mine.save(&mut account));
+    assert_eq!(entry(&account).change, old);
+    assert!(entries(&account)[0].stored);
     device.line.loses.set(Loses::Requests);
-    let new = waits(mine.save(&mut account));
-    let shown = entries(&account);
-    assert_eq!((shown.len(), &shown[0].change_id), (1, &new));
-    assert!(!shown[0].stored);
-
-    // Now there is no connection.
-    let refused = account.create_event(&swim, None);
-    let reason = RefusalReason::NotStored;
-    assert!(matches!(refused, Ok(SaveResult::Refused { reason: why, .. }) if why == reason));
+    refused(account.create_event(&swim, None));
     assert_eq!(entries(&account).len(), 1);
     drop(account);
     let account = device.start_offline();
@@ -773,9 +777,14 @@ fn a_file_that_cannot_be_opened_may_have_changes() {
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     device.line.loses.set(Loses::Requests);
-    waits(create(&mut account, &device.calendar, "Swim"));
-    assert!(!entries(&account)[0].stored);
-    assert_eq!(account.sign_out(false), waiting(2));
+    assert!(matches!(
+        create(&mut account, &device.calendar, "Swim"),
+        Ok(SaveResult::Refused {
+            reason: RefusalReason::NotStored,
+            ..
+        })
+    ));
+    assert_eq!(account.sign_out(false), waiting(1));
     drop((account, other_program));
     assert_eq!(entry(&device.start_offline()).draft.title, "Mine");
 }
@@ -1000,4 +1009,46 @@ fn a_kept_change_of_one_occurrence_follows_the_rule() {
     };
     assert_eq!(account.create_event(&draft, Some(&gone.change)), SAVED);
     assert_eq!(on_server(&device), ["Mine", "Weekly"]);
+}
+
+#[test]
+fn disabling_the_cache_keeps_the_queue_and_reminder_mark_even_after_draining() {
+    let (device, _) = with_lunch();
+    let mut account = started(&device);
+    device.line.loses.set(Loses::Requests);
+    let id = waits(rename(&mut account, "Lunch", "Mine"));
+    let mark = crate::reminders::Mark::new(now(), &TimeZone::system());
+    account.open.as_mut().unwrap().copy.set_looked(mark, true);
+    account.set_offline_copy(false).unwrap();
+    assert_eq!(copy_state(&account), OfflineCopy::NotKept);
+    assert_eq!(entry(&account).change, id);
+    drop(account);
+    {
+        let (_, contents) = Store::open(&device.store_file()).unwrap();
+        assert_eq!(contents.looked, Some(mark));
+        assert!(contents.collections.is_empty());
+        assert!(contents.stoken.is_none());
+        assert_eq!(contents.changes.len(), 1);
+    }
+    let mut account = device.start_offline();
+    assert!(calendars(&account).is_empty());
+    assert_eq!(copy_state(&account), OfflineCopy::NotKept);
+    assert_eq!(entries(&account)[0].change_id, id);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(on_server(&device), ["Mine"]);
+    assert!(entries(&account).is_empty());
+    device.line.loses.set(Loses::Requests);
+    let next = waits(create(&mut account, &device.calendar, "Again"));
+    assert!(entries(&account)[0].stored);
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(entries(&account)[0].change_id, next);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(on_server(&device), ["Again", "Mine"]);
+    account.set_offline_copy(true).unwrap();
+    assert_eq!(copy_state(&account), OfflineCopy::Kept);
+    drop(account);
+    assert_eq!(titles(&device.start_offline()), ["Again", "Mine"]);
 }

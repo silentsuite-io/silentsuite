@@ -40,6 +40,7 @@ pub(crate) struct FakeAccount {
     phase: SyncPhase,
     last_synced: Option<SystemTime>,
     copy_state: OfflineCopy,
+    keep_copy: bool,
     is_online: bool,
     today: Date,
     signing_in: Option<SessionState>,
@@ -95,6 +96,7 @@ impl FakeAccount {
             phase: SyncPhase::Idle,
             last_synced: None,
             copy_state: OfflineCopy::Kept,
+            keep_copy: true,
             is_online: true,
             today: date(today)?,
             signing_in: None,
@@ -186,7 +188,43 @@ impl FakeAccount {
         Ok(&mut self.device)
     }
 
+    pub(crate) fn set_offline_copy(&mut self, keep: bool) -> Result<()> {
+        self.require_session()?;
+        if self.is_locked() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        if self.copy_state == OfflineCopy::Failed {
+            return Err(crate::days::invalid("the offline copy cannot be written"));
+        }
+        if !self.remembered() {
+            return Err(crate::days::invalid("remember the account first"));
+        }
+        self.keep_copy = keep;
+        self.copy_state = self.unlocked_copy();
+        self.changed = &[CoreChange::Sync];
+        Ok(())
+    }
+
+    fn remembered(&self) -> bool {
+        matches!(
+            self.session,
+            SessionState::SignedIn {
+                remembered: true,
+                ..
+            }
+        )
+    }
+
+    fn unlocked_copy(&self) -> OfflineCopy {
+        if self.keep_copy && self.remembered() {
+            OfflineCopy::Kept
+        } else {
+            OfflineCopy::NotKept
+        }
+    }
+
     fn forget(&mut self) {
+        self.keep_copy = true;
         self.device.clear();
         self.calendars.clear();
         self.task_lists.clear();
@@ -234,7 +272,7 @@ impl FakeAccount {
         self.phase = SyncPhase::Idle;
         self.last_synced = Some(SystemTime::now());
         if self.is_locked() {
-            self.copy_state = OfflineCopy::Kept;
+            self.copy_state = self.unlocked_copy();
             self.set_access(AccountAccess::ReadWrite);
             self.changed = crate::ACCOUNT_CHANGES;
         }
@@ -447,14 +485,14 @@ impl FakeAccount {
         self.last_synced = Some(SystemTime::now());
         if goes_on {
             if self.is_locked() {
-                self.copy_state = OfflineCopy::Kept;
+                self.copy_state = self.unlocked_copy();
             }
             self.changed = crate::ACCOUNT_CHANGES;
             return Ok(());
         }
         self.forget();
         if is_kept {
-            self.copy_state = OfflineCopy::Kept;
+            self.copy_state = self.unlocked_copy();
         }
         self.fill()?;
         if self.gives_reminders {
