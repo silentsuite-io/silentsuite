@@ -62,6 +62,7 @@ internal class WebSettingsChannel(
     private lateinit var scope: CoroutineScope
     @Volatile private var guideRevision = 0L
     private var onTransfers = false
+    private var onStorage = false
 
     private fun invalidateGuide() {
         guideRevision++
@@ -98,6 +99,8 @@ internal class WebSettingsChannel(
     }
 
     fun navigationStarted() {
+        actions.leaveStorageReview()
+        onStorage = false
         invalidateGuide()
         onTransfers = false
         actions.invalidateReminders()
@@ -110,6 +113,9 @@ internal class WebSettingsChannel(
     fun locationChanged(url: String) {
         val path = path(url)
         // Fragment changes stay in this document. Never invalidate unrelated notes or permission flows.
+        val storage = storageRoute(url)
+        if (onStorage && !storage) actions.leaveStorageReview()
+        onStorage = storage
         val transfers = guideRoute(url)
         if (onTransfers && !transfers) invalidateGuide()
         onTransfers = transfers
@@ -275,6 +281,9 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
+        val storage = request.operation == Operation.reviewWebAppData || request.operation == Operation.confirmWebDataDeletion
+        if (storage && !storageRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
+        if (storage) onStorage = true
         if (request.operation.guide) {
             if (guide == null || !guideRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
             onTransfers = true
@@ -299,11 +308,13 @@ internal class WebSettingsChannel(
         // A permission confirmation must not survive a change of tab, mode or account.
         val systemType = request.systemTypeOn(settings)
         val androidSettings = route == "/settings/android/"
-        val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
+        val accountPrompt = request.operation == Operation.openSignInAgain
+        val pinned = accountPrompt || systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
             request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
+            (!storage || (storageRoute(view.url) && revision == routeRevision)) &&
             (!pinned || (route == path(view.url) && revision == routeRevision)) &&
             (!settings || path(view.url) in settingsPaths)
         fun sameMode() = (systemType == null || actions.systemOnly(row, systemType)) &&
@@ -322,6 +333,15 @@ internal class WebSettingsChannel(
                 else send(reply, id, error = Error.UNAVAILABLE)
             }
         }
+    }
+
+    fun canEnableMasterSync() = currentRow() && actions.canEnableMasterSync(row)
+
+    fun currentRouteGuard(): () -> Boolean {
+        val load = loads.get()
+        val revision = routeRevision
+        val url = view.url
+        return { !closed && loads.get() == load && routeRevision == revision && view.url == url }
     }
 
     fun onAppPage(): Boolean = committed?.let(::admitted) == true
@@ -362,6 +382,11 @@ internal class WebSettingsChannel(
                 check(BuildConfig.DEBUG)
                 field = value
             }
+
+        internal fun storageRoute(url: String?): Boolean = url != null && runCatching {
+            val uri = URI(url)
+            uri.rawPath == "/settings/android/" && uri.rawQuery == null && uri.rawFragment == "android-home"
+        }.getOrDefault(false)
 
         internal fun guideRoute(url: String?): Boolean = url != null && runCatching {
             val uri = URI(url)

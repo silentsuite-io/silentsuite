@@ -23,6 +23,9 @@ import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.webapp.DeviceSignOut
 import io.silentsuite.sync.ui.webapp.DeviceSignOutActivity
+import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.webapp.WebCalendarOffer
+import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 
@@ -30,8 +33,34 @@ import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 class HomeActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only a private, explicit review may show a prompt. Never change the active account
+        // or fall through to launcher selection when a review is stale or malformed.
+        if (intent.action == ACTION_REVIEW_KEPT) {
+            reviewKeptData()
+            return
+        }
         route()
         finish()
+    }
+
+    private fun reviewKeptData() {
+        if (intent.component?.className != HomeActivity::class.java.name) return finish()
+        val account = runCatching { intent.getParcelableExtra<Account>(EXTRA_ACCOUNT) }.getOrNull() ?: return finish()
+        val id = intent.getStringExtra(EXTRA_CREATION_ID)?.takeIf(String::isNotBlank) ?: return finish()
+        val row = ExactAccountIdentity(account.type, account.name, id)
+        val offer = WebCalendarOffer(
+            intent.getStringExtra(EXTRA_PROFILE) ?: return finish(),
+            intent.getLongExtra(EXTRA_GENERATION, -1L),
+            intent.getLongExtra(EXTRA_KEPT_COUNT, -1L),
+        )
+        val calendar = WebCalendar.get()
+        fun current() = runCatching {
+            !isFinishing && !isDestroyed && App.postLoginBootstrapSucceeded &&
+                DeviceSignOut.readMarker(this)?.row != row && calendar.canReviewKept(row, offer) &&
+                AccountSettings.setupState(AccountManager.get(this), account, PostLoginSetupMigration.isBootstrapped(this)) ==
+                    PostLoginSetupState.COMPLETE
+        }.getOrDefault(false)
+        WebCalendarPrompts.kept(this, offer, row, onClose = ::finish, current = ::current)
     }
 
     private fun route() {
@@ -82,6 +111,17 @@ class HomeActivity : BaseActivity() {
         private const val EXTRA_ACCOUNT = "account"
         private const val EXTRA_CREATION_ID = "account_creation_id"
         private const val ACTION_OPEN_HOME = "io.silentsuite.sync.action.OPEN_HOME"
+
+        private const val ACTION_REVIEW_KEPT = "io.silentsuite.sync.action.REVIEW_KEPT"
+        private const val EXTRA_PROFILE = "keptProfile"
+        private const val EXTRA_GENERATION = "keptGeneration"
+        private const val EXTRA_KEPT_COUNT = "keptCount"
+
+        internal fun newKeptDataIntent(context: Context, row: ExactAccountIdentity, offer: WebCalendarOffer): Intent =
+            newIntent(context, row).setAction(ACTION_REVIEW_KEPT)
+                .putExtra(EXTRA_PROFILE, offer.profileName)
+                .putExtra(EXTRA_GENERATION, offer.generation)
+                .putExtra(EXTRA_KEPT_COUNT, offer.keptCount)
 
         internal fun newIntent(context: Context, row: ExactAccountIdentity): Intent {
             require(row.creationId.isNotBlank())

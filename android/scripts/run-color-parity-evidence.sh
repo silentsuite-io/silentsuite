@@ -12,6 +12,10 @@ evidence_names=(
   parity-m3-about-dark.png
   parity-legacy-app-settings-light.png
   parity-legacy-app-settings-dark.png
+  parity-recovery-light.png
+  parity-recovery-dark.png
+  parity-recovery-actions-light.png
+  parity-recovery-actions-dark.png
 )
 
 rm -rf "$local_evidence_dir"

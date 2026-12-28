@@ -14,6 +14,7 @@ import android.accounts.OnAccountsUpdateListener
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.res.AssetManager
@@ -52,6 +53,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.billing.BillingManager
+import io.silentsuite.sync.ui.account.SystemAppActions
+import io.silentsuite.sync.syncadapter.requestSync
+import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
@@ -61,6 +66,7 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotificationPermissionFlow
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
+import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.utils.NotificationUtils
 import java.io.ByteArrayInputStream
@@ -94,6 +100,7 @@ class WebAppActivity : BaseActivity() {
     /** The first-open sync choice of a row still in setup. Every exit reports a [SetupOutcome]. */
     internal val isSetup get() = isInternalEntry && !isHome && intent.getBooleanExtra(EXTRA_SETUP, false)
     private val upgrading get() = isInternalEntry && !isHome && !isSetup && intent.getBooleanExtra(EXTRA_UPGRADE, false)
+    internal val signInAgain = SignInAgain()
     private var upgradeDialog: androidx.appcompat.app.AlertDialog? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -259,6 +266,8 @@ class WebAppActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        statusPrompt?.dismiss()
+        statusPrompt = null
         webView?.removeCallbacks(upgradeTimeout)
         settingsChannel?.pause()
         saveCookies()
@@ -568,6 +577,7 @@ class WebAppActivity : BaseActivity() {
     }
 
     private fun destroyWebView() {
+        signInAgain.dismiss()
         boundProfile?.let { WebCalendar.get().detachView(it, this) }
         val view = webView ?: return
         webView = null
@@ -652,15 +662,76 @@ class WebAppActivity : BaseActivity() {
             .show()
     }
 
-    internal fun openStatusSettings(row: ExactAccountIdentity, subscription: Boolean) {
+    internal var statusPrompt: androidx.appcompat.app.AlertDialog? = null
+        private set
+
+    internal fun openStatusSettings(
+        row: ExactAccountIdentity, subscription: Boolean, action: AccountDashboardAction? = null,
+    ) {
         if (!matchesBoundRow(row)) return
         val view = webView ?: return
-        // Login and restore have no settings router. Keep repairs reachable during either.
-        if (settingsChannel?.onAppPage() != true) return openNativeDashboard(row, leaveWeb = false)
+        val channel = settingsChannel ?: return
+        val sameRoute = channel.currentRouteGuard()
+        fun current() = lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+            channel === settingsChannel && sameRoute() && matchesBoundRow(row) &&
+            DeviceSignOut.readMarker(this)?.row != row && WebHome.canOpen(this, row)
+
+        // A live form can decline navigation. Confirm the repair over that page and check
+        // the route, account and visible issue again before changing any Android setting.
+        fun fallback() {
+            if (!current() || statusPrompt?.isShowing == true) return
+            if (!subscription) {
+                val enable = action == AccountDashboardAction.ENABLE_SYNC
+                if (action == null || (!enable && action != AccountDashboardAction.RETRY_SYNC &&
+                        action != AccountDashboardAction.SYNC_NOW)) return openNativeDashboard(row, leaveWeb = false)
+                fun offered() = current() && homeStatus?.offers(action) == true &&
+                    (!enable || channel.canEnableMasterSync())
+                if (!offered()) {
+                    // Manual schedules don't benefit from a device-wide change.
+                    if (enable && current() && homeStatus?.offers(action) == true)
+                        openNativeDashboard(row, leaveWeb = false)
+                    return
+                }
+                statusPrompt = WebCalendarPrompts.dialogBuilder(this)
+                    .setTitle(if (enable) R.string.dashboard_enable_sync else R.string.web_recovery_sync)
+                    .setMessage(if (enable) getString(R.string.web_settings_device_scope)
+                        else getString(R.string.web_settings_account_scope, row.name))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        if (!offered()) return@setPositiveButton
+                        val ok = runCatching {
+                            if (enable) {
+                                SystemAppActions.enableMasterSync()
+                                ContentResolver.getMasterSyncAutomatically()
+                            } else {
+                                val account = Account(row.name, row.type)
+                                SystemSyncPolicy(this).read(account, row.creationId)?.readable == true && offered() &&
+                                    requestSync(applicationContext, account, forceCollectionRefresh = true,
+                                        expectedCreationId = row.creationId)
+                            }
+                        }.getOrDefault(false)
+                        if (!ok) Toast.makeText(this, R.string.web_recovery_sync_failed, Toast.LENGTH_LONG).show()
+                        homeStatus?.refresh()
+                    }.show()
+                return
+            }
+            statusPrompt = WebCalendarPrompts.dialogBuilder(this)
+                .setTitle(R.string.subscription_manage)
+                .setMessage(getString(R.string.web_settings_open_subscription, row.name))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    if (current()) {
+                        val target = Intent(Intent.ACTION_VIEW, Uri.parse(BillingManager.BILLING_MANAGE_URL))
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                        if (!SystemAppActions.launchSystemApp(target) { startActivity(it) })
+                            Toast.makeText(this, R.string.dashboard_open_app_unavailable, Toast.LENGTH_SHORT).show()
+                    }
+                }.show()
+        }
+        if (!channel.onAppPage()) return fallback()
         val event = if (subscription) "androidaccountsettings" else "androidsyncsettings"
         view.evaluateJavascript("window.dispatchEvent(new Event('$event', { cancelable: true }))") { unhandled ->
-            if (unhandled == "true" && view === webView && matchesBoundRow(row) && settingsChannel?.onAppPage() == true)
-                openNativeDashboard(row, leaveWeb = false)
+            if (unhandled == "true" && channel === settingsChannel && channel.onAppPage()) fallback()
         }
     }
 

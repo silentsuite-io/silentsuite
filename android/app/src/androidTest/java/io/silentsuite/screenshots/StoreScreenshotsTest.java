@@ -566,6 +566,11 @@ public class StoreScreenshotsTest {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     }
 
+    private void captureRecovery(boolean night) {
+        setNightModeOnMainThread(night ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+        new io.silentsuite.sync.ui.webapp.WebAppActivityRuntimeTest().captureMissingProvider(night, this::capture);
+    }
+
     @Test
     public void testParityEvidence() {
         int prior = AppCompatDelegate.getDefaultNightMode();
@@ -592,6 +597,8 @@ public class StoreScreenshotsTest {
                 waitForGlobalSettings(scenario);
                 capture("parity-legacy-app-settings-dark");
             }
+            captureRecovery(false);
+            captureRecovery(true);
         } finally {
             setNightModeOnMainThread(prior);
         }

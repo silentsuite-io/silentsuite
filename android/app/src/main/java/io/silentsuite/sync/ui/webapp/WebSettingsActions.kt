@@ -14,7 +14,6 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import android.os.SystemClock
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -48,17 +47,18 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
+import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
-import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.TaskProviderHandling
@@ -163,6 +163,12 @@ internal class WebSettingsActions(
         dialog = null
     }
 
+    private var storageReview: WebDataReview? = null
+
+    fun leaveStorageReview() {
+        storageReview = null
+    }
+
     fun leaveAndroidSettings() {
         activity.taskReminderHidden = false
     }
@@ -219,7 +225,7 @@ internal class WebSettingsActions(
             val policy = SystemSyncPolicy(activity)
             fun sync() = checkNotNull(policy.read(account, row.creationId))
             fun canReset() = !sync().readable && policy.hasUnreadableModes(account, row.creationId)
-            fun canEnable() = sync().let { it.readable && masterPaused(account, it) }
+            fun canEnable() = canEnableMasterSync(row)
             fun showReminder() = sync().let { it.readable && taskReminder(it, prefs) }
             when (request.operation) {
                 Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
@@ -251,17 +257,17 @@ internal class WebSettingsActions(
                     if (!canEnable()) return unavailable()
                     confirm(R.string.dashboard_enable_sync, scope) {
                         if (!canEnable() || !allowed()) return@confirm false
-                        AccountActivity.enableMasterSync()
+                        SystemAppActions.enableMasterSync()
                         ContentResolver.getMasterSyncAutomatically()
                     }
                 }
                 WebSettingsProtocol.Operation.installTasksOrg, WebSettingsProtocol.Operation.installOpenTasks -> {
                     val target = if (request.operation == WebSettingsProtocol.Operation.installTasksOrg)
-                        AccountActivity.tasksOrgPackage else AccountActivity.openTasksPackage
+                        SystemAppActions.tasksOrgPackage else SystemAppActions.openTasksPackage
                     val state = sync()
                     if (!state.readable || !state.types.getValue(SystemSyncPolicy.Type.TASKS).mode.allowsAndroid ||
                         packageInstalled(activity, target)) return unavailable()
-                    val intent = AccountActivity.taskInstallIntent(activity, target)
+                    val intent = SystemAppActions.taskInstallIntent(activity, target)
                     done(allowed() && open(intent))
                 }
                 WebSettingsProtocol.Operation.hideTaskReminder -> {
@@ -366,9 +372,9 @@ internal class WebSettingsActions(
                         "tasks" -> R.string.dashboard_tasks_destination
                         else -> return unavailable()
                     }
-                    val intent = AccountActivity.dashboardOpenIntent(activity, destination)
+                    val intent = SystemAppActions.dashboardOpenIntent(activity, destination)
                     if (intent == null) return unavailable()
-                    openingNativeScreen = AccountActivity.launchSystemApp(intent) { activity.startActivity(it) }
+                    openingNativeScreen = SystemAppActions.launchSystemApp(intent) { activity.startActivity(it) }
                     done(openingNativeScreen)
                 }
                 WebSettingsProtocol.Operation.createCollection -> {
@@ -408,36 +414,24 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.openAccountPicker -> {
                     if (dialog != null) return unavailable()
-                    // Other account names stay on the device side of the settings channel.
-                    val choices = manager.getAccountsByType(App.accountType).mapNotNull { candidate ->
-                        manager.getUserData(candidate, AccountSettings.KEY_CREATION_ID)?.takeIf(String::isNotBlank)?.let {
-                            ExactAccountIdentity(candidate.type, candidate.name, it)
-                        }
-                    }.sortedBy { it.name }
-                    val current = choices.indexOf(row)
-                    if (current < 0) return unavailable()
-                    fun cancel() = complete(null, WebSettingsProtocol.Error.CANCELLED)
-                    val builder = WebCalendarPrompts.dialogBuilder(activity)
-                    val rows = ArrayAdapter(builder.context, R.layout.web_account_choice, choices.map { it.name })
-                    dialog = builder
-                        .setTitle(R.string.web_account_switch)
-                        .setSingleChoiceItems(rows, current) { picker, index ->
-                            picker.dismiss()
-                            if (!allowed()) return@setSingleChoiceItems
-                            val selected = choices[index]
-                            if (selected == row) return@setSingleChoiceItems cancel()
-                            if (!WebCalendar.get().current(selected))
-                                return@setSingleChoiceItems unavailable()
-                            val opened = WebHome.openSelected(activity, selected) ||
-                                open(HomeActivity.newIntent(activity, selected))
-                            done(opened)
-                            if (opened) activity.closeProfile()
-                        }
-                        .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
-                        .setOnCancelListener { cancel() }
-                        .show().also { shown ->
-                            shown.setOnDismissListener { if (dialog === shown) dialog = null }
-                        }
+                    dialog = NativeAccountPicker.show(activity, row, allowed, ::unavailable,
+                        cancel = { complete(null, WebSettingsProtocol.Error.CANCELLED) }) { selected ->
+                        val opened = WebHome.openSelected(activity, selected) ||
+                            open(HomeActivity.newIntent(activity, selected))
+                        done(opened)
+                        if (opened) activity.closeProfile()
+                    }?.also { shown ->
+                        shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                    }
+                }
+                Operation.openSignInAgain -> {
+                    if (dialog != null || !activity.matchesBoundRow(row) || !SignInAgain.available(activity, row))
+                        return unavailable()
+                    val opened = activity.signInAgain.show(activity, row, onClose = { if (dialog === it) dialog = null }) {
+                        allowed() && activity.matchesBoundRow(row)
+                    }
+                    if (opened) dialog = activity.signInAgain.dialog
+                    done(opened)
                 }
                 WebSettingsProtocol.Operation.addAccount -> done(open(Intent(activity, LoginActivity::class.java)))
                 WebSettingsProtocol.Operation.openSubscription ->
@@ -551,8 +545,24 @@ internal class WebSettingsActions(
                         }
                     }
                 }
-                WebSettingsProtocol.Operation.reviewWebAppData ->
-                    done(open(AppSettingsActivity.newIntent(activity, account, row.creationId, SettingsCategory.EXPERIMENTAL)))
+                Operation.reviewWebAppData -> {
+                    val review = WebDataReview.read(row, profile, request.integer("offset").toInt())
+                    storageReview = review
+                    if (review == null) unavailable() else complete(review.page(), null)
+                }
+                Operation.confirmWebDataDeletion -> {
+                    val review = storageReview
+                    if (review == null || request.string("offer") != review.id || !review.current(row, profile))
+                        return complete(null, WebSettingsProtocol.Error.STALE)
+                    val issued = clock()
+                    confirmAction(R.string.web_calendar_data_title, review.warning(activity, row),
+                        if (review.kept) R.string.web_calendar_delete_kept else R.string.web_calendar_delete_data) {
+                        // Only the native button may authorize cleanup, for the exact copy just reviewed.
+                        val valid = storageReview === review && clock() - issued < 60_000L && activity.matchesBoundRow(row)
+                        storageReview = null
+                        done(valid && runCatching { review.delete(row, profile) }.getOrDefault(false))
+                    }
+                }
                 WebSettingsProtocol.Operation.setNotesEnabled,
                 WebSettingsProtocol.Operation.setNotesAutomaticNetwork,
                 WebSettingsProtocol.Operation.setNotesSyncNowNetwork -> {
@@ -645,43 +655,19 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.setSyncInterval -> {
                     val seconds = request.integer("seconds")
-                    if (androidSettings && repairsEnabled(row) && !sync().readable) return unavailable()
-                    if (policy.hasManagedModes(account)) {
-                        activity.lifecycleScope.launch {
-                            if (!allowed()) return@launch
-                            val confirmed = withContext(Dispatchers.IO) {
-                                when (policy.setInterval(account, row.creationId, seconds)) {
-                                    SystemSyncPolicy.Result.APPLIED -> true
-                                    SystemSyncPolicy.Result.WAITING -> {
-                                        val stored = policy.read(account, row.creationId)
-                                        stored != null && stored.readable && stored.interval == seconds
-                                    }
-                                    SystemSyncPolicy.Result.UNAVAILABLE, SystemSyncPolicy.Result.STALE -> false
-                                }
-                            }
-                            // Background refresh follows the account's interval: a job for the new one
-                            // now, or none for manual sync, not only at the next home resume.
-                            if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
-                            if (allowed()) done(confirmed)
+                    activity.lifecycleScope.launch {
+                        val confirmed = try {
+                            AccountSyncInterval(activity, row).save(seconds, allowed)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
                         }
-                        return
-                    }
-                    val settings = AccountSettings(activity, account)
-                    val authorities = integrations().values.filterNotNull().map { it.authority }
-                        .filter { settings.getSyncInterval(it) != null }
-                    if (authorities.isEmpty()) unavailable()
-                    else {
-                        val confirmed = authorities.all { authority ->
-                            if (!allowed()) false
-                            else {
-                                if (settings.getSyncInterval(authority) != seconds)
-                                    settings.setSyncInterval(authority, seconds)
-                                settings.getSyncInterval(authority) == seconds
-                            }
+                        if (allowed()) {
+                            if (confirmed == null) unavailable() else done(confirmed)
                         }
-                        if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
-                        done(confirmed)
                     }
+                    return
                 }
                 WebSettingsProtocol.Operation.setSyncWifiOnly -> {
                     val settings = AccountSettings(activity, account)
@@ -867,7 +853,6 @@ internal class WebSettingsActions(
     private fun accountSnapshot(row: ExactAccountIdentity, account: Account, hasUnsyncedNotes: Boolean, androidSettings: Boolean): JSONObject {
         val records = checkNotNull(WebCalendar.get().records())
         val settings = AccountSettings(activity, account)
-        val integrations = integrations()
         val policy = SystemSyncPolicy(activity)
         val sync = checkNotNull(policy.read(account, row.creationId))
         val notes = AccountSettings.notesNetworkSettings(manager, account)
@@ -893,10 +878,10 @@ internal class WebSettingsActions(
                     }
                 })
         }
-        val interval = if (policy.hasManagedModes(account)) sync.interval else integrations.values.filterNotNull()
-            .firstNotNullOfOrNull { settings.getSyncInterval(it.authority) }
+        val interval = AccountSyncInterval(activity, row).read(sync, settings)
         return JSONObject()
             .put("matchesBoundAccount", bound)
+            .put("canSignInAgain", active && SignInAgain.available(activity, row))
             .put("useWebHome", WebHome.choice(activity, row) == true)
             .put("activeConsent", active)
             .put("hasEarlierWebData", records.any { it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) })
@@ -922,6 +907,12 @@ internal class WebSettingsActions(
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)
             .put("canRemoveAccount", active && records.any { it.owner == row && it.live })
+    }
+
+    fun canEnableMasterSync(row: ExactAccountIdentity): Boolean {
+        val account = Account(row.name, row.type)
+        val sync = SystemSyncPolicy(activity).read(account, row.creationId) ?: return false
+        return sync.readable && masterPaused(account, sync)
     }
 
     // Manual schedules need no device-wide change, even when master sync is off.
@@ -953,8 +944,8 @@ internal class WebSettingsActions(
             .put("masterPaused", sync.readable && masterPaused(account, sync))
             .put("batteryRestricted", batteryRestricted(sync))
             .put("taskProvider", provider)
-            .put("installTasksOrg", androidTasks && !packageInstalled(activity, AccountActivity.tasksOrgPackage))
-            .put("installOpenTasks", androidTasks && !packageInstalled(activity, AccountActivity.openTasksPackage))
+            .put("installTasksOrg", androidTasks && !packageInstalled(activity, SystemAppActions.tasksOrgPackage))
+            .put("installOpenTasks", androidTasks && !packageInstalled(activity, SystemAppActions.openTasksPackage))
             .put("taskReminder", androidTasks && taskReminder(sync, AppPreferences(activity)))
     }
 
@@ -976,8 +967,6 @@ internal class WebSettingsActions(
         }
         else -> null
     }
-
-    private fun integrations() = listOf("calendar", "contacts", "tasks").associateWith(::integration)
 
     companion object {
         internal var notesClockForTesting: (() -> Long)? = null

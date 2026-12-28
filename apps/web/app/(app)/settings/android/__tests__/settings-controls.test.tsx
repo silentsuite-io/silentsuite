@@ -350,6 +350,26 @@ describe('Android Settings', () => {
     await waitFor(() => expect(bridge.commands.length).toBeGreaterThan(count))
   })
 
+  it.each([true, false, undefined])('offers device sign-in only when Android allows it (%s)', async canSignInAgain => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, canSignInAgain } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('account')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch account' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled()
+    if (!canSignInAgain) {
+      expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+      return
+    }
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in again' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openSignInAgain', args: {} })
+    expect(bridge.commands.at(-1)?.args).toEqual({})
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
   it('keeps native controls disabled without a negotiated channel', () => {
     const view = renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
@@ -521,6 +541,38 @@ describe('Android Settings', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
     expect(bridge.commands[2].operation).toBe(operation)
     expect(bridge.commands[2].args).toEqual({})
+  })
+
+  it('reviews current and earlier web data and sends only the selected offer for native confirmation', async () => {
+    const offers = [crypto.randomUUID(), crypto.randomUUID()]
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'confirmWebDataDeletion') {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: 'cancelled' })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'reviewWebAppData' ? {
+          offer: offers[command.args.offset], notes: command.args.offset === 0,
+          kept: command.args.offset === 1, more: command.args.offset === 0,
+        } : { ...account, hasEarlierWebData: true }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('android-home')
+    const review = screen.getByRole('button', { name: 'Review web app data' })
+    await waitFor(() => expect(review).toBeEnabled())
+    fireEvent.click(review)
+    expect(await screen.findByText(/unsynced changes.*Notes/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open to sync first' })).toHaveAttribute('href', '/calendar')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Earlier sign-in 1')).toBeVisible()
+    expect(screen.getByText(/must first delete the current/)).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Open to sync first' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete earlier data' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'confirmWebDataDeletion', args: { offer: offers[1] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep for now' }))
+    expect(screen.queryByText('Earlier sign-in 1')).toBeNull()
+    expect(bridge.commands.filter(c => c.operation === 'confirmWebDataDeletion')).toHaveLength(1)
   })
 
   it('offers provider setup in Import without enabling Android calendar access', async () => {

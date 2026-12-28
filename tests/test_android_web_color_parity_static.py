@@ -1113,6 +1113,8 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     for name in (
         "parity-m3-about-light.png", "parity-m3-about-dark.png",
         "parity-legacy-app-settings-light.png", "parity-legacy-app-settings-dark.png",
+        "parity-recovery-light.png", "parity-recovery-dark.png",
+        "parity-recovery-actions-light.png", "parity-recovery-actions-dark.png",
     ):
         assert name in parity_script
     assert 'if ! adb pull "$remote_evidence_dir/$name" "$local_evidence_dir/$name"; then' in parity_script

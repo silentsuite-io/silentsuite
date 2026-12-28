@@ -114,6 +114,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [proxyHost, setProxyHost] = useState('')
   const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>()
   const [proxyPort, setProxyPort] = useState('')
+  const [webData, setWebData] = useState<(AndroidSettingsResult<'reviewWebAppData'> & { offset: number }) | null>(null)
   const [proxyOpen, setProxyOpen] = useState(false)
   const { theme, setTheme } = useTheme()
   useEffect(() => {
@@ -134,6 +135,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         pendingRefresh.current = refresh
         return
       }
+      setWebData(null)
       setTransfers(null)
       const request = ++readSequence.current
       const epoch = getAccountEpoch()
@@ -200,6 +202,11 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
+      if (command.operation === 'reviewWebAppData') {
+        const page = await client.request(command)
+        if (stillCurrent()) setWebData({ ...page, offset: command.args.offset })
+        return
+      }
       if (command.operation === 'syncAll') useSyncStore.getState().simulateSyncCycle()
       if (command.operation === 'readTransfers') {
         const page = await client.request(command)
@@ -238,6 +245,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
+        if (command.operation === 'confirmWebDataDeletion' && stillCurrent()) setWebData(null)
+        if (command.operation === 'openSignInAgain') return
         if (command.operation === 'setReminders' && stillCurrent()) {
           const saved = await readReminders(client)
           if (!stillCurrent()) return
@@ -264,6 +273,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         setError(notes('nativeRefusal'))
         return
       }
+      if ((command.operation === 'confirmWebDataDeletion' || command.operation === 'reviewWebAppData') && code !== 'cancelled')
+        setWebData(null)
       if (code === 'stale') setSnapshot(null)
       if (code !== 'stale' && (command.operation === 'resetSyncModes' || command.operation === 'enableMasterSync' ||
         command.operation === 'hideTaskReminder')) window.dispatchEvent(new Event('focus'))
@@ -317,6 +328,9 @@ export function AndroidSettingsControls({ topic, plan }: {
       <>
         <Group>
           <Row label={t('subscription')} value={plan} onClick={open({ operation: 'openSubscription', args: {} })} />
+          {account?.activeConsent && account.canSignInAgain && (
+            <Row label={t('signInAgain')} onClick={open({ operation: 'openSignInAgain', args: {} })} />
+          )}
           <Row label={t('switchAccount')} onClick={open({ operation: 'openAccountPicker', args: {} })} />
           <Row label={t('addAccount')} onClick={open({ operation: 'addAccount', args: {} })} />
         </Group>
@@ -593,14 +607,29 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
 
   function homeRows() {
+    const review = (offset: number) => open({ operation: 'reviewWebAppData', args: { offset } })
     return (
-      <Group>
-        <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
-        {account?.useWebHome && account.backgroundRefresh !== undefined && (
-          <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
-        )}
-        <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData} onClick={open({ operation: 'reviewWebAppData', args: {} })} />
-      </Group>
+      <>
+        <Group>
+          <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
+          {account?.useWebHome && account.backgroundRefresh !== undefined && (
+            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+          )}
+          <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData}
+            expanded={!!webData} onClick={webData ? () => setWebData(null) : review(0)} />
+        </Group>
+        {webData && <Group label={webData.kept ? t('earlierCopy', { number: webData.offset }) : t('currentCopy')}>
+          <NoticeRow>{webData.notes ? t('webDataNotesWarning') : t('webDataWarning')}</NoticeRow>
+          {webData.kept ? <NoticeRow>{t('earlierCopyWarning')}</NoticeRow> : <Row label={t('openToSync')} href="/calendar/" />}
+          <Row label={t('keepWebData')} onClick={() => setWebData(null)} />
+          <Row danger label={webData.kept ? t('deleteEarlierCopy') : t('deleteCurrentCopy')}
+            onClick={open({ operation: 'confirmWebDataDeletion', args: { offer: webData.offer } })} />
+          {(webData.more || webData.offset > 0) && <div className="flex justify-between px-4 py-3 text-sm">
+            {webData.offset > 0 && <TextButton onClick={review(webData.offset - 1)}>{transfer('previous')}</TextButton>}
+            {webData.more && <span className="ml-auto"><TextButton onClick={review(webData.offset + 1)}>{transfer('next')}</TextButton></span>}
+          </div>}
+        </Group>}
+      </>
     )
   }
 

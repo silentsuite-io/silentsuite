@@ -154,6 +154,24 @@ internal class WebCalendar private constructor(private val context: Context) {
     fun ownProfile(row: ExactAccountIdentity): WebCalendarProfile? =
         records()?.singleOrNull { it.owner == row && it.live }
 
+    /** Check the hosted server independently of WebView support. On rollback only the owner qualifies. */
+    fun keptFor(row: ExactAccountIdentity, profile: WebCalendarProfile, bundle: WebAppBundle?): Boolean {
+        if (profile.state != WebCalendarProfileState.KEPT || !profile.sameAccount(row)) return false
+        if (bundle == null) return profile.owner == row
+        return webCalendarOperation(false) {
+            WebAppAccountBinding.isHostedAccount(manager.getUserData(row.account(), AccountSettings.KEY_URI),
+                Constants.etebaseServiceUrl, bundle.syncServerOrigin)
+        }
+    }
+
+    fun canReviewKept(row: ExactAccountIdentity, offer: WebCalendarOffer): Boolean {
+        if (!current(row)) return false
+        val copies = records() ?: return false
+        if (copies.any { it.owner == row && it.live && it.state != WebCalendarProfileState.KEPT }) return false
+        val kept = copies.singleOrNull(offer::matches) ?: return false
+        return keptFor(row, kept, if (canOpenInBuild()) bundle() else null)
+    }
+
     fun allowsRemoval(row: ExactAccountIdentity): Boolean = webCalendarOperation(false) {
         !accounts.current(row) || profiles.records().none { it.owner == row && it.live }
     }

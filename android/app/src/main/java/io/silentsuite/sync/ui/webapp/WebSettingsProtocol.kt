@@ -29,7 +29,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
+    private enum class Shape { PROFILE, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -40,9 +40,10 @@ internal object WebSettingsProtocol {
         startGuide(Shape.GUIDE_START), decideGuide(Shape.GUIDE_DECIDE),
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation(Shape.PRESENTATION), readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        openSignInAgain,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
         refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
-        reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
+        reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
@@ -123,6 +124,7 @@ internal object WebSettingsProtocol {
                     ((args["wall"] as? String)?.length ?: -1) in 0..23 &&
                     ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
                 Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
+                Shape.PROFILE -> args.keys == setOf("offer") && id(args["offer"]) != null
                 Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
                 Shape.EXPORT -> {
                     val uid = args["uid"] as? String
@@ -181,8 +183,10 @@ internal object WebSettingsProtocol {
             Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            Operation.reviewWebAppData, Operation.confirmWebDataDeletion,
             Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
+            Operation.openSignInAgain -> settings && path == "/settings/account/"
             Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
             Operation.saveSetupModes -> false
             else -> settings && (!operation.syncRepair || path == "/settings/android/")

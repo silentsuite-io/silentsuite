@@ -1,6 +1,7 @@
 package io.silentsuite.sync.ui
 
 import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.account.SystemAppActions
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -824,7 +825,7 @@ class AccountDashboardRuntimeTest {
     @Test
     fun serviceModulesAndCompleteActionsPreserveMetadataAndExactAccountRouting() {
         val launched = mutableListOf<Intent>()
-        AccountActivity.taskAppLaunchIntentOverride = {
+        SystemAppActions.taskAppLaunchIntentOverride = {
             Intent(Intent.ACTION_MAIN).setPackage("org.tasks")
         }
         AccountActivity.dashboardExternalAppLauncherOverride = { launched += Intent(it) }
@@ -886,7 +887,7 @@ class AccountDashboardRuntimeTest {
 
                 // Recreate the same Activity with no launchable Tasks app instead of creating a
                 // second account fixture. Calendar and Contacts remain available; Tasks is hidden.
-                AccountActivity.taskAppLaunchIntentOverride = { null }
+                SystemAppActions.taskAppLaunchIntentOverride = { null }
                 scenario.recreate()
                 waitForModel(scenario)
                 scenario.onActivity { activity ->
@@ -995,7 +996,7 @@ class AccountDashboardRuntimeTest {
             }
         } finally {
             AccountActivity.dashboardExternalAppLauncherOverride = null
-            AccountActivity.taskAppLaunchIntentOverride = null
+            SystemAppActions.taskAppLaunchIntentOverride = null
         }
     }
 
@@ -1106,7 +1107,7 @@ class AccountDashboardRuntimeTest {
             }
             AccountActivity.permissionRequestOverride = { permissionRequests += 1 }
             AccountActivity.permissionRemediationLauncherOverride = { permissionRemediations += 1 }
-            AccountActivity.masterSyncEnableOverride = { masterSyncEnables += 1 }
+            SystemAppActions.masterSyncEnableOverride = { masterSyncEnables += 1 }
             val masterSyncWasEnabled = android.content.ContentResolver.getMasterSyncAutomatically()
             try {
                 lateinit var renderedEnableSync: View
@@ -1176,7 +1177,7 @@ class AccountDashboardRuntimeTest {
                 AccountInfoViewModel.billingStatusOverride = null
                 AccountActivity.permissionRequestOverride = null
                 AccountActivity.permissionRemediationLauncherOverride = null
-                AccountActivity.masterSyncEnableOverride = null
+                SystemAppActions.masterSyncEnableOverride = null
                 android.content.ContentResolver.setMasterSyncAutomatically(masterSyncWasEnabled)
             }
         }

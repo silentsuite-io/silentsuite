@@ -12,7 +12,8 @@ class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
-        val transfers = setOf("readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide")
+        val androidOnly = setOf("reviewWebAppData", "confirmWebDataDeletion",
+            "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide")
         val shared = setOf("readPresentation", "readNavigation", "syncAll", "readReminders", "beginReminders",
             "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
         for (op in WebSettingsProtocol.Operation.entries) {
@@ -21,16 +22,25 @@ class WebCalendarChoiceContractTest {
             val system = op.name in commands || op.name == "openIntegrationPermissions"
             // The first-open choice runs only on the setup channel, never on an app or Settings page.
             val setup = op == WebSettingsProtocol.Operation.saveSetupModes
+            val accountOnly = op == WebSettingsProtocol.Operation.openSignInAgain
             assertEquals(if (system) "calendar" else null, request.systemTypeOn(settings = false))
             assertEquals(global || system,
                 request.allowedOn("/calendar/", settings = false))
             assertEquals(global, request.allowedOn("/contacts/", settings = false))
             assertEquals(global, request.allowedOn("/notes/", settings = false))
-            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/", settings = true))
-            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
-            assertEquals(!setup && op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
+            assertEquals(!setup && !accountOnly && op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/android/", settings = true))
+            if (accountOnly) {
+                assertTrue(request.allowedOn("/settings/account/", settings = true))
+                assertFalse(request.allowedOn("/settings/account/", settings = false))
+                assertFalse(request.allowedOn("/settings/security/", settings = true))
+                assertTrue(op.accepts(emptyMap()))
+                for (field in listOf("account", "username", "password", "session", "creationId"))
+                    assertFalse(op.accepts(mapOf(field to "other")))
+            }
             if (setup) assertFalse(request.allowedOn("/setup/", settings = false))
         }
     }
@@ -80,7 +90,7 @@ class WebCalendarChoiceContractTest {
         for (host in listOf("AppSettingsActivity.kt", "account/AccountActivity.kt", "setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared end-use choice", ui.resolve(host).readText().contains("WebCalendarPrompts.endUse("))
         }
-        for (host in listOf("AppSettingsActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("HomeActivity.kt", "AppSettingsActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared kept-data choice", ui.resolve(host).readText().contains("WebCalendarPrompts.kept("))
         }
     }

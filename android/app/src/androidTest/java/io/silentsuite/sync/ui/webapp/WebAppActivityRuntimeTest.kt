@@ -101,6 +101,7 @@ import io.silentsuite.sync.resource.LocalEvent
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.notes.SensitiveClip
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
@@ -290,6 +291,7 @@ class WebAppActivityRuntimeTest {
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             onMain { home.onBackPressedDispatcher.onBackPressed() }
             val options = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+            onMain { assertEquals(View.GONE, options.findViewById<View>(R.id.web_recovery_retained).visibility) }
             onMain {
                 assertEquals(home.taskId, options.taskId)
                 assertTrue(options.findViewById<View>(R.id.web_recovery_native).performClick())
@@ -365,6 +367,37 @@ class WebAppActivityRuntimeTest {
                 calendarState(SyncStatusStore.FailureCategory.NETWORK)
                 launchWebHome(account).use { openStatusSettings(it, R.string.dashboard_status_network, "androidsyncsettings") }
 
+                // A form with no settings router stays in place. Cancelling never requests sync.
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    val before = url(scenario)
+                    val previousDispatch = requestSyncDispatchOverride
+                    val requests = CopyOnWriteArrayList<Pair<Account?, String>>()
+                    try {
+                        requestSyncDispatchOverride = { owner, authority, _ -> requests.add(owner to authority) }
+                        ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 1)
+                        assertFalse(io.silentsuite.sync.syncadapter.requestSync(context, account,
+                            expectedCreationId = "stale"))
+                        val button = awaitHomeButton(scenario, R.string.dashboard_status_network)
+                        onMain { assertTrue(button.performClick()) }
+                        awaitStatusPrompt(scenario)
+                        onView(withText(context.getString(R.string.web_settings_account_scope, row.name)))
+                            .inRoot(isDialog()).check(matches(isDisplayed()))
+                        onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                        assertTrue(requests.isEmpty())
+                        assertEquals(before, url(scenario))
+
+                        onMain { assertTrue(button.performClick()) }
+                        awaitStatusPrompt(scenario)
+                        onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                        assertEquals(listOf(account to CalendarContract.AUTHORITY), requests.toList())
+                        assertEquals(before, url(scenario))
+                    } finally {
+                        ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 0)
+                        requestSyncDispatchOverride = previousDispatch
+                    }
+                }
+
                 // The next attempt is ordinary progress, which only the page's header shows.
                 launchWebHome(account).use { scenario ->
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
@@ -382,15 +415,21 @@ class WebAppActivityRuntimeTest {
                     }
                 }
 
+                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_USERNAME, "android-user"))
+                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_SESSION, "fixture-only"))
                 calendarState(SyncStatusStore.FailureCategory.AUTHENTICATION)
                 launchWebHome(account).use { scenario ->
                     awaitPage(scenario, START_TITLE)
                     evaluate(scenario, "location.href = '/calendar/'; 'asked'")
                     awaitPage(scenario, SECOND_TITLE)
-                    openStatusOverview(scenario, account, R.string.dashboard_status_authentication)
+                    checkStatusSignIn(scenario, row)
+                    assertEquals("$ORIGIN/calendar/", url(scenario))
                 }
                 // Restore/login has no authenticated settings listener.
-                launchWebHome(account).use { openStatusOverview(it, account, R.string.dashboard_status_authentication) }
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    checkStatusSignIn(scenario, row)
+                }
 
                 // Limited integrations skip the automatic prompt. The visible action may still
                 // request the Calendar permissions explicitly, without touching Contacts or Tasks.
@@ -416,7 +455,17 @@ class WebAppActivityRuntimeTest {
                 granted.set(true)
 
                 billing.set("past_due")
-                launchWebHome(account).use { openStatusSettings(it, R.string.subscription_status_past_due, "androidaccountsettings") }
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    val before = url(scenario)
+                    val button = awaitHomeButton(scenario, R.string.subscription_status_past_due)
+                    onMain { assertTrue(button.performClick()) }
+                    awaitStatusPrompt(scenario)
+                    onView(withText(R.string.subscription_manage)).inRoot(isDialog()).check(matches(isDisplayed()))
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    assertEquals(before, url(scenario))
+                    openStatusSettings(scenario, R.string.subscription_status_past_due, "androidaccountsettings")
+                }
                 billing.set("active")
 
                 val taskAdvisory = R.string.dashboard_status_task_app_needed
@@ -441,6 +490,34 @@ class WebAppActivityRuntimeTest {
                 launchWebHome(account).use { scenario ->
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
                     scenario.onActivity { assertNull(homeButton(it, taskAdvisory)) }
+                }
+
+                // A stale device-wide prompt must not enable anything after permission loss.
+                val previousEnable = SystemAppActions.masterSyncEnableOverride
+                var enableCalls = 0
+                try {
+                    SystemAppActions.masterSyncEnableOverride = { enableCalls++ }
+                    ContentResolver.setMasterSyncAutomatically(false)
+                    ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 1)
+                    ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, true)
+                    calendarState()
+                    launchWebHome(account).use { scenario ->
+                        awaitPage(scenario, START_TITLE)
+                        val before = url(scenario)
+                        val button = awaitHomeButton(scenario, R.string.dashboard_status_paused)
+                        onMain { assertTrue(button.performClick()) }
+                        awaitStatusPrompt(scenario)
+                        onView(withText(R.string.web_settings_device_scope)).inRoot(isDialog()).check(matches(isDisplayed()))
+                        granted.set(false)
+                        onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                        assertEquals(0, enableCalls)
+                        assertFalse(ContentResolver.getMasterSyncAutomatically())
+                        assertEquals(before, url(scenario))
+                    }
+                } finally {
+                    ContentResolver.setSyncAutomatically(account, CalendarContract.AUTHORITY, false)
+                    ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 0)
+                    SystemAppActions.masterSyncEnableOverride = previousEnable
                 }
             }
         } finally {
@@ -540,12 +617,22 @@ class WebAppActivityRuntimeTest {
         withHomeFixture {
             assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
             val profile = checkNotNull(WebCalendar.get().ownProfile(row))
+            val sibling = identity(addHostedAccount("recovery-choice"))
+            assertTrue(onMain { WebHome.setChoice(context, sibling, enabled = true) })
             try {
                 assertTrue(ActiveAccountManager.setActiveAccount(context, row))
                 WebHome.settingsChannelSupportedForTesting = false
                 launchHomeEntry()
                 finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED))
+
+                WebCalendar.webViewProviderOverride = false
+                WebHome.webViewMissingForTesting = true
+                launchHomeEntry()
+                checkRecoveryAccountActions(row, sibling)
+                assertTrue(ActiveAccountManager.setActiveAccount(context, row))
             } finally {
+                WebCalendar.webViewProviderOverride = null
+                WebHome.webViewMissingForTesting = null
                 WebHome.settingsChannelSupportedForTesting = null
             }
             assertEquals(true, WebHome.choice(context, row))
@@ -581,6 +668,101 @@ class WebAppActivityRuntimeTest {
         }
     }
 
+    /** Used only by the credential-free parity run. Never capture an existing device account. */
+    fun captureMissingProvider(night: Boolean, capture: java.util.function.Consumer<String>) {
+        check(manager.getAccountsByType(App.accountType).isEmpty())
+        setUp()
+        try {
+            withHomeFixture {
+                val sample = if (night) "night" else "day"
+                val row = identity(addAccount("sample-$sample@example.invalid", "sample-$sample-row", HOSTED_SERVER))
+                assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
+                WebCalendar.webViewProviderOverride = false
+                WebHome.webViewMissingForTesting = true
+                try {
+                    onMain { context.startActivity(HomeActivity.newIntent(context, row).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    val panel = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                    try {
+                        onView(withId(R.id.web_recovery_message)).check(matches(isDisplayed()))
+                        onMain {
+                            val mode = panel.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                            assertEquals(night, mode == Configuration.UI_MODE_NIGHT_YES)
+                            assertEquals(row.name, panel.findViewById<TextView>(R.id.web_recovery_account).text.toString())
+                        }
+                        val theme = if (night) "dark" else "light"
+                        capture.accept("parity-recovery-$theme")
+                        onView(withId(R.id.web_recovery_native))
+                            .perform(androidx.test.espresso.action.ViewActions.scrollTo())
+                            .check(matches(androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed()))
+                        capture.accept("parity-recovery-actions-$theme")
+                    } finally {
+                        finishRecovery(panel)
+                    }
+                } finally {
+                    WebHome.webViewMissingForTesting = null
+                    WebCalendar.webViewProviderOverride = null
+                }
+            }
+        } finally {
+            tearDown()
+        }
+    }
+
+    private fun checkRecoveryAccountActions(row: ExactAccountIdentity, sibling: ExactAccountIdentity) {
+        val reason = WebHome.RecoveryReason.WEBVIEW_MISSING
+        val recovery = awaitRecovery(row, reason)
+        val device = UiDevice.getInstance(instrumentation)
+        fun unchanged() {
+            await("the same recovery screen to regain focus") {
+                onMain { true.takeIf { recovery.hasWindowFocus() && !recovery.isFinishing } }
+            }
+            assertEquals(row, ActiveAccountManager.getActiveIdentity(context))
+            assertTrue(recovery === awaitRecovery(row, reason))
+        }
+        fun pick() {
+            onMain { assertTrue(recovery.findViewById<View>(R.id.web_recovery_switch).performClick()) }
+            onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+        }
+
+        pick()
+        device.pressBack()
+        unchanged()
+        pick()
+        onView(withText(row.name)).inRoot(isDialog()).perform(click())
+        unchanged()
+
+        onMain { assertTrue(recovery.findViewById<View>(R.id.web_recovery_add).performClick()) }
+        await("native account entry above recovery") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<LoginActivity>().singleOrNull()?.takeIf { it.hasWindowFocus() }
+            }
+        }
+        device.pressBack()
+        unchanged()
+
+        // A removed and re-added destination must not inherit the original tap.
+        val stale = addHostedAccount("recovery-stale", optIn = false)
+        val generation = identity(stale).creationId
+        pick()
+        try {
+            check(AccountSettings.writeVerified(manager, stale, AccountSettings.KEY_CREATION_ID, "replacement"))
+            onView(withText(stale.name)).inRoot(isDialog()).perform(click())
+            unchanged()
+        } finally {
+            check(AccountSettings.writeVerified(manager, stale, AccountSettings.KEY_CREATION_ID, generation))
+        }
+
+        // Even with the channel unavailable, selection follows the sibling's own home preference.
+        pick()
+        onView(withText(sibling.name)).inRoot(isDialog()).perform(click())
+        val selected = awaitRecovery(sibling, reason)
+        assertTrue(onMain { recovery.isFinishing || recovery.isDestroyed })
+        assertEquals(sibling, ActiveAccountManager.getActiveIdentity(context))
+        assertEquals(true, WebHome.choice(context, sibling))
+        finishRecovery(selected)
+    }
+
     private fun checkRecoveryActions(recovery: WebRecoveryActivity, account: Account) {
         val requested = CopyOnWriteArrayList<Account?>()
         val previousDispatch = requestSyncDispatchOverride
@@ -598,10 +780,15 @@ class WebAppActivityRuntimeTest {
         try {
             requestSyncDispatchOverride = { owner, _, _ -> requested.add(owner) }
             SensitiveClip.clipboardOverride = { copied.set(it) }
+            assertFalse(io.silentsuite.sync.syncadapter.requestSync(context, account, expectedCreationId = "stale"))
+            assertFalse(io.silentsuite.sync.syncadapter.requestSync(context, null, notesOnly = true))
+            assertTrue(requested.isEmpty())
             onMain {
                 assertEquals(account.name, recovery.findViewById<TextView>(R.id.web_recovery_account).text.toString())
                 assertEquals(View.VISIBLE, recovery.findViewById<View>(R.id.web_recovery_retained).visibility)
                 assertTrue(recovery.findViewById<View>(R.id.web_recovery_sync).performClick())
+                assertEquals(context.getString(R.string.web_recovery_sync_requested),
+                    recovery.findViewById<TextView>(R.id.web_recovery_sync_status).text.toString())
                 assertTrue(recovery.findViewById<View>(R.id.web_recovery_report).performClick())
             }
             assertEquals(setOf(account), requested.toSet())
@@ -673,8 +860,85 @@ class WebAppActivityRuntimeTest {
                 WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
                 launchHomeEntry()
                 val missing = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
-                pauseAndResume(missing)
+                val permissions = instrumentation.addMonitor(PermissionsActivity::class.java.name, null, true)
+                val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
+                try {
+                    val lastSync = System.currentTimeMillis() - 3_600_000L
+                    assertTrue(SyncStatusStore(context).recordSuccess(account, SyncStatusStore.Service.CALENDAR, lastSync))
+                    SystemSyncPolicy.permissionGrantedForTesting = { false }
+                    pauseAndResume(missing)
+                    val summary = await("recovery offers permission repair without a renderer") {
+                        onMain {
+                            missing.findViewById<TextView>(R.id.web_recovery_summary).text.toString().takeIf {
+                                missing.findViewById<View>(R.id.web_recovery_permissions).isShown
+                            }
+                        }
+                    }
+                    for (title in listOf(R.string.post_login_integration_calendar,
+                            R.string.post_login_integration_contacts, R.string.post_login_integration_tasks))
+                        assertTrue(summary.contains(context.getString(title)))
+                    assertTrue(summary.contains(context.getString(R.string.dashboard_status_permission_needed)))
+                    val stamp = android.text.format.DateUtils.formatDateTime(missing, lastSync,
+                        android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)
+                    assertTrue(summary.lineSequence().first().contains(missing.getString(R.string.dashboard_last_success, stamp)))
+                    assertEquals(0, permissions.hits)
+                    onMain { assertTrue(missing.findViewById<View>(R.id.web_recovery_permissions).performClick()) }
+                    assertEquals(1, permissions.hits)
+                    SystemSyncPolicy.permissionGrantedForTesting = { true }
+                    pauseAndResume(missing)
+                    await("recovery rechecks permissions on return") {
+                        onMain {
+                            missing.findViewById<TextView>(R.id.web_recovery_summary).text.toString().takeIf {
+                                it.lines().size == 3 && !missing.findViewById<View>(R.id.web_recovery_permissions).isShown
+                            }
+                        }
+                    }
+                    assertEquals(1, permissions.hits)
+                } finally {
+                    SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+                    instrumentation.removeMonitor(permissions)
+                }
+                // This fixture has no syncable adapters. Only the unmanaged row admits manual dispatch.
                 checkRecoveryActions(missing, account)
+
+                // A managed interval is still available when no legacy authority is syncable.
+                pauseHomeType(account, SystemSyncPolicy.Type.TASKS)
+                val previousDispatch = requestSyncDispatchOverride
+                val blockedRequests = CopyOnWriteArrayList<Account?>()
+                try {
+                    requestSyncDispatchOverride = { owner, _, _ -> blockedRequests.add(owner) }
+                    onMain {
+                        assertTrue(missing.findViewById<View>(R.id.web_recovery_sync).performClick())
+                        assertEquals(context.getString(R.string.web_recovery_sync_failed),
+                            missing.findViewById<TextView>(R.id.web_recovery_sync_status).text.toString())
+                    }
+                    assertTrue(blockedRequests.isEmpty())
+                } finally {
+                    requestSyncDispatchOverride = previousDispatch
+                }
+                val settings = AccountSettings(context, account)
+                val before = checkNotNull(SystemSyncPolicy(context).read(account, row.creationId)).interval
+                settings.syncWifiOnlySSID = "synthetic-network"
+                try {
+                    pauseAndResume(missing)
+                    await("one shared interval and network rule in recovery") {
+                        onMain {
+                            missing.findViewById<View>(R.id.web_recovery_interval).takeIf { it.isShown &&
+                                missing.findViewById<View>(R.id.web_recovery_wifi).isShown &&
+                                missing.findViewById<View>(R.id.web_recovery_network).isShown }
+                        }
+                    }
+                    onMain { assertTrue(missing.findViewById<View>(R.id.web_recovery_interval).performClick()) }
+                    onView(withText(R.string.settings_sync_interval)).inRoot(isDialog()).check(matches(isDisplayed()))
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    assertEquals(before, checkNotNull(SystemSyncPolicy(context).read(account, row.creationId)).interval)
+                    onMain { assertTrue(missing.findViewById<View>(R.id.web_recovery_network).performClick()) }
+                    onView(withText(R.string.settings_sync_wifi_only_ssid_remove_title)).inRoot(isDialog()).check(matches(isDisplayed()))
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                    assertEquals("synthetic-network", settings.syncWifiOnlySSID)
+                } finally {
+                    settings.syncWifiOnlySSID = null
+                }
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
                 tapRetry(missing)
                 assertEquals(WebHome.RecoveryReason.BUNDLE, onMain { missing.reasonForTesting })
@@ -863,7 +1127,11 @@ class WebAppActivityRuntimeTest {
                 val options = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
                 onMain {
                     assertEquals(row.name, options.findViewById<android.widget.TextView>(R.id.web_recovery_message).text.toString())
+                    assertTrue(options.findViewById<View>(R.id.web_recovery_switch).performClick())
                 }
+                onView(withText(row.name)).inRoot(isDialog()).check(matches(isDisplayed()))
+                UiDevice.getInstance(instrumentation).pressBack()
+                await("Back dismisses only the account picker") { onMain { true.takeIf { options.hasWindowFocus() } } }
                 UiDevice.getInstance(instrumentation).pressBack()
                 await("return to sign-in") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
                 awaitPage(scenario, START_TITLE)
@@ -938,11 +1206,41 @@ class WebAppActivityRuntimeTest {
                 }
                 assertEquals("fixture-session-${shared.name}", first.getString("session"))
                 assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
+                loadSettings(scenario)
+                evaluate(scenario, "history.replaceState(null, '', '/settings/account/'); true")
+                assertFalse(settingsCommand(scenario, "readAccountSettings").getJSONObject("result").getBoolean("canSignInAgain"))
+                assertEquals("unavailable", settingsCommand(scenario, "openSignInAgain").getString("error"))
+                scenario.onActivity { assertNull(it.signInAgain.dialog) }
             }
             // A row with its own web session never hands the native one to the page.
+            check(AccountSettings.writeVerified(manager, legacy, AccountSettings.KEY_USERNAME, "native-only-user"))
             launch(legacy).use { scenario ->
                 awaitPage(scenario, START_TITLE)
                 assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
+                loadSettings(scenario)
+                assertEquals("unavailable", settingsCommand(scenario, "openSignInAgain").getString("error"))
+                evaluate(scenario, "history.replaceState(null, '', '/settings/account/'); true")
+                val snapshot = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
+                assertTrue(snapshot.getBoolean("canSignInAgain"))
+                assertFalse(snapshot.toString().contains("native-only-user"))
+                assertFalse(snapshot.toString().contains("fixture-session"))
+                assertEquals("invalid", settingsCommand(scenario, "openSignInAgain",
+                    """{"account":"other"}""").getString("error"))
+                val opened = settingsCommand(scenario, "openSignInAgain")
+                assertTrue(opened.getBoolean("ok"))
+                assertTrue(opened.isNull("result"))
+                scenario.onActivity { activity ->
+                    val form = checkNotNull(activity.signInAgain.dialog)
+                    assertTrue(form.isShowing)
+                    assertEquals("native-only-user", form.findViewById<android.widget.EditText>(R.id.relogin_username)?.text.toString())
+                    assertFalse(io.silentsuite.sync.ui.setup.SignInAgain.available(activity, identity(legacy).copy(creationId = "stale")))
+                }
+                evaluate(scenario, "history.replaceState(null, '', '/calendar/'); true")
+                await("leaving Account closes the native prompt") {
+                    var closed = false
+                    scenario.onActivity { closed = it.signInAgain.dialog == null }
+                    true.takeIf { closed }
+                }
             }
 
             // Simulate the authenticated shell after its own remembered session restores.
@@ -1136,7 +1434,7 @@ class WebAppActivityRuntimeTest {
         val previousProvider = TaskProviderHandling.wantedProviderResolver
         val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
         val previousMaster = ContentResolver.getMasterSyncAutomatically()
-        val previousEnable = AccountActivity.masterSyncEnableOverride
+        val previousEnable = SystemAppActions.masterSyncEnableOverride
         val authority = CalendarContract.AUTHORITY
         val policyKey = SystemSyncPolicy.KEY
         try {
@@ -1145,7 +1443,7 @@ class WebAppActivityRuntimeTest {
             SystemSyncPolicy.permissionGrantedForTesting = { true }
             ContentResolver.setMasterSyncAutomatically(false)
             var enableCalls = 0
-            AccountActivity.masterSyncEnableOverride = { enableCalls++ }
+            SystemAppActions.masterSyncEnableOverride = { enableCalls++ }
             assertTrue(onMain { WebHome.setChoice(context, row, true) })
             launch(account).use { scenario ->
                 fun settings() = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
@@ -1246,7 +1544,7 @@ class WebAppActivityRuntimeTest {
                 try {
                     assertEquals("failed", settingsCommand(scenario, "installTasksOrg").getString("error"))
                     assertEquals("failed", settingsCommand(scenario, "installOpenTasks").getString("error"))
-                    assertEquals(listOf(AccountActivity.tasksOrgPackage, AccountActivity.openTasksPackage),
+                    assertEquals(listOf(SystemAppActions.tasksOrgPackage, SystemAppActions.openTasksPackage),
                         attempts.map { uri -> uri?.getQueryParameter("id") ?: uri?.lastPathSegment })
                 } finally {
                     instrumentation.removeMonitor(missingStore)
@@ -1289,7 +1587,7 @@ class WebAppActivityRuntimeTest {
                 assertTrue(prefs.hideTaskAppReminder)
             }
         } finally {
-            AccountActivity.masterSyncEnableOverride = previousEnable
+            SystemAppActions.masterSyncEnableOverride = previousEnable
             SystemSyncPolicy.permissionGrantedForTesting = previousPermission
             TaskProviderHandling.wantedProviderResolver = previousProvider
             prefs.hideTaskAppReminder = previousReminder
@@ -1803,6 +2101,14 @@ class WebAppActivityRuntimeTest {
             button
         }
 
+    private fun awaitStatusPrompt(scenario: ActivityScenario<WebAppActivity>) {
+        await("review over the current form") {
+            var visible = false
+            scenario.onActivity { visible = it.statusPrompt?.isShowing == true }
+            true.takeIf { visible }
+        }
+    }
+
     private fun openStatusSettings(scenario: ActivityScenario<WebAppActivity>, label: Int, event: String) {
         awaitPage(scenario, START_TITLE)
         evaluate(scenario, "location.href = '/calendar/'; 'asked'")
@@ -1815,10 +2121,30 @@ class WebAppActivityRuntimeTest {
         }
     }
 
-    private fun openStatusOverview(scenario: ActivityScenario<WebAppActivity>, account: Account, label: Int) {
-        val button = awaitHomeButton(scenario, label)
-        onMain { assertTrue(button.performClick()) }
-        finishExactOverview(account)
+    private fun checkStatusSignIn(scenario: ActivityScenario<WebAppActivity>, row: ExactAccountIdentity) {
+        val button = awaitHomeButton(scenario, R.string.dashboard_status_authentication)
+        scenario.onActivity { activity ->
+            assertTrue(button.performClick())
+            val form = checkNotNull(activity.signInAgain.dialog)
+            assertTrue(form.isShowing)
+            assertTrue(activity.matchesBoundRow(row))
+            assertTrue(button.performClick())
+            assertTrue(form === activity.signInAgain.dialog)
+            val login = checkNotNull(form.findViewById<android.widget.EditText>(R.id.relogin_username))
+            val password = checkNotNull(form.findViewById<android.widget.EditText>(R.id.relogin_password))
+            assertEquals("android-user", login.text.toString())
+            assertFalse(password.isSaveEnabled)
+            assertFalse(login.isSaveEnabled)
+            val submit = form.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            assertFalse(submit.isEnabled)
+            password.setText("fixture-only")
+            assertTrue(submit.isEnabled)
+            login.setText(" ")
+            assertFalse(submit.isEnabled)
+            form.cancel()
+        }
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { assertNull(it.signInAgain.dialog) }
     }
 
     private fun awaitSignOutReview(account: Account): DeviceSignOutActivity {
@@ -2618,27 +2944,30 @@ class WebAppActivityRuntimeTest {
                 store.discard(note)
                 assertFalse(store.unsynced().anything)
                 assertTrue(switchToWeb().getBoolean("ok"))
-                assertTrue(settingsCommand(page, "reviewWebAppData").getBoolean("ok"))
-                val settings = await("native account settings opens") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<AppSettingsActivity>().singleOrNull()
-                    }
-                }
-                try {
-                    onMain {
-                        WebCalendarPrompts.endUse(settings, row, onDelete = {})
-                    }
-                    onView(withText(R.string.web_notes_delete_warning)).inRoot(isDialog()).check(matches(isDisplayed()))
-                    onView(withId(R.id.web_calendar_choice_delete)).inRoot(isDialog()).perform(click())
-                    assertEquals(AccountSettings.Companion.NotesEditor.WEB,
-                        AccountSettings.notesEditor(manager, account, row.creationId))
-                    assertTrue(onMain { WebCalendar.get().records()!!.any {
-                        it.owner == row && it.state == WebCalendarProfileState.DELETE
-                    } })
-                } finally {
-                    onMain { settings.finish() }
-                }
+                fun review() = settingsCommand(page, "reviewWebAppData", """{"offset":0}""")
+                assertEquals("unavailable", review().getString("error"))
+                evaluate(page, "location.hash = 'android-home'; true")
+                val first = review().getJSONObject("result")
+                assertTrue(first.getBoolean("notes"))
+                assertFalse(first.getBoolean("kept"))
+                assertFalse(first.toString().contains(account.name))
+                fun deletion(data: JSONObject) = JSONObject().put("offer", data.getString("offer")).toString()
+                val current = review().getJSONObject("result")
+                assertEquals("stale", settingsCommand(page, "confirmWebDataDeletion", deletion(first)).getString("error"))
+                val cancel = postSettings(page, "confirmWebDataDeletion", deletion(current))
+                onView(withText(context.getString(R.string.web_settings_account_scope, row.name) + "\n" +
+                    context.getString(R.string.web_notes_delete_warning)))
+                    .inRoot(isDialog()).check(matches(isDisplayed()))
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                assertEquals("cancelled", awaitSettingsReply(page, cancel).getString("error"))
+                assertEquals(WebCalendarProfileState.ACTIVE, onMain { WebCalendar.get().enabledProfile(row)?.state })
+                postSettings(page, "confirmWebDataDeletion", deletion(current))
+                onView(withText(R.string.web_calendar_delete_data)).inRoot(isDialog()).perform(click())
+                assertEquals(AccountSettings.Companion.NotesEditor.WEB,
+                    AccountSettings.notesEditor(manager, account, row.creationId))
+                assertTrue(onMain { WebCalendar.get().records()!!.any {
+                    it.owner == row && it.state == WebCalendarProfileState.DELETE
+                } })
             }
         } finally {
             if (AccountSettings.notesEditor(manager, account, row.creationId) == AccountSettings.Companion.NotesEditor.NATIVE)
@@ -3490,14 +3819,36 @@ class WebAppActivityRuntimeTest {
             store(scenario, "original")
         }
         removeAccountAndWait(original)
-        onMain {
+        val offer = onMain {
             val calendar = WebCalendar.get()
             calendar.reconcileRows()
-            val kept = calendar.records()!!.single { it.owner?.name == original.name }
-            check(calendar.deleteKept(kept.offer()))
+            calendar.records()!!.single { it.owner?.name == original.name }.offer()
         }
-        val replacement = addAccount(original.name, "second-row", HOSTED_SERVER)
+        val replacement = addAccount(original.name, "second-row", HOSTED_SERVER, optIn = false)
+        val row = identity(replacement)
         assertEquals(original, replacement)
+        // The private review can warn and record a deletion without creating a renderer.
+        try {
+            WebCalendar.webViewProviderOverride = false
+            ActivityScenario.launch<HomeActivity>(HomeActivity.newKeptDataIntent(context, row, offer)).use {
+                onView(withId(android.R.id.message)).inRoot(isDialog()).check { view, missing ->
+                    if (missing != null) throw missing
+                    assertTrue((view as TextView).text.contains(context.getString(R.string.web_notes_delete_warning)))
+                }
+                onView(withId(R.id.web_calendar_choice_open)).inRoot(isDialog()).check { view, missing ->
+                    if (missing != null) throw missing
+                    assertFalse(view.isShown)
+                }
+                onView(withId(R.id.web_calendar_choice_delete)).inRoot(isDialog()).perform(click())
+            }
+            onMain {
+                val deleted = WebCalendar.get().records()!!.single { offer.matches(it) }
+                assertEquals(WebCalendarProfileState.DELETE, deleted.state)
+            }
+        } finally {
+            WebCalendar.webViewProviderOverride = null
+        }
+        assertTrue(onMain { WebCalendar.get().enable(row) })
         launch(replacement).use { scenario ->
             awaitPage(scenario, START_TITLE)
             assertStored(scenario, null)
@@ -3761,6 +4112,36 @@ class WebAppActivityRuntimeTest {
                 assertTrue(keptPreferences(it).isEmpty())
             }
         }
+        val offer = onMain {
+            WebCalendar.get().reconcileRows()
+            WebCalendar.get().records()!!.single { it.owner == originalRow }.offer()
+        }
+        fun noticeFor(target: ExactAccountIdentity): Intent {
+            val uri = Uri.Builder().scheme("silentsuite-internal").authority("web-calendar-choice")
+                .appendPath(offer.profileName).appendPath(offer.generation.toString())
+                .appendPath(offer.keptCount.toString()).appendPath("1").build()
+            return Intent(context, WebCalendarChoiceActivity::class.java).setData(uri)
+                .putExtra("accountType", target.type).putExtra("account", target.name)
+                .putExtra("creationId", target.creationId)
+        }
+        fun checkDeleteOnlyNotice(target: ExactAccountIdentity) {
+            ActivityScenario.launch<WebCalendarChoiceActivity>(noticeFor(target)).use {
+                onView(withId(android.R.id.message)).inRoot(isDialog()).check { view, missing ->
+                    if (missing != null) throw missing
+                    assertTrue((view as TextView).text.contains(originalRow.name))
+                }
+                onView(withId(R.id.web_calendar_choice_open)).inRoot(isDialog()).check { view, missing ->
+                    if (missing != null) throw missing
+                    assertEquals(View.GONE, checkNotNull(view).visibility)
+                }
+                onView(withId(R.id.web_calendar_choice_delete)).inRoot(isDialog()).check(matches(isDisplayed()))
+                onView(withId(R.id.web_calendar_choice_keep)).inRoot(isDialog()).perform(click())
+            }
+            assertTrue(onMain {
+                WebCalendar.get().records()!!.any { offer.matches(it) && it.state == WebCalendarProfileState.KEPT }
+            })
+        }
+        checkDeleteOnlyNotice(originalRow)
         val selfHosted = addAccount(old.name, "self-hosted-row", "https://etebase.example.invalid/", optIn = false)
         settings(selfHosted).use { preferences ->
             preferences.onActivity {
@@ -3768,19 +4149,65 @@ class WebAppActivityRuntimeTest {
                 assertTrue(keptPreferences(it).isEmpty())
             }
         }
+        checkDeleteOnlyNotice(identity(selfHosted))
         removeAccountAndWait(selfHosted)
         val replacement = addAccount(old.name, "replacement-row", HOSTED_SERVER, optIn = false)
         ActivityScenario.launch<WebAppActivity>(staleLaunch).use {
             assertEquals(Lifecycle.State.DESTROYED, it.state)
         }
-        val offer = onMain {
-            WebCalendar.get().reconcileRows()
-            WebCalendar.get().records()!!.single { it.owner == originalRow }.offer()
+        val row = identity(replacement)
+        val review = HomeActivity.newKeptDataIntent(context, row, offer)
+        withHomeFixture {
+            val sibling = identity(different)
+            assertTrue(ActiveAccountManager.setActiveAccount(context, sibling))
+            for (invalid in listOf(
+                HomeActivity.newKeptDataIntent(context, sibling, offer),
+                HomeActivity.newKeptDataIntent(context, originalRow, offer),
+                HomeActivity.newKeptDataIntent(context, row, offer.copy(keptCount = offer.keptCount + 1)),
+                HomeActivity.newKeptDataIntent(context, row, offer.copy(generation = offer.generation + 1)),
+            )) {
+                ActivityScenario.launch<HomeActivity>(invalid).use { assertEquals(Lifecycle.State.DESTROYED, it.state) }
+            }
+            ActivityScenario.launch<WebCalendarChoiceActivity>(noticeFor(row)).use {
+                await("the notification to open the private kept-data review") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<HomeActivity>().singleOrNull()
+                    }
+                }
+                assertCalendarChoiceActions(kept = true)
+                onView(withId(R.id.web_calendar_choice_keep)).inRoot(isDialog()).perform(click())
+            }
+            ActivityScenario.launch<HomeActivity>(Intent(review)).use {
+                assertCalendarChoiceActions(kept = true)
+                onView(withId(R.id.web_calendar_choice_keep)).inRoot(isDialog()).perform(click())
+            }
+            ActivityScenario.launch<HomeActivity>(Intent(review)).use {
+                onView(withId(R.id.web_calendar_choice_open)).inRoot(isDialog()).perform(click())
+                onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+            }
+            ActivityScenario.launch<HomeActivity>(Intent(review)).use {
+                try {
+                    check(AccountSettings.writeVerified(manager, replacement, AccountSettings.KEY_CREATION_ID, "another-row"))
+                    onView(withId(R.id.web_calendar_choice_delete)).inRoot(isDialog()).perform(click())
+                } finally {
+                    check(AccountSettings.writeVerified(manager, replacement, AccountSettings.KEY_CREATION_ID, row.creationId))
+                }
+            }
+            assertEquals(sibling, ActiveAccountManager.getActiveIdentity(context))
+            assertTrue(onMain { WebCalendar.get().canReviewKept(row, offer) })
+            assertNull(manager.getUserData(replacement, AccountSettings.KEY_WEB_CALENDAR_ENABLED))
         }
         settings(replacement).use { preferences ->
             preferences.onActivity {
                 assertFalse(calendarSwitch(it).isEnabled)
                 keptPreferences(it).single().performClick()
+            }
+            await("the private kept-data review") {
+                onMain {
+                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<HomeActivity>().singleOrNull()
+                }
             }
             assertCalendarChoiceActions(kept = true)
             onView(withId(R.id.web_calendar_choice_open)).inRoot(isDialog()).perform(click())
@@ -3788,6 +4215,7 @@ class WebAppActivityRuntimeTest {
             onMain {
                 val calendar = WebCalendar.get()
                 assertEquals(offer.profileName, calendar.enabledProfile(identity(replacement))?.name)
+                assertFalse(calendar.canReviewKept(row, offer))
                 assertFalse(calendar.deleteKept(offer))
             }
             UiDevice.getInstance(instrumentation).pressBack()

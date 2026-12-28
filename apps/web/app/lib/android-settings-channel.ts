@@ -63,10 +63,12 @@ export interface AndroidSettingsArgs {
   openAccountPicker: NoArgs
   addAccount: NoArgs
   openSubscription: NoArgs
+  openSignInAgain: NoArgs
   setUseWebHome: { enabled: boolean }
   // Only the bundled /setup/ page of a new account in setup may send this.
   saveSetupModes: Record<Integration, SetupMode>
-  reviewWebAppData: NoArgs
+  reviewWebAppData: { offset: number }
+  confirmWebDataDeletion: { offer: string }
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }
   settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
@@ -212,6 +214,7 @@ export const androidSettingsReadResults = {
   }).strict(),
   readAccountSettings: z.object({
     matchesBoundAccount: z.boolean(),
+    canSignInAgain: z.boolean().optional(),
     useWebHome: z.boolean(),
     activeConsent: z.boolean(),
     hasEarlierWebData: z.boolean(),
@@ -245,6 +248,7 @@ export const androidSettingsReadResults = {
 
 const androidSettingsResults = {
   ...androidSettingsReadResults,
+  reviewWebAppData: z.object({ offer: z.string().uuid(), kept: z.boolean(), notes: z.boolean(), more: z.boolean() }).strict(),
   startGuide: guideStatus,
   decideGuide: guideStatus,
   readReminders: z.object({

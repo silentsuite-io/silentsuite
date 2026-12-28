@@ -8,6 +8,7 @@ import android.content.Context
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
@@ -20,6 +21,7 @@ import io.silentsuite.sync.ui.dashboardStatusLabel
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.ui.account.AccountDashboardInput
@@ -95,6 +97,10 @@ internal class WebHomeStatus(
         }
     }
 
+    private var visibleAction = AccountDashboardAction.NONE
+
+    fun offers(action: AccountDashboardAction) = current() && sync.visibility == View.VISIBLE && visibleAction == action
+
     private fun renderSync(info: AccountInfo) {
         if (!current()) return
         val policy = SystemSyncPolicy(activity).read(account, row.creationId) ?: return
@@ -117,6 +123,7 @@ internal class WebHomeStatus(
         }
         val presentation = webHomePresentation(services)
         sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
+        visibleAction = presentation.action
         sync.setText(dashboardStatusLabel(presentation.label))
         ViewCompat.setAccessibilityLiveRegion(sync, if (model.shouldAnnounce(presentation))
             ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE else ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE)
@@ -125,8 +132,17 @@ internal class WebHomeStatus(
             when (presentation.action) {
                 AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
                 // A separate Android session can expire while the bundled app is still signed in.
-                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> activity.openNativeDashboard(row, leaveWeb = false)
-                else -> activity.openStatusSettings(row, subscription = false)
+                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> {
+                    if (!activity.matchesBoundRow(row)) return@setOnClickListener
+                    if (SignInAgain.available(activity, row)) {
+                        activity.signInAgain.show(activity, row) { current() && activity.matchesBoundRow(row) }
+                    } else {
+                        // Shared sessions must return through web sign-in, preserving the live page underneath.
+                        Toast.makeText(activity, R.string.shared_session_sign_in_again, Toast.LENGTH_LONG).show()
+                        activity.startActivity(WebRecoveryActivity.newIntent(activity, row, WebHome.RecoveryReason.SIGN_IN))
+                    }
+                }
+                else -> activity.openStatusSettings(row, subscription = false, action = presentation.action)
             }
         }
     }

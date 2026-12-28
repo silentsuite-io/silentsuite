@@ -9,6 +9,8 @@
 package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.HostedPlan
+import io.silentsuite.sync.ui.account.SystemAppActions.openTasksPackage
+import io.silentsuite.sync.ui.account.SystemAppActions.tasksOrgPackage
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -568,7 +570,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     }
 
     fun installPackage(packagename: String) {
-        startActivity(taskInstallIntent(this, packagename))
+        startActivity(SystemAppActions.taskInstallIntent(this, packagename))
     }
 
     override fun onMenuItemClick(item: MenuItem): Boolean {
@@ -703,7 +705,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 syncStatusSnackbar = Snackbar.make(findViewById(R.id.coordinator), R.string.accounts_global_sync_disabled, Snackbar.LENGTH_INDEFINITE)
                         .setAction(R.string.accounts_global_sync_enable) {
                             if (!exactAccountStillCurrent()) return@setAction
-                            enableMasterSync()
+                            SystemAppActions.enableMasterSync()
                             if (!exactAccountStillCurrent()) return@setAction
                             model.loadAccount()
                         }
@@ -1240,7 +1242,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
         openButtonId?.let { id ->
             val button = findViewById<com.google.android.material.button.MaterialButton>(id)
-            val intent = dashboardOpenIntent(this, service.destination)
+            val intent = SystemAppActions.dashboardOpenIntent(this, service.destination)
             button.visibility = if (intent == null) View.GONE else View.VISIBLE
             button.setOnClickListener { intent?.let(::launchDashboardExternalApp) }
         }
@@ -1249,7 +1251,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     private fun launchDashboardExternalApp(intent: Intent) {
         if (!exactAccountStillCurrent()) return
         val launch: (Intent) -> Unit = dashboardExternalAppLauncherOverride ?: ::startActivity
-        if (!launchSystemApp(intent, launch)) {
+        if (!SystemAppActions.launchSystemApp(intent, launch)) {
             Snackbar.make(
                 findViewById(R.id.coordinator),
                 R.string.dashboard_open_app_unavailable,
@@ -1372,7 +1374,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 AccountDashboardAction.SYNC_NOW, AccountDashboardAction.RETRY_SYNC -> requestSync()
                 AccountDashboardAction.ENABLE_SYNC -> {
                     if (!exactAccountStillCurrent()) return@setOnClickListener
-                    enableMasterSync()
+                    SystemAppActions.enableMasterSync()
                     if (!exactAccountStillCurrent()) return@setOnClickListener
                     model.loadAccount()
                 }
@@ -1537,41 +1539,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     }
 
     companion object {
-        internal fun dashboardOpenIntent(context: Context, destination: Int): Intent? = when (destination) {
-            R.string.dashboard_calendar_destination ->
-                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
-            R.string.dashboard_contacts_destination ->
-                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS)
-            R.string.dashboard_tasks_destination -> {
-                val resolver = taskAppLaunchIntentOverride
-                if (resolver != null) resolver(context)
-                else TaskProviderHandling.getWantedTaskSyncProvider(context)?.let { provider ->
-                    context.packageManager.getLaunchIntentForPackage(provider.packageName)
-                }
-            }
-            else -> null
-        }
-
-        internal fun launchSystemApp(intent: Intent, launch: (Intent) -> Unit): Boolean {
-            if (intent.selector?.hasCategory(Intent.CATEGORY_APP_CALENDAR) == true) {
-                // Fossify and some other calendars declare APP_CALENDAR without DEFAULT, so the selector skips them.
-                val today = CalendarContract.CONTENT_URI.buildUpon()
-                    .appendPath("time").appendPath(System.currentTimeMillis().toString()).build()
-                try {
-                    launch(Intent(Intent.ACTION_VIEW, today))
-                    return true
-                } catch (_: ActivityNotFoundException) {
-                    // Fall through to the selector for apps that only support opening the calendar.
-                }
-            }
-            try {
-                launch(intent)
-                return true
-            } catch (_: ActivityNotFoundException) {
-                return false
-            }
-        }
-
         val EXTRA_ACCOUNT = "account"
         internal const val EXTRA_CREATION_ID = AppSettingsActivity.EXTRA_CREATION_ID
         private const val REQUEST_CREATE_EXPORT_DOCUMENT = 7501
@@ -1608,33 +1575,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         internal fun newHomeIntent(context: Context, account: Account, creationId: String): Intent =
             newIntent(context, account, creationId).putExtra(EXTRA_OPEN_HOME, true)
 
-        internal const val openTasksPackage = "org.dmfs.tasks"
-        internal const val tasksOrgPackage = "org.tasks"
-
-        internal fun enableMasterSync() {
-            masterSyncEnableOverride?.invoke() ?: ContentResolver.setMasterSyncAutomatically(true)
-        }
-
-        internal fun taskInstallIntent(context: Context, packagename: String): Intent {
-            require(packagename == tasksOrgPackage || packagename == openTasksPackage)
-            val fdroidPackageName = "org.fdroid.fdroid"
-            val gplayPackageName = "com.android.vending"
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                data = Uri.parse(
-                        "https://f-droid.org/en/packages/$packagename/")
-            }
-            if (packageInstalled(context, fdroidPackageName)) {
-                intent.setPackage(fdroidPackageName)
-            } else if (packageInstalled(context, gplayPackageName)) {
-                intent.apply {
-                    data = Uri.parse(
-                            "https://play.google.com/store/apps/details?id=$packagename")
-                    setPackage(gplayPackageName)
-                }
-            }
-            return intent
-        }
-
         /** No-network instrumentation seams; production leaves all three null. */
         @VisibleForTesting
         @JvmField internal var collectionIntentLauncherOverride: ((Intent) -> Unit)? = null
@@ -1653,13 +1593,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         @VisibleForTesting
         @JvmField internal var dashboardExternalAppLauncherOverride: ((Intent) -> Unit)? = null
         @VisibleForTesting
-        @JvmField internal var taskAppLaunchIntentOverride: ((Context) -> Intent?)? = null
-        @VisibleForTesting
         @JvmField internal var permissionRequestOverride: ((android.app.Activity) -> Unit)? = null
         @VisibleForTesting
         @JvmField internal var permissionRemediationLauncherOverride: ((Intent) -> Unit)? = null
-        @VisibleForTesting
-        @JvmField internal var masterSyncEnableOverride: (() -> Unit)? = null
     }
 
 }

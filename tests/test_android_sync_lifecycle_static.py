@@ -68,7 +68,10 @@ def test_request_evidence_precedes_platform_dispatch_without_sensitive_logging()
     assert "recordRequested" in source
     assert source.index("recordRequested") < source.index("ContentResolver.requestSync")
     assert "EXTRA_SYNC_REQUEST_ID" in source
-    assert "val requestedIdentity = account?.let { statusStore?.identity(it) }" in source
+    identity = source.split("val requestedIdentity = account?.let {", 1)[1].split("}", 1)[0]
+    assert "if (expectedCreationId == null) statusStore?.identity(it)" in identity
+    assert "else statusStore?.identity(it, expectedCreationId)" in identity
+    assert source.index("!= expectedCreationId") < source.index("recordRequested")
     assert "statusStore?.recordRequested(it, authorities.values.toSet(), requestId" in source
     assert "putSyncMainIdentity(extras, it)" in source
     assert "scheduledIdentity != currentIdentity" in adapter

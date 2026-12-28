@@ -19,12 +19,10 @@ import android.os.Bundle
 import android.provider.CalendarContract
 import android.security.KeyChain
 import android.view.View
-import android.widget.EditText
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -58,16 +56,12 @@ import io.silentsuite.sync.ui.report.ProblemReport
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.SettingsCategory
-import io.silentsuite.sync.ui.setup.CredentialReplacement
-import io.silentsuite.sync.ui.setup.LoginCredentials
-import io.silentsuite.sync.ui.setup.LoginCredentialsChangeFragment
+import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.webapp.WebCalendar
-import io.silentsuite.sync.ui.webapp.WebCalendarProfileState
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.offer
-import io.silentsuite.sync.ui.webapp.sameAccount
 import io.silentsuite.sync.utils.HintManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -425,7 +419,7 @@ class AppSettingsActivity : BaseActivity() {
         private val host: AppSettingsActivity get() = requireActivity() as AppSettingsActivity
         private lateinit var appPreferences: AppPreferences
         private val keptCalendarPreferences = mutableListOf<Preference>()
-        private var loginDialog: AlertDialog? = null
+        private val signInAgain = SignInAgain()
         /** The open "Remove saved network?" dialog, for the runtime tests. */
         @VisibleForTesting internal var savedNetworkDialog: AlertDialog? = null
         /** The Birthdays switch's state check, or its turn and the check after it, while one runs. */
@@ -457,8 +451,7 @@ class AppSettingsActivity : BaseActivity() {
 
         override fun onDestroyView() {
             // A plain dialog does not survive recreation; close it rather than leak its window.
-            loginDialog?.dismiss()
-            loginDialog = null
+            signInAgain.dismiss()
             savedNetworkDialog?.dismiss()
             savedNetworkDialog = null
             calendarWake?.dismiss()
@@ -558,7 +551,10 @@ class AppSettingsActivity : BaseActivity() {
                 isEnabled = account != null
                 setOnPreferenceClickListener {
                     val exact = exactSelectedAccount() ?: return@setOnPreferenceClickListener false
-                    showLogin(exact, requireNotNull(host.selectedCreationId))
+                    val row = ExactAccountIdentity(exact.type, exact.name, requireNotNull(host.selectedCreationId))
+                    signInAgain.show(host, row) {
+                        isAdded && exactSelectedAccount() == exact && host.selectedCreationId == row.creationId
+                    }
                     true
                 }
             }
@@ -584,42 +580,6 @@ class AppSettingsActivity : BaseActivity() {
                 AccountManager.get(requireContext()).getUserData(account, AccountSettings.KEY_SESSION_SHARED))
         }.getOrDefault(true)
 
-        private fun showLogin(account: Account, creationId: String) {
-            if (sharesWebSession(account)) {
-                Snackbar.make(requireView(), R.string.shared_session_sign_in_again, Snackbar.LENGTH_LONG).show()
-                return
-            }
-            val target = runCatching { CredentialReplacement(requireContext(), account, creationId) }.getOrNull()
-            if (target == null) {
-                Snackbar.make(requireView(), R.string.sign_in_again_failed, Snackbar.LENGTH_LONG).show()
-                return
-            }
-            val form = layoutInflater.inflate(R.layout.sign_in_again, null)
-            val login = form.findViewById<EditText>(R.id.relogin_username)
-            val password = form.findViewById<EditText>(R.id.relogin_password)
-            login.setText(target.username)
-            val dialog = MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.sign_in_again)
-                .setMessage(target.uri.host)
-                .setView(form)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.account_choice_sign_in) { _, _ ->
-                    val credentials = LoginCredentials(target, login.text.toString().trim(), password.text.toString())
-                    LoginCredentialsChangeFragment.newInstance(account, credentials).show(parentFragmentManager, null)
-                }
-                .setOnDismissListener {
-                    password.text.clear()
-                    loginDialog = null
-                }.show()
-            loginDialog = dialog
-            fun validate() {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled =
-                    login.text.isNotBlank() && password.text.isNotEmpty()
-            }
-            login.doAfterTextChanged { validate() }
-            password.doAfterTextChanged { validate() }
-            validate()
-        }
 
         private fun setupExperimental() {
             val account = exactSelectedAccount()
@@ -749,9 +709,7 @@ class AppSettingsActivity : BaseActivity() {
             }
             val records = calendar.records()
             val kept = if (row == null) emptyList() else records.orEmpty().filter {
-                it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) &&
-                    (availability == WebCalendar.Availability.AVAILABLE || it.owner == row &&
-                        availability != WebCalendar.Availability.HOSTED_ACCOUNT_REQUIRED)
+                calendar.keptFor(row, it, bundle)
             }
             requirePreference<SwitchPreferenceCompat>("web_home_enabled").apply {
                 isVisible = buildCanOpen && row != null && (WebHome.eligible(row) || WebHome.choice(host, row) == true)
@@ -809,7 +767,9 @@ class AppSettingsActivity : BaseActivity() {
                     summary = if (profile.owner == row) getString(R.string.web_calendar_kept_body)
                         else getString(R.string.web_calendar_earlier_data, row.name)
                     setOnPreferenceClickListener {
-                        WebCalendarPrompts.kept(host, offer, row, ::renderWebCalendarSettings)
+                        if (calendar.ownProfile(row)?.allowsCalendar == true)
+                            WebCalendarPrompts.kept(host, offer, row, ::renderWebCalendarSettings)
+                        else startActivity(HomeActivity.newKeptDataIntent(host, row, offer))
                         true
                     }
                 }

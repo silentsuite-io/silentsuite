@@ -26,6 +26,14 @@ class WebSettingsChannelTest {
     }
 
     @Test
+    fun storageRequiresTheExactHomeFragment() {
+        val page = "https://example.org/settings/android/"
+        assertTrue(WebSettingsChannel.storageRoute(page + "#android-home"))
+        for (suffix in listOf("", "#transfers", "?x#android-home", "#android-home/", "#android%2Dhome"))
+            assertFalse(WebSettingsChannel.storageRoute(page + suffix))
+    }
+
+    @Test
     fun guideRequiresTransferFragmentAndBoundedSelections() {
         val page = "https://example.org/settings/android/"
         assertTrue(WebSettingsChannel.guideRoute(page + "#transfers"))
