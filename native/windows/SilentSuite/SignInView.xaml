@@ -26,6 +26,22 @@
                 <Setter Target="Eye.Opacity" Value="0.4" />
               </VisualState.Setters>
             </VisualState>
+            <VisualState x:Name="Checked" />
+            <VisualState x:Name="CheckedPointerOver">
+              <VisualState.Setters>
+                <Setter Target="Eye.Foreground" Value="{ThemeResource foreground}" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="CheckedPressed">
+              <VisualState.Setters>
+                <Setter Target="Eye.Opacity" Value="0.7" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="CheckedDisabled">
+              <VisualState.Setters>
+                <Setter Target="Eye.Opacity" Value="0.4" />
+              </VisualState.Setters>
+            </VisualState>
           </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
         <ContentPresenter x:Name="Eye" Content="{TemplateBinding Content}" Foreground="{ThemeResource muted}"
