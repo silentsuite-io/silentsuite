@@ -226,10 +226,10 @@ foreach ($theme in 'light', 'dark') {
         Log-Out
         Wait-Id 'PasswordField' | Out-Null
         Take 'signin-form'
-        Toggle-Element (Wait-Id 'OwnServer')
-        Wait-Id 'ServerField' | Out-Null
+        Click-On 'Advanced Settings'
+        Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
         Take 'signin-server'
-        Toggle-Element (Wait-Id 'OwnServer')
+        Click-On 'Use SilentSuite instead'
         Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
         (Wait-Id 'PasswordField').SetFocus()
         Send 'Sample only'

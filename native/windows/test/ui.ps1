@@ -1138,11 +1138,20 @@ Check 'signing out and in again' {
 Check 'signing in to an own server and recovering the same task' {
     Log-Out
     Set-Text 'NameField' 'someone'
-    (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    $advanced = Wait-Id 'AdvancedSettings'
+    Assert ($advanced.Current.Name -eq 'Advanced Settings') 'the server disclosure'
+    Assert (-not (Find-Id 'OwnServer') -and -not (Find-Id 'ServerField')) 'hosted sign-in by default'
+    Assert (Test-On 'RememberBox') 'remember sign-in by default'
+    $advanced.SetFocus()
+    Send ' '
+    Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
+    Assert ((Wait-Id 'ServerField').Current.Name -eq 'Own server URL') 'the destination field is named'
     Set-Text 'ServerField' 'http://sync.example.org'
     (Wait-Id 'PasswordField').SetFocus()
     Send 'synthetic{ENTER}'
     Wait-Name 'Check the address. It starts with https://.' | Out-Null
+    Assert ((Get-Text 'ServerField') -eq 'http://sync.example.org') 'keep the rejected server visible'
+    Wait-Name 'Log in to own server' $types::Button | Out-Null
     Set-Text 'ServerField' 'https://sync.example.org/Team'
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Event 'Stand-up' | Out-Null
@@ -1156,6 +1165,8 @@ Check 'signing in to an own server and recovering the same task' {
     Set-Text 'TitleBox' 'Tax return'
     $guard = 'Use the same account and server to continue editing. Close the editor to switch accounts.'
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
+    Wait-Id 'OwnServer' | Out-Null
+    Assert (-not (Find-Id 'AdvancedSettings')) 'keep the existing server selector for reauthentication'
     Set-Text 'ServerField' 'https://sync.example.org/team'
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Name $guard | Out-Null
@@ -1552,10 +1563,13 @@ Check 'the same for notes, questions and signing in' {
 
     Log-Out
     Invoke-Element (Wait-Name 'Log out anyway' $types::Button)
-    Toggle-Element (Wait-Id 'OwnServer')
+    Invoke-Element (Wait-Id 'AdvancedSettings')
     Wait-Id 'ServerField' | Out-Null
-    Test-View 'Sign-in' 'SignInTheme', 'NameField', 'PasswordField', 'RevealPassword', 'ForgotPassword', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton', 'SignUpLink'
-    Toggle-Element (Wait-Id 'OwnServer')
+    Test-View 'Sign-in' 'SignInTheme', 'NameField', 'PasswordField', 'RevealPassword', 'ForgotPassword', 'RememberBox', 'AdvancedSettings', 'ServerField', 'SignInButton', 'SignUpLink'
+    Invoke-Element (Wait-Name 'Use SilentSuite instead' $types::Button)
+    Wait-For 'return to hosted sign-in' {
+        -not (Find-Id 'ServerField') -and (Find-Id 'SignInButton').Current.Name -eq 'Log in'
+    } | Out-Null
     Send-Name 'two-factor'
     Wait-Id 'CodeField' | Out-Null
     Test-View 'Code' 'CodeField', 'MethodButton', 'ConfirmButton', 'BackButton'

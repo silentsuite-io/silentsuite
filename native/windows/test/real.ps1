@@ -68,8 +68,9 @@ function Wait-Synced {
 
 function Set-Server {
     Set-Text 'NameField' $env:SS_FIXTURE_USER
-    (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Invoke-Element (Wait-Id 'AdvancedSettings')
     Set-Text 'ServerField' $env:SS_FIXTURE_SERVER
+    Wait-Name 'Log in to own server' $types::Button | Out-Null
 }
 
 # Typed, because a password box takes no text from UI Automation.

@@ -61,8 +61,18 @@
                 Click="OnSignIn"
                 Content="Log in"
                 Style="{StaticResource MainButton}" />
+            <Button x:Name="AdvancedSettings" Click="OnAdvancedSettings"
+                Style="{StaticResource QuietButton}" Background="Transparent" Padding="0" MinHeight="24"
+                HorizontalAlignment="Left" Foreground="{ThemeResource muted}" FontSize="12"
+                AutomationProperties.Name="Advanced Settings" ToolTipService.ToolTip="Sign in to your own server">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <local:Icon x:Name="ServerChevron" Symbol="chevron-right" FontSize="12" />
+                <TextBlock x:Name="ServerAction" Text="Advanced Settings" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
             <CheckBox
                 x:Name="OwnServer"
+                Visibility="Collapsed"
                 Checked="OnOwnServerChanged"
                 Content="Own server"
                 Unchecked="OnOwnServerChanged" />
@@ -73,7 +83,11 @@
                 IsSpellCheckEnabled="False"
                 KeyDown="OnPasswordStepKey"
                 PlaceholderText="https://"
-                Visibility="Collapsed" />
+                Visibility="Collapsed">
+              <TextBox.Header>
+                <TextBlock Text="Own server URL" FontSize="12" Foreground="{ThemeResource muted}" />
+              </TextBox.Header>
+            </TextBox>
             <Button
                 x:Name="CancelButton"
                 HorizontalAlignment="Stretch"

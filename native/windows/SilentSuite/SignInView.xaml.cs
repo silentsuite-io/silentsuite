@@ -43,9 +43,13 @@ public sealed partial class SignInView : UserControl
         Problem.IsOpen = isUnreadable;
         if (ended is not null)
         {
+            AdvancedSettings.Visibility = Visibility.Collapsed;
+            OwnServer.Visibility = Visibility.Visible;
+            ServerField.Header = null;
             NameField.Text = ended.Username;
             if (!ended.Hosted) (OwnServer.IsChecked, ServerField.Text) = (true, ended.ServerUrl);
         }
+        else AutomationProperties.SetName(ServerField, "Own server URL");
         Control first = ended is null ? NameField : PasswordField;
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
     }
@@ -118,6 +122,8 @@ public sealed partial class SignInView : UserControl
     private void SetBusy(bool busy)
     {
         RevealPassword.IsEnabled = !busy;
+        AdvancedSettings.IsEnabled = !busy;
+        if (AdvancedSettings.Visibility == Visibility.Visible) ServerField.IsEnabled = !busy;
         foreach (var button in new[] { SignInButton, ConfirmButton, BackButton, CancelButton })
         {
             button.IsEnabled = !busy;
@@ -152,8 +158,26 @@ public sealed partial class SignInView : UserControl
 
     private void OnCancel(object sender, RoutedEventArgs e) => cancel?.Invoke();
 
-    private void OnOwnServerChanged(object sender, RoutedEventArgs e) =>
-        ServerField.Visibility = VisibleIf(OwnServer.IsChecked == true);
+    private void OnAdvancedSettings(object sender, RoutedEventArgs e)
+    {
+        // Closing the disclosure explicitly returns to hosted sign-in. Never hide an active server.
+        OwnServer.IsChecked = OwnServer.IsChecked != true;
+        UpdateLayout();
+        (OwnServer.IsChecked == true ? ServerField : NameField).Focus(FocusState.Programmatic);
+    }
+
+    private void OnOwnServerChanged(object sender, RoutedEventArgs e)
+    {
+        var own = OwnServer.IsChecked == true;
+        ServerField.Visibility = VisibleIf(own);
+        if (AdvancedSettings.Visibility == Visibility.Collapsed) return;
+
+        ServerChevron.Symbol = own ? "chevron-down" : "chevron-right";
+        ServerAction.Text = own ? "Use SilentSuite instead" : "Advanced Settings";
+        AutomationProperties.SetName(AdvancedSettings, ServerAction.Text);
+        ToolTipService.SetToolTip(AdvancedSettings, own ? "Use SilentSuite" : "Sign in to your own server");
+        SignInButton.Content = own ? "Log in to own server" : "Log in";
+    }
 
     private void OnPasswordStepKey(object sender, KeyRoutedEventArgs e)
     {
