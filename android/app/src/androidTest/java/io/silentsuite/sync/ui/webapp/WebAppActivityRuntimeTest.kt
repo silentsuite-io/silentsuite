@@ -1619,8 +1619,20 @@ class WebAppActivityRuntimeTest {
         onMain { view.clearHistory() }
         await("the calendar to be the history root") { onMain { view.takeUnless { it.canGoBack() } } }
         backgroundAndReturn(home)
-        // The web drawer adds a same-document history entry when it opens.
-        onMain { view.evaluateJavascript("history.pushState(null, '', '#drawer')", null) }
+        // Chromium can skip history entries without user activation. Tap the fixture like the drawer.
+        val ready = CountDownLatch(1)
+        onMain {
+            view.evaluateJavascript("""
+                document.addEventListener("click", () => {
+                    history.pushState(null, "", "#drawer");
+                }, {once: true});
+            """.trimIndent()) { ready.countDown() }
+        }
+        assertTrue("Install the drawer tap handler", ready.await(10, TimeUnit.SECONDS))
+        val bounds = await("the returned web home to have focus") {
+            onMain { android.graphics.Rect().takeIf { view.hasWindowFocus() && view.getGlobalVisibleRect(it) } }
+        }
+        assertTrue(UiDevice.getInstance(instrumentation).click(bounds.centerX(), bounds.centerY()))
         await("the drawer history entry") {
             onMain { view.takeIf { it.url == "$page#drawer" && it.canGoBack() } }
         }
