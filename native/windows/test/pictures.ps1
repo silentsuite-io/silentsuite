@@ -136,12 +136,12 @@ function Take-Month {
     Take 'calendar-month'
 }
 
-function Center-Reminders {
+function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
     $viewer = Wait-Id 'EditorScroll'
     $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
     $view = $viewer.Current.BoundingRectangle
-    $first = (Wait-Id 'Reminder1').Current.BoundingRectangle
-    $last = (Wait-Id 'Reminder2').Current.BoundingRectangle
+    $first = (Wait-Id $Top).Current.BoundingRectangle
+    $last = (Wait-Id $Bottom).Current.BoundingRectangle
     if ($scroll.Current.VerticallyScrollable) {
         $range = $view.Height * (100 / $scroll.Current.VerticalViewSize - 1)
         if ($range -gt 0) {
@@ -149,14 +149,25 @@ function Center-Reminders {
             $scroll.SetScrollPercent(-1, [Math]::Clamp($scroll.Current.VerticalScrollPercent + 100.0 * $delta / $range, 0.0, 100.0))
         }
     }
-    Wait-For 'both reminders in view' {
-        $a = (Find-Id 'Reminder1').Current.BoundingRectangle
-        $b = (Find-Id 'RemoveReminder2').Current.BoundingRectangle
+    Wait-For "$Top and $CheckBottom in view" {
+        $a = (Find-Id $Top).Current.BoundingRectangle
+        $b = (Find-Id $CheckBottom).Current.BoundingRectangle
         $a.Width -gt 0 -and $a.Top -ge $view.Top -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
     } | Out-Null
 }
 
 function Take-EventReminders {
+    Open-Event 'Planning'
+    Show-RepeatOptions
+    Assert ((Get-Number 'IntervalBox') -eq 2) 'Planning repeats every two weeks'
+    Select-RepeatEnd 'After'
+    Assert ((Get-Number 'CountBox') -eq 10) 'default occurrence count'
+    Send-Number 'CountBox' '10'
+    Center-Editor 'CountBox' 'CountBox' 'UntilDate'
+    Take 'calendar-repeat'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
     Open-Event 'Zahnarzt Müller'
     Wait-Name 'No reminders' | Out-Null
     Take 'calendar-edit'
@@ -170,7 +181,7 @@ function Take-EventReminders {
     Select-Item 'Reminder2' 'Custom…'
     Set-Text 'ReminderMinutes2' '45'
     (Wait-Id 'ReminderMinutes2').SetFocus()
-    Center-Reminders
+    Center-Editor 'Reminder1' 'Reminder2' 'RemoveReminder2'
     Take 'calendar-reminders'
     Toggle-Element (Wait-Id 'AllDayBox')
     Wait-Id 'ReminderTime2' | Out-Null
@@ -178,7 +189,7 @@ function Take-EventReminders {
     Wait-For 'day before at nine' {
         (Get-Choice 'Reminder 2') -eq '1 day before' -and (Find-Id 'ReminderTime2').Current.HelpText -eq '09:00'
     } | Out-Null
-    Center-Reminders
+    Center-Editor 'Reminder1' 'Reminder2' 'RemoveReminder2'
     Take 'calendar-reminders-all-day'
     Invoke-Element (Wait-Id 'CloseButton')
     Invoke-Element (Wait-Name 'Discard' $types::Button)

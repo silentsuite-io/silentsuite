@@ -485,6 +485,81 @@ Check 'a new event that the server has after all is not made twice' {
 Remove-Item $lose -ErrorAction Ignore
 
 $ready = { Wait-Synced }
+Check 'editing a stored day pattern keeps the original days until replacement is confirmed' {
+    Wait-Event 'Kept' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    $first = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 1)
+    # The other client owns the calendar days and the exact time-of-day cutoff.
+    $limit = $first.AddMonths(12).AddDays(14).ToString('yyyyMMdd') + 'T090000Z'
+    $rule = "RRULE:FREQ=MONTHLY;BYMONTHDAY=1;INTERVAL=2;UNTIL=$limit"
+    New-Text 'Imported days' $first $rule | node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Imported days'
+    Wait-Id 'PatternNote' | Out-Null
+    Assert ((Get-Choice 'Repeat frequency') -eq 'Monthly') 'stored monthly frequency'
+    Save-As 'Calendar days' 'All events'
+    Wait-Closed
+    Assert ((Get-Stored 'SUMMARY:Calendar days').content.Contains($rule)) 'title edit leaves the rule intact'
+    Open-Event 'Calendar days'
+    Show-RepeatOptions
+    Assert ((Get-Number 'IntervalBox') -eq 2 -and (Wait-Id 'UntilDate').Current.IsEnabled) 'stored interval and end date'
+    Send-Number 'IntervalBox' '3'
+    Send '^s'
+    Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) 'interval applies only to the series'
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Closed
+    $changed = (Get-Stored 'SUMMARY:Calendar days').content
+    Assert ($changed.Contains("RRULE:FREQ=MONTHLY;BYMONTHDAY=1;UNTIL=$limit;INTERVAL=3")) 'new interval keeps the exact cutoff'
+    Open-Event 'Calendar days'
+    Show-RepeatOptions
+    Select-RepeatEnd 'After'
+    Send-Number 'CountBox' '4'
+    Send '^s'
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Closed
+    $counted = 'RRULE:FREQ=MONTHLY;BYMONTHDAY=1;INTERVAL=3;COUNT=4'
+    $changed = (Get-Stored 'SUMMARY:Calendar days').content
+    Assert ($changed.Contains($counted) -and -not $changed.Contains('UNTIL=')) 'count replaces the cutoff and keeps the days'
+    Open-Event 'Calendar days'
+    Show-RepeatOptions
+    Assert ((Get-Number 'CountBox') -eq 4) 'stored pattern count'
+    Select-Item 'RepeatBox' 'Weekly'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Name 'Replace the original repeat days?' | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'replacement canceled' { -not (Find-Name 'Replace the original repeat days?') } | Out-Null
+    Select-Item 'RepeatBox' 'Monthly'
+    Wait-Id 'PatternNote' | Out-Null
+    Save-As 'One calendar day' 'This event'
+    Wait-Closed
+    Assert ((Get-Stored 'SUMMARY:Calendar days').content.Contains($counted)) 'single edit keeps the original pattern'
+    Wait-Event 'One calendar day' | Out-Null
+
+    # A weekly pattern with a month restriction must not offer ordinary weekday edits.
+    $rule = "RRULE:FREQ=WEEKLY;BYMONTH=$($first.Month);COUNT=2"
+    New-Text 'Restricted weeks' $first $rule | node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Restricted weeks'
+    Show-RepeatOptions
+    Wait-Id 'PatternNote' | Out-Null
+    Assert (-not (Find-Name 'Monday' $types::Button)) 'stored weekdays are not editable'
+    Select-Item 'RepeatBox' 'Does not repeat'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Name 'Stop repeating?' | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'stopping canceled' { -not (Find-Name 'Stop repeating?') } | Out-Null
+    Select-Item 'RepeatBox' 'Daily'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Replace repeat days' $types::Button)
+    Wait-Closed
+    $changed = (Get-Stored 'SUMMARY:Restricted weeks').content
+    Assert ($changed.Contains('RRULE:FREQ=DAILY;COUNT=2') -and -not $changed.Contains('BYMONTH=')) 'confirmed replacement keeps the end'
+}
+
 $uids = @{} # Of what the other client made.
 Check 'tasks with a real account, which the other client reads whole' {
     Open-Section 'Tasks'

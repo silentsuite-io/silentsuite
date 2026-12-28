@@ -371,7 +371,7 @@ Check 'changing the series warns before losing individual edits' {
     Assert ((Get-Text 'TitleBox') -eq 'Final planning') 'cancel keeps the draft'
 
     # Stopping the repeat takes precedence even when the all-day setting also changed.
-    Select-Item 'RepeatBox' 'Never'
+    Select-Item 'RepeatBox' 'Does not repeat'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) 'only the series can stop'
     Invoke-Element (Wait-Name 'All events' $types::MenuItem)
@@ -396,16 +396,44 @@ Check 'a new repeat rule is for all events only' {
     Close-Losing 'The open event is not saved.'
 }
 
+Check 'repeat options keep their values and changing only the view leaves a series untouched' {
+    Open-Agenda
+    Open-Event 'Planning'
+    Assert (-not (Find-Id 'IntervalBox')) 'starts in simple mode'
+    (Wait-Id 'RepeatToggle').SetFocus()
+    Send ' '
+    Wait-Id 'IntervalBox' | Out-Null
+    Assert ((Get-Number 'IntervalBox') -eq 2) 'stored interval'
+    Assert (-not (Wait-Id 'CountBox').Current.IsEnabled -and -not (Wait-Id 'UntilDate').Current.IsEnabled) 'never disables both fields'
+    (Wait-Id 'EndsNever').SetFocus()
+    Send '{DOWN}'
+    Wait-For 'arrow selects After' { (Find-Id 'CountBox').Current.IsEnabled } | Out-Null
+    Send-Number 'CountBox' '17'
+    Invoke-Element (Wait-Id 'RepeatToggle')
+    Wait-For 'collapse repeat options' { -not (Find-Id 'IntervalBox') } | Out-Null
+    Show-RepeatOptions
+    Assert ((Get-Number 'CountBox') -eq 17) 'count survived collapse'
+    Select-RepeatEnd 'On'
+    Assert ((Wait-Id 'UntilDate').Current.IsEnabled -and -not (Wait-Id 'CountBox').Current.IsEnabled) 'only the date is enabled'
+    Select-RepeatEnd 'After'
+    Assert ((Get-Number 'CountBox') -eq 17) 'switching end types keeps the count'
+    Select-RepeatEnd 'Never'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+}
+
 # The box itself takes the number over only when it loses the focus.
 Check 'a number that was just typed counts' {
     Open-Agenda
     Send '^n'
     Set-Text 'TitleBox' 'Typed number'
     Select-Item 'RepeatBox' 'Weekly'
+    Show-RepeatOptions
     Send-Number 'IntervalBox' '2'
     Send '^s'
     Wait-Closed
     Open-Event 'Typed number'
+    Show-RepeatOptions
     Assert ((Get-Number 'IntervalBox') -eq 2) 'every two weeks'
     Send-Number 'IntervalBox' '3'
     Send '{ESC}'
@@ -415,11 +443,13 @@ Check 'a number that was just typed counts' {
     Send '^n'
     Set-Text 'TitleBox' 'Counted'
     Select-Item 'RepeatBox' 'Daily'
-    Select-Item 'EndsBox' 'After'
+    Show-RepeatOptions
+    Select-RepeatEnd 'After'
     Send-Number 'CountBox' '2'
     Send '^s'
     Wait-Closed
     Open-Event 'Counted'
+    Show-RepeatOptions
     Assert ((Get-Number 'CountBox') -eq 2) 'two times'
 }
 
@@ -428,7 +458,8 @@ Check 'a series cannot end before it starts' {
     Send '^n'
     Set-Text 'TitleBox' 'No day left'
     Select-Item 'RepeatBox' 'Daily'
-    Select-Item 'EndsBox' 'On'
+    Show-RepeatOptions
+    Select-RepeatEnd 'On'
     $day = { param($Id) [DateTime]::Parse(((Get-Text $Id) -replace '\u200e')) }
     $last = & $day 'UntilDate'
     # The last day is a month after the start. Move the start past it.
@@ -2172,8 +2203,8 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Send '{ESC}'
     Wait-Closed
     Open-Event 'Stand-up'
-    Wait-Id 'IntervalBox' | Out-Null
-    Test-View 'Repeating event' 'RepeatBox', 'EndsBox'
+    Show-RepeatOptions
+    Test-View 'Repeating event' 'RepeatBox', 'RepeatToggle', 'EndsNever'
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Tasks'

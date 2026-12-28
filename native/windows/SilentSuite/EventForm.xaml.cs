@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using SilentSuite.Core;
+using Windows.System;
 
 namespace SilentSuite;
 
@@ -24,7 +25,9 @@ public sealed partial class EventForm : EditorForm
     private readonly MomentField start;
     private readonly MomentField end;
     private readonly Dictionary<Weekday, ToggleButton> weekdays = [];
+    private RepeatEnd.OnDate? storedEnd;
     private DateTimeOffset? untilShown;
+    private bool repeatExpanded;
     private DateTime lastStart;
     internal override LabelEditor LabelInput => LabelChips;
     private readonly bool keptDraft;
@@ -91,7 +94,22 @@ public sealed partial class EventForm : EditorForm
         AllDayBox.Checked += (_, _) => OnAllDayChanged();
         AllDayBox.Unchecked += (_, _) => OnAllDayChanged();
         RepeatBox.SelectionChanged += (_, _) => ShowFields();
-        EndsBox.SelectionChanged += (_, _) => ShowFields();
+        IntervalBox.ValueChanged += (_, _) => ShowInterval();
+        var choices = new[] { EndsNever, EndsAfter, EndsOn };
+        foreach (var choice in choices)
+        {
+            choice.Checked += (_, _) => ShowEnd(choice);
+            // Keep arrow navigation within the radios, past the intervening number and date fields.
+            choice.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key is not (VirtualKey.Up or VirtualKey.Down)) return;
+                e.Handled = true;
+                var step = e.Key == VirtualKey.Up ? -1 : 1;
+                var next = choices[(Array.IndexOf(choices, choice) + step + choices.Length) % choices.Length];
+                next.IsChecked = true;
+                next.Focus(FocusState.Keyboard);
+            };
+        }
         StartDate.DateChanged += (_, _) => OnStartChanged();
         StartTime.SelectedTimeChanged += (_, _) => OnStartChanged();
         ShowFields();
@@ -118,9 +136,8 @@ public sealed partial class EventForm : EditorForm
     private void FillRepeat(RepeatRule rule)
     {
         RepeatBox.ItemsSource = rule is RepeatRule.Custom
-            ? new[] { "Never", "Daily", "Weekly", "Monthly", "Yearly", "Custom" }
-            : new[] { "Never", "Daily", "Weekly", "Monthly", "Yearly" };
-        EndsBox.ItemsSource = new[] { "Never", "After", "On" };
+            ? new[] { "Does not repeat", "Daily", "Weekly", "Monthly", "Yearly", "Custom" }
+            : new[] { "Does not repeat", "Daily", "Weekly", "Monthly", "Yearly" };
 
         var names = CultureInfo.CurrentCulture.DateTimeFormat;
         for (var i = 0; i < 7; i++)
@@ -133,40 +150,75 @@ public sealed partial class EventForm : EditorForm
         }
 
         var every = rule as RepeatRule.Every;
+        var pattern = rule as RepeatRule.Pattern;
+        var frequency = every?.Frequency ?? pattern?.Frequency;
         RepeatBox.SelectedIndex = rule is RepeatRule.Custom ? Custom
-            : every is null ? Never : 1 + (int)every.Frequency;
-        IntervalBox.Value = every?.Interval ?? 1;
+            : frequency is { } selected ? 1 + (int)selected : Never;
+        IntervalBox.Value = every?.Interval ?? pattern?.Interval ?? 1;
         foreach (var day in every is { Weekdays.Length: > 0 } ? every.Weekdays : [WeekdayOf(shown.Span)])
         {
             weekdays[day].IsChecked = true;
         }
-        EndsBox.SelectedIndex = every?.Ends switch
+        var ends = every?.Ends ?? pattern?.Ends;
+        var choice = ends switch
         {
-            RepeatEnd.AfterCount => 1,
-            RepeatEnd.OnDate => 2,
-            _ => 0,
+            RepeatEnd.AfterCount => EndsAfter,
+            RepeatEnd.OnDate => EndsOn,
+            _ => EndsNever,
         };
-        CountBox.Value = (every?.Ends as RepeatEnd.AfterCount)?.Count ?? 10;
-        UntilDate.Date = MomentField.ToPicker(
-            (every?.Ends as RepeatEnd.OnDate)?.LastDay.ToDate() ?? start.Value.Date.ToDate().AddMonths(1));
+        choice.IsChecked = true;
+        CountBox.Value = (ends as RepeatEnd.AfterCount)?.Count ?? 10;
+        storedEnd = ends as RepeatEnd.OnDate;
+        UntilDate.Date = MomentField.ToPicker(storedEnd?.LastDay.ToDate() ?? start.Value.Date.ToDate().AddMonths(1));
         untilShown = UntilDate.Date;
         MomentField.KeepDate(UntilDate);
+        ShowEnd(choice);
     }
+
+    private void OnRepeatToggle(object sender, RoutedEventArgs e)
+    {
+        // An automation invocation can collapse the fields while a number still has focus.
+        if (repeatExpanded) RepeatToggle.Focus(FocusState.Programmatic);
+        repeatExpanded = !repeatExpanded;
+        ShowFields();
+    }
+
+    // Only the stored rule owns day selectors the editor cannot describe.
+    private RepeatRule.Pattern? StoredPattern =>
+        opened?.Draft.Repeat is RepeatRule.Pattern pattern && RepeatBox.SelectedIndex == 1 + (int)pattern.Frequency
+            ? pattern : null;
 
     private void ShowFields()
     {
         StartTime.Visibility = EndTime.Visibility = VisibleIf(!IsAllDay);
-        RepeatFields.Visibility = VisibleIf(RepeatBox.SelectedIndex is > Never and < Custom);
-        IntervalBox.Header = RepeatBox.SelectedIndex switch
+        var adjustable = RepeatBox.SelectedIndex is > Never and < Custom;
+        if (!adjustable) repeatExpanded = false;
+        RepeatToggle.Visibility = VisibleIf(adjustable);
+        RepeatToggle.Content = repeatExpanded ? "Simple" : "Custom";
+        AutomationProperties.SetHelpText(RepeatToggle, repeatExpanded ? "Hide repeat options" : "Show repeat options");
+        RepeatFields.Visibility = VisibleIf(repeatExpanded);
+        PatternNote.Visibility = VisibleIf(StoredPattern is not null);
+        WeekdayButtons.Visibility = VisibleIf(StoredPattern is null && RepeatBox.SelectedIndex == 1 + (int)RepeatFrequency.Weekly);
+        ShowInterval();
+    }
+
+    private void ShowInterval()
+    {
+        var unit = RepeatBox.SelectedIndex switch
         {
-            1 => "Every (… days)",
-            2 => "Every (… weeks)",
-            3 => "Every (… months)",
-            _ => "Every (… years)",
+            1 => "day",
+            2 => "week",
+            3 => "month",
+            _ => "year",
         };
-        WeekdayButtons.Visibility = VisibleIf(RepeatBox.SelectedIndex == 1 + (int)RepeatFrequency.Weekly);
-        CountBox.Visibility = VisibleIf(EndsBox.SelectedIndex == 1);
-        UntilDate.Visibility = VisibleIf(EndsBox.SelectedIndex == 2);
+        IntervalUnit.Text = IntervalBox.Value == 1 ? unit : unit + "s";
+        AutomationProperties.SetName(IntervalBox, $"Repeat interval in {unit}s");
+    }
+
+    private void ShowEnd(RadioButton choice)
+    {
+        CountBox.IsEnabled = CanWrite && choice == EndsAfter;
+        UntilDate.IsEnabled = CanWrite && choice == EndsOn;
     }
 
     // Text can still be selected and copied.
@@ -175,8 +227,8 @@ public sealed partial class EventForm : EditorForm
         TitleBox.IsReadOnly = LocationBox.IsReadOnly = DescriptionBox.IsReadOnly = true;
         foreach (var control in new Control[]
         {
-            AllDayBox, StartDate, StartTime, EndDate, EndTime, RepeatBox, IntervalBox, EndsBox,
-            CountBox, UntilDate,
+            AllDayBox, StartDate, StartTime, EndDate, EndTime, RepeatBox, IntervalBox,
+            EndsNever, EndsAfter, EndsOn,
         })
         {
             control.IsEnabled = false;
@@ -236,15 +288,17 @@ public sealed partial class EventForm : EditorForm
         if (RepeatBox.SelectedIndex == Never) return new RepeatRule.Never();
         if (RepeatBox.SelectedIndex == Custom) return new RepeatRule.Custom();
         var frequency = (RepeatFrequency)(RepeatBox.SelectedIndex - 1);
-        RepeatEnd ends = EndsBox.SelectedIndex switch
+        var interval = NumberField.Read(IntervalBox);
+        RepeatEnd ends = new RepeatEnd.Forever();
+        if (EndsAfter.IsChecked == true) ends = new RepeatEnd.AfterCount(NumberField.Read(CountBox));
+        else if (EndsOn.IsChecked == true)
         {
-            1 => new RepeatEnd.AfterCount(NumberField.Read(CountBox)),
-            2 when UntilDate.Date == untilShown && shown.Repeat is RepeatRule.Every { Ends: RepeatEnd.OnDate same } => same,
-            2 when UntilDate.Date is { } until => new RepeatEnd.OnDate(MomentField.FromPicker(until).ToCivil()),
-            _ => new RepeatEnd.Forever(),
-        };
-        return new RepeatRule.Every(
-            frequency, NumberField.Read(IntervalBox), frequency == RepeatFrequency.Weekly ? ReadWeekdays() : [], ends);
+            // The picker can clamp a distant date. Let the core preserve the stored cutoff time.
+            if (storedEnd is not null && UntilDate.Date == untilShown) ends = storedEnd;
+            else if (UntilDate.Date is { } until) ends = new RepeatEnd.OnDate(MomentField.FromPicker(until).ToCivil());
+        }
+        if (StoredPattern is { } kept) return kept with { Interval = interval, Ends = ends };
+        return new RepeatRule.Every(frequency, interval, frequency == RepeatFrequency.Weekly ? ReadWeekdays() : [], ends);
     }
 
     // The core compares the weekdays with the stored ones, to tell whether the user changed them. So
@@ -326,9 +380,16 @@ public sealed partial class EventForm : EditorForm
             var draft = Read(scope);
             if (current.Repeats && scope == EditScope.AllOccurrences)
             {
+                if (original.Repeat is RepeatRule.Pattern && draft.Repeat is RepeatRule.Every)
+                {
+                    if (!await Messages.Confirm(XamlRoot, "Replace the original repeat days?",
+                        "Changing the frequency removes the original day pattern from the whole series.",
+                        "Replace repeat days")) return;
+                }
                 if (draft.Repeat is RepeatRule.Never)
                 {
                     if (!await Messages.Confirm(XamlRoot, "Stop repeating?",
+                        (original.Repeat is RepeatRule.Pattern ? "The original repeat days are removed. " : "") +
                         "Only the first event in the series remains. All later dates and all individual edits are deleted.",
                         "Stop repeating")) return;
                 }
@@ -338,6 +399,7 @@ public sealed partial class EventForm : EditorForm
                         "Saving all events removes changes you made to individual dates.", "Save all events")) return;
                 }
             }
+            if (!IsLoaded || !CanWrite) return;
             submit(replaces => core.UpdateEvent(current.OccurrenceId, current.Revision, draft, scope, replaces));
         }
     }

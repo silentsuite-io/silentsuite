@@ -180,6 +180,17 @@ function Select-Item([string] $Box, [string] $Item) {
     $pattern.Collapse()
 }
 
+function Show-RepeatOptions {
+    Invoke-Element (Wait-Id 'RepeatToggle')
+    Wait-Id 'IntervalBox' | Out-Null
+}
+
+function Select-RepeatEnd([string] $End) {
+    $choice = Get-Pattern (Wait-Id "Ends$End") ([Windows.Automation.SelectionItemPattern]::Pattern)
+    $choice.Select()
+    Wait-For "Ends $End" { $choice.Current.IsSelected } | Out-Null
+}
+
 # Into the text of a number box, which stays focused.
 function Send-Number([string] $Box, [string] $Number) {
     $isText = [Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Edit)

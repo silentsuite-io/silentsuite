@@ -32,32 +32,56 @@
         Text="The schedule changed. Review the date, repeat and reminders before saving."
         TextWrapping="Wrap"
         Visibility="Collapsed" />
-    <ComboBox x:Name="RepeatBox" Width="280" Header="Repeat" />
-    <StackPanel x:Name="RepeatFields" Spacing="12" Visibility="Collapsed">
-      <NumberBox
-          x:Name="IntervalBox"
-          Width="160"
-          HorizontalAlignment="Left"
-          Maximum="999"
-          Minimum="1"
-          SpinButtonPlacementMode="Inline" />
-      <StackPanel x:Name="WeekdayButtons" Orientation="Horizontal" Spacing="4" />
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <ComboBox x:Name="EndsBox" Width="160" Header="Ends" />
-        <NumberBox
-            x:Name="CountBox"
-            Width="160"
-            VerticalAlignment="Bottom"
-            AutomationProperties.Name="Number of times"
-            Minimum="1"
-            SpinButtonPlacementMode="Inline"
-            Visibility="Collapsed" />
-        <CalendarDatePicker
-            x:Name="UntilDate"
-            Width="160"
-            VerticalAlignment="Bottom"
-            AutomationProperties.Name="Last day"
-            Visibility="Collapsed" />
+    <StackPanel Spacing="8">
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <ComboBox x:Name="RepeatBox" Header="Repeat" AutomationProperties.Name="Repeat frequency"
+            HorizontalAlignment="Stretch" Background="{ThemeResource surface}" />
+        <Button x:Name="RepeatToggle" Grid.Column="1" Content="Custom" VerticalAlignment="Bottom"
+            Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" FontSize="12"
+            Padding="8,4" Click="OnRepeatToggle" Visibility="Collapsed" />
+      </Grid>
+      <TextBlock x:Name="PatternNote" Margin="24,0,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+          FontSize="12" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite"
+          Text="The original repeat days are kept. Changing the frequency replaces them." />
+      <StackPanel x:Name="RepeatFields" Spacing="8" Margin="24,0,0,0" Padding="8" CornerRadius="6"
+          BorderThickness="1" BorderBrush="{ThemeResource border}" Background="{ThemeResource surface}"
+          Visibility="Collapsed">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="Every" FontSize="12" VerticalAlignment="Center" />
+          <NumberBox x:Name="IntervalBox" Width="80" MinWidth="0" Minimum="1" Maximum="999"
+              Background="{ThemeResource background}" AutomationProperties.Name="Repeat interval" />
+          <TextBlock x:Name="IntervalUnit" FontSize="12" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel x:Name="WeekdayButtons" Orientation="Horizontal" Spacing="4" />
+        <TextBlock Text="Ends" FontSize="12" Foreground="{ThemeResource muted}" />
+        <Grid ColumnSpacing="8" RowSpacing="4">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <RadioButton x:Name="EndsNever" GroupName="RepeatEnd" Content="Never" MinWidth="0"
+              FontSize="12" AutomationProperties.Name="Ends never" />
+          <RadioButton x:Name="EndsAfter" GroupName="RepeatEnd" Content="After" Grid.Row="1" MinWidth="0"
+              FontSize="12" AutomationProperties.Name="Ends after a number of occurrences" />
+          <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <NumberBox x:Name="CountBox" Width="88" MinWidth="0" Minimum="1" Background="{ThemeResource background}"
+                AutomationProperties.Name="Number of occurrences" />
+            <TextBlock Text="occurrences" FontSize="12" VerticalAlignment="Center" />
+          </StackPanel>
+          <RadioButton x:Name="EndsOn" GroupName="RepeatEnd" Content="On" Grid.Row="2" MinWidth="0"
+              FontSize="12" AutomationProperties.Name="Ends on a date" />
+          <CalendarDatePicker x:Name="UntilDate" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left"
+              Width="160" AutomationProperties.Name="Last day" Background="{ThemeResource background}" />
+        </Grid>
       </StackPanel>
     </StackPanel>
     <StackPanel x:Name="ReminderSection" Width="560" Spacing="12" Padding="16" CornerRadius="16"

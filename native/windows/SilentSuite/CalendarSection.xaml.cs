@@ -95,11 +95,18 @@ public sealed partial class CalendarSection : Section
             draft = draft with { Labels = draft.Labels ?? details.Draft.Labels };
             details = null;
         }
-        // The draft of a single occurrence has the rule of its series, which must not start again.
-        if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
+        // A kept draft from an older version called stored patterns Custom.
+        if (details?.Draft.Repeat is RepeatRule.Pattern pattern && draft.Repeat is RepeatRule.Custom)
+            draft = draft with { Repeat = pattern };
+        // A new event has no original rule to supply the calendar days. As in the core,
+        // never restart a single occurrence or invent a day pattern when the series is gone.
+        var lostPattern = details is null && draft.Repeat is RepeatRule.Pattern;
+        if (lostPattern || (details is null && kept.Scope == EditScope.ThisOccurrence))
+            draft = draft with { Repeat = new RepeatRule.Never() };
         // The occurrence and the draft fit this version. Without one the next save is a conflict.
         if (details is not null) details = details with { Revision = kept.Revision ?? "" };
-        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced, keptDraft: kept.Draft is not null);
+        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced || lostPattern,
+            keptDraft: kept.Draft is not null);
     }
 
     private protected override async Task LoadItems()
