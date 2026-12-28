@@ -291,6 +291,40 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(text("3 events", in: app).waitForExistence(timeout: 10))
     }
 
+    func testSkipFirstImportAndReopenFromSettings() {
+        let app = launchDemo()
+        openEmptyCalendar(app)
+        app.buttons["first-import-dismiss"].click()
+        let entry = app.buttons["first-import-entry"]
+        XCTAssertTrue(entry.waitForNonExistence(timeout: 5))
+        openImport(app)
+        let manual = app.buttons["import-manual"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+        manual.click()
+        let files = app.buttons["first-import-files"]
+        XCTAssertTrue(files.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        files.click()
+        let calendar = app.buttons["import-files-calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["import-files-contacts"].exists)
+        XCTAssertTrue(app.buttons["import-files-tasks"].exists)
+        calendar.click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        app.buttons["first-import-back"].click()
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        app.buttons["first-import-close"].click()
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
+        XCTAssertFalse(entry.exists)
+        changeAccount(to: "another-person", server: "https://sync.example.com", in: app)
+        XCTAssertFalse(entry.exists)
+        openImport(app)
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+    }
+
     func testGuideUsesTheExistingPickerAndSkipsWithoutWriting() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)

@@ -33,6 +33,7 @@ struct ImportSelection: Identifiable {
     let urls: [URL]
     let extensions: [String]
     let restore: Bool
+    let first: FirstImport?
     let completed: (@MainActor () -> Void)?
 }
 
@@ -41,6 +42,7 @@ struct ImportForm: View {
     let state: WindowState
     let account: AppModel.Account
 
+    var first: FirstImport? = nil
     var guided: WindowArea? = nil
     var completed: (@MainActor () -> Void)? = nil
 
@@ -55,6 +57,7 @@ struct ImportForm: View {
     @State private var problem = false
 
     private var areas: [WindowArea] {
+        if first != nil { return [.calendar, .contacts, .tasks] }
         if let guided { return [guided] }
         return model.listChoices.markdownImport ? [.calendar, .tasks, .contacts, .notes] : [.calendar, .tasks, .contacts]
     }
@@ -65,9 +68,18 @@ struct ImportForm: View {
         let available: Bool
     }
 
+    private var onPage: Bool {
+        if let first { return state.firstImport === first && first.owns(model) }
+        return state.firstImport == nil && state.area == .settings && state.settingsTopic == .import
+    }
+
+    private var canContinue: Bool {
+        first == nil ? model.canContinueImport : model.canContinueFileImport
+    }
+
     private var available: Bool {
-        model.account == account && model.canImportFiles && !model.listChoices.savingMarkdown &&
-            state.area == .settings && state.settingsTopic == .import
+        model.account == account && canContinue && model.sync?.phase == .idle &&
+            !model.listChoices.savingMarkdown && onPage
     }
 
     var body: some View {
@@ -81,7 +93,7 @@ struct ImportForm: View {
                     Text("Some lists couldn’t be checked. Sync and try again.").paragraph(.sm)
                     Button("Check lists again") { Task { await load() } }.buttonStyle(WebButton())
                 }
-                if guided == nil && !managed.isEmpty {
+                if first == nil && guided == nil && !managed.isEmpty {
                     ImportedData(rows: managed, waiting: model.sync?.waitingChanges != 0) { row, deleting in
                         guard available, !state.isAskingToQuit, model.importID == nil,
                               model.sync?.waitingChanges == 0 else { return }
@@ -96,9 +108,13 @@ struct ImportForm: View {
                     section(area)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Choose up to 10,000 files, 64 MB total. Only writable lists on this server can receive imports.")
-                        .paragraph(.xs)
-                    if guided == nil && !model.listChoices.markdownImport {
+                    if first != nil {
+                        Text("Up to 10,000 files, 64 MB total.").paragraph(.xs)
+                    } else {
+                        Text("Choose up to 10,000 files, 64 MB total. Only writable lists on this server can receive imports.")
+                            .paragraph(.xs)
+                    }
+                    if first == nil && guided == nil && !model.listChoices.markdownImport {
                         Text("To import Markdown notes, turn on Import Markdown notes in Settings › Experimental.")
                             .paragraph(.xs)
                     }
@@ -136,22 +152,29 @@ struct ImportForm: View {
         case .contacts: ("Contacts", "Address book", ["vcf"], "VCF · 50 MB")
         default: ("Notes", "Notebook", ["md"], "Markdown · 512 KB")
         }
+        let heading = first == nil ? title : state.language.string(area.title)
+        let pickerLabel = first == nil ? label : state.language.string(
+            area == .calendar ? "Calendar" : area == .contacts ? "Address book" : "Task list")
         let rows = lists[area] ?? []
         let id = chosen[area] ?? ""
         let selected = rows.first { $0.id == id }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Icon(area.icon, 20).foregroundStyle(Look.primaryText)
-                Text(verbatim: title).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+                Text(verbatim: heading).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text(verbatim: limits).line(.xs).foregroundStyle(Look.muted)
+                Text(verbatim: first != nil && area == .tasks ? "ICS · Todoist CSV · 10 MB" : limits).line(.xs).foregroundStyle(Look.muted)
             }
             if rows.isEmpty {
                 Text("No writable destination. Create a list in the sidebar or sync again.")
                     .paragraph(.sm).foregroundStyle(Look.muted)
             } else {
+                if first != nil && area == .calendar {
+                    Text("Choose one or more .ics files. All events go into the selected calendar.")
+                        .paragraph(.sm).foregroundStyle(Look.muted)
+                }
                 HStack(spacing: 12) {
-                    Picker(label, selection: Binding(get: { selected?.id ?? "" }, set: { chosen[area] = $0 })) {
+                    Picker(pickerLabel, selection: Binding(get: { selected?.id ?? "" }, set: { chosen[area] = $0 })) {
                         if selected == nil { Text("Choose a destination").tag("") }
                         ForEach(rows, id: \.id) { row in Text(verbatim: row.name).tag(row.id) }
                     }
@@ -164,7 +187,7 @@ struct ImportForm: View {
                     }
                     .buttonStyle(WebButton())
                     .disabled(selected == nil || model.importID != nil)
-                    .accessibilityLabel("Choose files for \(title)")
+                    .accessibilityLabel(Text("Choose files for \(heading)"))
                     .accessibilityIdentifier("import-files-" + area.rawValue)
                 }
                 if area == .notes {
@@ -183,10 +206,19 @@ struct ImportForm: View {
         var fetched: [WindowArea: [ItemList]] = [:]
         var checked: [ManagedList] = []
         var failed = false
+        var permitted: Set<String> = []
+        if first != nil {
+            do { permitted = Set(try await model.client.importDestinations()) }
+            catch { failed = true }
+        }
         for area in areas {
             guard !Task.isCancelled, available else { return }
             do {
                 let rows = try await area.importLists(model.client)
+                if first != nil {
+                    fetched[area] = rows.filter { $0.canWrite && permitted.contains($0.id) }
+                    continue
+                }
                 for row in rows where row.canWrite || area != .notes {
                     guard !Task.isCancelled, available else { return }
                     // Connected calendars have no ordinary list controls.
@@ -225,20 +257,20 @@ struct ImportForm: View {
         picker.canChooseDirectories = false
         picker.resolvesAliases = false
         picker.allowedContentTypes = formats.compactMap { UTType(filenameExtension: $0) }
-        picker.message = "Choose local files to review before import."
+        picker.message = state.language.string("Choose local files to review before import.")
         model.importID = id
         panel = picker
         let answer = await picker.beginSheetModal(for: window)
         panel = nil
         guard model.importID == id else { return }
         guard answer == .OK, !picker.urls.isEmpty, scope === model.preferences,
-              model.account == account, state.area == .settings, state.settingsTopic == .import else {
+              model.account == account, onPage else {
             model.importID = nil
             return
         }
         // Keep the selection through a sync. The preview checks the exact
         // destination again, and cannot start until sync is idle.
-        guard model.canContinueImport, !model.listChoices.savingMarkdown,
+        guard canContinue, !model.listChoices.savingMarkdown,
               chosen[area] == destination.id,
               model.sync?.phase == .syncing || lists[area]?.contains(where: { $0.id == destination.id }) == true else {
             model.importID = nil
@@ -247,6 +279,6 @@ struct ImportForm: View {
         }
         state.importSelection = ImportSelection(id: id, account: account, scope: scope, kind: kind,
                                                 destination: destination, urls: picker.urls, extensions: formats,
-                                                restore: area == .notes && restore, completed: completed)
+                                                restore: area == .notes && restore, first: first, completed: completed)
     }
 }

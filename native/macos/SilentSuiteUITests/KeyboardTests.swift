@@ -52,6 +52,30 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Could not reach Clear events with Tab")
     }
 
+    func testFirstImportEntryUsesKeyboardAndStaysClosed() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openEmptyCalendar(app)
+        let entry = app.buttons["first-import-entry"]
+        XCTAssertFalse(controls().contains { $0.hasFocus && $0.text.contains("first-import-") })
+        for _ in 0..<90 {
+            app.typeKey(.tab, modifierFlags: [])
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("first-import-entry") }) {
+                app.typeKey(.space, modifierFlags: [])
+                break
+            }
+        }
+        let source = app.buttons["first-import-files"]
+        XCTAssertTrue(source.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["import-files-calendar"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["manage-clear-calendar"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["import-files-notes"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["first-import-close"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(entry.exists)
+        XCTAssertTrue(app.buttons["Today"].isHittable)
+    }
+
     func testImportGuideKeyboardFocus() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)

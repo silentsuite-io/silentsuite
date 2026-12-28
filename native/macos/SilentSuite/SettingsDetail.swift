@@ -89,12 +89,15 @@ struct SettingsDetail: View {
                     ImportGuide(model: model, state: state, account: account, showing: $guiding)
                         .id(ObjectIdentifier(model.preferences))
                 } else {
-                    if canGuide {
-                        Button("Guide me through importing my data") { guiding = true }
-                            .buttonStyle(WebButton())
-                            .accessibilityIdentifier("import-guide")
-                            .focused($guideFocused)
-                            .disabled(model.importID != nil)
+                    HStack(spacing: 12) {
+                        FirstImportEntry(model: model, state: state, manual: true)
+                        if canGuide {
+                            Button("Guide me through importing my data") { guiding = true }
+                                .buttonStyle(WebButton())
+                                .accessibilityIdentifier("import-guide")
+                                .focused($guideFocused)
+                                .disabled(model.importID != nil)
+                        }
                     }
                     importContent
                 }

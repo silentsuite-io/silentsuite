@@ -22,6 +22,7 @@ const settings = {
   SS_FIXTURE_DIRECT: SYNC_A,
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
+  SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
   SS_FIXTURE_PATTERN_USER: 'macos-pattern@example.test',
   SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
   SS_FIXTURE_CLEAR_USER: 'macos-clear@example.test',
@@ -75,6 +76,9 @@ try {
     otherClient('add', event('Review', 10), user)
     otherClient('tasks make', '', user)
   }
+  const welcome = (command, input) => otherClient(command, input, settings.SS_FIXTURE_WELCOME_USER)
+  welcome('signup')
+  welcome('tasks make')
   // Rules from the other client. A non-midnight cutoff catches accidental day-end rewrites.
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
@@ -145,6 +149,9 @@ try {
     assert.equal(JSON.parse(otherClient('tasks show', '', settings.SS_FIXTURE_IMPORT_USER)).length, 20)
     assert.deepEqual(JSON.parse(management('tasks show')), [], 'the task list must survive empty')
     assert.deepEqual(JSON.parse(management('show')).map(item => item.content), [kept])
+    const brought = JSON.parse(welcome('tasks show'))
+    assert.equal(brought.length, 1)
+    assert.match(brought[0].content, /^SUMMARY:Family picnic$/m)
     const series = JSON.parse(patterns('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(series.length, 5)
     function checkRule(title, rule) {

@@ -82,6 +82,7 @@ private struct RootView: View {
         }
         .onChange(of: model.account) { previous, _ in
             guard previous != nil else { return }
+            state.firstImport = nil
             state.importSelection = nil
             state.listConfirmation = nil
             state.settingsTopic = nil
@@ -147,7 +148,7 @@ private struct MenuCommands: Commands {
     var body: some Commands {
         let _ = delegate.openWindow = { openWindow(id: "main") }
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
-        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain ||
+        let isOff = model.username == nil || state.firstImport != nil || state.editor != nil || state.isSigningInAgain ||
             model.offlineCopyTarget != nil || model.importID != nil
 
         CommandGroup(replacing: .appInfo) {
@@ -163,7 +164,7 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(model.importID != nil)
+                .disabled(model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }

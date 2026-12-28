@@ -22,6 +22,9 @@ struct ImportReview: View {
     }
 
     private var current: Bool {
+        if let first = selection.first {
+            return sameOwner && state.firstImport === first && first.owns(model) && selection.kind != .note
+        }
         guard case .signedIn(_, _, false, .readWrite, true) = model.session else { return false }
         return sameOwner && !model.isLocked && state.area == .settings && state.settingsTopic == .import
     }
@@ -69,27 +72,29 @@ struct ImportReview: View {
                             retry = false
                             attempt += 1
                         }
-                        .disabled(!model.canImportFiles)
+                        .disabled(!canStart)
                         .accessibilityIdentifier("import-again")
                     }
-                    Button("Done") { dismiss() }
+                    Button(state.language.string(selection.first != nil && progress == nil ? "Not now" : "Done")) {
+                        close()
+                    }
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("import-done")
                 } else {
-                    Button("Cancel") { dismiss() }
+                    Button(state.language.string(selection.first == nil ? "Cancel" : "Not now")) { close() }
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("import-cancel")
                     if current, let preview, !preview.titles.isEmpty {
-                        Button(choice == .update ? "Update and import" : "Import") {
+                        Button(state.language.string(choice == .update ? "Update and import" : "Import")) {
                             guard !writing, outcome == nil, self.preview?.id == preview.id,
-                                  current, model.canImportFiles else { return }
+                                  current, canStart else { return }
                             let decision = choice
                             progress = ImportProgress(saved: 0, skipped: preview.skipped, pending: 0, refused: 0, done: false)
                             writing = true
                             Task { await save(preview.id, decision: decision) }
                         }
                         .buttonStyle(WebButton(kind: choice == .update ? .danger : .main))
-                        .disabled(!model.canImportFiles || !current)
+                        .disabled(!canStart || !current)
                         .accessibilityIdentifier("import-confirm")
                     }
                 }
@@ -111,7 +116,7 @@ struct ImportReview: View {
     }
 
     @ViewBuilder private func review(_ plan: ImportPreview) -> some View {
-        Text("\(plan.titles.count) found · \(plan.matches) matching · \(plan.skipped) skipped")
+        Text("\(plan.titles.count) found · \(Int(plan.matches)) matching · \(Int(plan.skipped)) skipped")
             .line(.sm, .medium).accessibilityIdentifier("import-matches")
         if !plan.titles.isEmpty {
             ScrollView {
@@ -142,10 +147,10 @@ struct ImportReview: View {
                         .paragraph(.sm).foregroundStyle(Look.dangerText)
                 }
                 if plan.ambiguous > 0 {
-                    Text("\(plan.ambiguous) matches are ambiguous. Update skips those items.").paragraph(.sm)
+                    Text("\(Int(plan.ambiguous)) matches are ambiguous. Update skips those items.").paragraph(.sm)
                 }
             }
-            if !model.canImportFiles {
+            if !canStart {
                 Text("Wait for sync to finish or cancel and reconnect.").paragraph(.sm)
             }
         } else {
@@ -158,21 +163,42 @@ struct ImportReview: View {
         let skipped = progress?.skipped ?? preview?.skipped ?? 0
         let pending = progress?.pending ?? 0
         let refused = progress?.refused ?? 0
-        return Text("Saved \(saved) · Skipped \(skipped) · Pending \(pending) · Refused \(refused)")
+        return Text("Saved \(Int(saved)) · Skipped \(Int(skipped)) · Pending \(Int(pending)) · Refused \(Int(refused))")
             .paragraph(.sm).accessibilityIdentifier("import-counts")
+    }
+
+    private func close() {
+        dismiss()
+        if progress == nil, let first = selection.first, state.firstImport === first {
+            state.firstImport = nil
+        }
     }
 
     private func release() {
         if model.importID == selection.id { model.importID = nil }
     }
 
+    private var canContinue: Bool {
+        selection.first == nil ? model.canContinueImport : model.canContinueFileImport
+    }
+
+    private var canStart: Bool { canContinue && model.sync?.phase == .idle }
+
     private var allowed: Bool {
-        current && (writing ? model.canContinueImport : model.canImportFiles)
+        current && (writing ? canContinue : canStart)
     }
 
     private func verify() async throws {
         guard allowed, let session = model.session, try await model.client.sessionState() == session,
               model.session == session, allowed else { throw CoreError.NotFound }
+        if selection.first != nil && model.sync?.phase == .idle {
+            let ids = try await model.client.importDestinations()
+            // During routine sync the core advances one step and checks admission again
+            // before a write. An empty response while idle cannot authorize a destination.
+            guard allowed, model.session == session,
+                  ids.contains(selection.destination.id) || (writing && model.sync?.phase == .syncing)
+            else { throw CoreError.NotFound }
+        }
     }
 
     private func prepare() async {
@@ -180,8 +206,8 @@ struct ImportReview: View {
         stopping = false
         progress = nil
         do {
-            if current && model.canContinueImport && model.sync?.phase == .syncing {
-                outcome = "Sync in progress. Review again when it finishes."
+            if current && canContinue && model.sync?.phase == .syncing {
+                outcome = state.language.string("Sync in progress. Review again when it finishes.")
                 retry = true
                 return
             }
@@ -198,17 +224,17 @@ struct ImportReview: View {
             }
             preview = plan
         } catch PickedFile.Problem.size {
-            outcome = "The files exceed the import limits. Choose fewer or smaller files."
+            outcome = state.language.string("The files exceed the import limits. Choose fewer or smaller files.")
         } catch CoreError.Unsupported {
-            outcome = "File import is unavailable in this session. Sign in to your own sync server to import."
+            outcome = state.language.string("File import is unavailable in this session.")
         } catch CoreError.WaitingChanges {
-            outcome = "Sync the waiting changes in this list before importing."
+            outcome = state.language.string("Sync the waiting changes in this list before importing.")
         } catch is CoreError {
-            outcome = "Couldn’t compare the files. Check the files and destination, then sync and review again."
+            outcome = state.language.string("Couldn’t compare the files. Check the files and destination, then sync and review again.")
             retry = true
             if current { try? await model.client.syncNow() }
         } catch {
-            outcome = "Couldn’t read these files. Choose local files of the indicated type and try again."
+            outcome = state.language.string("Couldn’t read these files. Choose local files of the indicated type and try again.")
         }
     }
 
@@ -228,23 +254,24 @@ struct ImportReview: View {
                 first = nil
                 let changed = step.saved != progress?.saved
                 progress = step
+                if current && step.saved > 0 { selection.first?.saved = true }
                 if step.done {
                     preview = nil
                     if step.pending > 0 {
-                        outcome = "Import stopped. Sync to check pending items before importing again."
+                        outcome = state.language.string("Import stopped. Sync to check pending items before importing again.")
                     } else if step.refused > 0 {
-                        outcome = "Import stopped. Sync and check the destination before importing again."
+                        outcome = state.language.string("Import stopped. Sync and check the destination before importing again.")
                     } else {
-                        outcome = "Import complete."
+                        outcome = state.language.string("Import complete.")
                         if current && step.saved > 0 { selection.completed?() }
                     }
                     return
                 }
                 await yieldImportBatch(changed: changed)
             }
-            outcome = "Import stopped. Items already saved are still in the list."
+            outcome = state.language.string("Import stopped. Items already saved are still in the list.")
         } catch {
-            outcome = "Import stopped. Check the latest changes and review the files again."
+            outcome = state.language.string("Import stopped. Check the latest changes and review the files again.")
             retry = true
         }
         try? await model.client.cancelImport(id: id)

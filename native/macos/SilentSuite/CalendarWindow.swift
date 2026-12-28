@@ -41,6 +41,9 @@ struct CalendarWindow: View {
                     .focusSection()
                     .disabled(editingInPlace)
                 if !editingInPlace { AccessBar(model: model, state: state) }
+                if state.area == .calendar && model.pendingFirstImport && !pickingDate {
+                    FirstImportEntry(model: model, state: state, manual: false)
+                }
                 // Keep the tools and page mounted so a sync transition cannot discard
                 // a quick-entry draft or interrupt loading the notebooks.
                 VStack(spacing: 0) {
@@ -98,6 +101,17 @@ struct CalendarWindow: View {
         .onChange(of: state.mode) { pickingDate = false }
         .onChange(of: state.editor != nil) { pickingDate = false }
         .layered(layers)
+        .disabled(state.firstImport != nil)
+        .accessibilityHidden(true, isEnabled: state.firstImport != nil)
+        .overlay {
+            if let flow = state.firstImport, flow.owns(model) {
+                FirstImportView(model: model, state: state, flow: flow)
+                    .id(ObjectIdentifier(flow))
+            }
+        }
+        .onChange(of: model.importID == nil && state.firstImport?.owns(model) == false) { _, expired in
+            if expired { state.firstImport = nil }
+        }
         .navigationTitle("\(String(localized: state.language.text(state.area.title))) | \(AppInfo.name)")
         .task(id: GridRequest(days: state.sixWeeks, zone: state.display.zone)) { await model.show(state.sixWeeks) }
         .task(id: state.display.zone) {

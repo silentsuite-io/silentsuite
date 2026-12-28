@@ -125,6 +125,38 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyWelcomeFileReviewAndWrite() throws {
+        _ = try setting("WELCOME_USER")
+        let app = launch()
+        try signIn(app, user: "WELCOME_USER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 30))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        let entry = app.buttons["first-import-entry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 60), app.debugDescription)
+        entry.click()
+        let source = app.buttons["first-import-files"]
+        XCTAssertTrue(source.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        source.click()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", "UID:mac-welcome",
+                     "DTSTAMP:20261201T080000Z", "SUMMARY:Family picnic", "END:VTODO", "END:VCALENDAR", ""]
+        try Data(lines.joined(separator: "\r\n").utf8).write(to: file)
+        chooseTaskFile(file, in: app)
+        XCTAssertTrue(text("Family picnic", in: app).waitForExistence(timeout: 30))
+        XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
+        app.buttons["import-confirm"].click()
+        XCTAssertTrue(text("Saved 1 · Skipped 0 · Pending 0 · Refused 0", in: app).waitForExistence(timeout: 60))
+        app.buttons["import-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        app.buttons["first-import-close"].click()
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 10))
+        XCTAssertFalse(entry.exists)
+        show("2", until: "Family picnic", in: app)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyTaskFileImport() throws {
         _ = try setting("SERVER")
         let app = launch()

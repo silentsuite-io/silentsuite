@@ -139,6 +139,7 @@ final class WindowState {
     }
     var isAskingToQuit = false
     var isSigningInAgain = false
+    var firstImport: FirstImport?
     var importSelection: ImportSelection?
     var listConfirmation: ListConfirmation?
     /// Goes up when the user asks for the search field.

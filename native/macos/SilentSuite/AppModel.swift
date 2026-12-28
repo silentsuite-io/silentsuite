@@ -15,6 +15,7 @@ final class AppModel {
     private(set) var sync: SyncStatus?
     // A native sheet owns navigation from file selection through the last batch.
     var importID: UUID?
+    var pendingFirstImport = false
     private(set) var offlineCopyTarget: Bool?
     private(set) var offlineCopyProblem: LocalizedStringResource?
     /// Changes the server has not confirmed, or has not taken.
@@ -179,7 +180,14 @@ final class AppModel {
             notebooks = []
             notesGeneration += 1
             let previous = account
+            // A restored session and an editor reauthentication both bypass the sign-in page.
+            let newLogin = self.session == .signedOut
             self.session = session
+            if case .signedIn = session {
+                if newLogin { pendingFirstImport = true }
+            } else {
+                pendingFirstImport = false
+            }
             if account != previous {
                 offlineCopyProblem = nil
                 listChoices = ListChoices()
@@ -221,10 +229,18 @@ final class AppModel {
 
     // Only an approved operation can yield to routine sync. The core advances
     // sync instead of writing until it can recheck the same destination.
-    var canContinueImport: Bool {
-        guard case .signedIn(_, _, false, .readWrite, true) = session,
-              canChangeOfflineCopy, offlineCopyTarget == nil, listChoices.ready,
-              sync?.lastSynced != nil || CommandLine.arguments.contains("--demo") else { return false }
+    var canContinueImport: Bool { !isHosted && canContinueFileImport }
+
+    private var isSignedInForImport: Bool {
+        if case .signedIn(_, _, _, .readWrite, true) = session { return true }
+        return false
+    }
+
+    // Only the file-only flow can use this gate for hosted accounts. It also checks
+    // the destination IDs from the core before preview and before writing.
+    var canContinueFileImport: Bool {
+        guard isSignedInForImport, canChangeOfflineCopy, offlineCopyTarget == nil, listChoices.ready,
+              sync?.lastSynced != nil || (!isHosted && CommandLine.arguments.contains("--demo")) else { return false }
         return sync?.phase == .idle || (importID != nil && sync?.phase == .syncing)
     }
 

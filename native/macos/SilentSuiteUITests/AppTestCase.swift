@@ -190,6 +190,14 @@ class AppTestCase: XCTestCase {
         XCTAssertEqual(field.value as? String, address)
     }
 
+    func openEmptyCalendar(_ app: XCUIApplication) {
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "welcome", server: "https://sync.example.com", shows: nil, in: app)
+        XCTAssertTrue(app.buttons["first-import-entry"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Today"].isHittable)
+        XCTAssertFalse(app.buttons["first-import-files"].exists)
+    }
+
     func changeAccount(to username: String, server: String? = nil, remember: Bool = true, shows title: String? = "Stand-up",
                                in app: XCUIApplication) {
         signOut(app)
