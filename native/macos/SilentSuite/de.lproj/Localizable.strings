@@ -18,8 +18,10 @@
 "Collapse" = "Einklappen";
 "Collapsed" = "Eingeklappt";
 "Collapse sidebar" = "Seitenleiste einklappen";
+"Connect to create your first notebook." = "Stelle eine Verbindung her, um dein erstes Notizbuch zu erstellen.";
 "Contacts" = "Kontakte";
 "Contrast, colour and sound" = "Kontrast, Farbe und Ton";
+"Couldn’t set up your first notebook. Try again." = "Dein erstes Notizbuch konnte nicht erstellt werden. Versuche es erneut.";
 "Data" = "Daten";
 "Date, time zone and formats" = "Datum, Zeitzone und Formate";
 "Day hours and reminders" = "Tageszeiten und Erinnerungen";
@@ -40,6 +42,7 @@
 "Notification sound" = "Mitteilungston";
 "Optional features in development" = "Optionale Funktionen in Entwicklung";
 "Password & account fingerprint" = "Passwort und Konto-Fingerabdruck";
+"Personal Notes" = "Persönliche Notizen";
 "Play sound when reminders fire" = "Bei Erinnerungen einen Ton abspielen";
 "Preferences" = "Einstellungen";
 "Profile, date & time, reminders" = "Profil, Datum und Uhrzeit, Erinnerungen";
@@ -47,6 +50,7 @@
 "Reminder snooze" = "Erinnerungen verschieben um";
 "Reminders" = "Erinnerungen";
 "Report a problem" = "Problem melden";
+"Retry" = "Erneut versuchen";
 "Security" = "Sicherheit";
 "Server administration" = "Serververwaltung";
 "Settings" = "Einstellungen";
@@ -54,6 +58,7 @@
 "Skip to content" = "Zum Inhalt springen";
 "Task Lists" = "Aufgabenlisten";
 "Tasks" = "Aufgaben";
+"The server did not confirm your first notebook. Notes checks the server for it before it creates another one." = "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert.";
 "Theme on this Mac" = "Design auf diesem Mac";
 "Today" = "Heute";
 "Try optional features that are still being developed." = "Probiere optionale Funktionen aus, die noch in Entwicklung sind.";
@@ -119,3 +124,5 @@
 "Import complete." = "Import abgeschlossen.";
 "Import stopped. Items already saved are still in the list." = "Import gestoppt. Gespeicherte Einträge bleiben in der Liste.";
 "Import stopped. Check the latest changes and review the files again." = "Import gestoppt. Prüfe die letzten Änderungen und die Dateien erneut.";
+"Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist.";
+"Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast.";

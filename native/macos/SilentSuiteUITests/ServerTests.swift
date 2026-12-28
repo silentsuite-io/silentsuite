@@ -177,6 +177,34 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyFirstNotebook() throws {
+        _ = try setting("FIRST_NOTE_USER")
+        let app = launch()
+        try signIn(app, user: "FIRST_NOTE_USER")
+        let notes = app.buttons["Notes"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 30))
+        notes.click()
+        let personal = app.checkBoxes["Personal Notes"]
+        XCTAssertTrue(personal.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertFalse(app.buttons["first-notebook-retry"].exists)
+        app.buttons["New note"].click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 10))
+        replaceTitle("First itinerary", in: app)
+        app.buttons["Done"].firstMatch.click()
+        let row = noteRow("First itinerary", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(notes.waitForExistence(timeout: 30))
+        notes.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertEqual(app.checkBoxes.matching(NSPredicate(format: "label == 'Personal Notes'")).count, 1)
+        XCTAssertTrue(personal.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyNotebookMove() throws {
         _ = try setting("NOTE_MOVE_USER")
         let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)

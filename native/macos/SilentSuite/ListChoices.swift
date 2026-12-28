@@ -5,6 +5,7 @@ import SwiftUI
 /// fresh instance so a delayed read or a queued write cannot cross accounts.
 @MainActor @Observable
 final class ListChoices {
+    let firstNotebook = FirstNotebook()
     private static let keys: [WindowArea: String] = [
         .calendar: "event", .tasks: "task", .contacts: "contact", .notes: "note"
     ]
@@ -37,6 +38,8 @@ final class ListChoices {
             }
             guard model.listChoices === self, model.account == owner else { return }
             if !owner.hosted {
+                await firstNotebook.restore(model)
+                guard model.listChoices === self, model.account == owner else { return }
                 markdownImport = (try? await model.client.deviceValue(name: "import.markdown")) == "true"
                 guard model.listChoices === self, model.account == owner else { return }
             }

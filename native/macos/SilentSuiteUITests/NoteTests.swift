@@ -2,6 +2,51 @@
 import XCTest
 
 final class NoteTests: AppTestCase {
+    func testFirstNotebookUsesTheLanguageAtCreationOnly() {
+        let app = launchDemo()
+        openEmptyCalendar(app)
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
+        let german = app.buttons["Deutsch"]
+        XCTAssertTrue(german.waitForExistence(timeout: 5))
+        german.click()
+        XCTAssertTrue(app.buttons["Notizen"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Notizen"].firstMatch.click()
+        let personal = app.checkBoxes["Persönliche Notizen"]
+        XCTAssertTrue(personal.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.checkBoxes["Personal Notes"].exists)
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
+        app.buttons["Italiano"].click()
+        XCTAssertTrue(app.buttons["Note"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Note"].firstMatch.click()
+        XCTAssertTrue(personal.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.checkBoxes["Note personali"].exists)
+        XCTAssertEqual(app.checkBoxes.matching(NSPredicate(format: "label == 'Persönliche Notizen'")).count, 1)
+    }
+
+    func testFirstNotebookNeedsExplicitRetryAfterUnconfirmedSetup() {
+        let app = launchDemo(arguments: ["--pending-first-notebook"])
+        openEmptyCalendar(app)
+        app.buttons["Notes"].click()
+        let retry = app.buttons["first-notebook-retry"]
+        let personal = app.checkBoxes["Personal Notes"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(text("The server did not confirm your first notebook. Notes checks the server for it before it creates another one.", in: app).exists)
+        XCTAssertFalse(personal.exists)
+        XCTAssertFalse(app.buttons["New note"].isEnabled)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        app.buttons["Notes"].click()
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(personal.exists)
+        XCTAssertTrue(retry.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        retry.click()
+        XCTAssertTrue(personal.waitForExistence(timeout: 10))
+        XCTAssertFalse(retry.exists)
+        XCTAssertTrue(app.buttons["New note"].isEnabled)
+    }
+
     func testMoveRequiresConfirmationAndUsesTheFreshRevision() {
         let app = launchDemo(arguments: ["--slow-note-response"])
         app.buttons["Notes"].click()

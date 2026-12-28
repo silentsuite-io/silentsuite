@@ -18,8 +18,10 @@
 "Collapse" = "Collapse";
 "Collapsed" = "Collapsed";
 "Collapse sidebar" = "Collapse sidebar";
+"Connect to create your first notebook." = "Connect to create your first notebook.";
 "Contacts" = "Contacts";
 "Contrast, colour and sound" = "Contrast, colour and sound";
+"Couldn’t set up your first notebook. Try again." = "Couldn’t set up your first notebook. Try again.";
 "Data" = "Data";
 "Date, time zone and formats" = "Date, time zone and formats";
 "Day hours and reminders" = "Day hours and reminders";
@@ -40,6 +42,7 @@
 "Notification sound" = "Notification sound";
 "Optional features in development" = "Optional features in development";
 "Password & account fingerprint" = "Password & account fingerprint";
+"Personal Notes" = "Personal Notes";
 "Play sound when reminders fire" = "Play sound when reminders fire";
 "Preferences" = "Preferences";
 "Profile, date & time, reminders" = "Profile, date & time, reminders";
@@ -47,6 +50,7 @@
 "Reminder snooze" = "Reminder snooze";
 "Reminders" = "Reminders";
 "Report a problem" = "Report a problem";
+"Retry" = "Retry";
 "Security" = "Security";
 "Server administration" = "Server administration";
 "Settings" = "Settings";
@@ -54,6 +58,7 @@
 "Skip to content" = "Skip to content";
 "Task Lists" = "Task Lists";
 "Tasks" = "Tasks";
+"The server did not confirm your first notebook. Notes checks the server for it before it creates another one." = "The server did not confirm your first notebook. Notes checks the server for it before it creates another one.";
 "Theme on this Mac" = "Theme on this Mac";
 "Today" = "Today";
 "Try optional features that are still being developed." = "Try optional features that are still being developed.";
@@ -119,3 +124,5 @@
 "Import complete." = "Import complete.";
 "Import stopped. Items already saved are still in the list." = "Import stopped. Items already saved are still in the list.";
 "Import stopped. Check the latest changes and review the files again." = "Import stopped. Check the latest changes and review the files again.";
+"Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored.";
+"Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none.";

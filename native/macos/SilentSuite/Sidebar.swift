@@ -194,7 +194,8 @@ private struct ListPanel: View {
                 IconButton(icon: .plus, name: words.add, kind: .tiny, size: 14, box: 18) {
                     state.listEditing.begin(model, area: state.area, lists: lists)
                 }
-                .disabled(!state.listEditing.allowed(model) || state.listEditing.field != nil)
+                .disabled(!state.listEditing.allowed(model) || state.listEditing.field != nil ||
+                          (state.area == .notes && model.listChoices.firstNotebook.settingUp && model.notebooks.isEmpty))
             }
             .padding(.bottom, 4)
             if model.listChoices.failed {

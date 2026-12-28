@@ -23,6 +23,7 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
+  SS_FIXTURE_FIRST_NOTE_USER: 'macos-first-note@example.test',
   SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
@@ -87,6 +88,7 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  otherClient('signup', '', settings.SS_FIXTURE_FIRST_NOTE_USER)
   const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
   noteClient('signup')
   noteClient('notes make')

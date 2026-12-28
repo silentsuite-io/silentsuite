@@ -57,7 +57,8 @@ final class ListEditing {
     }
 
     func begin(_ model: AppModel, area: WindowArea, lists: [ItemList]) {
-        guard allowed(model), field == nil, let account = model.account else { return }
+        guard area != .notes || !model.listChoices.firstNotebook.settingUp || !model.notebooks.isEmpty,
+              allowed(model), field == nil, let account = model.account else { return }
         let used = Set(lists.map { $0.color.lowercased() })
         let palette = area.palette
         let color = palette.first { !used.contains($0.hex) } ?? palette[lists.count % palette.count]

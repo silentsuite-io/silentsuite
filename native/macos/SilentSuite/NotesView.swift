@@ -4,6 +4,8 @@ import SwiftUI
 struct NotesView: View {
     let model: AppModel
     let state: WindowState
+    // Deleting the last notebook elsewhere must not create one in an open page.
+    @State private var sawNotebook = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -25,7 +27,7 @@ struct NotesView: View {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
                     if !model.isLocked && (!editing || proxy.size.width >= 820) {
                         // Only the list and preview are rebuilt by sync, including our own saves.
-                        NotesContent(model: model, state: state)
+                        NotesContent(model: model, state: state, sawNotebook: $sawNotebook)
                             .id(model.notesGeneration)
                             .frame(width: editing ? 320 : nil)
                             .disabled(editing)
@@ -44,6 +46,7 @@ struct NotesView: View {
 private struct NotesContent: View {
     let model: AppModel
     let state: WindowState
+    @Binding var sawNotebook: Bool
     @State private var ready = false
     @State private var failed = false
     @State private var retry = 0
@@ -58,10 +61,15 @@ private struct NotesContent: View {
                 let books = model.notebooks.filter { book in
                     model.listChoices.hidden[.notes]?.contains(book.id) != true && (state.notebook == nil || state.notebook == book.id)
                 }
-                if model.notebooks.isEmpty {
-                    EmptyPage(.stickyNote, "No notes yet")
-                } else {
+                if !model.notebooks.isEmpty {
                     NoteBrowser(model: model, state: state, books: books)
+                        .task(id: model.listChoices.firstNotebook.busy) {
+                            await model.listChoices.firstNotebook.observedBook(model)
+                        }
+                } else if !sawNotebook, case .signedIn(_, _, false, _, _) = model.session {
+                    FirstNotebookView(model: model, state: state, setup: model.listChoices.firstNotebook)
+                } else {
+                    EmptyPage(.stickyNote, "No notes yet")
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,7 +79,10 @@ private struct NotesContent: View {
             failed = false
             do {
                 try await model.readNotebooks()
-                if !Task.isCancelled { ready = true }
+                if !Task.isCancelled {
+                    if !model.notebooks.isEmpty { sawNotebook = true }
+                    ready = true
+                }
             } catch {
                 if !Task.isCancelled { failed = true }
             }

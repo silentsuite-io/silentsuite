@@ -18,8 +18,10 @@
 "Collapse" = "Riduci";
 "Collapsed" = "Compresso";
 "Collapse sidebar" = "Riduci la barra laterale";
+"Connect to create your first notebook." = "Connettiti per creare il tuo primo taccuino.";
 "Contacts" = "Contatti";
 "Contrast, colour and sound" = "Contrasto, colore e suono";
+"Couldn’t set up your first notebook. Try again." = "Impossibile creare il tuo primo taccuino. Riprova.";
 "Data" = "Dati";
 "Date, time zone and formats" = "Data, fuso orario e formati";
 "Day hours and reminders" = "Orari e promemoria";
@@ -40,6 +42,7 @@
 "Notification sound" = "Suono di notifica";
 "Optional features in development" = "Funzionalità facoltative in sviluppo";
 "Password & account fingerprint" = "Password e impronta dell’account";
+"Personal Notes" = "Note personali";
 "Play sound when reminders fire" = "Riproduci un suono per i promemoria";
 "Preferences" = "Preferenze";
 "Profile, date & time, reminders" = "Profilo, data e ora, promemoria";
@@ -47,6 +50,7 @@
 "Reminder snooze" = "Rinvia promemoria di";
 "Reminders" = "Promemoria";
 "Report a problem" = "Segnala un problema";
+"Retry" = "Riprova";
 "Security" = "Sicurezza";
 "Server administration" = "Amministrazione server";
 "Settings" = "Impostazioni";
@@ -54,6 +58,7 @@
 "Skip to content" = "Passa al contenuto";
 "Task Lists" = "Elenchi attività";
 "Tasks" = "Attività";
+"The server did not confirm your first notebook. Notes checks the server for it before it creates another one." = "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.";
 "Theme on this Mac" = "Tema su questo Mac";
 "Today" = "Oggi";
 "Try optional features that are still being developed." = "Prova le funzionalità facoltative ancora in sviluppo.";
@@ -119,3 +124,5 @@
 "Import complete." = "Importazione completata.";
 "Import stopped. Items already saved are still in the list." = "Importazione interrotta. Gli elementi salvati restano nell’elenco.";
 "Import stopped. Check the latest changes and review the files again." = "Importazione interrotta. Controlla le ultime modifiche e ricontrolla i file.";
+"Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.";
+"Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.";
