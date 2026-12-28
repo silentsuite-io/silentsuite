@@ -415,8 +415,12 @@
                 <StackPanel x:Name="ImportRows" Spacing="24" />
               </ContentControl>
             </StackPanel>
-            <Button x:Name="WelcomeLater" Style="{StaticResource GuideLink}" HorizontalAlignment="Center"
-                Click="OnWelcomeLater" Visibility="Collapsed" />
+            <Grid x:Name="WelcomeActions" Visibility="Collapsed">
+              <Button x:Name="WelcomeBack" Style="{StaticResource GuideLink}" HorizontalAlignment="Left"
+                  Click="OnWelcomeBack" Visibility="Collapsed" />
+              <Button x:Name="WelcomeLater" Style="{StaticResource GuideLink}" HorizontalAlignment="Right"
+                  Click="OnWelcomeLater" Visibility="Collapsed" />
+            </Grid>
             <Grid x:Name="GuideFooter" Visibility="Collapsed" ColumnSpacing="12">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />

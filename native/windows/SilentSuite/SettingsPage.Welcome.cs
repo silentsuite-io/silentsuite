@@ -67,10 +67,11 @@ public sealed partial class SettingsPage
         ImportFields.Style = (Style)Resources["GuidePanel"];
         ImportFields.Spacing = 16;
         StandardImport.Visibility = ImportFiles.Visibility = Visibility.Collapsed;
-        ImportFields.Visibility = WelcomeHeader.Visibility = WelcomeLater.Visibility = Visibility.Visible;
+        ImportFields.Visibility = WelcomeHeader.Visibility = WelcomeActions.Visibility = WelcomeLater.Visibility = Visibility.Visible;
         WelcomeTitle.Text = page.Translate("Bring your data");
         WelcomeCopy.Text = page.Translate("Copy calendars, contacts or tasks once. Your originals stay where they are.");
         WelcomeFiles.Content = page.Translate("From a file");
+        WelcomeBack.Content = page.Translate("Back");
         WelcomeLater.Content = page.Translate("Not now");
         foreach (var block in ImportReview.Children.OfType<TextBlock>()) block.Text = page.Translate(block.Text);
         foreach (var radio in ImportReview.Children.OfType<RadioButton>())
@@ -92,6 +93,19 @@ public sealed partial class SettingsPage
             detailRequest++;
             StopImport();
         };
+    }
+
+    private void OnWelcomeBack(object sender, RoutedEventArgs e)
+    {
+        if (!Welcome || page.IsSaving || page.Importing || loadingRows || !destinationsReady) return;
+        // Reopening the file step must read the available destinations again.
+        destinationsReady = false;
+        ImportRows.Children.Clear();
+        ImportFiles.Visibility = WelcomeBack.Visibility = Visibility.Collapsed;
+        WelcomeCopy.Text = page.Translate("Copy calendars, contacts or tasks once. Your originals stay where they are.");
+        WelcomeFiles.Visibility = Visibility.Visible;
+        ShowImportAccess();
+        (WelcomeFiles.IsEnabled ? WelcomeFiles : WelcomeLater).Focus(FocusState.Keyboard);
     }
 
     private void OnWelcomeLater(object sender, RoutedEventArgs e) => LeaveWelcome();
@@ -135,6 +149,7 @@ public sealed partial class SettingsPage
                 return;
             }
             destinationsReady = true;
+            WelcomeBack.Visibility = Visibility.Visible;
             WelcomeFiles.Visibility = ImportActivity.Visibility = Visibility.Collapsed;
         }
         catch (CoreException)

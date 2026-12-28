@@ -2277,6 +2277,12 @@ Check 'empty account offers import without taking over and Settings can reopen i
     Open-Preferences 'Import'
     Invoke-Element (Wait-Id 'ResumeWelcome')
     Open-WelcomeFiles
+    (Wait-Id 'WelcomeBack').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'back to the source choice without importing' {
+        (Find-Id 'WelcomeFiles').Current.HasKeyboardFocus -and -not (Find-Id 'ImportEvent')
+    } | Out-Null
+    Open-WelcomeFiles
     Send '{ESC}'
     Wait-For 'back to import settings' { (Find-Id 'ResumeWelcome') -and -not (Find-Id 'WelcomeLater') } | Out-Null
     Choose-Page 'Calendar'

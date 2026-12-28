@@ -298,7 +298,7 @@ public sealed partial class SettingsPage : UserControl
     {
         if (Welcome)
         {
-            WelcomeLater.Visibility = saving ? Visibility.Collapsed : Visibility.Visible;
+            WelcomeActions.Visibility = saving ? Visibility.Collapsed : Visibility.Visible;
             ShowImportAccess();
             return;
         }

@@ -78,6 +78,7 @@ internal sealed class WindowChoices
             "The server did not confirm your first notebook. Notes checks the server for it before it creates another one." => german ? "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert." : "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.",
             "Retry" => german ? "Erneut versuchen" : "Riprova",
             "Bring your data" => german ? "Daten mitnehmen" : "Porta i tuoi dati",
+            "Back" => german ? "Zurück" : "Indietro",
             "From a file" => german ? "Aus einer Datei" : "Da un file",
             "Not now" => german ? "Jetzt nicht" : "Non ora",
             "Stop" => german ? "Stoppen" : "Interrompi",
