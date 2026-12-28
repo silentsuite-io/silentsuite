@@ -392,6 +392,7 @@ public sealed partial class SettingsPage : UserControl
 
     internal void SetSession(SessionState session)
     {
+        access = (session as SessionState.SignedIn)?.Access;
         signedIn = session is SessionState.SignedIn;
         hostedSession = session is SessionState.SignedIn { Hosted: true };
         status.Text = session switch
@@ -407,6 +408,7 @@ public sealed partial class SettingsPage : UserControl
     private void ClearDetails()
     {
         detailRequest++;
+        ClearConnections();
         if (hostedSession) status.Text = "Hosted";
         AccountDetails.Children.Clear();
         ExportRows.Children.Clear();
@@ -421,6 +423,11 @@ public sealed partial class SettingsPage : UserControl
         if (administration is not null)
             administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;
+        if (selected == "Import")
+        {
+            ShowConnections();
+            return;
+        }
         if (selected == "Export")
         {
             ExportMessage = "Connect and sync before exporting.";
@@ -607,10 +614,11 @@ public sealed partial class SettingsPage : UserControl
         ExtrasFields.Visibility = selected == "Extras" ? Visibility.Visible : Visibility.Collapsed;
         AppearanceTitle.Text = page.Translate("Appearance");
         ProfileTitle.Text = page.Translate("Profile");
+        ImportFields.Visibility = selected == "Import" ? Visibility.Visible : Visibility.Collapsed;
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
         ExperimentalFields.Visibility = selected == "Experimental" ? Visibility.Visible : Visibility.Collapsed;
         ExperimentalTitle.Text = page.Translate("Experimental");
-        Other.Visibility = preference || selected is "Account" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
+        Other.Visibility = preference || selected is "Account" or "Import" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
         if (Other.Visibility == Visibility.Visible)
         {
             SectionTitle.Text = page.Translate(selected);

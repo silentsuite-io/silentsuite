@@ -34,17 +34,6 @@ function Wait-Unmarked([string] $Title) {
     Wait-For "'$Title' without a sign" { Get-Events $Title | Where-Object { -not $_.Current.Name.EndsWith(', not confirmed') } } | Out-Null
 }
 
-function Send-Name([string] $Name) {
-    Set-Text 'NameField' $Name
-    (Wait-Id 'PasswordField').SetFocus()
-    Send '^asynthetic{ENTER}'
-}
-
-function Switch-Account([string] $Name) {
-    Log-Out
-    Send-Name $Name
-}
-
 # Lines outside the screen do not exist for UI Automation.
 function Show-End {
     Start-Sleep -Milliseconds 300
@@ -601,7 +590,10 @@ Check 'data that is locked until there is a connection' {
     Assert (-not (Find-Id 'WaitingButton')) 'nothing to do for a change that waits'
     Assert (-not (Find-Id 'NewButton')) 'no empty calendar'
     Save-Screenshot 'locked'
-    Open-Preferences 'Experimental'
+    Open-Preferences 'Import'
+    Wait-Name 'Connect and sync to see connected calendars.' | Out-Null
+    Assert (-not (Find-Id 'RefreshConnections')) 'no provider details while locked'
+    Show-SettingsSection 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
     Wait-Name 'Offline copy setting unavailable' | Out-Null
     Assert (-not (Find-Id 'KeepOfflineCopy')) 'a locked copy does not appear to be off'
@@ -1500,6 +1492,9 @@ Check 'hosted accounts that may not do everything' {
     Wait-Name 'This account is read-only.' | Out-Null
     Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events in a read-only account'
     Save-Screenshot 'account-read-only'
+    Open-Preferences 'Import'
+    Wait-Name 'No connected calendars.' | Out-Null
+    Assert (-not (Find-Id 'ManageConnections')) 'no browser management on a read-only account'
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
     foreach ($id in 'QuickTitle', 'DueButton', 'AddButton') {
@@ -1600,6 +1595,34 @@ Check 'offline copy is opt-in and does not lose queued edits' {
     Wait-OfflineCopy $false
 }
 
+Check 'connected calendars use the current account and support keyboard refresh' {
+    Choose-Page 'Settings'
+    (Wait-Id 'SettingsImport').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'No connected calendars.' | Out-Null
+    Assert (-not (Find-Id 'ManageConnections')) 'no hosted management link on an own server'
+    Switch-Account 'connected'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Import'
+    Wait-Name 'Studio' | Out-Null
+    Assert ((Wait-Id 'ConnectionDetail0').Current.Name -like 'Out of date · Last synced * · 2 pending') 'status, last sync and pending count'
+    (Wait-Id 'RefreshConnections').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Studio' | Out-Null
+    Send '{TAB}'
+    Wait-For 'browser management reachable without opening it' { $auto::FocusedElement.Current.AutomationId -eq 'ManageConnections' } | Out-Null
+    Save-Screenshot 'settings-connected'
+    Show-SettingsSection 'Appearance'
+    Assert (-not (Find-Name 'Studio')) 'leaving Import removes source details'
+    Switch-Account 'offline'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Import'
+    Wait-Name 'Could not load connected calendars. Check your connection and refresh.' | Out-Null
+    Assert (-not (Find-Name 'Studio') -and -not (Find-Id 'ManageConnections')) 'no old account data or actions on failure'
+    Assert ((Wait-Id 'RefreshConnections').Current.IsEnabled) 'retry stays available'
+    Save-Screenshot 'settings-connected-offline'
+}
+
 Check 'keyboard navigation in Settings' {
     Choose-Page 'Settings'
     if (Find-Name 'Profile') {
@@ -1654,6 +1677,10 @@ Check 'keyboard navigation in Settings' {
 # Sample the solid part of the selected theme segment, away from its text and outline.
 # Checking the radio selection alone would miss a stale brush on an existing control.
 function Wait-Accent([string] $Theme, [string] $Hex) {
+    # The theme row follows notification settings, below the fold on a 768px display.
+    # UIA SetFocus alone can leave it outside the ScrollViewer.
+    $viewer = Wait-Id 'SettingsScroll'
+    $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
     (Wait-Id "theme-$Theme").SetFocus()
     $expected = [Drawing.ColorTranslator]::FromHtml($Hex)
     $image = [Drawing.Bitmap]::new(1, 1)
@@ -1661,7 +1688,13 @@ function Wait-Accent([string] $Theme, [string] $Hex) {
     try {
         Wait-For "$Hex on the $Theme button" {
             $box = (Wait-Id "theme-$Theme").Current.BoundingRectangle
-            if ($box.IsEmpty -or $box.Width -lt 24) { return $false }
+            $view = $viewer.Current.BoundingRectangle
+            if ($box.IsEmpty -or $box.Height -lt 24 -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) {
+                $direction = if (-not $box.IsEmpty -and $box.Height -gt 0 -and $box.Top -lt $view.Top) { 'SmallDecrement' } else { 'SmallIncrement' }
+                $scroll.Scroll('NoAmount', $direction)
+                return $false
+            }
+            if ($box.Width -lt 24) { return $false }
             $graphics.CopyFromScreen([int]$box.Left + 10, [int]($box.Top + $box.Height / 2), 0, 0, $image.Size)
             $pixel = $image.GetPixel(0, 0)
             [Math]::Abs($pixel.R - $expected.R) -le 5 -and
@@ -1692,6 +1725,14 @@ Check 'accent updates live in both themes and contrast is optional' {
     Save-Screenshot 'settings-contrast-dark'
     Choose-Page 'System'
     Wait-Accent 'Default' '#7458b4'
+}
+
+# A failed pixel check must not prevent the restart test from setting up its own choices.
+Check 'set appearance choices for the restart check' {
+    Open-Preferences 'Appearance'
+    Choose-Page 'System'
+    Choose-Page 'Violet'
+    if (-not (Test-On 'IncreaseContrast')) { Switch-To 'IncreaseContrast' $true }
 }
 
 Check 'appearance preferences survive a restart and reset to the original colours' {

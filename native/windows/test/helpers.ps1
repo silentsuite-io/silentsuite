@@ -219,6 +219,17 @@ function Choose-Account([string] $Item) {
     Invoke-Element (Wait-Name $Item $types::MenuItem)
 }
 
+function Send-Name([string] $Name) {
+    Set-Text 'NameField' $Name
+    (Wait-Id 'PasswordField').SetFocus()
+    Send '^asynthetic{ENTER}'
+}
+
+function Switch-Account([string] $Name) {
+    Log-Out
+    Send-Name $Name
+}
+
 function Log-Out {
     Choose-Account 'Log out'
     Invoke-Element (Wait-Name 'Log out' $types::Button)

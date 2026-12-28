@@ -158,6 +158,14 @@ function Take-SignIn {
     Take 'signin-reveal'
     Toggle-Element (Wait-Id 'RevealPassword')
     Wait-Name 'Show password' | Out-Null
+    Send-Name 'connected'
+    Wait-Event 'Stand-up' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    Open-Preferences 'Import'
+    Wait-Name 'Studio' | Out-Null
+    Wait-Id 'ManageConnections' | Out-Null
+    Take 'settings-connected'
+    if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
 }
 
 ($width, $height, $scale) = (1280, 800, 1)
@@ -327,6 +335,7 @@ foreach ($theme in 'light', 'dark') {
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
             Show-SettingsSection $route[0]
+            if ($route[0] -eq 'Import') { Wait-Name 'No connected calendars.' | Out-Null }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
         }
@@ -436,6 +445,9 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Experimental'
         Wait-OfflineCopy $false
         Take 'settings-experimental'
+        Show-SettingsSection 'Import'
+        Wait-Name 'No connected calendars.' | Out-Null
+        Take 'settings-import'
         Click-On 'Expand sidebar'
         Take-SignIn
     }

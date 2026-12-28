@@ -48,6 +48,11 @@
       <Setter Property="Foreground" Value="{ThemeResource foreground}" />
       <Setter Property="FontWeight" Value="Medium" />
     </Style>
+    <Style x:Key="ConnectionName" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level3" />
+    </Style>
     <Style x:Key="Label" TargetType="TextBlock">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
@@ -124,7 +129,7 @@
       </Canvas>
     </DataTemplate>
   </UserControl.Resources>
-  <ScrollViewer x:Name="Scroll" MaxWidth="906" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+  <ScrollViewer x:Name="Scroll" AutomationProperties.AutomationId="SettingsScroll" MaxWidth="906" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
     <StackPanel x:Name="SettingsContent" Margin="0,28,10,24" Spacing="24">
       <TextBlock x:Name="Heading" Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" MinHeight="28" />
       <Grid>
@@ -230,6 +235,27 @@
               <TextBlock x:Name="CopyGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap"
                   Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. With this off, you need a connection to load your data when you reopen the app. Queued changes stay on this device until they sync." />
               <TextBlock x:Name="CopyMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel x:Name="ImportFields" Spacing="24" Visibility="Collapsed">
+            <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+              <TextBlock Text="Connected calendars" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <TextBlock Text="Connect a calendar from another provider to keep it in sync. Importing a file copies events once."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <TextBlock x:Name="ConnectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+              <StackPanel x:Name="ConnectionRows" Spacing="12" />
+              <TextBlock x:Name="ConnectionGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="RefreshConnections" Content="Refresh" Click="OnRefreshConnections"
+                    AutomationProperties.Name="Refresh connected calendars" Style="{StaticResource OutlineButton}" />
+                <HyperlinkButton x:Name="ManageConnections" Content="Manage in the web app" Visibility="Collapsed"
+                    NavigateUri="https://app.silentsuite.io/settings/import#caldav-connections" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Import Data" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <TextBlock Text="Open Settings › Import in the web app to import calendar events, tasks and contacts."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
             </StackPanel>
           </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
