@@ -447,6 +447,7 @@ class WebAppActivityRuntimeTest {
                 }
 
                 // The next attempt is ordinary progress, which only the page's header shows.
+                calendarState(SyncStatusStore.FailureCategory.NETWORK)
                 launchWebHome(account).use { scenario ->
                     awaitHomeButton(scenario, R.string.dashboard_status_network)
                     model.set(AccountInfo().apply {

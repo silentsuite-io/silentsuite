@@ -375,6 +375,9 @@ class WebRecoveryActivity : BaseActivity() {
     @VisibleForTesting
     internal val reasonForTesting get() = reason
 
+    @VisibleForTesting
+    internal val rowForTesting get() = row
+
     companion object {
         private const val EXTRA_ACCOUNT = "account"
         private const val EXTRA_ACCOUNT_TYPE = "accountType"

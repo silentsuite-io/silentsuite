@@ -73,6 +73,7 @@ import io.silentsuite.sync.ui.setup.AuthenticatorResponseController
 import io.silentsuite.sync.ui.setup.GuardedRecoveryRemoval
 import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.report.ProblemReport
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.LoginFlowOwnerRegistry
 import io.silentsuite.sync.ui.setup.SetupSecretHolder
@@ -927,7 +928,11 @@ class SettingsRuntimeTest {
                                 val send = chooserIntent!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
                                 assertEquals(Intent.ACTION_SEND, send.action)
                                 assertEquals("text/plain", send.type)
-                                assertEquals(setOf(Intent.EXTRA_TEXT), send.extras!!.keySet())
+                                // Addressed to support with a fixed subject. Nothing else goes along.
+                                assertEquals(setOf(Intent.EXTRA_TEXT, Intent.EXTRA_EMAIL, Intent.EXTRA_SUBJECT),
+                                    send.extras!!.keySet())
+                                assertArrayEquals(arrayOf(ProblemReport.SUPPORT_EMAIL), send.getStringArrayExtra(Intent.EXTRA_EMAIL))
+                                assertEquals(context.getString(R.string.debug_info_title), send.getStringExtra(Intent.EXTRA_SUBJECT))
                                 assertEquals(null, send.data)
                                 assertEquals(null, send.clipData)
                                 shared = send.getStringExtra(Intent.EXTRA_TEXT)!!
