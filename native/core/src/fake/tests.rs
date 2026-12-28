@@ -1121,3 +1121,29 @@ fn the_copy_switch_requires_a_remembered_session_and_keeps_waiting_edits() {
     assert_eq!(state(), OfflineCopy::Kept);
     assert_eq!(app.entry("unconfirmed").change_id, entry.change_id);
 }
+
+#[test]
+fn notebook_setup_requires_the_current_self_hosted_session() {
+    let app = App::new("ada", true);
+    let client = &app.0;
+    let setup = |session| block_on(client.ensure_first_notebook(session, "Personal Notes".into()));
+    let hosted = block_on(client.session_state()).unwrap();
+    assert!(matches!(setup(hosted), Err(CoreError::ReadOnly)));
+    block_on(client.sign_out(false)).unwrap();
+    let server = ServerChoice::SelfHosted {
+        url: "https://sync.example.com/Team/".to_owned(),
+    };
+    let password = std::process::id().to_string();
+    let step = client.sign_in(server, "welcome".to_owned(), password, true);
+    assert_eq!(block_on(step), Ok(SignInStep::Done));
+    let session = block_on(client.session_state()).unwrap();
+    let mut stale = session.clone();
+    if let SessionState::SignedIn { username, .. } = &mut stale {
+        *username = "different".into();
+    }
+    assert!(matches!(setup(stale), Err(CoreError::SessionEnded)));
+    assert!(block_on(client.notebooks()).unwrap().is_empty());
+    let id = setup(session.clone()).unwrap().id;
+    assert_eq!(setup(session).unwrap().id, id);
+    assert_eq!(block_on(client.notebooks()).unwrap().len(), 1);
+}

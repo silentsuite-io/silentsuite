@@ -62,6 +62,22 @@ impl FakeAccount {
             });
         }
         let (id, revision, name, color) = match edit {
+            ListEdit::FirstNotebook(session, name) => {
+                if self.session != session {
+                    return Err(CoreError::SessionEnded);
+                }
+                if let Some(book) = self.notebooks.first() {
+                    return Ok(ListOutcome {
+                        id: book.id.clone(),
+                        status: ListStatus::Done,
+                    });
+                }
+                return self.edit_list(ListEdit::Create(
+                    ListKind::Note,
+                    name,
+                    crate::lists::NOTEBOOK_COLOR.to_owned(),
+                ));
+            }
             ListEdit::Create(kind, name, color) => {
                 let id = format!("list-{}", self.number());
                 let list = ItemList {
