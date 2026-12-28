@@ -181,7 +181,10 @@ impl FakeAccount {
         }
         let kept = replaces.as_deref().and_then(|id| {
             let change = self.changes.iter().find(|c| c.shown.change_id == id)?;
-            event_in(&change.after.as_ref()?.content)?.draft.reminders.clone()
+            event_in(&change.after.as_ref()?.content)?
+                .draft
+                .reminders
+                .clone()
         });
         if let Some(minutes) = minutes {
             if kept.is_some() || draft.reminders.is_some() {
@@ -444,7 +447,9 @@ fn normalize_reminders(draft: &mut EventDraft, previous: Option<Vec<ReminderRow>
         return Err(invalid("too many event reminders"));
     }
     for (index, row) in rows.iter_mut().enumerate() {
-        let value = row.minutes.ok_or_else(|| invalid("missing reminder time"))?;
+        let value = row
+            .minutes
+            .ok_or_else(|| invalid("missing reminder time"))?;
         crate::event::edit::check_reminder(&draft.span, value)?;
         row.stored_row = Some(index as i32);
     }

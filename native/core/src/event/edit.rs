@@ -336,7 +336,10 @@ pub(crate) fn create_with_reminder(
         if minutes.is_some() && !source.main().inner("VALARM").is_empty() {
             return Err(invalid("the kept event already has reminders"));
         }
-        was_all_day = source.main().property("DTSTART").is_some_and(|p| p.value.len() == 8);
+        was_all_day = source
+            .main()
+            .property("DTSTART")
+            .is_some_and(|p| p.value.len() == 8);
         event.copy_from(source.main(), &[], "VALARM");
     }
     if let Some(minutes) = minutes {
@@ -523,7 +526,9 @@ fn separate(
         };
         own.copy_properties(labels, &["CATEGORIES"]);
     }
-    let was_all_day = source.property("DTSTART").is_some_and(|p| p.value.len() == 8);
+    let was_all_day = source
+        .property("DTSTART")
+        .is_some_and(|p| p.value.len() == 8);
     super::reminders::apply(&mut own, was_all_day, draft)?;
     let mut separated = Document::new(own);
     separated.copy_time_zones(&document);

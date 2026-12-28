@@ -11,7 +11,9 @@ fn minutes(alarm: &Component, all_day: bool) -> Option<i32> {
     let mut trigger = None;
     for property in alarm.properties() {
         match property.name.as_str() {
-            "ACTION" if !display && property.value.eq_ignore_ascii_case("DISPLAY") => display = true,
+            "ACTION" if !display && property.value.eq_ignore_ascii_case("DISPLAY") => {
+                display = true
+            }
             "TRIGGER" if trigger.is_none() => trigger = Some(property),
             "ACTION" | "TRIGGER" | "REPEAT" | "DURATION" => return None,
             _ => {}
@@ -82,7 +84,9 @@ pub(super) fn apply(event: &mut Component, was_all_day: bool, draft: &EventDraft
                 return Err(invalid("duplicate reminder row"));
             }
         } else {
-            let value = row.minutes.ok_or_else(|| invalid("missing reminder time"))?;
+            let value = row
+                .minutes
+                .ok_or_else(|| invalid("missing reminder time"))?;
             check_minutes(all_day, value)?;
             added.push(display(&draft.title, all_day, value));
         }
@@ -157,7 +161,12 @@ pub(super) fn rebase(
     for alarm in desired.iter().filter(|a| !original.contains(a)) {
         let value = minutes(alarm, left.all_day)?;
         // A new local alarm must be one the editor can reproduce without loss.
-        if *alarm != display(left.title.as_deref().unwrap_or_default(), left.all_day, value)
+        if *alarm
+            != display(
+                left.title.as_deref().unwrap_or_default(),
+                left.all_day,
+                value,
+            )
             || current.contains(alarm)
         {
             return None;
