@@ -40,8 +40,7 @@
         Padding="12" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
     <ScrollViewer x:Name="Formatted" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}"
         BorderThickness="1" CornerRadius="6" BorderBrush="{ThemeResource border}" Padding="12" Visibility="Collapsed">
-      <TextBlock x:Name="FormattedText" HorizontalAlignment="Left" MaxWidth="540" FontSize="15" LineHeight="24"
-          TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+      <local:NoteMarkdown x:Name="FormattedText" />
     </ScrollViewer>
   </Grid>
 </local:EditorForm>

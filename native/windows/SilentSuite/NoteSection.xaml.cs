@@ -27,6 +27,10 @@ public sealed partial class NoteSection : Section
     {
         InitializeComponent();
         List.ItemsSource = lines;
+        Loaded += (_, _) =>
+        {
+            if (previewed is { } note && !Page.IsEditing) NoteBody.Show(Page, note.Draft.Text);
+        };
     }
 
     private protected override Button New => NewButton;
@@ -288,8 +292,8 @@ public sealed partial class NoteSection : Section
             ShowBooks();
         }
         NoteTitle.Text = line.Title;
-        NoteMarkdown.Show(NoteBody, details.Draft.Text);
         ArrangePanes();
+        NoteBody.Show(Page, details.Draft.Text);
         if (focus)
         {
             Reader.ChangeView(null, 0, null, true);
@@ -297,14 +301,15 @@ public sealed partial class NoteSection : Section
         }
     }
 
-    private void ClearPreview()
+    internal void ClearPreview()
     {
         latestOpen++;
         selected = null;
         Highlight(null);
         previewed = null;
         ShowAccess();
-        PreviewBook.Text = NoteTitle.Text = NoteBody.Text = "";
+        PreviewBook.Text = NoteTitle.Text = "";
+        NoteBody.ClearPreview();
         ArrangePanes();
     }
 

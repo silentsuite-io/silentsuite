@@ -124,6 +124,7 @@ function Take-Notes {
     Take 'notes-editor'
     Toggle-Element (Wait-Id 'PreviewButton')
     Wait-Id 'FormattedText' | Out-Null
+    Wait-Id 'Cell1_1' | Out-Null
     Take 'notes-preview'
     Send '{ESC}'
     Wait-Closed

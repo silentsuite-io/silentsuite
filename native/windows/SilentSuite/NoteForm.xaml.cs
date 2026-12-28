@@ -52,17 +52,32 @@ public sealed partial class NoteForm : EditorForm
         }
     }
 
+    internal MainPage? PreviewPage { get; set; }
+
+    internal void ResetPreview()
+    {
+        FormattedText.ClearPreview();
+        PreviewButton.IsChecked = false;
+    }
+
     private void OnPreview(object sender, RoutedEventArgs e)
     {
-        var preview = PreviewButton.IsChecked == true;
-        if (preview)
-        {
-            NoteMarkdown.Show(FormattedText, body.Value);
-            Formatted.ChangeView(null, 0, null, true);
-        }
+        bool preview = PreviewButton.IsChecked == true;
         BodyBox.Visibility = VisibleIf(!preview);
         Formatted.Visibility = VisibleIf(preview);
-        if (!preview) BodyBox.Focus(FocusState.Keyboard);
+        if (!preview)
+        {
+            FormattedText.ClearPreview();
+            if (PreviewButton.FocusState != FocusState.Unfocused) BodyBox.Focus(FocusState.Keyboard);
+            return;
+        }
+        if (PreviewPage is not { IsLocked: false, TaskSession: SessionState.SignedIn } page)
+        {
+            PreviewButton.IsChecked = false;
+            return;
+        }
+        FormattedText.Show(page, body.Value);
+        Formatted.ChangeView(null, 0, null, true);
     }
 
     private void Changed()

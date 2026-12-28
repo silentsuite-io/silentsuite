@@ -8,6 +8,11 @@ namespace SilentSuite;
 
 public sealed partial class ItemEditor
 {
+    internal void ResetNotePreview()
+    {
+        if (form is NoteForm note) note.ResetPreview();
+    }
+
     private Task<bool>? savingNote;
 
     private MenuFlyout? noteActions;

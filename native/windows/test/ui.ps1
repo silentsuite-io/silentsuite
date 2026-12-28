@@ -1459,6 +1459,49 @@ Check 'only a confirmed move changes a saved note notebook' {
     Wait-Closed
 }
 
+Check 'native Markdown tables, read-only tasks and safe editor preview' {
+    Open-Section 'Notes'
+    Open-Line 'Lisbon in December' 'NoteBody'
+    Assert ((Wait-Id 'Cell0_0').Current.Name -eq 'Day') 'table header'
+    Assert ((Wait-Id 'Cell1_1').Current.Name -eq 'Castle') 'table body'
+    Assert ((Wait-Id 'Cell2_1').Current.Name -eq 'Palace') 'second row'
+    foreach ($name in 'Checked', 'Not checked') {
+        Assert (-not (Wait-Name $name $types::CheckBox).Current.IsEnabled) 'tasks are read-only'
+    }
+    Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Preview checks'
+    $nl = [Environment]::NewLine
+    Set-Text 'BodyBox' ('<div>**literal**</div>' + $nl + $nl + '[blocked](file:///invalid) [safe](https://example.invalid/path) ![tiny](https://images.invalid/private)')
+    $source = Get-Text 'BodyBox'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    $preview = (Wait-Id 'FormattedText').Current.Name
+    Assert ($preview.Contains('<div>**literal**</div>') -and $preview.Contains('blocked safe Image not shown: tiny')) 'HTML and image alt'
+    Assert (-not $preview.Contains('images.invalid')) 'no image address'
+    Assert (-not (Find-Name 'blocked' $types::Hyperlink)) 'local link is inert'
+    Wait-Name 'safe' $types::Hyperlink | Out-Null
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Assert ((Get-Text 'BodyBox') -ceq $source) 'preview preserves all source markup'
+
+    $table = ('|head' * 100) + $nl + ('|---' * 100) + $nl + (('|body|' + $nl) * 99)
+    Set-Text 'BodyBox' $table
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Wait-Id 'Cell1_0' | Out-Null
+    (Wait-Name 'Next preview page' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-For 'page advanced' { -not (Find-Id 'Cell1_0') -and (Find-Id 'Cell0_0') } | Out-Null
+    Invoke-Element (Wait-Name 'Previous preview page' $types::Button)
+    Wait-Id 'Cell1_0' | Out-Null
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Set-Text 'BodyBox' ($table + '|extra|')
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Wait-Id 'PlainNotice' | Out-Null
+    Assert ((Wait-Id 'FormattedText').Current.Name.StartsWith('|head')) 'over-limit table shows source'
+    Assert (-not (Find-Id 'Cell1_0')) 'no stale table'
+    Send '{ESC}'
+    Wait-Closed
+}
+
 Check 'create, edit and delete a Markdown note' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null

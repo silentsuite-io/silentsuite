@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
+using NoteDocument = SilentSuite.NoteDocument;
 
 var today = new CivilDate(2026, 12, 24);
 var failed = 0;
@@ -31,6 +32,79 @@ await Check("preferences affect calendar dates and task groups and can be sent",
         Equal(false, (await core.Settings()).Unsent);
     }
     finally { SilentSuite.Dates.Settings = null; }
+});
+
+await Check("native note layout preserves structure and never exposes image targets", () =>
+{
+    var document = NoteDocument.Read("""
+        ## Plan
+
+        A **bold _word_** and ~~old~~ `code`
+        soft\
+        hard
+
+        3. First
+        4. Second
+
+        - [x] Done
+        - [ ] Still open
+
+        > [site][ref] [local](/file) ![bird](https://images.invalid/private)
+
+        <div>**literal**</div>
+
+        [ref]: https://example.org/a
+        """);
+    var blocks = document.Pages.Single();
+    var pieces = blocks.SelectMany(b => b.Pieces).ToArray();
+    Equal(2, blocks[0].Heading);
+    True(pieces.Any(p => p.Text == "word" && p.Style.Bold && p.Style.Italic), "nested styles");
+    True(pieces.Any(p => p.Text == "old" && p.Style.Strike), "strike");
+    True(pieces.Any(p => p.Text == "code" && p.Style.Mono), "inline code");
+    True(string.Concat(pieces.Select(p => p.Text)).Contains("code soft\nhard"), "soft and hard breaks");
+    True(blocks.Any(b => b.Marker == "3.") && blocks.Any(b => b.Marker == "4."), "list start");
+    True(blocks.Any(b => b.Check == true) && blocks.Any(b => b.Check == false), "read-only tasks");
+    Equal("https://example.org/a", pieces.Single(p => p.Style.Target is not null).Style.Target);
+    True(blocks.Any(b => b.Quote && b.Pieces.Any(p => p.Text == "Image not shown: bird")), "image placeholder");
+    True(!pieces.Any(p => p.Text.Contains("images.invalid")), "hidden image address");
+    True(pieces.Any(p => p.Text.Contains("<div>**literal**</div>")), "HTML stays literal");
+    return Task.CompletedTask;
+});
+
+await Check("note table pages preserve 10000 padded cells and fall back above the limit", () =>
+{
+    var header = string.Concat(Enumerable.Repeat("|head", 100)) + "\n";
+    var columns = string.Concat(Enumerable.Repeat("|---:", 100)) + "\n";
+    var source = header + columns + string.Concat(Enumerable.Repeat("|body|\n", 99));
+    var document = NoteDocument.Read(source);
+    True(!document.Plain && document.Pages.Count > 1, "bounded display");
+    var seen = new HashSet<(int, int)>();
+    foreach (var block in document.Pages.SelectMany(p => p))
+    {
+        var table = block.Table!;
+        Equal(NoteAlignment.Right, table.Alignment[0]);
+        True((table.Rows + 1) * table.Columns <= 240, "bounded grid");
+        for (int c = table.FirstColumn; c < table.FirstColumn + table.Columns; c++)
+        {
+            seen.Add((0, c));
+            for (int r = table.FirstRow; r < table.FirstRow + table.Rows; r++)
+                True(seen.Add((r, c)), "one location for each body cell");
+        }
+    }
+    Equal(10000, seen.Count);
+    var above = source + "|extra|\n";
+    var fallback = NoteDocument.Read(above);
+    True(fallback.Plain, "above cell budget");
+    Equal(above, string.Concat(fallback.Pages.SelectMany(p => p).SelectMany(b => b.Pieces).Select(p => p.Text)));
+    var large = new string('a', 1024 * 1024);
+    var watch = Stopwatch.StartNew();
+    var plain = NoteDocument.Read(large);
+    Console.WriteLine($"1 MiB note layout plan took {watch.ElapsedMilliseconds} ms");
+    True(plain.Plain && plain.Pages.Count > 1, "long paragraph uses bounded pages");
+    Equal(large.Length, plain.Pages.Sum(p => p.Sum(b => b.Pieces.Sum(t => t.Text.Length))));
+    var nested = NoteDocument.Read(string.Concat(Enumerable.Repeat("> ", 100)) + "inside");
+    True(!nested.Plain && nested.Pages.Single().Single().Quote, "100 levels without recursive controls");
+    return Task.CompletedTask;
 });
 
 await Check("text and lists arrive intact", async () =>

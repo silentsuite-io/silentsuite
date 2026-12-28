@@ -18,6 +18,7 @@
     <Compile Include="..\SilentSuite\LabelData.cs" />
     <Compile Include="..\SilentSuite\ReminderDraft.cs" />
     <Compile Include="..\SilentSuite\DayLayout.cs" />
+    <Compile Include="..\SilentSuite\NoteDocument.cs" />
     <Compile Include="..\SilentSuite\Numbers.cs" />
     <Compile Include="..\SilentSuite\SessionFile.cs" />
     <ProjectReference Include="..\Core\SilentSuite.Core.csproj" />

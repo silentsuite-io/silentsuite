@@ -171,7 +171,12 @@ public sealed partial class MainPage : UserControl
         var wasSignedIn = session is SessionState.SignedIn;
         welcomeRequest++;
         WelcomeEntry.Visibility = Visibility.Collapsed;
-        if (!ReferenceEquals(session, newSession)) CloseWelcome();
+        if (!ReferenceEquals(session, newSession))
+        {
+            CloseWelcome();
+            Notes.ClearPreview();
+            Editor?.ResetNotePreview();
+        }
         Editor?.Labels?.DismissSuggestions();
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
@@ -293,6 +298,8 @@ public sealed partial class MainPage : UserControl
             if (IsLocked)
             {
                 Editor?.Labels?.DismissSuggestions();
+                Notes.ClearPreview();
+                Editor?.ResetNotePreview();
                 Locked?.Invoke();
             }
             else if (IsLoaded && Dates.Settings is null) ReadSettings();
@@ -362,6 +369,7 @@ public sealed partial class MainPage : UserControl
         if (WelcomePage is not null) return;
         Problem.IsOpen = false;
         form.LabelInput?.Connect(this);
+        if (form is NoteForm note) note.PreviewPage = this;
         if (form is EventForm events && replaces is null) events.Connect(this);
         var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.

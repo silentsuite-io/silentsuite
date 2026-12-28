@@ -1,0 +1,32 @@
+<UserControl
+    x:Class="SilentSuite.NoteMarkdown"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalContentAlignment="Stretch" IsTabStop="False" Visibility="Collapsed">
+  <UserControl.Resources>
+    <Style x:Key="Line" TargetType="Border">
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+    </Style>
+    <Style x:Key="Shaded" TargetType="Border" BasedOn="{StaticResource Line}">
+      <Setter Property="Background" Value="{ThemeResource background}" />
+    </Style>
+    <Style x:Key="Quotation" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{ThemeResource muted}" />
+    </Style>
+  </UserControl.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" MaxWidth="540" />
+    </Grid.ColumnDefinitions>
+    <StackPanel>
+      <TextBlock x:Name="PlainNotice" Text="Shown as plain text: this note is too complex to format."
+          Foreground="{ThemeResource muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+      <StackPanel x:Name="Pager" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+        <Button x:Name="Previous" Content="Previous" Click="OnPrevious" AutomationProperties.Name="Previous preview page" />
+        <TextBlock x:Name="PageNumber" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="Next" Content="Next" Click="OnNext" AutomationProperties.Name="Next preview page" />
+      </StackPanel>
+      <StackPanel x:Name="Blocks" />
+    </StackPanel>
+  </Grid>
+</UserControl>

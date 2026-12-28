@@ -176,8 +176,7 @@
         </Border>
         <ScrollViewer x:Name="Reader" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}" CornerRadius="6"
             BorderBrush="{ThemeResource border}" BorderThickness="1" Padding="12">
-          <TextBlock x:Name="NoteBody" MaxWidth="540" HorizontalAlignment="Left" FontSize="15" LineHeight="24"
-              TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+          <local:NoteMarkdown x:Name="NoteBody" />
         </ScrollViewer>
       </Grid>
       <ContentControl x:Name="InlineHost" Grid.Column="1" Visibility="Collapsed" IsTabStop="False"
