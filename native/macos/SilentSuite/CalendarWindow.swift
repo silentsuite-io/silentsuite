@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The window of an account: the sidebar, the bar, and the page under it.
 struct CalendarWindow: View {
+    @Environment(\.colorScheme) private var scheme
     let model: AppModel
     @Bindable var state: WindowState
     @State private var layers = Layers()
@@ -98,7 +99,7 @@ struct CalendarWindow: View {
             }
             .background(Look.background)
             .clipShape(.rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(GridLook.frame).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(GridLook.frame(scheme)).allowsHitTesting(false) }
             .padding(.horizontal, Look.Layout.contentPadding)
             .padding(.bottom, Look.Layout.contentPadding)
         case .tasks: TasksView(model: model, state: state)

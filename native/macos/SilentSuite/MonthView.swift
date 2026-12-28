@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct MonthView: View {
+    @Environment(\.colorScheme) private var scheme
     let model: AppModel
     let state: WindowState
 
@@ -25,7 +26,7 @@ struct MonthView: View {
                             }
                         }
                         .frame(height: max(week.height, share))
-                        .overlay(alignment: .top) { GridLook.frame.frame(height: 1) }
+                        .overlay(alignment: .top) { GridLook.frame(scheme).frame(height: 1) }
                         .overlay {
                             EventBars(bars: week.bars, state: state, days: week.days, month: true)
                                 .padding(.top, week.first ? 58.5 : 42)
@@ -115,7 +116,7 @@ private struct MonthCell: View {
         .padding(.top, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
-        .overlay { Rectangle().strokeBorder(Look.border.opacity(scheme == .dark ? 0.25 : 0.4)) }
+        .overlay { Rectangle().strokeBorder(GridLook.frame(scheme)) }
         .contentShape(.rect)
         .onHover { hovered = $0 }
         .onTapGesture(perform: open)

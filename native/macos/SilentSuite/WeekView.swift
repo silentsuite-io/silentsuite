@@ -21,7 +21,7 @@ struct WeekView: View {
                     EventBars(bars: bars, state: state, days: days, month: false)
                         .frame(height: max(0, CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22 - 2))
                         .padding(.leading, gutter)
-                    GridLook.frame.frame(height: 1)
+                    GridLook.frame(scheme).frame(height: 1)
                     ZStack(alignment: .topLeading) {
                         hourLabels(hours, gutter: gutter)
                         HStack(spacing: 0) {
@@ -71,7 +71,7 @@ struct WeekView: View {
     private func hourLabels(_ hours: Hours, gutter: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(hours.first..<(hours.first + hours.count), id: \.self) { hour in
-                Look.border.opacity(scheme == .dark ? 0.25 : 0.4)
+                GridLook.frame(scheme)
                     .frame(height: 1)
                     .padding(.leading, gutter - 15)
                     .frame(height: hours.height, alignment: .top)
@@ -188,7 +188,7 @@ private struct WeekColumn: View {
         }
         .onDisappear { removeKeys() }
         .overlay(alignment: .leading) {
-            Look.border.opacity(scheme == .dark ? 0.25 : 0.4).frame(width: 1).allowsHitTesting(false)
+            GridLook.frame(scheme).frame(width: 1).allowsHitTesting(false)
         }
     }
 
@@ -313,7 +313,12 @@ private struct BlockLabel: View {
         Group {
             if height < 36 {
                 HStack(spacing: width < 100 ? 2 : 6) {
-                    Text(event.gridTitle).font(Inter.font(10.88, .semibold))
+                    // A truncated title must not hide the repeat marker beside the time.
+                    if event.occurrence.repeats && (76..<100).contains(width) {
+                        Text("↻").font(Inter.font(10.88, .semibold)).fixedSize()
+                    } else {
+                        Text(event.gridTitle).font(Inter.font(10.88, .semibold))
+                    }
                     // Keep the start readable in a narrow day, but leave overlapping lanes a title.
                     if width >= 76 {
                         Spacer(minLength: 0)

@@ -53,7 +53,9 @@ extension AppModel {
 }
 
 enum GridLook {
-    static let frame = Color(0xc4c7c5)
+    @MainActor static func frame(_ scheme: ColorScheme) -> Color {
+        Look.border.opacity(LocalPalette.shared.contrast ? 1 : (scheme == .dark ? 0.25 : 0.4))
+    }
     static let day = Color(0x79747e)
     @MainActor static var today: Color { Look.primaryStrong }
 }
@@ -162,7 +164,8 @@ struct EventBars: View {
                     let prefix = month && !long ? event.startText.map { $0 + " " } ?? "" : ""
                     Text(verbatim: prefix + event.gridTitle)
                         .font(Inter.font(month ? 10.88 : 12, month ? .medium : .semibold))
-                        .padding(.horizontal, 6)
+                        .padding(.leading, 6)
+                        .padding(.trailing, month && !long && length < 90 ? 1 : 6)
                         .frame(width: max(1, length), height: long && month ? 21 : 20,
                                alignment: .leading)
                         .overlay(alignment: .leading) {
