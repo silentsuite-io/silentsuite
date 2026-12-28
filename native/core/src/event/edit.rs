@@ -1,6 +1,8 @@
 //! Changes to stored events. A change writes anew only the lines it is about; everything else in
 //! the item stays, known or not.
 
+mod split;
+
 use jiff::tz::TimeZone;
 
 use super::{Event, When};
@@ -450,8 +452,16 @@ pub(crate) fn update(
         {
             Err(invalid("edit the reminders on an unchanged occurrence"))
         }
+        (Some(key), EditScope::ThisAndFuture) if shown.event.replaces.is_none() =>
+            split::cut(&event, document, key, stamp)?.edit(&before, draft, stamp),
+        (_, EditScope::ThisAndFuture) => Err(unsupported("choose an unchanged occurrence in the series")),
         _ => update_all(&event, document, &before, draft, stamp),
     }
+}
+
+pub(crate) fn truncate(content: &str, key: i64, stamp: &Stamp) -> Result<String> {
+    let (event, document) = open(content)?;
+    Ok(split::cut(&event, document, key, stamp)?.earlier)
 }
 
 /// The content of a series without one occurrence.
@@ -800,7 +810,7 @@ mod tests {
         TimeZone::get(BERLIN).unwrap()
     }
 
-    fn stamped<T>(edit: impl FnOnce(&Stamp) -> T) -> T {
+    pub(super) fn stamped<T>(edit: impl FnOnce(&Stamp) -> T) -> T {
         edit(&Stamp {
             uid: "new",
             now: NOW,
@@ -808,14 +818,14 @@ mod tests {
         })
     }
 
-    fn item(lines: &str) -> String {
+    pub(super) fn item(lines: &str) -> String {
         format!(
             "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:1\n{lines}\nEND:VEVENT\nEND:VCALENDAR\n"
         )
         .replace('\n', "\r\n")
     }
 
-    fn weekly(rule: &str) -> String {
+    pub(super) fn weekly(rule: &str) -> String {
         item(&DAILY.replace("FREQ=DAILY;COUNT=5", rule))
     }
 
@@ -843,7 +853,7 @@ mod tests {
     }
 
     /// The occurrences in June with their day and hour, and what the editor gets.
-    fn shown(content: &str) -> Vec<((i32, i32), Option<i64>, EventDraft)> {
+    pub(super) fn shown(content: &str) -> Vec<((i32, i32), Option<i64>, EventDraft)> {
         let host = berlin();
         let june = NOW - 14 * HOUR..NOW + 29 * DAY_MS;
         let event = Event::read(content).unwrap();
@@ -1024,12 +1034,12 @@ mod tests {
         }
     }
 
-    fn times_of(content: &str) -> Vec<(i32, i32)> {
+    pub(super) fn times_of(content: &str) -> Vec<(i32, i32)> {
         shown(content).into_iter().map(|(at, ..)| at).collect()
     }
 
     /// Opens the occurrence on a day in June and saves it again.
-    fn change(
+    pub(super) fn change(
         content: &str,
         day: i32,
         scope: EditScope,

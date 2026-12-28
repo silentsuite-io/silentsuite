@@ -194,6 +194,11 @@ enum Folded {
 /// `None` if they stay two. `newer` is about an item in `older`, and nothing of `older` is on the
 /// server.
 fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
+    // A split has two independent masters. Folding a later deletion into
+    // either one would make it look like a detached single occurrence.
+    if older.scope == EditScope::ThisAndFuture || newer.scope == EditScope::ThisAndFuture {
+        return None;
+    }
     let edit = newer.items.first()?;
     let at = older.items.iter().position(|item| item.uid == edit.uid)?;
     let mut both = older.clone();

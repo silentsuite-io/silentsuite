@@ -575,6 +575,21 @@ impl View {
     }
 
     fn kept_event(&self, change: &Change, host: &TimeZone) -> WaitingContent {
+        // A refused split must never apply a new cutoff to a changed series.
+        // Recover the later half as a copy. A deletion needs a fresh review.
+        if change.scope == EditScope::ThisAndFuture && !change.is_waiting() {
+            let later = change.items.get(1).and_then(|item| item.text.as_deref()).and_then(Event::read);
+            let draft = later.as_ref().zip(change.draft.as_ref()).map(|(event, typed)| {
+                kept::as_new(event, typed, host).0
+            });
+            return WaitingContent::ForEvent {
+                occurrence_id: None,
+                revision: None,
+                scope: change.scope,
+                draft,
+                schedule_replaced: true,
+            };
+        }
         let as_typed = |id: Option<String>| {
             let mut draft = change.draft.clone();
             // The occurrence can disappear before an offline edit is accepted.
@@ -640,7 +655,11 @@ impl View {
                     // Even entries written by earlier versions must address the
                     // rows of the revision we return, not the pre-edit alarm list.
                     if let Some(draft) = &mut draft {
-                        draft.reminders = shown.draft(calendar, host).reminders;
+                        let current = shown.draft(calendar, host);
+                        if change.scope == EditScope::ThisAndFuture {
+                            draft.repeat = current.repeat;
+                        }
+                        draft.reminders = current.reminders;
                     }
                     Some((occurrence_id(calendar, uid, shown.key), stored))
                 });
@@ -754,6 +773,7 @@ impl View {
         let occurrence = event.occurrence(key, device);
         let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
+            future_changes: occurrence.future_changes(device),
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
             repeats: event.repeats(),

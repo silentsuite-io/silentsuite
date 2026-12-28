@@ -9,6 +9,8 @@ on:
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/event-reminders.json
+      - packages/core/fixtures/series-split.json
+      - packages/core/src/models/series-split.test.ts
       - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
@@ -39,6 +41,8 @@ on:
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/event-reminders.json
+      - packages/core/fixtures/series-split.json
+      - packages/core/src/models/series-split.test.ts
       - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
