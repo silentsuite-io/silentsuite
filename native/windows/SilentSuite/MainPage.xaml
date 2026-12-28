@@ -5,78 +5,81 @@
     xmlns:local="using:SilentSuite"
     KeyboardAcceleratorPlacementMode="Hidden">
   <Grid Background="{ThemeResource background}">
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="Auto" />
-      <ColumnDefinition Width="*" />
-    </Grid.ColumnDefinitions>
-    <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" />
-      <RowDefinition Height="*" />
-    </Grid.RowDefinitions>
-    <Button
-        x:Name="Skip"
-        Grid.RowSpan="2"
-        Grid.ColumnSpan="2"
-        HorizontalAlignment="Left"
-        Margin="8"
-        VerticalAlignment="Top"
-        Canvas.ZIndex="1"
-        Click="OnSkip"
-        Content="Skip to content"
-        GotFocus="OnSkipFocus"
-        LostFocus="OnSkipFocus"
-        Style="{StaticResource MainButton}">
-      <Button.RenderTransform>
-        <TranslateTransform x:Name="SkipOffset" Y="-80" />
-      </Button.RenderTransform>
-    </Button>
-    <local:Sidebar x:Name="Side" Grid.RowSpan="2" />
-    <local:TopBar x:Name="Top" Grid.Column="1" />
-
-    <Grid
-        x:Name="Main"
-        Grid.Row="1"
-        Grid.Column="1"
-        Padding="16,12,16,16">
-      <Grid x:Name="ListArea" AutomationProperties.LandmarkType="Main" AutomationProperties.Name="Content">
+    <ContentControl x:Name="Workspace" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+      <Grid Background="{ThemeResource background}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <StackPanel>
-          <InfoBar x:Name="AccountNote" IsClosable="False" Margin="0,0,0,8" Visibility="{x:Bind AccountNote.IsOpen, Mode=OneWay}">
-            <InfoBar.ActionButton>
-              <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
-            </InfoBar.ActionButton>
-          </InfoBar>
-          <InfoBar x:Name="NotificationWarning" Severity="Warning" Margin="0,0,0,8" Visibility="{x:Bind NotificationWarning.IsOpen, Mode=OneWay}" />
-          <local:WaitingNotes x:Name="Waiting" Margin="0,0,0,8" Visibility="Collapsed" />
-          <InfoBar x:Name="ImportSummary" Margin="0,0,0,8" Visibility="{x:Bind ImportSummary.IsOpen, Mode=OneWay}" />
-          <InfoBar x:Name="Problem" Severity="Error" Margin="0,0,0,8" Visibility="{x:Bind Problem.IsOpen, Mode=OneWay}" />
-        </StackPanel>
-        <ContentControl
-            x:Name="SectionArea"
-            Grid.Row="1"
-            HorizontalContentAlignment="Stretch"
-            VerticalContentAlignment="Stretch"
-            IsTabStop="False" />
-        <TextBlock
-            x:Name="UnavailableText"
-            Grid.Row="1"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            AutomationProperties.LiveSetting="Polite"
-            TextAlignment="Center"
-            TextWrapping="Wrap"
-            Visibility="Collapsed" />
-      </Grid>
+        <Button
+            x:Name="Skip"
+            Grid.RowSpan="2"
+            Grid.ColumnSpan="2"
+            HorizontalAlignment="Left"
+            Margin="8"
+            VerticalAlignment="Top"
+            Canvas.ZIndex="1"
+            Click="OnSkip"
+            Content="Skip to content"
+            GotFocus="OnSkipFocus"
+            LostFocus="OnSkipFocus"
+            Style="{StaticResource MainButton}">
+          <Button.RenderTransform>
+            <TranslateTransform x:Name="SkipOffset" Y="-80" />
+          </Button.RenderTransform>
+        </Button>
+        <local:Sidebar x:Name="Side" Grid.RowSpan="2" />
+        <local:TopBar x:Name="Top" Grid.Column="1" />
 
-      <!-- An open editor covers the lists. -->
-      <ContentControl
-          x:Name="EditorArea"
-          HorizontalContentAlignment="Stretch"
-          VerticalContentAlignment="Stretch"
-          IsTabStop="False" />
+        <Grid
+            x:Name="Main"
+            Grid.Row="1"
+            Grid.Column="1"
+            Padding="16,12,16,16">
+          <Grid x:Name="ListArea" AutomationProperties.LandmarkType="Main" AutomationProperties.Name="Content">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel>
+              <InfoBar x:Name="AccountNote" IsClosable="False" Margin="0,0,0,8" Visibility="{x:Bind AccountNote.IsOpen, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                  <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
+                </InfoBar.ActionButton>
+              </InfoBar>
+              <InfoBar x:Name="NotificationWarning" Severity="Warning" Margin="0,0,0,8" Visibility="{x:Bind NotificationWarning.IsOpen, Mode=OneWay}" />
+              <local:WaitingNotes x:Name="Waiting" Margin="0,0,0,8" Visibility="Collapsed" />
+              <InfoBar x:Name="ImportSummary" Margin="0,0,0,8" Visibility="{x:Bind ImportSummary.IsOpen, Mode=OneWay}" />
+              <InfoBar x:Name="Problem" Severity="Error" Margin="0,0,0,8" Visibility="{x:Bind Problem.IsOpen, Mode=OneWay}" />
+            </StackPanel>
+            <ContentControl
+                x:Name="SectionArea"
+                Grid.Row="1"
+                HorizontalContentAlignment="Stretch"
+                VerticalContentAlignment="Stretch"
+                IsTabStop="False" />
+            <TextBlock
+                x:Name="UnavailableText"
+                Grid.Row="1"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                AutomationProperties.LiveSetting="Polite"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Visibility="Collapsed" />
+          </Grid>
+
+        </Grid>
+      </Grid>
+    </ContentControl>
+    <Grid x:Name="EditorLayer" Visibility="Collapsed">
+      <Rectangle x:Name="Shade" Fill="#990A101F" Visibility="Collapsed" />
+      <ContentControl x:Name="EditorArea" HorizontalContentAlignment="Stretch"
+          VerticalContentAlignment="Stretch" IsTabStop="False" />
     </Grid>
   </Grid>
 </UserControl>

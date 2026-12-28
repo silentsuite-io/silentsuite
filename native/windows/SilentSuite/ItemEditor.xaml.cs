@@ -37,6 +37,23 @@ public sealed partial class ItemEditor : UserControl
         Fields.Content = form;
         var name = char.ToUpperInvariant(form.Kind[0]) + form.Kind[1..];
         Heading.Text = form.IsNew ? $"New {form.Kind}" : form.CanWrite ? name : $"{name} (read-only)";
+        if (form is EventForm calendar)
+        {
+            EditorFrame.Style = (Style)Resources["CalendarDialog"];
+            EditorFrame.RowSpacing = 0;
+            Actions.Padding = new Thickness(24, 0, 24, 0);
+            Actions.MinHeight = 79;
+            Actions.BorderThickness = new Thickness(0, 0, 0, 1);
+            CloseButton.Content = form.CanWrite ? "Cancel" : "Close";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CloseButton, (string)CloseButton.Content);
+            SaveButton.Content = "Done";
+            SaveButton.CornerRadius = new CornerRadius(18);
+            if (!form.IsNew && form.CanWrite) Heading.Text = "Edit event";
+            Heading.HorizontalAlignment = HorizontalAlignment.Center;
+            Heading.FontSize = 16;
+            WhenText.Visibility = Visibility.Visible;
+            calendar.ShowSchedule(summary => WhenText.Text = summary);
+        }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
         // Nothing to say about a deletion: its editor shows what is stored.

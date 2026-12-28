@@ -3,17 +3,25 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     KeyboardAcceleratorPlacementMode="Hidden">
+  <UserControl.Resources>
+    <Style x:Key="CalendarDialog" TargetType="Grid">
+      <Setter Property="Background" Value="{ThemeResource background}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="24" />
+    </Style>
+  </UserControl.Resources>
   <UserControl.KeyboardAccelerators>
     <KeyboardAccelerator Key="Escape" Invoked="OnEscape" />
   </UserControl.KeyboardAccelerators>
-  <Grid RowSpacing="12">
+  <Grid x:Name="EditorFrame" RowSpacing="12">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <Grid ColumnSpacing="8">
+    <Grid x:Name="Actions" BorderBrush="{ThemeResource border}" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
@@ -28,12 +36,15 @@
           ToolTipService.ToolTip="Close (Esc)">
         <FontIcon FontSize="14" Glyph="&#xE72B;" />
       </Button>
-      <TextBlock
+      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+        <TextBlock
           x:Name="Heading"
-          Grid.Column="1"
           VerticalAlignment="Center"
           AutomationProperties.HeadingLevel="Level1"
           Style="{ThemeResource SubtitleTextBlockStyle}" />
+        <TextBlock x:Name="WhenText" Visibility="Collapsed" Foreground="{ThemeResource muted}"
+            TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" FontSize="14" />
+      </StackPanel>
       <Button x:Name="DeleteButton" Grid.Column="2" Click="OnDelete" Content="Delete" />
       <Button
           x:Name="SaveButton"

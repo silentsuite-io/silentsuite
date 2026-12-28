@@ -115,6 +115,26 @@ public sealed partial class EventForm : EditorForm
         ShowFields();
     }
 
+    internal void ShowSchedule(Action<string> show)
+    {
+        void Update()
+        {
+            var first = start.Value;
+            var last = end.Value;
+            var day = Dates.Date(first.Date.ToDate(), "ddd, MMM d, yyyy");
+            var until = first.Date == last.Date ? "" : Dates.Date(last.Date.ToDate(), "ddd, MMM d, yyyy");
+            if (IsAllDay) show(until.Length == 0 ? day : $"{day} – {until}");
+            else show($"{day}, {Dates.Time(first)} – {(until.Length == 0 ? "" : until + ", ")}{Dates.Time(last)}");
+        }
+        StartDate.DateChanged += (_, _) => Update();
+        EndDate.DateChanged += (_, _) => Update();
+        StartTime.SelectedTimeChanged += (_, _) => Update();
+        EndTime.SelectedTimeChanged += (_, _) => Update();
+        AllDayBox.Checked += (_, _) => Update();
+        AllDayBox.Unchecked += (_, _) => Update();
+        Update();
+    }
+
     internal override string Kind => "event";
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => opened?.CanWrite ?? true;

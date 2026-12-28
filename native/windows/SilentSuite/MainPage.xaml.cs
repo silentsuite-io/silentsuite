@@ -183,6 +183,7 @@ public sealed partial class MainPage : UserControl
 
     private void ShowAccount()
     {
+        ShowWorkspace();
         var (name, note) = session switch
         {
             SessionState.SignedIn { Access: AccountAccess.ReadOnly } s => (s.Username, "This account is read-only."),
@@ -335,7 +336,7 @@ public sealed partial class MainPage : UserControl
             return;
         }
         EditorArea.Content = editor;
-        ShowPane(false);
+        ShowPane(false, form is EventForm);
     }
 
     internal void CloseEditor()
@@ -358,9 +359,22 @@ public sealed partial class MainPage : UserControl
         Current?.OnEditorClosed();
     }
 
-    // The editor has the whole window. Signing out from the top would lose what it holds.
-    private void ShowPane(bool show) =>
-        ListArea.Visibility = Skip.Visibility = Side.Visibility = Top.Visibility = VisibleIf(show);
+    // The calendar is only a backdrop. Its shortcuts and sign-out controls
+    // must not be reachable behind an event draft.
+    private void ShowPane(bool show, bool modal = false)
+    {
+        Workspace.IsEnabled = Workspace.IsHitTestVisible = show;
+        EditorLayer.Visibility = VisibleIf(!show);
+        Shade.Visibility = VisibleIf(modal);
+        EditorArea.MaxWidth = modal ? 672 : double.PositiveInfinity;
+        EditorArea.MaxHeight = modal ? 704 : double.PositiveInfinity;
+        EditorArea.Margin = modal ? new Thickness(16) : new Thickness(16, 12, 16, 16);
+        ShowWorkspace();
+    }
+
+    private void ShowWorkspace() =>
+        Workspace.Visibility = VisibleIf(EditorArea.Content is null ||
+            (Shade.Visibility == Visibility.Visible && !IsLocked && session is SessionState.SignedIn));
 
     private void SignOut() => Try(async () =>
     {

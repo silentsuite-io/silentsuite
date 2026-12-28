@@ -199,6 +199,15 @@ function Take-EventReminders {
     Wait-Closed
     Invoke-Element (Wait-Id 'NewButton')
     Wait-Id 'Reminder1' | Out-Null
+    $view = (Wait-Id 'EditorScroll').Current.BoundingRectangle
+    $title = (Wait-Id 'TitleBox').Current.BoundingRectangle
+    $middle = $corner.Left + $width * $scale / 2
+    Assert ([Math]::Abs($view.Width / $scale - 670) -le 2 -and
+        [Math]::Abs($view.Left + $view.Width / 2 - $middle) -le 2) 'event panel matches the centered 672 px web dialog'
+    Assert ([Math]::Abs(($title.Left - $view.Left) / $scale - 41) -le 2 -and
+        $title.Right -le $view.Right) 'title fits inside the details card'
+    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'calendar is inactive behind the event'
+    Assert ((Wait-Id 'SaveButton').Current.Name -eq 'Done') 'event action is Done'
     Take 'calendar-new'
     Set-Text 'TitleBox' 'Concert'
     (Wait-Id 'AddReminder').SetFocus()
