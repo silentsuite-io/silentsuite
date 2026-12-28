@@ -9,9 +9,6 @@ use crate::store::{self, Contents, Store, StoreError, Writer};
 use crate::types::OfflineCopy;
 use crate::wipe::Wipes;
 
-/// Whether an account that stays signed in also keeps its data on this device. The web app has a
-/// setting for it, which is off.
-const KEEP_A_COPY: bool = true;
 /// A look for changes that finds none comes every 30 seconds, one for reminders every minute. Neither
 /// is worth a write each time.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
@@ -21,6 +18,7 @@ pub(crate) struct LocalCopy {
     store: Option<Store>,
     /// Whether it gets what the server sends. Otherwise it is only for changes that wait.
     is_complete: bool,
+    remembered: bool,
     /// What the server sent since then is missing in the file, so nothing more of it may follow. The
     /// next start goes on from what is there.
     has_failed: bool,
@@ -36,6 +34,7 @@ impl LocalCopy {
             file,
             store: None,
             is_complete: false,
+            remembered: false,
             has_failed: false,
             synced: None,
             looked: None,
@@ -48,7 +47,8 @@ impl LocalCopy {
     pub(crate) fn open(&mut self, is_remembered: bool) -> Contents {
         let is_unread = self.is_unread;
         *self = Self::none(std::mem::take(&mut self.file));
-        self.is_complete = KEEP_A_COPY && is_remembered;
+        self.remembered = is_remembered;
+        self.is_complete = is_remembered;
         // A sign-out that could not delete it is still to be finished.
         if Wipes::is_marked(&self.file) {
             self.is_complete = false;
@@ -74,7 +74,27 @@ impl LocalCopy {
             self.has_failed = self.is_complete || has_file;
             return Contents::default();
         };
-        if !self.is_complete {
+        if is_remembered {
+            match store.keep_copy() {
+                // Earlier versions stored records without a choice. Preserve
+                // those copies, but never opt in a fresh or recovered queue.
+                Ok(choice) => {
+                    let legacy = contents.stoken.is_some() || !contents.collections.is_empty();
+                    self.is_complete = choice.unwrap_or(legacy);
+                }
+                Err(_) => {
+                    self.is_complete = false;
+                    self.has_failed = true;
+                }
+            }
+            if !self.is_complete {
+                contents = Contents {
+                    changes: contents.changes,
+                    looked: contents.looked,
+                    ..Contents::default()
+                };
+            }
+        } else {
             self.has_failed = store.erase_copy().is_err();
             contents = Contents {
                 changes: contents.changes,
@@ -129,9 +149,58 @@ impl LocalCopy {
 
     /// No change waits any more. A file that was only there for them goes.
     pub(crate) fn close_if_unused(&mut self) {
-        if !self.is_complete && self.store.take().is_some() {
+        if !self.remembered && self.store.take().is_some() {
             Wipes::delete(&self.file);
         }
+    }
+
+    /// Reuse an older waiting queue, or open a new queue without enabling
+    /// caching halfway through a sync. Never overwrite an unexpected file.
+    pub(crate) fn remember_queue(&mut self) -> bool {
+        if self.remembered || self.has_failed || Wipes::is_marked(&self.file) {
+            return false;
+        }
+        self.remembered = true;
+        if self.store.is_none() {
+            let existed = self.file.try_exists().unwrap_or(true);
+            match Store::open(&self.file) {
+                Ok((store, contents)) if contents == Contents::default() => {
+                    self.store = Some(store);
+                }
+                _ => {
+                    self.is_unread = existed;
+                    self.has_failed = true;
+                    return false;
+                }
+            }
+        }
+        if let Some(store) = &mut self.store {
+            self.has_failed = store.switch_copy(false, |_| unreachable!()).is_err();
+        }
+        true
+    }
+
+    pub(crate) fn switch(
+        &mut self,
+        keep: bool,
+        refill: impl FnOnce(&Writer) -> rusqlite::Result<()>,
+    ) -> Result<(), StoreError> {
+        if !self.remembered || self.has_failed {
+            return Err(StoreError::Unusable);
+        }
+        let store = self.store.as_mut().ok_or(StoreError::Unusable)?;
+        if self.is_complete != keep {
+            if let Err(error) = store.switch_copy(keep, refill) {
+                // A failed checkpoint can follow a successful commit. Never resume
+                // caching into a file whose mode we cannot verify.
+                self.is_complete = store.keep_copy().ok().flatten().unwrap_or(false);
+                self.has_failed = true;
+                return Err(error);
+            }
+            self.is_complete = keep;
+            self.synced = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn state(&self) -> OfflineCopy {
@@ -172,13 +241,18 @@ impl LocalCopy {
     pub(crate) fn set_looked(&mut self, mark: Mark, is_needed: bool) {
         if is_needed || self.looked.is_none_or(|last| last.elapsed() > PAUSE) {
             self.looked = Some(Instant::now());
-            self.write(|copy| copy.set_looked(mark));
+            if self.remembered {
+                if let Some(store) = &mut self.store {
+                    self.has_failed |= store.write(|copy| copy.set_looked(mark)).is_err();
+                }
+            }
         }
     }
 
     /// The account may not be used any more. Its waiting changes stay.
     pub(crate) fn erase(&mut self) {
         self.is_complete = false;
+        self.remembered = false;
         if let Some(store) = &mut self.store {
             let _ = store.erase_copy();
         }

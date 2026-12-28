@@ -202,7 +202,7 @@ fn after_the_clock_was_set_back_while_the_app_was_closed_it_rings_on() {
 }
 
 #[test]
-fn without_a_place_to_store_it_a_reminder_rings_again() {
+fn a_failed_cache_write_does_not_repeat_a_delivered_reminder() {
     let device = device(&[lunch()]);
     device.line.loses.set(Loses::Nothing);
     let mut account = device.start();
@@ -216,7 +216,7 @@ fn without_a_place_to_store_it_a_reminder_rings_again() {
     assert_eq!(take(&mut account, at(9, 45)), ["Lunch"]);
     assert_eq!(take(&mut account, at(9, 46)), nothing());
     drop(account);
-    assert_eq!(take(&mut device.start_offline(), at(9, 47)), ["Lunch"]);
+    assert_eq!(take(&mut device.start_offline(), at(9, 47)), nothing());
 }
 
 #[test]
@@ -523,4 +523,65 @@ fn an_alarm_at_the_mark_has_rung_and_one_an_hour_ago_rings() {
     let fixed = task_with("X-A:b", "TRIGGER;VALUE=DATE-TIME:20260602T074500Z");
     assert_eq!(due(&fixed, at(9, 45), at(9, 46)), []);
     assert_eq!(due(&fixed, at(9, 45) - 1, at(9, 45) + LATE_MS).len(), 1);
+}
+
+#[test]
+fn a_missed_reminder_waits_for_refill_and_rings_only_once_without_a_cache() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    let mut account = device.start_offline();
+    device.line.loses.set(Loses::Nothing);
+    account.step(); // List only. Lose the connection before the items.
+    device.line.loses.set(Loses::Everything);
+    assert_eq!(sync(&mut account), SyncPhase::Offline);
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
+    drop(account);
+
+    let mut account = device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 47)), nothing());
+}
+
+#[test]
+fn a_broken_list_does_not_silence_reminders_in_the_other_lists() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    let other = device.other.add_calendar("Broken");
+    device.line.loses.set(Loses::Nothing);
+    let mut account = device.start();
+    account.step();
+    device.server.remove(&other); // Listing its items now fails.
+    assert_eq!(sync(&mut account), SyncPhase::Failed);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
+}
+
+#[test]
+fn restarting_with_only_collection_headers_preserves_the_reminder_mark() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    device.line.loses.set(Loses::Nothing);
+    let mut account = device.start();
+    account.step();
+    account.set_offline_copy(true).unwrap();
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
 }

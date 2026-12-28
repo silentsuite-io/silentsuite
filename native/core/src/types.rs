@@ -253,7 +253,7 @@ pub enum RefusalReason {
     NotWritable,
     /// The hosted plan does not allow it.
     PlanLimit,
-    /// The change could be neither sent nor stored on this device.
+    /// The change was not sent because it could not be stored on this device.
     NotStored,
 }
 
@@ -551,7 +551,7 @@ pub enum PhotoEdit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum OfflineCopy {
     Kept,
-    /// In memory only, by choice or because the `SecretStore` did not take the session.
+    /// Synced data stays in memory. A remembered account still stores its waiting changes.
     NotKept,
     /// The data is here, but the hosted service has not confirmed the account for more than seven
     /// days. Lists are empty and details answer `ServerUnreachable`, so say that a connection is

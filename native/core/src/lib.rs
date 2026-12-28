@@ -414,6 +414,16 @@ impl CoreClient {
         Ok(names)
     }
 
+    /// Keep a local copy of synced records for this remembered account. Turning
+    /// it off preserves unsent changes and how far reminders have been checked.
+    pub async fn set_offline_copy(&self, keep: bool) -> Result<()> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.set_offline_copy(keep),
+            Account::Real(account) => account.set_offline_copy(keep),
+        })
+        .await
+    }
+
     pub async fn settings(&self) -> Result<DesktopSettings> {
         self.save(|account| match account {
             Account::Fake(account) => account.settings(),
@@ -1078,7 +1088,8 @@ impl Worker {
                 },
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            if let Account::Real(account) = &self.account {
+            if let Account::Real(account) = &mut self.account {
+                account.remember_queue();
                 account.show_state();
             }
         }

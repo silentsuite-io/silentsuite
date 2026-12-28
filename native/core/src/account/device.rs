@@ -65,3 +65,61 @@ impl RealAccount {
         files::replace(&path, &record).map_err(|_| unavailable())
     }
 }
+
+impl RealAccount {
+    pub(crate) fn set_offline_copy(&mut self, keep: bool) -> Result<()> {
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        if open.due.is_none() {
+            return Err(CoreError::SessionEnded);
+        }
+        if open.is_locked() || Wipes::is_marked(open.copy.file()) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        if !open.kept.is_saved.get() {
+            return Err(invalid("remember the account first"));
+        }
+        // The worker serializes this transaction with incoming pages and outgoing
+        // changes. Save each cursor with its data, never a cursor on its own.
+        let (behind, last) = {
+            let view = lock(&self.view);
+            (view.behind.clone(), view.sync.last_synced)
+        };
+        let collections = &open.collections;
+        let account = &open.account;
+        let stoken = open.stoken.as_deref();
+        let result = open.copy.switch(keep, |writer| {
+            let manager = account.collection_manager().map_err(not_encoded)?;
+            for (id, synced) in collections {
+                let bytes = manager.cache_save_with_content(&synced.collection);
+                writer.put_collection(id, &bytes.map_err(not_encoded)?)?;
+                // Keep every readable item already visited in this scan. A
+                // later page may advance the cursor without sending them again.
+                let items = manager
+                    .item_manager(&synced.collection)
+                    .map_err(not_encoded)?;
+                write_items(
+                    writer,
+                    &items,
+                    synced,
+                    synced
+                        .items
+                        .keys()
+                        .filter(|key| !synced.unseen.contains(*key))
+                        .map(String::as_str),
+                )?;
+                if !synced.unreadable.is_empty() || !synced.unseen.is_empty() {
+                    writer.set_read(id, None, false)?;
+                    continue;
+                }
+                let done = behind.as_ref().is_some_and(|ids| !ids.contains(id));
+                writer.set_read(id, synced.stoken.as_deref(), done)?;
+            }
+            if let Some(at) = last.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
+                writer.set_last_synced(at.as_millis() as i64)?;
+            }
+            writer.set_list_stoken(stoken)
+        });
+        self.show_state();
+        result.map_err(|_| internal("the offline copy could not be changed"))
+    }
+}
