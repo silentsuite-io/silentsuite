@@ -1,7 +1,8 @@
 <UserControl
     x:Class="SilentSuite.SignInView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SilentSuite">
   <ScrollViewer>
     <StackPanel
         Width="320"
@@ -32,7 +33,17 @@
             InputScope="EmailSmtpAddress"
             IsSpellCheckEnabled="False"
             KeyDown="OnPasswordStepKey" />
-        <PasswordBox x:Name="PasswordField" PasswordRevealMode="Peek" Header="Password" KeyDown="OnPasswordStepKey" />
+        <Grid>
+          <PasswordBox x:Name="PasswordField" PasswordRevealMode="Hidden" Header="Password"
+              Padding="10,5,48,5" KeyDown="OnPasswordStepKey" />
+          <ToggleButton x:Name="RevealPassword" Width="48" Height="32" Padding="0"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom"
+              Background="Transparent" BorderThickness="0"
+              AutomationProperties.Name="Show password" ToolTipService.ToolTip="Show password"
+              Checked="OnRevealChanged" Unchecked="OnRevealChanged">
+            <local:Icon x:Name="RevealIcon" Symbol="eye-off" FontSize="16" />
+          </ToggleButton>
+        </Grid>
         <CheckBox x:Name="RememberBox" Content="Keep me signed in" IsChecked="True" />
         <CheckBox
             x:Name="OwnServer"

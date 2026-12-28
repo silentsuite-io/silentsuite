@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
@@ -37,8 +38,19 @@ public sealed partial class SignInView : UserControl
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
     }
 
+    private void OnRevealChanged(object sender, RoutedEventArgs e)
+    {
+        var visible = RevealPassword.IsChecked == true;
+        PasswordField.PasswordRevealMode = visible ? PasswordRevealMode.Visible : PasswordRevealMode.Hidden;
+        RevealIcon.Symbol = visible ? "eye" : "eye-off";
+        var label = visible ? "Hide password" : "Show password";
+        AutomationProperties.SetName(RevealPassword, label);
+        ToolTipService.SetToolTip(RevealPassword, label);
+    }
+
     private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>
     {
+        RevealPassword.IsChecked = false;
         var username = NameField.Text.Trim();
         var ownServer = OwnServer.IsChecked == true;
         var url = ServerField.Text.Trim();
@@ -93,6 +105,7 @@ public sealed partial class SignInView : UserControl
 
     private void SetBusy(bool busy)
     {
+        RevealPassword.IsEnabled = !busy;
         foreach (var button in new[] { SignInButton, ConfirmButton, BackButton, CancelButton })
         {
             button.IsEnabled = !busy;

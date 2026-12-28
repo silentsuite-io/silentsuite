@@ -1072,8 +1072,13 @@ Check 'signing out and in again' {
 
     # Keyboard only: name, password, Enter.
     Wait-For 'the name to have the focus' { $auto::FocusedElement.Current.AutomationId -eq 'NameField' } | Out-Null
-    Send 'two-factor{TAB}wrong{ENTER}'
+    Send 'two-factor{TAB}wrong{TAB}'
+    Wait-For 'password toggle focus' { $auto::FocusedElement.Current.AutomationId -eq 'RevealPassword' } | Out-Null
+    Send ' '
+    Wait-Name 'Hide password' | Out-Null
+    Send '+{TAB}{ENTER}'
     Wait-Name 'Wrong name or password.' | Out-Null
+    Wait-Name 'Show password' | Out-Null
     (Wait-Id 'PasswordField').SetFocus()
     Send '^asynthetic{ENTER}'
     Wait-Id 'CodeField' | Out-Null
@@ -1377,7 +1382,7 @@ Check 'the same for notes, questions and signing in' {
     Invoke-Element (Wait-Name 'Log out anyway' $types::Button)
     Toggle-Element (Wait-Id 'OwnServer')
     Wait-Id 'ServerField' | Out-Null
-    Test-View 'Sign-in' 'NameField', 'PasswordField', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton'
+    Test-View 'Sign-in' 'NameField', 'PasswordField', 'RevealPassword', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton'
     Toggle-Element (Wait-Id 'OwnServer')
     Send-Name 'two-factor'
     Wait-Id 'CodeField' | Out-Null
