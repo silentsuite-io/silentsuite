@@ -541,8 +541,9 @@ pub(crate) fn moved_key(
         RepeatRule::Pattern { .. } => before.rule != after.rule,
         _ => false,
     };
+    let kept_pattern = draft.repeat == RepeatRule::Custom && matches!(rule, RepeatRule::Pattern { .. });
     let civil = if moved_selector
-        && rule == draft.repeat
+        && (rule == draft.repeat || kept_pattern)
         && before.occurrence(Some(key), host)?.event.replaces.is_none()
     {
         times(&draft.span).ok()?.0
@@ -758,7 +759,7 @@ fn update_all(
             }
             document.main_mut().set("RRULE", movement.line.clone());
         }
-        if shift.selective() {
+        if shift.selective() || month.is_some() {
             if changed_slot || form != old_form {
                 return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
             }
@@ -771,7 +772,8 @@ fn update_all(
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
                 };
                 let civil = old_form.civil(event.key(at, host));
-                if shift.collides(date(super::day_of(civil))?) {
+                let day = date(super::day_of(civil))?;
+                if shift.collides(day) || month.as_ref().is_some_and(|m| m.target(day).is_none()) {
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
                 }
             }
@@ -1017,6 +1019,62 @@ mod tests {
         let last = change_all(&original, 1, |d| d.span = timed(30, 10));
         assert!(last.contains("BYDAY=-1TU"));
         assert!(last.contains("EXDATE;TZID=Europe/Berlin:20260728T100000"));
+    }
+
+    #[test]
+    fn year_positions_do_not_jump_between_months() {
+        let several = weekly("FREQ=YEARLY;BYMONTH=6,9;BYDAY=MO;BYSETPOS=1;COUNT=4");
+        let all = EditScope::AllOccurrences;
+        assert_eq!(
+            change(&several, 1, all, |d| d.span = timed(30, 10)),
+            Ok(Edited::Refused(RefusalReason::RepeatDaysFixed))
+        );
+        let single = several.replace("6,9", "6");
+        let moved = change_all(&single, 1, |d| d.span = timed(30, 10));
+        assert!(moved.contains("BYMONTH=6;BYDAY=TU;BYSETPOS=-1"));
+        let last = weekly("FREQ=MONTHLY;BYMONTHDAY=-1").replace("20260601", "20260630");
+        let moved = change_all(&last, 30, |d| d.span = timed(29, 10));
+        assert!(moved.contains("BYMONTHDAY=-2"));
+    }
+
+    #[test]
+    fn moving_from_july_tracks_the_selected_slot_and_changed_august_date() {
+        let host = berlin();
+        let rule = "FREQ=MONTHLY;BYDAY=1MO;COUNT=4";
+        let original = item(&format!(
+            "{}\nEND:VEVENT\nBEGIN:VEVENT\nUID:1\nRECURRENCE-ID;TZID=Europe/Berlin:20260803T100000\nDTSTART;TZID=Europe/Berlin:20260805T120000",
+            DAILY.replace("FREQ=DAILY;COUNT=5", rule)
+        ));
+        let before = Event::read(&original).unwrap();
+        let range = NOW - DAY_MS..NOW + 120 * DAY_MS;
+        let july = before
+            .shown_in(&range, &host)
+            .into_iter()
+            .find(|one| date_text(wall_time_in_zone(&host, one.start)) == "20260706")
+            .unwrap();
+        let mut draft = july.draft("home", &host);
+        draft.repeat = RepeatRule::Custom;
+        if let EventSpan::Timed { start, end, .. } = &mut draft.span {
+            start.date.day = 8;
+            end.date.day = 8;
+        }
+        let edited = stamped(|stamp| {
+            update(&original, july.key, &draft, EditScope::AllOccurrences, stamp)
+        });
+        let Ok(Edited::Content(text, None)) = edited else {
+            panic!("{edited:?}");
+        };
+        assert!(text.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260812T100000"));
+        let after = Event::read(&text).unwrap();
+        let mut dates: Vec<_> = after
+            .shown_in(&range, &host)
+            .iter()
+            .map(|one| (date_text(wall_time_in_zone(&host, one.start)), one.key))
+            .collect();
+        dates.sort();
+        assert_eq!(moved_key(&before, &after, july.key, &draft, &host), dates[1].1);
+        let days: Vec<_> = dates.iter().map(|one| one.0.as_str()).collect();
+        assert_eq!(days, ["20260610", "20260708", "20260805", "20260909"]);
     }
 
     #[test]

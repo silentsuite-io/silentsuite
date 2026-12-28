@@ -81,10 +81,15 @@ pub(super) fn prepare(raw: &str, from: Date, to: Date) -> Option<Move> {
             name.eq_ignore_ascii_case(key).then_some(value)
         })
     };
-    if value("FREQ")?.eq_ignore_ascii_case("YEARLY") && value("BYMONTH").is_none() {
-        return None;
-    }
     let pos = value("BYSETPOS");
+    if value("FREQ")?.eq_ignore_ascii_case("YEARLY") {
+        // BYSETPOS counts candidates across the year. Changing the first
+        // weekday to the last could jump to another month of the year.
+        let months = value("BYMONTH")?;
+        if pos.is_some() && months.contains(',') {
+            return None;
+        }
+    }
     let old = match (value("BYMONTHDAY"), value("BYDAY"), pos) {
         (Some(day), None, None) => {
             let n = day.parse::<i8>().ok()?;
