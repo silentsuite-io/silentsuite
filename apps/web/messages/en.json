@@ -998,6 +998,7 @@
     "offlineNotLoaded": "You're offline. Your calendar will show here when you're back online.",
     "today": "Today",
     "previous": "Previous",
+    "year": "Year",
     "next": "Next",
     "week": "Week {number}",
     "calendarWeek": "Calendar week",

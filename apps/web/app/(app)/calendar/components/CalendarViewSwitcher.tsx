@@ -15,7 +15,7 @@ export function CalendarViewSwitcher({ customActive, onSelect }: { customActive:
 
   return (
     <div
-      className="inline-flex rounded-lg border border-[rgb(var(--border))] overflow-hidden"
+      className="inline-flex overflow-hidden rounded-xl border border-[rgb(var(--border))]"
       role="group"
       aria-label={t('label')}
     >
@@ -24,10 +24,10 @@ export function CalendarViewSwitcher({ customActive, onSelect }: { customActive:
           key={value}
           onClick={() => { onSelect(); setCurrentView(value) }}
           aria-pressed={!customActive && currentView === value}
-          className={`no-min-size px-3 py-1.5 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset ${
+          className={`no-min-size min-h-10 px-3.5 py-1.5 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset ${
             !customActive && currentView === value
               ? 'bg-[rgb(var(--primary-strong))] text-white focus-visible:ring-white'
-              : 'bg-[rgb(var(--surface))] text-[rgb(var(--muted))] focus-visible:ring-emerald-500 hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--border))]'
+              : 'bg-[rgb(var(--surface))] text-[rgb(var(--muted))] focus-visible:ring-[rgb(var(--focus-ring))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--border))]'
           }`}
         >
           <span className="hidden sm:inline">{t(label)}</span>
