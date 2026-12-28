@@ -318,7 +318,10 @@ function Take-FirstImport {
     Open-WelcomeFiles
     Take 'first-import-files'
     Invoke-Element (Wait-Id 'WelcomeLater')
-    Wait-Id 'AccountButton' | Out-Null
+    Wait-For 'back to the empty calendar' {
+        -not (Find-Id 'WelcomeFiles') -and -not (Find-Id 'BringData') -and (Find-Id 'NewButton').Current.IsEnabled
+    } | Out-Null
+    Take 'first-import-before'
     if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
 }
 
@@ -557,8 +560,9 @@ foreach ($theme in 'light', 'dark') {
         }
         Click-On 'Expand sidebar'
         Take-SignIn
-        Take-FirstImport
     }
+    # Keep the new account independent of saved navigation and open editors.
+    Check "first import at $width, $theme" { Take-FirstImport }
 
     Check "calendar pointer interaction, $theme" {
         Wait-Name 'Week 52' | Out-Null
@@ -649,8 +653,9 @@ foreach ($theme in 'light', 'dark') {
         Take-ManagedLists
         Click-On 'Expand sidebar'
         Take-SignIn
-        Take-FirstImport
     }
+    # Keep the new account independent of saved navigation and open editors.
+    Check "first import at $width, $theme" { Take-FirstImport }
     $width = 1280
 }
 
