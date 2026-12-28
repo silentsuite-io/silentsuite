@@ -1059,7 +1059,7 @@ internal class WebSettingsActions(
         // The selected override can be empty even when the bundled page is in German or Italian.
         .put("appLanguage", when (val language = AppCompatDelegate.getApplicationLocales()[0]?.language) {
             null -> "system"
-            "en", "de" -> language
+            "en", "de", "it" -> language
             else -> JSONObject.NULL
         })
         .put("preferTasksOrg", prefs.preferTasksOrg)
@@ -1071,7 +1071,10 @@ internal class WebSettingsActions(
             else -> "system"
         })
         .put("proxyEnabled", prefs.overrideProxy)
-        .put("proxyConfigured", validEndpoint(WebSettingsProtocol.Endpoint(prefs.proxyHost, prefs.proxyPort)))
+        // The built-in address is not one the user saved.
+        .put("proxyConfigured", validEndpoint(WebSettingsProtocol.Endpoint(prefs.proxyHost, prefs.proxyPort)) &&
+            (prefs.overrideProxy || prefs.proxyHost != AppPreferences.DEFAULT_PROXY_HOST ||
+                prefs.proxyPort != AppPreferences.DEFAULT_PROXY_PORT))
         .put("distrustSystemCertificates", prefs.distrustSystemCertificates)
         .put("canResetCertificates", BuildConfig.customCerts)
         .put("logToFile", prefs.logToFile)
