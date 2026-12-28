@@ -116,7 +116,7 @@ private struct NoteBlockView: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(checked ? Color.white : Color.clear)
                 .frame(width: 14, height: 14)
-                .panel(checked ? Look.accentLine600 : .clear, line: checked ? .clear : Look.muted, radius: 2)
+                .panel(checked ? Look.primaryStrong : .clear, line: checked ? .clear : Look.muted, radius: 2)
                 .frame(width: 14, height: 24)
                 .padding(.leading, 20).padding(.trailing, 10)
                 .accessibilityHidden(false)

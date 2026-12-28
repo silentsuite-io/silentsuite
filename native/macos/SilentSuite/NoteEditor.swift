@@ -223,6 +223,7 @@ struct NoteEditor: View {
             .controlSize(.large)
             .focused($focus, equals: .notebook)
             .frame(width: 141, height: 40)
+            .contentShape(.rect)
             .clipShape(.rect(cornerRadius: 6))
             .overlay {
                 // Keep the native popup and its keyboard and VoiceOver behavior.
@@ -236,6 +237,7 @@ struct NoteEditor: View {
             .help(book?.name ?? "Notebook")
             .accessibilityIdentifier("move-notebook")
             .accessibilityHint("Choose a notebook, then press Move to confirm.")
+            .opacity(covered ? 0.5 : 1)
             .disabled(covered)
         }
     }

@@ -261,6 +261,7 @@ final class WindowState {
         case .contacts: editor = .newContact
         case .notes:
             guard editor == nil else { return }
+            search = ""
             editor = .newNote(notebookID: nil)
         case .admin, .settings: break
         }

@@ -455,6 +455,7 @@ private struct NewNoteButton: View {
                     NewNotePicker(books: books, current: target.id) { id in
                         guard enabled, choosing, books.contains(where: { $0.id == id }) else { return }
                         choosing = false
+                        state.search = ""
                         state.editor = .newNote(notebookID: id)
                     }
                     .onDisappear { if state.editor == nil { pickerFocused = true } }

@@ -284,6 +284,7 @@ private struct ListRow: View {
         model.listChoices.show(list.id, true, in: .notes, model: model)
         if state.notebook != nil { state.notebook = list.id }
         guard state.writableNotebooks(model).contains(where: { $0.id == list.id }) else { return }
+        state.search = ""
         state.editor = .newNote(notebookID: list.id)
     }
 
@@ -346,8 +347,9 @@ private struct ListRow: View {
                 }
                 Spacer(minLength: 0)
                 if canCreateNote {
-                    IconButton(icon: .plus, name: "Create note in \(list.name)", kind: .tiny, size: 14, box: 24,
+                    IconButton(icon: .plus, name: "New note in \(list.name)", kind: .tiny, size: 14, box: 24,
                                action: createNote)
+                        .accessibilityIdentifier("sidebar-new-note-\(list.id)")
                         .disabled(editing.field != nil || !model.listChoices.ready || state.editor != nil)
                 }
                 MenuButton(name: "Open \(list.name) actions", width: 176, isSmall: true,
