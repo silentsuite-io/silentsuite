@@ -546,9 +546,12 @@ fn a_sign_in_replaces_the_session_of_an_interrupted_sign_out() {
     assert_eq!(copy_state(&account), OfflineCopy::NotKept);
     assert!(!Wipes::is_marked(&file));
     drop(account);
-    let account = device.start();
+    let mut account = device.start();
     assert!(!is_signed_out(&account));
     assert_eq!(copy_state(&account), OfflineCopy::NotKept);
+    account.set_offline_copy(true).unwrap();
+    drop(account);
+    assert_eq!(copy_state(&device.start()), OfflineCopy::Kept);
 }
 
 #[test]
