@@ -26,11 +26,25 @@ struct EventEditor: View {
 
     private var client: CoreClient { editor.model.client }
 
+    private var summary: String {
+        guard let form else { return "" }
+        let display = editor.model.display
+        let format = Date.FormatStyle(locale: editor.window.language.locale, timeZone: .gmt)
+            .weekday(.abbreviated).month(.abbreviated).day().year()
+        let start = CivilDateTime(gmt: form.start)
+        let end = CivilDateTime(gmt: form.end)
+        let first = display.date(start.date, fallback: form.start.formatted(format))
+        let last = display.date(end.date, fallback: form.end.formatted(format))
+        let sameDay = start.date == end.date
+        if form.isAllDay { return sameDay ? first : first + " – " + last }
+        return first + ", " + display.time(start) + " – " + (sameDay ? "" : last + ", ") + display.time(end)
+    }
+
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true,
                     hasTyped: form.map { !$0.canSave || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
-                    adopt: findSaved) {
+                    adopt: findSaved, eventSummary: summary) {
             if let form = Binding($form) {
                 EventFields(model: editor.model, form: form, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
@@ -262,13 +276,70 @@ private struct EventFields: View {
     }
 
     private var fields: some View {
-        Form {
-            Section {
-                TextField("Title", text: $form.title)
-                    .focused($isTitleFocused)
-                    .accessibilityIdentifier("title")
-                TextField("Location", text: $form.location)
-                    .accessibilityIdentifier("location")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                details
+                schedule
+                EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
+                VStack(alignment: .leading, spacing: 12) {
+                    heading(.alignLeft, "Notes")
+                    TextField("Notes", text: $form.notes, axis: .vertical)
+                        .lineLimit(3...8)
+                        .textFieldStyle(.plain)
+                        .padding(12)
+                        .panel(Look.background, radius: 12)
+                }
+                .eventCard()
+            }
+            .padding(24)
+        }
+        // The fields hold clock times as dates in GMT.
+        .environment(\.timeZone, .gmt)
+        .environment(\.calendar, .pickerInGMT)
+    }
+
+    private func heading(_ icon: Lucide, _ text: LocalizedStringKey) -> some View {
+        HStack(spacing: 8) {
+            Icon(icon, 16).foregroundStyle(Look.primaryText)
+            Text(text).textCase(.uppercase).tracking(1.4).line(.px11, .semibold)
+                .foregroundStyle(Look.muted).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            heading(.pencil, "Details")
+            TextField("Event title", text: $form.title)
+                .accessibilityLabel("Title")
+                .textFieldStyle(.plain)
+                .inter(.base, .medium)
+                .focused($isTitleFocused)
+                .accessibilityIdentifier("title")
+                .padding(.horizontal, 12)
+                .frame(height: 42)
+                .panel(Look.background, radius: 4)
+                .focusMark(focused: isTitleFocused)
+            HStack(alignment: .top, spacing: 12) {
+                HStack {
+                    Icon(.mapPin, 16).foregroundStyle(Look.primaryText)
+                    TextField("Add location", text: $form.location)
+                        .textFieldStyle(.plain)
+                        .accessibilityLabel("Location")
+                        .accessibilityIdentifier("location")
+                }
+                .padding(.horizontal, 12)
+                .frame(width: 264, height: 42)
+                .panel(Look.background, radius: 12)
+                HStack(alignment: .top) {
+                    Icon(.tag, 16).foregroundStyle(Look.primaryText).padding(.top, 4)
+                    VStack(alignment: .leading) { LabelsFields(model: model, form: $form.labels) }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .panel(Look.background, radius: 12)
+            }
+            HStack {
+                Icon(.calendar, 16).foregroundStyle(Look.primaryText)
                 if let fixedCalendar {
                     LabeledContent("Calendar", value: fixedCalendar)
                 } else {
@@ -278,7 +349,18 @@ private struct EventFields: View {
                     .accessibilityIdentifier("calendar")
                 }
             }
-            Section {
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
+            .panel(Look.background, radius: 12)
+        }
+        .eventCard()
+    }
+
+    private var schedule: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                heading(.clock, "Schedule")
+                Spacer()
                 Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { next in
                     do {
                         try form.setAllDay(next)
@@ -287,31 +369,37 @@ private struct EventFields: View {
                 }))
                 .disabled(!form.validReminders)
                 .accessibilityIdentifier("eventAllDay")
-                if conversionFailed {
-                    Text("Check your reminders before switching event types.").foregroundStyle(Look.dangerText)
-                }
-                DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
-                           displayedComponents: components)
-                DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
-                if !form.isAllDay && form.zone != deviceZone() {
-                    LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
-                }
             }
-            Section { RepeatFields(form: $form) }
-            EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
-            Section { LabelsFields(model: model, form: $form.labels) }
-            Section {
-                TextField("Notes", text: $form.notes, axis: .vertical)
-                    .lineLimit(3...8)
+            .frame(height: 42)
+            if conversionFailed {
+                Text("Check your reminders before switching event types.").foregroundStyle(Look.dangerText)
             }
+            DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
+                       displayedComponents: components)
+                .eventRow()
+            DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
+                .eventRow()
+            if !form.isAllDay && form.zone != deviceZone() {
+                LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
+            }
+            RepeatFields(form: $form).eventRow()
         }
-        .formStyle(.grouped)
-        // The fields hold clock times as dates in GMT.
-        .environment(\.timeZone, .gmt)
-        .environment(\.calendar, .pickerInGMT)
+        .eventCard()
     }
 
     private var components: DatePickerComponents {
         form.isAllDay ? .date : [.date, .hourAndMinute]
+    }
+}
+
+extension View {
+    func eventCard() -> some View {
+        padding(17).frame(maxWidth: .infinity, alignment: .leading)
+            .panel(Look.surface.opacity(0.55), radius: 16)
+    }
+
+    fileprivate func eventRow() -> some View {
+        padding(12).frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+            .panel(Look.background, radius: 12)
     }
 }

@@ -111,7 +111,7 @@ struct EventReminders: View {
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Icon(.bell, 16).foregroundStyle(Look.primaryText)
                 Text("Reminders").line(.sm, .semibold).accessibilityAddTraits(.isHeader)
@@ -144,6 +144,7 @@ struct EventReminders: View {
                 Text("The limit is 16 reminders, including imported ones.").foregroundStyle(Look.muted)
             }
         }
+        .eventCard()
     }
 
     private func reminder(_ row: Binding<EventReminder>, number: Int) -> some View {

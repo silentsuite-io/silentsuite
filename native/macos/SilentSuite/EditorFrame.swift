@@ -125,6 +125,7 @@ struct EditorFrame<Fields: View>: View {
     /// item, so that the next save changes it, and then takes `keptID` away. Until then a save goes on
     /// naming the kept change, which the core refuses: one that names none would make a second item.
     let adopt: () async -> Void
+    var eventSummary: String? = nil
     @ViewBuilder let fields: Fields
 
     @Environment(\.dismiss) private var dismiss
@@ -132,6 +133,10 @@ struct EditorFrame<Fields: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let eventSummary {
+                eventHeader(eventSummary)
+                Look.border.frame(height: 1)
+            }
             if isFilled {
                 fields.environment(editor).disabled(!editor.canEdit)
             } else if editor.problem == nil {
@@ -150,10 +155,13 @@ struct EditorFrame<Fields: View>: View {
             if let problem = editor.problem {
                 problemBar(problem)
             }
-            Look.border.frame(height: 1)
-            buttons
+            if eventSummary == nil {
+                Look.border.frame(height: 1)
+                buttons
+            }
         }
-        .frame(width: 460, height: 540)
+        .frame(width: eventSummary == nil ? 460 : 672,
+               height: eventSummary == nil ? 540 : min(704, max(440, (NSScreen.main?.visibleFrame.height ?? 800) - 88)))
         .background(Look.background)
         .sheet(isPresented: $isSigningIn) {
             SignInView(client: editor.model.client, session: editor.model.session, editing: true,
@@ -182,6 +190,52 @@ struct EditorFrame<Fields: View>: View {
 
     /// While something is on top of the editor, Escape and Return must not reach its buttons.
     private var isCovered: Bool { isSigningIn || editor.choosingLabelColor || editor.window.isAskingToQuit }
+
+    private func eventHeader(_ summary: String) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                if editor.canWrite {
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(WebButton(kind: .quiet))
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(editor.isBusy || isCovered)
+                }
+            }
+            .frame(width: isStored ? 162 : 104, alignment: .leading)
+            VStack(spacing: 2) {
+                Text(isStored ? "Edit event" : "New event")
+                    .line(.base, .semibold)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("event-heading")
+                Text(verbatim: summary).line(.sm).foregroundStyle(Look.muted).help(summary)
+            }
+            .frame(maxWidth: .infinity)
+            HStack {
+                if editor.isBusy {
+                    ProgressView().controlSize(.small)
+                } else if isStored && editor.canWrite {
+                    Button("Delete", role: .destructive, action: delete)
+                        .buttonStyle(WebButton(kind: .outline))
+                        .disabled(!canSend)
+                }
+                if editor.canWrite {
+                    Button("Done", action: save)
+                        .buttonStyle(WebButton(kind: .main, radius: 20))
+                        .accessibilityIdentifier("Save")
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!isFilled || !canSave || !canSend)
+                } else {
+                    Button("Done") { dismiss() }
+                        .buttonStyle(WebButton(kind: .main, radius: 20))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isCovered)
+                }
+            }
+            .frame(width: isStored ? 162 : 104, alignment: .trailing)
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 79)
+    }
 
     private var buttons: some View {
         HStack {

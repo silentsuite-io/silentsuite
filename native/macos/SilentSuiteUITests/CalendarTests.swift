@@ -816,6 +816,26 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Short", in: app).waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testEventSheetKeepsActionsAboveTheFields() {
+        let app = launchDemo()
+        app.typeKey("n", modifierFlags: .command)
+        let title = titleField(app)
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let sheet = app.sheets.firstMatch
+        XCTAssertEqual(sheet.frame.width, 672, accuracy: 3)
+        let save = sheet.buttons["Save"]
+        XCTAssertEqual(save.label, "Done")
+        XCTAssertLessThan(save.frame.maxY, title.frame.minY)
+        XCTAssertLessThan(sheet.buttons["Cancel"].frame.maxY, title.frame.minY)
+        XCTAssertTrue(app.textFields["label"].isHittable)
+        XCTAssertTrue(app.textFields["location"].isHittable)
+        sheet.scroll(byDeltaX: 0, deltaY: -1200)
+        XCTAssertTrue(app.buttons["add-reminder"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(save.isHittable)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    }
+
     func testReadOnlyCalendar() {
         let app = launchDemo()
         event("Office closed", in: app).click()
