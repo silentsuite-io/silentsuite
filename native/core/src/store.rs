@@ -789,6 +789,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_failed_refill_leaves_the_queue_and_policy_intact() {
+        let folder = Folder::new("store-refill");
+        let file = folder.db();
+        let (mut store, _) = Store::open(&file).unwrap();
+        fill(&mut store);
+        store.switch_copy(false, |_| unreachable!()).unwrap();
+        assert!(!holds(&file, "one-a-item"));
+        let failed = store.switch_copy(true, |writer| {
+            writer.put_collection("partial", b"unfinished")?;
+            Err(Error::InvalidQuery)
+        });
+        assert_eq!(failed, Err(StoreError::Unusable));
+        drop(store);
+        let (store, contents) = Store::open(&file).unwrap();
+        assert_eq!(store.keep_copy(), Ok(Some(false)));
+        assert_eq!(contents.looked, Some(LOOKED_AT));
+        assert_eq!(contents.changes, changes());
+        assert!(contents.collections.is_empty());
+        assert!(contents.stoken.is_none());
+        assert!(contents.last_synced.is_none());
+    }
+
+    #[test]
     fn nothing_of_an_erased_copy_is_left_in_the_file() {
         let folder = Folder::new("store-erased");
         let file = folder.db();

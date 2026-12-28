@@ -1074,3 +1074,20 @@ fn export_is_available_read_only_but_not_while_locked() {
     let locked = App::new("locked", true);
     assert!(block_on(locked.0.export_data(ListKind::Event, None)).is_err());
 }
+
+#[test]
+fn the_copy_switch_requires_a_remembered_session_and_keeps_waiting_edits() {
+    let temporary = App::new("ada", false);
+    assert!(block_on(temporary.0.set_offline_copy(true)).is_err());
+
+    let app = App::new("ada", true);
+    block_on(app.0.set_offline_copy(false)).unwrap();
+    let state = || block_on(app.0.sync_status()).unwrap().copy_state;
+    assert_eq!(state(), OfflineCopy::NotKept);
+    app.create("unconfirmed", 2).unwrap();
+    let entry = app.entry("unconfirmed");
+    assert!(entry.stored);
+    block_on(app.0.set_offline_copy(true)).unwrap();
+    assert_eq!(state(), OfflineCopy::Kept);
+    assert_eq!(app.entry("unconfirmed").change_id, entry.change_id);
+}
