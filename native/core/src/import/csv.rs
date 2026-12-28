@@ -78,7 +78,12 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
         *name = name.trim().to_ascii_uppercase();
     }
     let columns = [
-        "CONTENT", "TYPE", "DESCRIPTION", "PRIORITY", "DATE", "TIMEZONE",
+        "CONTENT",
+        "TYPE",
+        "DESCRIPTION",
+        "PRIORITY",
+        "DATE",
+        "TIMEZONE",
     ];
     let mut indices = [None; 6];
     for (index, name) in header.iter().enumerate() {
@@ -113,7 +118,14 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
             continue;
         }
         let done = kind.trim().eq_ignore_ascii_case("completed");
-        let Some(item) = task(title, done, notes, priority.trim(), date.trim(), zone.trim()) else {
+        let Some(item) = task(
+            title,
+            done,
+            notes,
+            priority.trim(),
+            date.trim(),
+            zone.trim(),
+        ) else {
             skipped += 1;
             continue;
         };
@@ -198,7 +210,12 @@ fn due(value: &str, zone: &str) -> Option<String> {
         if parts.next().is_some() {
             return None;
         }
-        (year, month, number(day, 1).or_else(|| number(day, 2))?, time)
+        (
+            year,
+            month,
+            number(day, 1).or_else(|| number(day, 2))?,
+            time,
+        )
     };
     let year = number(year, 4)?;
     if year < 100 {

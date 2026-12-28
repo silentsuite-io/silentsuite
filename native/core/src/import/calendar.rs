@@ -308,7 +308,10 @@ mod tests {
             for (item, wanted) in items.iter().zip(expected) {
                 assert_eq!(item.key, wanted["key"].as_str().unwrap());
                 assert_eq!(item.title, wanted["title"].as_str().unwrap());
-                assert_eq!(calendar_key(&item.content, task).unwrap_or_default(), item.key);
+                assert_eq!(
+                    calendar_key(&item.content, task).unwrap_or_default(),
+                    item.key
+                );
                 let copied = copy_calendar(&item.content, task, "fresh").unwrap();
                 let after = CalendarItem::read(&copied, kind(task)).unwrap();
                 assert_eq!(
@@ -318,7 +321,10 @@ mod tests {
                 let suffix = item.key.split_once('\n').map_or("", |(_, slot)| slot);
                 let new_key = calendar_key(&copied, task).unwrap();
                 assert_eq!(new_key.split('\n').next(), Some("fresh"));
-                assert_eq!(new_key.split_once('\n').map_or("", |(_, slot)| slot), suffix);
+                assert_eq!(
+                    new_key.split_once('\n').map_or("", |(_, slot)| slot),
+                    suffix
+                );
                 assert!(!copied.contains("UID:meet"));
                 assert_eq!(
                     copied.contains("BEGIN:VTIMEZONE"),
@@ -330,7 +336,12 @@ mod tests {
                 assert!(crate::task::Task::read(&items[0].content).is_some());
             } else {
                 let copy = copy_calendar(&items[0].content, false, "fresh").unwrap();
-                for kept in ["UID:alarm", "SUMMARY:Moved", "X-COLOR:pine", "TRIGGER:-PT15M"] {
+                for kept in [
+                    "UID:alarm",
+                    "SUMMARY:Moved",
+                    "X-COLOR:pine",
+                    "TRIGGER:-PT15M",
+                ] {
                     assert!(copy.contains(kept));
                 }
                 assert!(crate::event::Event::read(&copy).is_some());

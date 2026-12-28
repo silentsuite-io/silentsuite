@@ -63,7 +63,10 @@ impl RealAccount {
                 return Err(CoreError::AccessUnconfirmed);
             }
             if view.sync.phase != SyncPhase::Idle
-                || view.behind.as_ref().is_none_or(|behind| behind.contains(id))
+                || view
+                    .behind
+                    .as_ref()
+                    .is_none_or(|behind| behind.contains(id))
                 || !open.is_connected
                 || !open.is_read
             {
@@ -113,7 +116,9 @@ impl RealAccount {
         for (uid, item) in &synced.items {
             let value = if kind == ListKind::Note {
                 let meta = item.meta_raw().map_err(|_| incomplete())?;
-                crate::note::Metadata::read(&meta).ok_or_else(incomplete)?.title
+                crate::note::Metadata::read(&meta)
+                    .ok_or_else(incomplete)?
+                    .title
             } else {
                 String::from_utf8(content_of(item).ok_or_else(incomplete)?)
                     .map_err(|_| incomplete())?
@@ -159,11 +164,14 @@ impl Open {
             .limit(ITEMS_IN_A_PAGE);
         let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
         // An acknowledged local save may be newer than the last sync cursor.
-        Ok(page.done() && page.data().iter().all(|item| {
-            synced.items.get(item.uid()).is_some_and(|old| {
-                !item.is_deleted() && old.etag() == item.etag() && matches!(item.verify(), Ok(true))
-            })
-        }))
+        Ok(page.done()
+            && page.data().iter().all(|item| {
+                synced.items.get(item.uid()).is_some_and(|old| {
+                    !item.is_deleted()
+                        && old.etag() == item.etag()
+                        && matches!(item.verify(), Ok(true))
+                })
+            }))
     }
 }
 
@@ -183,6 +191,41 @@ mod tests {
         account
             .preview_import(ListKind::Event, device.calendar.clone(), vec![file], false)
             .unwrap()
+    }
+
+    #[test]
+    fn stop_between_batches_and_reimport_only_the_remaining_entries() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let files = || {
+            (1..=21)
+                .map(|n| ImportFile {
+                    name: format!("{n}.ics"),
+                    bytes: event(&format!("Event {n}")).into_bytes(),
+                    modified_ms: None,
+                })
+                .collect()
+        };
+        let list = device.calendar.clone();
+        let kind = ListKind::Event;
+        let skip = Some(DuplicateChoice::Skip);
+        let first = account
+            .preview_import(kind, list.clone(), files(), false)
+            .unwrap();
+        let batch = account.import_step(&first.id, skip).unwrap();
+        assert_eq!((batch.saved, batch.done), (20, false));
+        account.cancel_import(&first.id).unwrap();
+        assert!(account.import_step(&first.id, None).is_err());
+        assert_eq!(on_server(&device).len(), 20);
+        drop(account);
+        let mut account = started(&device);
+        let next = account.preview_import(kind, list, files(), false).unwrap();
+        assert_eq!(next.matches, 20);
+        let batch = account.import_step(&next.id, skip).unwrap();
+        assert_eq!((batch.skipped, batch.done), (20, false));
+        let done = account.import_step(&next.id, None).unwrap();
+        assert_eq!((done.saved, done.skipped, done.done), (1, 20, true));
+        assert_eq!(on_server(&device).len(), 21);
     }
 
     #[test]

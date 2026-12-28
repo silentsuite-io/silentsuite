@@ -1362,10 +1362,9 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
         let stored: Vec<Value> = serde_json::from_str(&other_client(USER, &args, "")).unwrap();
         assert_eq!(stored.len(), 2);
         for expected in ["Tea", "Copy"] {
-            assert!(stored.iter().any(|item| item["content"]
-                .as_str()
-                .unwrap()
-                .contains(expected)));
+            assert!(stored
+                .iter()
+                .any(|item| item["content"].as_str().unwrap().contains(expected)));
         }
         if kind == ListKind::Note {
             let ambiguous = preview("Ambiguous");

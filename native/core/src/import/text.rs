@@ -270,7 +270,10 @@ mod tests {
                 assert_eq!(entry.key, key);
                 assert_eq!(entry.title, title);
                 assert_eq!(entry.modified_ms, None);
-                assert_eq!(contact_key(&entry.content), (!key.is_empty()).then_some(key));
+                assert_eq!(
+                    contact_key(&entry.content),
+                    (!key.is_empty()).then_some(key)
+                );
             }
         }
     }
@@ -329,7 +332,10 @@ mod tests {
         assert_eq!(entries[0].content, card);
         assert_eq!(contact_key(&card).as_deref(), Some("last"));
         let copied = copy_contact(&card, "new").unwrap();
-        assert_eq!(copied, format!("BEGIN:VCARD\r\n{other}UID:new\r\nEND:VCARD"));
+        assert_eq!(
+            copied,
+            format!("BEGIN:VCARD\r\n{other}UID:new\r\nEND:VCARD")
+        );
         let missing = "BEGIN:VCARD\nFN:One\nEND:VCARD";
         let uid = "名前".repeat(20);
         let copied = copy_contact(missing, &uid).unwrap();
