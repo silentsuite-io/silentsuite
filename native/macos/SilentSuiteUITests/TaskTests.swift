@@ -31,7 +31,7 @@ final class TaskTests: AppTestCase {
         let app = launchTasks()
         type("Bake bread", into: app.textFields["search"])
         XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
-        app.disclosureTriangles.firstMatch.click()
+        app.outlines["Tasks"].disclosureTriangles.firstMatch.click()
         _ = expand("Bake bread", in: app)
         screenshot(app, "selected-completed-task")
         XCTAssertEqual(app.checkBoxes["Bake bread"].value as? Int, 1)
@@ -197,11 +197,11 @@ final class TaskTests: AppTestCase {
         let plants = app.checkBoxes["Water the plants"]
         plants.click()
         XCTAssertTrue(plants.waitForNonExistence(timeout: 5), app.debugDescription)
-        app.disclosureTriangles.firstMatch.click()
+        app.outlines["Tasks"].disclosureTriangles.firstMatch.click()
         XCTAssertTrue(plants.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "tasks-completed")
         plants.click()
-        app.disclosureTriangles.firstMatch.click()
+        app.outlines["Tasks"].disclosureTriangles.firstMatch.click()
         XCTAssertTrue(plants.waitForExistence(timeout: 5), app.debugDescription)
 
         // The list may keep the selection when the task is out of sight. Space does not take it back.
@@ -215,7 +215,7 @@ final class TaskTests: AppTestCase {
         XCTAssertTrue(tax.waitForNonExistence(timeout: 5), app.debugDescription)
         app.typeKey(.space, modifierFlags: [])
         XCTAssertFalse(tax.waitForExistence(timeout: 2), app.debugDescription)
-        app.disclosureTriangles.firstMatch.click()
+        app.outlines["Tasks"].disclosureTriangles.firstMatch.click()
         app.checkBoxes["Tax return"].click()
 
         XCTAssertFalse(app.checkBoxes["Order coffee"].isEnabled)
