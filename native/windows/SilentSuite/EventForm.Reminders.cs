@@ -82,7 +82,16 @@ public sealed partial class EventForm
             };
             Grid.SetColumn(remove, 2);
             grid.Children.Add(remove);
-            if (focusLast && number == reminders.Rows.Count) choice.Focus(FocusState.Keyboard);
+            if (focusLast && number == reminders.Rows.Count)
+            {
+                // A new ComboBox cannot take focus before it joins the tree.
+                choice.Loaded += FocusAdded;
+                void FocusAdded(object sender, RoutedEventArgs args)
+                {
+                    choice.Loaded -= FocusAdded;
+                    if (choice.Focus(FocusState.Keyboard)) choice.StartBringIntoView();
+                }
+            }
         }
     }
 

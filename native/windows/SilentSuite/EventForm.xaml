@@ -24,12 +24,12 @@
       <TextBox x:Name="TitleBox" PlaceholderText="Event title" AutomationProperties.Name="Title" MinHeight="44" />
       <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="264" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <TextBox x:Name="LocationBox" PlaceholderText="Add location" VerticalAlignment="Top"
             MinHeight="42" AutomationProperties.Name="Location" />
-        <local:LabelEditor x:Name="LabelChips" Grid.Column="1" VerticalAlignment="Top" />
+        <local:LabelEditor x:Name="LabelChips" Grid.Column="1" VerticalAlignment="Top" MinHeight="56" />
       </Grid>
       <Border Padding="12" CornerRadius="12" Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
         <local:CollectionField x:Name="CollectionField" />

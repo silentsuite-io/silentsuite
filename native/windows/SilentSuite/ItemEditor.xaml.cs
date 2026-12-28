@@ -70,7 +70,14 @@ public sealed partial class ItemEditor : UserControl
             Tell(InfoBarSeverity.Warning, "Your changes are not saved.", "Discard and reload", () => Reload(afterConflict: false));
         }
         var first = form.CanWrite ? form.FirstField : CloseButton;
-        first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
+        // Layout and reminder changes can load fields again while editing.
+        // Only the first presentation should focus the title.
+        first.Loaded += FocusFirst;
+        void FocusFirst(object sender, RoutedEventArgs args)
+        {
+            first.Loaded -= FocusFirst;
+            first.Focus(FocusState.Programmatic);
+        }
     }
 
     internal LabelEditor? Labels => form.LabelInput;
