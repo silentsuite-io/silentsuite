@@ -14,6 +14,7 @@ import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -96,6 +97,7 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.notes.SensitiveClip
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.CollectionListItemInfo
@@ -549,6 +551,51 @@ class WebAppActivityRuntimeTest {
         }
     }
 
+    private fun checkRecoveryActions(recovery: WebRecoveryActivity, account: Account) {
+        val requested = CopyOnWriteArrayList<Account?>()
+        val previousDispatch = requestSyncDispatchOverride
+        val previousCopy = SensitiveClip.clipboardOverride
+        val copied = AtomicReference<ClipData>()
+        val shared = AtomicReference<Intent>()
+        val chooser = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                shared.set(intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(chooser)
+        try {
+            requestSyncDispatchOverride = { owner, _, _ -> requested.add(owner) }
+            SensitiveClip.clipboardOverride = { copied.set(it) }
+            onMain {
+                assertEquals(account.name, recovery.findViewById<TextView>(R.id.web_recovery_account).text.toString())
+                assertEquals(View.VISIBLE, recovery.findViewById<View>(R.id.web_recovery_retained).visibility)
+                assertTrue(recovery.findViewById<View>(R.id.web_recovery_sync).performClick())
+                assertTrue(recovery.findViewById<View>(R.id.web_recovery_report).performClick())
+            }
+            assertEquals(setOf(account), requested.toSet())
+            await("the recovery report is ready") {
+                onMain { recovery.findViewById<View>(R.id.web_recovery_report).isEnabled.takeIf { it } }
+            }
+            onView(withText(R.string.debug_info_title)).inRoot(isDialog()).check(matches(isDisplayed()))
+            assertNull(copied.get())
+            assertNull(shared.get())
+            onView(withId(android.R.id.button3)).inRoot(isDialog()).perform(click())
+            val report = copied.get().getItemAt(0).text.toString()
+            assertTrue(report.contains("Web app: could not open (BUNDLE)"))
+            assertFalse(report.contains(account.name))
+            onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+            assertEquals(Intent.ACTION_SEND, shared.get().action)
+            assertEquals(report, shared.get().getStringExtra(Intent.EXTRA_TEXT))
+            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+        } finally {
+            instrumentation.removeMonitor(chooser)
+            SensitiveClip.clipboardOverride = previousCopy
+            requestSyncDispatchOverride = previousDispatch
+        }
+    }
+
     @Test
     fun recoveryOpensWebHomeOnlyOnTryAgainAndKeepsEveryOtherRouteAndTheProfile() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
@@ -580,6 +627,8 @@ class WebAppActivityRuntimeTest {
                 launchHomeEntry()
                 val missing = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
                 pauseAndResume(missing)
+                checkRecoveryActions(missing, account)
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
                 tapRetry(missing)
                 assertEquals(WebHome.RecoveryReason.BUNDLE, onMain { missing.reasonForTesting })
                 assertFalse(onMain { missing.isFinishing })

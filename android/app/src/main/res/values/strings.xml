@@ -801,6 +801,11 @@
     <string name="web_calendar_unsupported_webview">This screen needs a newer Android System WebView.</string>
     <string name="web_recovery_failed">SilentSuite could not open.</string>
     <string name="web_recovery_update_webview">Update WebView</string>
+    <string name="web_recovery_retained">Changes saved in the web app stay on this device. Android can’t check how many still need to sync.</string>
+    <string name="web_recovery_sync">Sync Android data</string>
+    <string name="web_recovery_sync_requested">Sync requested for enabled Android services. Open the web app to sync its changes.</string>
+    <string name="web_recovery_sync_failed">Android sync could not start. Check your sync settings.</string>
+    <string name="web_recovery_report_failed">Could not load debug info. Try again.</string>
     <string name="web_recovery_unsent">Unsent changes are kept on this device.</string>
     <string name="web_calendar_needs_hosted_account">These screens require a hosted SilentSuite account.</string>
     <string name="web_calendar_offer_changed">This choice is out of date. Open Settings to see the current options.</string>
