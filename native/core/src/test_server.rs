@@ -74,6 +74,7 @@ pub(crate) struct TestServer {
     /// Path and query of each request.
     pub(crate) asked: RefCell<Vec<String>>,
     pub(crate) billing: RefCell<Reply>,
+    pub(crate) selection: RefCell<Reply>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
     /// The most items or revisions in one answer.
@@ -100,6 +101,7 @@ impl TestServer {
             state: RefCell::default(),
             asked: RefCell::default(),
             billing: RefCell::new(summary(false)),
+            selection: RefCell::new(missing()),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
             forgotten: Cell::new(0),
@@ -367,6 +369,12 @@ impl Http for TestServer {
             ["authentication", "logout"] => answer(200, &[]),
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
+            ["hosted-plan"] => Ok(crate::transport::Answer {
+                status: 200,
+                body: br#"{"plan":"free","storagePercent":0}"#.to_vec(),
+                retry_after: None,
+            }),
+            ["hosted-plan", "selection"] => self.selection.borrow().clone(),
             ["collection"] => self.create(request.body),
             ["collection", "list_multi"] => self.list_collections(&query, request.body),
             ["collection", calendar] => {

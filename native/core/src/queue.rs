@@ -194,6 +194,30 @@ enum Folded {
 /// `None` if they stay two. `newer` is about an item in `older`, and nothing of `older` is on the
 /// server.
 fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
+    // A split has two independent masters. Folding a later deletion into
+    // either one would make it look like a detached single occurrence.
+    if older.scope == EditScope::ThisAndFuture {
+        // On a failed transaction, keep the latest edit of the unsaved
+        // later series as one copy. Never replace the earlier master.
+        if !older.is_waiting()
+            && newer.scope == EditScope::AllOccurrences
+            && newer.items.len() == 1
+            && older.items.get(1)?.uid == newer.items[0].uid
+        {
+            let text = newer.items[0].text.as_ref()?;
+            let mut both = older.clone();
+            both.items[1].text = Some(text.clone());
+            both.draft = Some(Event::read(text)?.import_draft(&older.calendar, host));
+            both.title.clone_from(&newer.title);
+            both.is_stored = false;
+            both.edits += 1;
+            return Some(Folded::Into(Box::new(both)));
+        }
+        return None;
+    }
+    if newer.scope == EditScope::ThisAndFuture {
+        return None;
+    }
     let edit = newer.items.first()?;
     let at = older.items.iter().position(|item| item.uid == edit.uid)?;
     let mut both = older.clone();

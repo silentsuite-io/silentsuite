@@ -127,6 +127,9 @@ impl RealAccount {
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         lock(&self.view).require_writable(Kind::Event, calendar)?;
         let replaces = self.replaced(replaces)?;
+        if scope == EditScope::ThisAndFuture && key.is_none() {
+            return Err(edit::unsupported("a series occurrence is required"));
+        }
         let scope = scope_of(key, scope);
         let mut draft = draft.clone();
         if replaces.is_some() && scope == EditScope::ThisOccurrence {
@@ -190,6 +193,9 @@ impl RealAccount {
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         lock(&self.view).require_writable(Kind::Event, calendar)?;
         let replaces = self.replaced(replaces)?;
+        if scope == EditScope::ThisAndFuture && key.is_none() {
+            return Err(edit::unsupported("a series occurrence is required"));
+        }
         let scope = scope_of(key, scope);
         let title = lock(&self.view)
             .event_details(occurrence_id, &TimeZone::system())
@@ -198,9 +204,14 @@ impl RealAccount {
         let Some(opened) = open.version_at(&self.view, calendar, uid, revision)? else {
             return Ok(self.conflict());
         };
-        let content = match key.filter(|_| scope == EditScope::ThisOccurrence) {
-            Some(key) => Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?),
-            None => {
+        let content = match (scope, key) {
+            (EditScope::ThisAndFuture, Some(key)) => Some(with_stamp(|stamp| {
+                edit::truncate(&opened.text, key, stamp)
+            })?),
+            (EditScope::ThisOccurrence, Some(key)) => {
+                Some(with_stamp(|stamp| edit::exclude(&opened.text, key, stamp))?)
+            }
+            _ => {
                 edit::read_for_write(&opened.text)?;
                 None
             }

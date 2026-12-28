@@ -714,6 +714,48 @@ fn changes_reach_the_other_client() {
     assert!(app.shows(&[]));
     assert!(stored().is_empty());
 
+    // A second client must see exactly one master on each side of the cut.
+    other_client(
+        WRITER,
+        &["add"],
+        &event("Earlier", "RRULE:FREQ=DAILY;COUNT=4\r\n"),
+    );
+    app.sync_until("four dates", || {
+        app.shows(&[
+            (2, "Earlier"),
+            (3, "Earlier"),
+            (4, "Earlier"),
+            (5, "Earlier"),
+        ])
+    });
+    let later = EditScope::ThisAndFuture;
+    assert_eq!(
+        app.rename(&app.open("Earlier", 4), "Later", later),
+        SaveResult::Saved
+    );
+    assert_eq!(stored().len(), 2);
+    let earlier = stored_with("SUMMARY:Earlier");
+    assert!(earlier["content"]
+        .as_str()
+        .unwrap()
+        .contains("UNTIL=20260604T075959Z"));
+    let new_series = stored_with("SUMMARY:Later");
+    assert!(new_series["content"].as_str().unwrap().contains("COUNT=2"));
+    let last = app.occurrence("Later", 5);
+    assert_eq!(
+        block_on(app.client.delete_event(last.id, last.revision, later, None)),
+        Ok(SaveResult::Saved)
+    );
+    assert!(app.shows(&[(2, "Earlier"), (3, "Earlier"), (4, "Later")]));
+    for (title, day) in [("Earlier", 2), ("Later", 4)] {
+        let first = app.occurrence(title, day);
+        assert_eq!(
+            block_on(app.client.delete_event(first.id, first.revision, ALL, None)),
+            Ok(SaveResult::Saved)
+        );
+    }
+    assert!(stored().is_empty());
+
     dates_without_a_rule_are_read_only(&app);
 
     // The access token is too old. The session is renewed and the change saved, once.
