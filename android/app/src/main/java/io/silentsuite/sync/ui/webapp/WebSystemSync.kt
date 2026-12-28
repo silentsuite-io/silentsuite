@@ -101,11 +101,12 @@ internal class WebSystemSync(private val activity: WebAppActivity, private val r
         // Never join pages from different dashboard loads. A refresh restarts at the first page.
         val offset = if (request.integer("revision") == revision) request.integer("offset").toInt() else 0
         val items = JSONArray()
-        // Even four fully JSON-escaped names (6 bytes per UTF-16 unit) fit the 8 KiB envelope.
+        // Even four fully JSON-escaped names (6 bytes per UTF-16 unit) and their ids fit the 8 KiB envelope.
         collections?.asSequence()?.drop(offset)?.take(4)?.forEach { item ->
             val name = item.displayName
             val preview = if (name.length <= 240) name else name.take(239).dropLastWhile { it.isHighSurrogate() } + "…"
             items.put(JSONObject().put("name", preview).put("readOnly", item.isReadOnly).put("removed", item.removed)
+                .putOpt("uid", item.uid.takeIf(WebSettingsProtocol.transferUid::matches))
                 .putOpt("color", item.color?.let { "#%06X".format(java.util.Locale.ROOT, it and 0xFFFFFF) })
                 .putOpt("itemCount", item.itemCount))
         }

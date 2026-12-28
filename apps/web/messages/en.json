@@ -848,6 +848,52 @@
       "contacts": "Add address book"
     }
   },
+  "CollectionDetails": {
+    "title": "Details",
+    "gone": "This collection is no longer available.",
+    "edit": "Edit",
+    "name": "Name",
+    "description": "Description",
+    "entries": {
+      "calendar": "Events",
+      "tasks": "Tasks",
+      "contacts": "Contacts",
+      "notes": "Notes"
+    },
+    "deleted": "Deleted",
+    "empty": "Nothing here yet.",
+    "loadFailed": "Couldn’t load this.",
+    "unreadable": "This entry can’t be read.",
+    "version": "Version",
+    "source": "Source",
+    "restore": "Restore",
+    "restoreTitle": "Restore this version?",
+    "restoreMessage": "It will sync to your other devices.",
+    "unsaved": "Nothing was deleted. Changes made in this app are still waiting to upload.",
+    "results": {
+      "restored": "Restored.",
+      "changed": "Not restored. This entry changed or already exists. Open it again.",
+      "unsaved": "Not restored. Changes to this entry are still waiting to upload.",
+      "readOnly": "Not restored. You can’t edit this collection.",
+      "failed": "Not restored. Check your connection and try again."
+    },
+    "emailGuests": "Email guests",
+    "noEmail": "No email opened. Sync this calendar on this phone first.",
+    "linked": {
+      "active": "Connected",
+      "removed": "Access to this calendar has ended.",
+      "previous": "Earlier proposal",
+      "moved": "Moved on this device",
+      "movedDetail": "A calendar app moved an event to another calendar on this device. The original stays here. You can remove the local copy in the other calendar.",
+      "saved": "Saved proposal",
+      "provider": "Provider version",
+      "device": "Your version",
+      "discard": "Discard draft",
+      "confirm": "Confirm change",
+      "discardMessage": "Your version is removed from this device. This can’t be undone.",
+      "stale": "This changed in the meantime. Check it again."
+    }
+  },
   "AndroidTransfers": {
     "empty": "No accounts on this phone have items you can import.",
     "contactsFile": "Nothing was imported. Export the contacts file again or try importing it in the web app.",

@@ -37,6 +37,8 @@ const coreMock = vi.hoisted(() => ({
   createCollection: vi.fn(),
   listItems: vi.fn(),
   getCollection: vi.fn(),
+  deleteCollection: vi.fn(async () => {}),
+  parseBirthdayMarker: vi.fn((content: string) => content === 'birthdays' ? 'active' : null),
   fetchItemFresh: vi.fn(),
   prepareItem: vi.fn(),
   isMarkdownNoteItem: vi.fn(() => true),
@@ -3164,6 +3166,59 @@ describe('useEtebaseStore.reconcileCollections', () => {
     expect(state.collections.calendar.map((collection: any) => collection.uid)).toEqual(['cal-1'])
     expect(state.itemCache.get('cached-item')).toBe(cachedItem)
     expect(offlineQueueMock.remove).not.toHaveBeenCalled()
+  })
+})
+
+describe('collections of a type Android keeps', () => {
+  const account = { id: 'account' }
+  const fresh = (over = {}) => ({ ...mockCollection('cal-1'), accessLevel: 1, isDeleted: false, getContent: async () => '', ...over })
+  beforeEach(() => {
+    androidBuild.android = true
+    publishAndroidPresentation({ calendar: false, tasks: true, contacts: true })
+    coreMock.deleteCollection.mockClear()
+    toastStoreMock.showErrorToast.mockClear()
+    coreMock.getCollection.mockReset().mockResolvedValue(fresh() as never)
+    useEtebaseStore.setState({
+      account: account as any, accountFingerprint: 'fp',
+      collections: { calendar: [{ ...mockCollection('cal-1'), accessLevel: 1 }, { ...mockCollection('cal-2'), accessLevel: 1 }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
+      itemCache: new Map(), itemTypeMap: new Map(), itemCollectionMap: new Map(),
+      isInitialized: true, offlineReplayBlocked: undefined, syncEngine: null,
+      domainLoadState: { ...loadedDomainLoadState(), calendar: 'unknown' } as any,
+    })
+  })
+  afterEach(() => {
+    publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
+    androidBuild.android = false
+    offlineQueueMock.getAll.mockReset().mockResolvedValue([])
+  })
+
+  it('deletes one from a fresh read, without the items this page never loads', async () => {
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-1')).toBe(true)
+    expect(coreMock.getCollection).toHaveBeenCalledWith(account, 'cal-1')
+    expect(coreMock.deleteCollection).toHaveBeenCalledTimes(1)
+    expect(useEtebaseStore.getState().collections.calendar.map(({ uid }: any) => uid)).toEqual(['cal-2'])
+  })
+
+  it('keeps one with edits waiting from before the switch, a Birthdays calendar and one it no longer administers', async () => {
+    offlineQueueMock.getAll.mockResolvedValue([{ id: 1, type: 'update', collectionType: 'calendar', collectionUid: 'cal-1', content: 'x' }] as never)
+    const onRefused = vi.fn()
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-1', { onRefused })).toBe(false)
+    expect(onRefused).toHaveBeenCalledWith('unsaved')
+    offlineQueueMock.getAll.mockResolvedValue([])
+    coreMock.getCollection.mockResolvedValue(fresh({ getContent: async () => 'birthdays' }) as never)
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-1')).toBe(false)
+    coreMock.getCollection.mockResolvedValue(fresh({ accessLevel: 2 }) as never)
+    expect(await useEtebaseStore.getState().deleteCollection('calendar', 'cal-1')).toBe(false)
+    expect(coreMock.deleteCollection).not.toHaveBeenCalled()
+    expect(useEtebaseStore.getState().collections.calendar).toHaveLength(2)
+  })
+
+  it('creates and renames one, but still writes none of its items', async () => {
+    coreMock.createCollection.mockResolvedValue({ ...mockCollection('cal-3'), accessLevel: 1 })
+    expect(await useEtebaseStore.getState().createCollection('calendar', 'New')).toBe('cal-3')
+    coreMock.updateCollectionMeta.mockResolvedValue({ ...mockCollection('cal-1'), accessLevel: 1 })
+    expect(await useEtebaseStore.getState().updateCollectionMeta('calendar', 'cal-1', { name: 'Renamed' })).toBe(true)
+    expect(await useEtebaseStore.getState().createItem('calendar', 'x', 'cal-1')).toBeNull()
   })
 })
 

@@ -30,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -58,6 +58,8 @@ internal object WebSettingsProtocol {
         reviewRemoveAccount, adoptSession,
         readSignOutCount, reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
         readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate,
+        readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
+        emailEventGuests(Shape.ENTRY_ITEM),
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 
@@ -175,6 +177,18 @@ internal object WebSettingsProtocol {
                 Shape.TYPE -> args.keys == setOf("type") && type
                 Shape.SETUP -> args.keys == setOf("calendar", "contacts", "tasks") &&
                     args.values.all { it == "androidOnly" || it == "webOnly" }
+                Shape.LINKED_PAGE -> {
+                    val offset = args["offset"] as? Long ?: return false
+                    args.keys == setOf("uid", "id", "offset") && transferUid.matches(args["uid"] as? String ?: return false) &&
+                        offset in 0L..Int.MAX_VALUE.toLong() && offset % WebLinkedCalendar.CHUNK == 0L &&
+                        (if (offset == 0L) args["id"] == "" else id(args["id"]) != null)
+                }
+                Shape.ENTRY_ITEM -> args.keys == setOf("uid", "item") &&
+                    args.values.all { it is String && transferUid.matches(it) }
+                Shape.LINKED_CHOICE -> args.keys == setOf("uid", "id", "line", "choice") &&
+                    transferUid.matches(args["uid"] as? String ?: return false) && id(args["id"]) != null &&
+                    (args["line"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    args["choice"] in setOf("DISCARD_DRAFT", "KEEP_PROVIDER", "APPLY_MINE", "CONFIRM")
                 Shape.SYSTEM_PAGE -> args.keys == setOf("type", "offset", "revision") && type &&
                     (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
                     (args["revision"] as? Long)?.let { it >= 0L } == true
@@ -221,7 +235,10 @@ internal object WebSettingsProtocol {
             Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
             Operation.openSignInAgain -> settings && path == "/settings/account/"
-            Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
+            // Also after a collection was created, changed or deleted in the page: beside its own list, or on its details.
+            Operation.refreshAfterInvitation -> path in setOf("/settings/sharing/", "/settings/collection/",
+                "/calendar/", "/contacts/", "/tasks/")
+            Operation.readLinkedCalendar, Operation.settleLinkedCalendar, Operation.emailEventGuests -> settings && path == "/settings/collection/"
             Operation.saveSetupModes -> false
             else -> settings && (!operation.syncRepair || path == "/settings/android/")
         }

@@ -19,6 +19,8 @@ import {
   type PendingCollectionInvite,
 } from '@/app/stores/use-etebase-store'
 import { CollectionDialog } from './collection-dialog'
+import { useAndroidSettingsHash } from '../android/settings-list'
+import { sharingCollection } from '@/app/lib/collection-link'
 import { ShareDialog, type ShareForm } from './share-dialog'
 import { FingerprintConfirmDialog } from './sharing-dialogs'
 import {
@@ -546,6 +548,17 @@ export default function SharingSettingsPage() {
       setMessage(`Left ${card.name}.`)
     }
   }
+
+  // A collection's own page links to its members here. Once per address, so closing it stays closed.
+  const linkedUid = sharingCollection(useAndroidSettingsHash())
+  const openedLink = useRef<string | null>(null)
+  const linkedCard = linkedUid ? collectionCards.find(card => card.uid === linkedUid) : undefined
+  useEffect(() => {
+    if (!isAndroidBundle || !linkedCard || openedLink.current === linkedCard.uid) return
+    openedLink.current = linkedCard.uid
+    openCollection(linkedCard)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedCard])
 
   function openCollection(card: CollectionCard) {
     dismissPendingShare()

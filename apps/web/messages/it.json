@@ -848,6 +848,52 @@
       "contacts": "Aggiungi rubrica"
     }
   },
+  "CollectionDetails": {
+    "title": "Dettagli",
+    "gone": "Questa raccolta non è più disponibile.",
+    "edit": "Modifica",
+    "name": "Nome",
+    "description": "Descrizione",
+    "entries": {
+      "calendar": "Eventi",
+      "tasks": "Attività",
+      "contacts": "Contatti",
+      "notes": "Note"
+    },
+    "deleted": "Eliminati",
+    "empty": "Qui non c’è ancora nulla.",
+    "loadFailed": "Impossibile caricare.",
+    "unreadable": "Impossibile leggere questa voce.",
+    "version": "Versione",
+    "source": "Testo sorgente",
+    "restore": "Ripristina",
+    "restoreTitle": "Ripristinare questa versione?",
+    "restoreMessage": "Verrà sincronizzata con gli altri tuoi dispositivi.",
+    "unsaved": "Non è stato eliminato nulla. Le modifiche fatte in questa app sono ancora in attesa di caricamento.",
+    "results": {
+      "restored": "Ripristinato.",
+      "changed": "Non ripristinato. La voce è cambiata o esiste già. Aprila di nuovo.",
+      "unsaved": "Non ripristinato. Le modifiche a questa voce sono ancora in attesa di caricamento.",
+      "readOnly": "Non ripristinato. Non puoi modificare questa raccolta.",
+      "failed": "Non ripristinato. Controlla la connessione e riprova."
+    },
+    "emailGuests": "Scrivi agli invitati",
+    "noEmail": "Nessuna email aperta. Sincronizza prima questo calendario sul telefono.",
+    "linked": {
+      "active": "Collegato",
+      "removed": "L’accesso a questo calendario è terminato.",
+      "previous": "Proposta precedente",
+      "moved": "Spostato su questo dispositivo",
+      "movedDetail": "Un’app calendario ha spostato un evento in un altro calendario su questo dispositivo. L’originale resta qui. Puoi rimuovere la copia locale nell’altro calendario.",
+      "saved": "Proposta salvata",
+      "provider": "Versione del provider",
+      "device": "La tua versione",
+      "discard": "Scarta bozza",
+      "confirm": "Conferma modifica",
+      "discardMessage": "La tua versione viene rimossa da questo dispositivo. L’operazione è irreversibile.",
+      "stale": "Nel frattempo è cambiato. Controlla di nuovo."
+    }
+  },
   "AndroidTransfers": {
     "empty": "Nessun account su questo telefono contiene elementi da importare.",
     "contactsFile": "Nessun elemento importato. Esporta di nuovo il file dei contatti o prova a importarlo nell’app web.",

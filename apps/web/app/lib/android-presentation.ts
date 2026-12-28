@@ -143,8 +143,23 @@ export function androidDomainCanWrite(type: string): boolean {
 }
 
 export function runAndroidDomainWrite<T>(type: string, refused: T, write: () => Promise<T>): Promise<T> {
+  return runWhileAllowed(type, androidDomainCanWrite(type), refused, write)
+}
+
+/**
+ * For changes sent straight to the server that never touch this page's own items: a collection's
+ * name, members or existence, or an older version put back. They also work while Android keeps the
+ * type's items, but still wait out a running switch. Notes keep their owner check.
+ */
+export function runAndroidCollectionWrite<T>(type: string, refused: T, write: () => Promise<T>): Promise<T> {
+  const allowed = type === 'notes' ? androidDomainCanWrite(type)
+    : !paused.has(type as WritableDomain) && (publishedEpoch < 0 || isCurrentAccountEpoch(publishedEpoch))
+  return runWhileAllowed(type, allowed, refused, write)
+}
+
+function runWhileAllowed<T>(type: string, allowed: boolean, refused: T, write: () => Promise<T>): Promise<T> {
   if (!isAndroidBundle || (type !== 'notes' && !domains.includes(type as WebDomain))) return write()
-  if (!androidDomainCanWrite(type)) return Promise.resolve(refused)
+  if (!allowed) return Promise.resolve(refused)
   const pending = active.get(type) ?? new Set<Promise<unknown>>()
   active.set(type, pending)
   const epoch = getAccountEpoch()

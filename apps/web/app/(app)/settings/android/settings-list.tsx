@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
   Activity, ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical,
@@ -141,6 +141,19 @@ export function AndroidSettingsBar() {
   const android = useTranslations('AndroidSettings')
   const current = useCurrentHref()
   const page = useGroups().flat().find(link => link.href === current)
+  const details = useTranslations('CollectionDetails')
+  const guide = useTranslations('AndroidImportGuide')
+  const router = useRouter()
+  // Details open from a list, a setting or a notification, so they lead back there. Their overlays close first.
+  if (current === '/settings/collection/') return (
+    <div className="flex min-h-11 items-center gap-1">
+      <button type="button" aria-label={guide('back')} onClick={() => window.history.length > 1 ? router.back() : router.replace('/settings/')}
+        className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing}`}>
+        <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+      </button>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{details('title')}</h2>
+    </div>
+  )
   return (
     <div className="flex min-h-11 items-center gap-1">
       <Link href="/settings/" aria-label={t('settings')}

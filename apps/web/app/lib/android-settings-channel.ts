@@ -47,6 +47,10 @@ export interface AndroidSettingsArgs {
   installOpenTasks: NoArgs
   hideTaskReminder: NoArgs
   openBatterySettings: NoArgs
+  readLinkedCalendar: { uid: string; id: string; offset: number }
+  settleLinkedCalendar: { uid: string; id: string; line: number; choice: 'DISCARD_DRAFT' | 'KEEP_PROVIDER' | 'APPLY_MINE' | 'CONFIRM' }
+  readRemovedCalendars: NoArgs
+  emailEventGuests: { uid: string; item: string }
   readTransfers: { offset: number }
   importCollection: { type: Integration; uid: string; file: boolean; id: string; offset: number }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
@@ -204,6 +208,12 @@ export const androidSettingsReadResults = {
   }).strict(),
   readLicense: z.object({ text: z.string().min(1).max(6000), more: z.boolean() }).strict(),
   readNavigation: z.object({ calendar: navigationEntry, contacts: navigationEntry, tasks: navigationEntry }).strict(),
+  readLinkedCalendar: z.object({
+    id: z.string().uuid(), more: z.boolean(), data: z.string().regex(/^[A-Za-z0-9_-]*$/),
+  }).strict(),
+  readRemovedCalendars: z.object({
+    uids: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(32),
+  }).strict(),
   readTransfers: z.object({
     ready: z.array(z.enum(integrationTypes)).max(3),
     collections: z.array(z.object({
@@ -227,6 +237,7 @@ export const androidSettingsReadResults = {
     master: z.boolean(), automatic: z.boolean(), canSync: z.boolean(),
     provider: z.boolean(), permissionRequired: z.boolean(),
     collections: z.array(z.object({
+      uid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
       name: z.string().max(240), readOnly: z.boolean(), removed: z.boolean(),
       color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
       itemCount: z.number().int().nonnegative().max(2147483647).optional(),

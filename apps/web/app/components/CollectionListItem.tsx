@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState, useId } from 'react'
 import { Eye, EyeOff, ListMinus, ListPlus, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isCompositionKey } from '@/app/lib/composition-key'
+import { CollectionDetailsMenuItem } from './collection-details-menu-item'
 
 interface CollectionListItemProps {
   name: string
@@ -59,6 +61,8 @@ interface CollectionListItemProps {
   onSetDefault: () => void
   onColorChange: (color: string) => void
   onDelete: () => void
+  /** Android only: adds the way to the collection's own page (entries, versions, sharing). */
+  uid?: string
 }
 
 /** The longest gap between two clicks that still count as one double-click on a name. */
@@ -93,6 +97,7 @@ export function CollectionListItem({
   onSetDefault,
   onColorChange,
   onDelete,
+  uid,
 }: CollectionListItemProps) {
   const t = useTranslations('SharedCollections')
   const canDelete = canDeleteList && isAdmin && !managed
@@ -477,6 +482,8 @@ export function CollectionListItem({
               tabIndex={-1}
               aria-label={t('changeColorNamed', { name })}
             />
+            {/* The placeholder shown before the first load has no collection behind it. */}
+            {isAndroidBundle && kind && uid && uid !== 'default' && <CollectionDetailsMenuItem type={kind} uid={uid} choose={chooseMenuItem} />}
             <button
               type="button"
               role="menuitem"

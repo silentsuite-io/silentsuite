@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { androidDomainVisible, publishAndroidIntegrations, publishAndroidPresentation } from '../android-presentation'
+import { androidDomainVisible, pauseAndroidDomainWrites, publishAndroidIntegrations, publishAndroidPresentation, runAndroidCollectionWrite, runAndroidDomainWrite } from '../android-presentation'
 import type { AndroidAccountSettings } from '../android-settings-channel'
 
 vi.mock('../android-bundle', () => ({ isAndroidBundle: true }))
@@ -23,4 +23,29 @@ it('keeps Tasks in SilentSuite after a settings change until a task app is ready
   // Hidden Tasks return only when Android says so, not while a change is still settling.
   publishAndroidIntegrations(phoneOnly('waiting'))
   expect(androidDomainVisible('tasks')).toBe(false)
+})
+
+it('lets collection changes through while Android keeps the items, but not during a switch', async () => {
+  publishAndroidPresentation({ calendar: false, contacts: false, tasks: true })
+  const write = vi.fn(async () => 'written')
+  expect(await runAndroidDomainWrite('calendar', 'refused', write)).toBe('refused')
+  expect(await runAndroidCollectionWrite('calendar', 'refused', write)).toBe('written')
+  // Notes stay with their owner.
+  expect(await runAndroidCollectionWrite('notes', 'refused', write)).toBe('refused')
+
+  let finish!: () => void
+  const running = runAndroidCollectionWrite('calendar', 'refused', () => new Promise<string>(resolve => { finish = () => resolve('late') }))
+  await Promise.resolve()
+  const switching = pauseAndroidDomainWrites('calendar')
+  expect(await runAndroidCollectionWrite('calendar', 'refused', write)).toBe('refused')
+  let drained = false
+  void switching.drained.then(() => { drained = true })
+  await Promise.resolve()
+  expect(drained).toBe(false)
+  finish()
+  expect(await running).toBe('late')
+  await switching.drained
+  switching.resume()
+  expect(await runAndroidCollectionWrite('calendar', 'refused', write)).toBe('written')
+  expect(write).toHaveBeenCalledTimes(2)
 })

@@ -47,7 +47,7 @@ test('only the exact login, data and Settings routes and payloads are bundled', 
     'calendar/index.html', 'tasks/index.html', 'tasks/index.txt', 'contacts/index.html', 'contacts/index.txt',
     'notes/index.html', 'notes/index.txt', 'setup/index.html', 'setup/index.txt',
     'settings/index.html', 'settings/index.txt',
-    ...['account', 'security', 'sharing', 'experimental', 'android'].flatMap(page => [
+    ...['account', 'security', 'sharing', 'collection', 'experimental', 'android'].flatMap(page => [
       `settings/${page}/index.html`, `settings/${page}/index.txt`,
     ]),
     'favicon.ico', 'logo-shield.svg', 'manifest.json',
@@ -76,7 +76,7 @@ test('route code of left-out pages stays out, shared code stays in', () => {
     '(app)/tasks/error-1.js', '(app)/contacts/page-1.js', '(app)/contacts/error-1.js', '(app)/notes/page-1.js',
     'setup/page-1.js',
     '(app)/settings/layout-1.js', '(app)/settings/page-1.js',
-    ...['account', 'security', 'sharing', 'experimental', 'android'].map(page => `(app)/settings/${page}/page-1.js`),
+    ...['account', 'security', 'sharing', 'collection', 'experimental', 'android'].map(page => `(app)/settings/${page}/page-1.js`),
   ]) {
     assert.equal(isBundledPath(chunk(kept)), true, kept)
   }

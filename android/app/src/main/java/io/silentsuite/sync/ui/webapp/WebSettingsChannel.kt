@@ -432,7 +432,7 @@ internal class WebSettingsChannel(
         internal fun refreshesBirthdays(path: String?) = path == "/settings/android/"
 
         private val settingsPaths = setOf("/settings/", "/settings/account/", "/settings/security/",
-            "/settings/sharing/", "/settings/experimental/", "/settings/android/")
+            "/settings/sharing/", "/settings/collection/", "/settings/experimental/", "/settings/android/")
         private val appPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
         const val SETUP_PATH = "/setup/"
     }

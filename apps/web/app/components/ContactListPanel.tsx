@@ -74,6 +74,7 @@ export function ContactListPanel() {
         {lists.map((list) => (
           <CollectionListItem
             key={list.id}
+            uid={list.id}
             name={list.name}
             color={list.color}
             visible={list.visible}

@@ -78,6 +78,7 @@ export function CalendarListPanel() {
           <CollectionListItem
             kind="calendar"
             key={cal.id}
+            uid={cal.id}
             name={cal.name}
             color={cal.color}
             visible={cal.visible}

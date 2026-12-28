@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { LeaveSheetContext } from './collection-details-menu-item'
 import { CalendarListPanel } from './CalendarListPanel'
 import { TaskListPanel } from './TaskListPanel'
 import { ContactListPanel } from './ContactListPanel'
@@ -61,6 +62,12 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
   const sheetRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
+  const leaving = useRef<string | null>(null)
+  const leave = useCallback((path: string) => {
+    if (leaving.current) return
+    leaving.current = path
+    window.history.back()
+  }, [])
 
   useEffect(() => {
     onCloseRef.current = onClose
@@ -178,12 +185,14 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
           }}
         >
           <div className="pb-1">
-            {type === 'calendar' && <CalendarListPanel />}
-            {type === 'tasks' && <TaskListPanel />}
-            {type === 'contacts' && <ContactListPanel />}
-            {type === 'notes' && <NotebookListPanel />}
+            <LeaveSheetContext.Provider value={isAndroidBundle ? leave : null}>
+              {type === 'calendar' && <CalendarListPanel />}
+              {type === 'tasks' && <TaskListPanel />}
+              {type === 'contacts' && <ContactListPanel />}
+              {type === 'notes' && <NotebookListPanel />}
+            </LeaveSheetContext.Provider>
             {isAndroidBundle ? (
-              <AndroidSharingButton label={settings('sharing')} onClose={onClose} />
+              <AndroidSharingButton label={settings('sharing')} onClose={onClose} leaving={leaving} leave={leave} />
             ) : (
               <Link href={sharingPath} className={sharingClass}>{settings('sharing')}</Link>
             )}
@@ -199,19 +208,18 @@ const sharingPath = '/settings/sharing/'
 const sharingClass = 'flex min-h-[44px] w-full items-center border-t border-[rgb(var(--border))] px-4 text-sm'
 
 // Like the navigation drawer, let Android pop the overlay before pushing Settings.
-function AndroidSharingButton({ label, onClose }: { label: string; onClose: () => void }) {
+function AndroidSharingButton({ label, onClose, leaving, leave }: {
+  label: string; onClose: () => void; leaving: RefObject<string | null>; leave: (path: string) => void
+}) {
   const router = useRouter()
-  const pending = useRef(false)
   useAndroidOverlayBack(true, () => {
     onClose()
-    if (pending.current) router.push(sharingPath)
+    const path = leaving.current
+    leaving.current = null
+    if (path) router.push(path)
   })
   return (
-    <button type="button" className={sharingClass} onClick={() => {
-      if (pending.current) return
-      pending.current = true
-      window.history.back()
-    }}>
+    <button type="button" className={sharingClass} onClick={() => leave(sharingPath)}>
       {label}
     </button>
   )

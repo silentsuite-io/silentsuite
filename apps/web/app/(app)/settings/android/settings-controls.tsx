@@ -17,10 +17,12 @@ import { AndroidSignOutReview } from '@/app/components/android-sign-out-review'
 import { captureSignOutAccount, type SignOutAccount } from '@/app/lib/local-only-changes'
 import { getAccountEpoch, isCurrentAccountEpoch, readLogoutGeneration } from '@/app/lib/account-epoch'
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
+import { collectionHref, takeImportTarget } from '@/app/lib/collection-link'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
 import { AndroidImportGuide, CollectionImport } from './android-import-guide'
 import { AndroidReport, restoreReportDraft, type ReportDraft, type ReportScreen } from './android-report'
 import { AndroidLicenses } from './android-licenses'
+import { RemovedCalendars } from '../collection/linked-calendar'
 import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
@@ -145,6 +147,12 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (experimental && window.location.hash === '#notes') router.replace(androidNotesSettingsHref)
   }, [experimental, router])
   useEffect(() => { setError(''); setDestination(undefined) }, [topic])
+  // A collection's page sends its import here. Android checks the type and the access again.
+  useEffect(() => {
+    if (topic !== 'transfers' || !transfers) return
+    const target = takeImportTarget()
+    if (target && transfers.ready.includes(target.type)) setDestination({ ...target, name: target.name.slice(0, 96), writable: true })
+  }, [topic, transfers])
 
   useEffect(() => {
     const client = connectAndroidSettings()
@@ -696,7 +704,8 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Row label={t('schedulingDiagnostics')} onClick={showReport('scheduling')} />
         </Group>
         <Group>
-          <Row label={t('recoverContacts')} disabled={account?.canRecoverDeletedContacts === false} onClick={open({ operation: 'recoverDeletedContacts', args: {} })} />
+          <Row label={t('recoverContacts')} href={collectionHref({ type: 'contacts', deleted: true })} />
+          <RemovedCalendars />
           <Row label={t('resetHints')} onClick={open({ operation: 'resetHints', args: {} })} />
           {device?.canResetCertificates && <Row danger label={t('resetCertificates')} onClick={open({ operation: 'resetCertificates', args: {} })} />}
         </Group>

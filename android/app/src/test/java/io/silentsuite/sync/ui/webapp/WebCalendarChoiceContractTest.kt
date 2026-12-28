@@ -21,18 +21,23 @@ class WebCalendarChoiceContractTest {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
             val global = op.name in shared
             val system = op.name in commands || op.name == "openIntegrationPermissions"
+            // A linked calendar is read and settled, and guests are emailed, only on the page that shows them.
+            val linked = op == WebSettingsProtocol.Operation.readLinkedCalendar || op == WebSettingsProtocol.Operation.settleLinkedCalendar ||
+                op == WebSettingsProtocol.Operation.emailEventGuests
             // The first-open choice runs only on the setup channel, never on an app or Settings page.
             val setup = op == WebSettingsProtocol.Operation.saveSetupModes
             val accountOnly = op == WebSettingsProtocol.Operation.openSignInAgain
             assertEquals(if (system) "calendar" else null, request.systemTypeOn(settings = false))
-            assertEquals(global || system,
+            val refresh = op == WebSettingsProtocol.Operation.refreshAfterInvitation
+            assertEquals(global || system || refresh,
                 request.allowedOn("/calendar/", settings = false))
-            assertEquals(global, request.allowedOn("/contacts/", settings = false))
+            assertEquals(global || refresh, request.allowedOn("/contacts/", settings = false))
             assertEquals(global, request.allowedOn("/notes/", settings = false))
-            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && !linked && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/", settings = true))
-            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
-            assertEquals(!setup && !accountOnly && (op.name !in commands || op.name == "openSystemApp") &&
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && !linked, request.allowedOn("/settings/sharing/", settings = true))
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair, request.allowedOn("/settings/collection/", settings = true))
+            assertEquals(!setup && !accountOnly && (op.name !in commands || op.name == "openSystemApp") && !linked &&
                 op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/android/", settings = true))
             if (op.name == "openSystemApp") assertEquals(null, request.systemTypeOn(settings = true))

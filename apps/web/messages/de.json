@@ -848,6 +848,52 @@
       "contacts": "Adressbuch hinzufügen"
     }
   },
+  "CollectionDetails": {
+    "title": "Details",
+    "gone": "Diese Sammlung ist nicht mehr verfügbar.",
+    "edit": "Bearbeiten",
+    "name": "Name",
+    "description": "Beschreibung",
+    "entries": {
+      "calendar": "Termine",
+      "tasks": "Aufgaben",
+      "contacts": "Kontakte",
+      "notes": "Notizen"
+    },
+    "deleted": "Gelöscht",
+    "empty": "Hier ist noch nichts.",
+    "loadFailed": "Das konnte nicht geladen werden.",
+    "unreadable": "Dieser Eintrag kann nicht gelesen werden.",
+    "version": "Version",
+    "source": "Quelltext",
+    "restore": "Wiederherstellen",
+    "restoreTitle": "Diese Version wiederherstellen?",
+    "restoreMessage": "Sie wird mit deinen anderen Geräten synchronisiert.",
+    "unsaved": "Es wurde nichts gelöscht. Änderungen aus dieser App warten noch auf das Hochladen.",
+    "results": {
+      "restored": "Wiederhergestellt.",
+      "changed": "Nicht wiederhergestellt. Der Eintrag wurde geändert oder ist schon vorhanden. Öffne ihn noch einmal.",
+      "unsaved": "Nicht wiederhergestellt. Änderungen an diesem Eintrag warten noch auf das Hochladen.",
+      "readOnly": "Nicht wiederhergestellt. Du kannst diese Sammlung nicht bearbeiten.",
+      "failed": "Nicht wiederhergestellt. Prüfe deine Verbindung und versuche es noch einmal."
+    },
+    "emailGuests": "Gästen mailen",
+    "noEmail": "Keine E-Mail geöffnet. Synchronisiere diesen Kalender zuerst auf diesem Telefon.",
+    "linked": {
+      "active": "Verbunden",
+      "removed": "Der Zugriff auf diesen Kalender ist beendet.",
+      "previous": "Früherer Vorschlag",
+      "moved": "Auf diesem Gerät verschoben",
+      "movedDetail": "Eine Kalender-App hat auf diesem Gerät einen Termin in einen anderen Kalender verschoben. Das Original bleibt hier. Du kannst die lokale Kopie im anderen Kalender entfernen.",
+      "saved": "Gespeicherter Vorschlag",
+      "provider": "Version des Anbieters",
+      "device": "Deine Version",
+      "discard": "Entwurf verwerfen",
+      "confirm": "Änderung bestätigen",
+      "discardMessage": "Deine Version wird von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.",
+      "stale": "Das hat sich inzwischen geändert. Prüfe es erneut."
+    }
+  },
   "AndroidTransfers": {
     "empty": "Auf diesem Gerät gibt es keine Konten mit importierbaren Einträgen.",
     "contactsFile": "Nichts importiert. Exportiere die Kontaktdatei erneut oder versuche, sie in der Web-App zu importieren.",

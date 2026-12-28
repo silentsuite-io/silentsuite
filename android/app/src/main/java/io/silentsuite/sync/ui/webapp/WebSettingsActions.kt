@@ -23,6 +23,7 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import at.bitfire.cert4android.CustomCertManager
+import at.bitfire.ical4android.Event
 import at.bitfire.ical4android.TaskProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -31,11 +32,14 @@ import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.birthdays.BirthdayMaintenance
 import io.silentsuite.sync.birthdays.BirthdayReconciler
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
+import io.silentsuite.sync.externalcaldav.ReplicaStatus
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -54,14 +58,17 @@ import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
+import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
 import io.silentsuite.sync.ui.setup.LoginActivity
+import io.silentsuite.sync.utils.EventEmailInvitation
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.TaskProviderHandling
+import io.silentsuite.sync.utils.canEmailAttendees
 import io.silentsuite.sync.utils.packageInstalled
 import io.silentsuite.sync.wake.CalendarWake
 import io.silentsuite.sync.widgets.WidgetSettings
@@ -73,7 +80,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.StringReader
 import java.util.UUID
 
 /** All dispatch, confirmation and writes run on the UI thread, including across WebViews. */
@@ -147,6 +156,8 @@ internal class WebSettingsActions(
     private var dialog: AlertDialog? = null
     private var loadingTransfers = false
     private var openingNativeScreen = false
+    private var linkedCalendar: WebLinkedCalendar? = null
+    private var linkedCalendarBusy = false
     private val requestedPermissions = mutableSetOf<String>()
 
     private var systemPage: WebSystemSync? = null
@@ -447,6 +458,57 @@ internal class WebSettingsActions(
                     requestSync(activity, account, forceCollectionRefresh = true)
                     systemPage?.refresh()
                     done()
+                }
+                WebSettingsProtocol.Operation.readLinkedCalendar,
+                WebSettingsProtocol.Operation.settleLinkedCalendar -> {
+                    val uid = request.string("uid")
+                    val shown = linkedCalendar?.takeIf { it.row == row && it.uid == uid && it.id == request.string("id") }
+                    val settle = request.operation == WebSettingsProtocol.Operation.settleLinkedCalendar
+                    val first = !settle && request.string("id").isEmpty()
+                    if (!first && shown == null) return unavailable()
+                    if (!settle && shown != null) return complete(shown.page(request.integer("offset").toInt()), null)
+                    if (linkedCalendarBusy) return unavailable()
+                    linkedCalendarBusy = true
+                    linkedCalendar = null
+                    activity.lifecycleScope.launch {
+                        try {
+                            if (shown != null) {
+                                val settled = withContext(Dispatchers.IO) {
+                                    runCatching { shown.settle(request.integer("line").toInt(), request.string("choice")) }.getOrDefault(false)
+                                }
+                                if (allowed()) done(settled)
+                            } else {
+                                val read = withContext(Dispatchers.IO) {
+                                    runCatching { WebLinkedCalendar(activity.applicationContext, row, uid) }.getOrNull()
+                                }
+                                if (!allowed()) return@launch
+                                if (read == null) return@launch unavailable()
+                                linkedCalendar = read
+                                complete(read.page(0), null)
+                            }
+                        } finally {
+                            linkedCalendarBusy = false
+                        }
+                    }
+                }
+                WebSettingsProtocol.Operation.emailEventGuests -> {
+                    activity.lifecycleScope.launch {
+                        val intent = withContext(Dispatchers.IO) {
+                            runCatching { guestEmail(row, account, request.string("uid"), request.string("item")) }.getOrNull()
+                        }
+                        if (!allowed()) return@launch
+                        if (intent == null || openingNativeScreen) unavailable() else done(open(intent))
+                    }
+                }
+                WebSettingsProtocol.Operation.readRemovedCalendars -> {
+                    activity.lifecycleScope.launch {
+                        val uids = withContext(Dispatchers.IO) {
+                            runCatching { ReplicaStatus.removed(activity.applicationContext, account, row.creationId) }.getOrNull()
+                        }
+                        if (!allowed()) return@launch
+                        if (uids == null) unavailable()
+                        else complete(JSONObject().put("uids", JSONArray(uids.filter(WebSettingsProtocol.transferUid::matches).take(32))), null)
+                    }
                 }
                 WebSettingsProtocol.Operation.refreshAfterInvitation -> {
                     requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
@@ -906,6 +968,22 @@ internal class WebSettingsActions(
 
     private fun validEndpoint(endpoint: WebSettingsProtocol.Endpoint) =
         endpoint.host.length <= 253 && ProxySettingsValidation.isValidHost(endpoint.host) && endpoint.port in 1..65535
+
+    /** The email draft for the guests of one synced event, with its calendar file attached. */
+    private fun guestEmail(row: ExactAccountIdentity, account: Account, uid: String, itemUid: String): Intent? {
+        fun current() = ExactAccountRouting.validate(account, row.creationId, App.accountType, manager) != null
+        if (!current()) return null
+        val context = activity.applicationContext
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        val content = synchronized(cache) {
+            val collections = EtebaseLocalCache.getEtebase(context, HttpClient.sharedClient, AccountSettings(context, account)).collectionManager
+            val collection = cache.collectionGet(collections, uid)
+            if (!current() || collection.collectionType != Constants.ETEBASE_TYPE_CALENDAR) return null
+            cache.itemGet(collections.getItemManager(collection.col), uid, itemUid)?.takeIf { !it.item.isDeleted }?.content
+        } ?: return null
+        val event = Event.eventsFromReader(StringReader(content)).firstOrNull()?.takeIf { it.canEmailAttendees() } ?: return null
+        return EventEmailInvitation(context, account).createIntent(event, content)
+    }
 
     private fun open(intent: Intent): Boolean = try {
         activity.startActivity(intent)

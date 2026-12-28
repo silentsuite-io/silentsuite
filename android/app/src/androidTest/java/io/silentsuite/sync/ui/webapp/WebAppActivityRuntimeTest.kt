@@ -3693,8 +3693,9 @@ class WebAppActivityRuntimeTest {
                 assertFalse(tasks.has("label"))
                 assertEquals("calendar", snapshot.getString("type"))
                 assertTrue(snapshot.getLong("lastSuccessAt") > 0)
-                assertFalse(snapshot.toString().contains("hidden-"))
                 val collections = snapshot.getJSONArray("collections")
+                // The page opens a collection's details by the id its own session already lists.
+                assertEquals("hidden-0", collections.getJSONObject(0).getString("uid"))
                 assertEquals(4, collections.length())
                 assertEquals("#01ABEF", collections.getJSONObject(0).getString("color"))
                 assertEquals(0, collections.getJSONObject(0).getInt("itemCount"))

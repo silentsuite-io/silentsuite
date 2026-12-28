@@ -58,6 +58,7 @@ export {
   createItem,
   prepareItem,
   listItems,
+  listItemRevisions,
   updateItem,
   deleteItem,
   savedRevisionOf,

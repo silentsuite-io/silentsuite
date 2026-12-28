@@ -1280,6 +1280,17 @@ describe('Android invitations', () => {
     vi.unstubAllGlobals()
   })
 
+  it('opens the collection its own page linked to, once', async () => {
+    window.location.hash = '#collection=cal-b'
+    setupCollections({ calendar: [adminCollection('calendar', 'cal-a', 'Work'), adminCollection('calendar', 'cal-b', 'Home')] })
+    const dialog = await screen.findByRole('dialog', { name: /Home/ })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    act(() => { useEtebaseStore.setState(state => ({ collections: { ...state.collections } })) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    window.location.hash = ''
+  })
+
   it('cancels the selected sent invitation even without a web collection card', async () => {
     const sent = { uid: 'out-1', username: 'ben', collection: 'android-only', accessLevel: 0 }
     const { invitationManager } = setupCollections({}, { outgoing: [sent] })

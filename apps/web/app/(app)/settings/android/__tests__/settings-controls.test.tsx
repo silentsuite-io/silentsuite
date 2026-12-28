@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { setImportTarget, takeImportTarget } from '@/app/lib/collection-link'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -500,6 +501,20 @@ describe('Android Settings', () => {
     fireEvent.click(screen.getByText('Get started'))
     fireEvent.click(screen.getByText('From an account on this phone'))
     expect(screen.getByText('Import contacts')).toBeVisible()
+  })
+
+  it('opens the import of the collection its own page chose, once and only with Android sync', async () => {
+    setImportTarget({ type: 'calendar', uid: 'cal9', name: 'Work' })
+    const view = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByText('Back to transfers'))
+    expect(await screen.findByText('Family')).toBeVisible()
+    expect(view.commands.some(command => command.operation === 'importCollection' && command.args.uid === 'cal9')).toBe(false)
+    expect(takeImportTarget()).toBeNull()
+    cleanup()
+    setImportTarget({ type: 'contacts', uid: 'book', name: 'Friends' })
+    installTransfers(['calendar'])
+    expect(await screen.findByText('Family')).toBeVisible()
+    expect(screen.queryByText('Back to transfers')).toBeNull()
   })
 
   it('discards a pending offer on account change', async () => {
@@ -1055,6 +1070,7 @@ describe('Android Settings', () => {
 
   it.each([
     ['', '/settings/'], ['#unknown', '/settings/'], ['#account', '/settings/account/'],
+    ['#collection/contacts/b_-1', '/settings/collection/#contacts/b_-1'],
     ['#date-time', 'Time format'], ['#calendar', 'First day of week'],
     ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Notes editor'],
   ])('opens the right place for the earlier link %s', async (hash, target) => {
