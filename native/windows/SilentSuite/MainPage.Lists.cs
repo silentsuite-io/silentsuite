@@ -28,8 +28,8 @@ public sealed partial class MainPage
     private void AskListName(Section section, string color, string name)
     {
         if (section != Current || !CanManageLists) return;
-        Side.EditName(place, null, color, name, next => Try(() =>
-            Change(section, () => core.CreateList(section.Kind, next, color), () => AskListName(section, color, next))));
+        Side.EditName(place, null, color, name, (next, chosen) => Try(() =>
+            Change(section, () => core.CreateList(section.Kind, next, chosen), () => AskListName(section, chosen, next))), palette);
     }
 
     private async Task ListMenu(ListRow row)
@@ -39,7 +39,7 @@ public sealed partial class MainPage
         var controls = await core.ListControls(list.Id);
         if (!row.IsLoaded || section != Current || IsEditing) return;
         row.ShowMenu(controls, CanManageLists,
-            () => Side.EditName(place, row, list.Hex, list.Name, name => Try(() =>
+            () => Side.EditName(place, row, list.Hex, list.Name, (name, _) => Try(() =>
                 Change(section, () => core.ChangeList(list.Id, controls.Revision, name, null)))),
             () => section.SetDefault(list),
             () => Try(async () =>

@@ -260,6 +260,9 @@ await Check("calendar rows, midnight boundaries and half-hour selections", async
     var longBlock = new EventSpan.Timed(new CivilDateTime(today, 7, 0, 0),
         new CivilDateTime(today, 23, 0, 1), "Europe/Berlin");
     Equal((420, 1381), SilentSuite.DayLayout.MinutesOn(longBlock, today));
+    Equal(555, SilentSuite.DayLayout.MovedStart(555, 0));
+    Equal(585, SilentSuite.DayLayout.MovedStart(555, 16));
+    Equal(525, SilentSuite.DayLayout.MovedStart(555, -16));
     Equal(540, SilentSuite.DayLayout.Snap(554));
     Equal(570, SilentSuite.DayLayout.Snap(555));
     Equal(600, SilentSuite.DayLayout.Snap(585));

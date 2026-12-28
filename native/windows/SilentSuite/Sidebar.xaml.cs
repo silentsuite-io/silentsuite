@@ -121,18 +121,12 @@ public sealed partial class Sidebar : UserControl
         else AddList.Focus(FocusState.Keyboard);
     }
 
-    internal void EditName(Place place, ListRow? row, string color, string initial, Action<string> save)
+    internal void EditName(Place place, ListRow? row, string color, string initial, Action<string, string> save, params string[] palette)
     {
         if (nameEditor is not null || !Rows.IsLoaded || row?.IsLoaded == false) return;
         var editor = new Grid { Height = 28, ColumnSpacing = 4 };
         nameEditor = editor;
         editingPlace = place;
-        editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        editor.ColumnDefinitions.Add(new ColumnDefinition());
-        editor.Children.Add(new Border
-        {
-            Width = 12, Height = 12, CornerRadius = new CornerRadius(2), Background = Collection.BrushFor(color),
-        });
         var placeholder = place == Place.Tasks ? "List name" : $"{char.ToUpperInvariant(place.List[0])}{place.List[1..]} name";
         var field = new TextBox
         {
@@ -141,11 +135,85 @@ public sealed partial class Sidebar : UserControl
         };
         AutomationProperties.SetName(field, field.PlaceholderText);
         AutomationProperties.SetAutomationId(field, "ListName");
-        Grid.SetColumn(field, 1);
-        editor.Children.Add(field);
-        if (row is null) Rows.Children.Add(editor);
+        if (row is null)
+        {
+            editor.Height = double.NaN;
+            var form = new StackPanel { Spacing = 8, Margin = new Thickness(4, 8, 4, 8) };
+            editor.Children.Add(form);
+            field.MinHeight = 30;
+            form.Children.Add(field);
+            var swatches = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+            swatches.RowDefinitions.Add(new RowDefinition());
+            swatches.RowDefinitions.Add(new RowDefinition());
+            for (var i = 0; i < 6; i++) swatches.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+            form.Children.Add(swatches);
+            var choices = new List<Button>();
+            var custom = new Button { Content = "+" };
+            void SelectColor(string hex)
+            {
+                color = hex;
+                var preset = palette.Contains(hex, StringComparer.OrdinalIgnoreCase);
+                custom.Tag = preset ? null : hex;
+                custom.Content = preset ? "+" : new Border { Background = Collection.BrushFor(hex), Width = 20, Height = 20, CornerRadius = new CornerRadius(10) };
+                foreach (var choice in choices)
+                {
+                    var selected = string.Equals(choice.Tag as string, hex, StringComparison.OrdinalIgnoreCase);
+                    choice.BorderThickness = new Thickness(selected ? 2 : 0);
+                    AutomationProperties.SetItemStatus(choice, selected ? "Selected" : "");
+                }
+            }
+            foreach (var hex in palette)
+            {
+                var choice = new Button { Tag = hex, Content = new Border
+                    { Background = Collection.BrushFor(hex), Width = 20, Height = 20, CornerRadius = new CornerRadius(10) } };
+                AutomationProperties.SetName(choice, $"Select color {hex.ToLowerInvariant()}");
+                choice.Click += (_, _) => SelectColor(hex);
+                choices.Add(choice);
+            }
+            AutomationProperties.SetName(custom, "Custom color");
+            custom.Click += async (_, _) =>
+            {
+                var picker = new ColorPicker { Color = Collection.BrushFor(color).Color, IsAlphaEnabled = false };
+                if (!await Messages.Choose(XamlRoot, "Custom color", picker) || nameEditor != editor) return;
+                var c = picker.Color;
+                SelectColor($"#{c.R:X2}{c.G:X2}{c.B:X2}");
+            };
+            choices.Add(custom);
+            foreach (var choice in choices)
+            {
+                choice.Width = choice.Height = choice.MinHeight = 28;
+                choice.Padding = new Thickness(0);
+                choice.CornerRadius = new CornerRadius(14);
+                choice.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["accent-line-500"];
+                Grid.SetColumn(choice, swatches.Children.Count % 6);
+                Grid.SetRow(choice, swatches.Children.Count / 6);
+                swatches.Children.Add(choice);
+            }
+            SelectColor(color);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var create = new Button { Content = "Create", Style = (Style)Application.Current.Resources["MainButton"],
+                IsEnabled = !string.IsNullOrWhiteSpace(initial), MinHeight = 28, FontSize = 12 };
+            var cancel = new Button { Content = "Cancel", Style = (Style)Application.Current.Resources["QuietButton"],
+                MinHeight = 28, FontSize = 12 };
+            field.TextChanged += (_, _) => create.IsEnabled = !string.IsNullOrWhiteSpace(field.Text);
+            create.Click += (_, _) => Finish(true, true);
+            cancel.Click += (_, _) => Finish(false, true);
+            actions.Children.Add(create);
+            actions.Children.Add(cancel);
+            form.Children.Add(actions);
+            form.Children.Add(new TextBlock { Text = "Edit name and color later via ⋯", FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            Rows.Children.Add(editor);
+        }
         else
         {
+            editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            editor.ColumnDefinitions.Add(new ColumnDefinition());
+            editor.Children.Add(new Border
+            {
+                Width = 12, Height = 12, CornerRadius = new CornerRadius(2), Background = Collection.BrushFor(color),
+            });
+            Grid.SetColumn(field, 1);
+            editor.Children.Add(field);
             Rows.Children.Insert(Rows.Children.IndexOf(row), editor);
             row.Visibility = Visibility.Collapsed;
         }
@@ -159,16 +227,22 @@ public sealed partial class Sidebar : UserControl
             if (row is not null) row.Visibility = Visibility.Visible;
             deferredLists?.Invoke();
             if (focus) FocusList(row?.List.Id ?? "");
-            if (accept && name.Length > 0 && name != row?.List.Name) save(name);
+            if (accept && name.Length > 0 && name != row?.List.Name) save(name, color);
         }
 
+        editor.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Escape) return;
+            e.Handled = true;
+            Finish(false, true);
+        };
         field.KeyDown += (_, e) =>
         {
             if (e.Handled || e.Key is not (Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Escape)) return;
             e.Handled = true;
             Finish(e.Key == Windows.System.VirtualKey.Enter, true);
         };
-        field.LostFocus += (_, _) => Finish(true, false);
+        if (row is not null) field.LostFocus += (_, _) => Finish(true, false);
         field.Loaded += (_, _) =>
         {
             field.Focus(FocusState.Keyboard);

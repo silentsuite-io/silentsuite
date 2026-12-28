@@ -162,6 +162,17 @@ function Close-Losing([string] $What) {
     Wait-For 'the app to end' { $script:process.HasExited } | Out-Null
 }
 
+# Settings disables its controls as soon as the choice is committed. Drive the
+# open dropdown with keys so UI Automation need not select a disappearing item.
+function Choose-Preference([string] $Box, [string] $Label, [string] $Keys, [string] $Expected) {
+    $field = Wait-Id $Box
+    $field.SetFocus()
+    (Get-Pattern $field ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Wait-Name $Expected $types::ListItem | Out-Null
+    Send "$Keys{ENTER}"
+    Wait-For "$Label set to $Expected" { $field.Current.IsEnabled -and (Get-Choice $Label) -eq $Expected } | Out-Null
+}
+
 function Select-Item([string] $Box, [string] $Item) {
     $pattern = Get-Pattern (Wait-Id $Box) ([Windows.Automation.ExpandCollapsePattern]::Pattern)
     $pattern.Expand()

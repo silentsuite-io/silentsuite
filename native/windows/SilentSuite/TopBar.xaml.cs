@@ -135,7 +135,6 @@ public sealed partial class TopBar : UserControl
     // The available space changes with the sidebar, even when the window stays the same size.
     private void FitHeader()
     {
-        EncryptionBadge.Visibility = ActualWidth >= 640 ? Visibility.Visible : Visibility.Collapsed;
         AccountButton.Tag = ActualWidth >= 640 ? AccountName.Text : "";
         Words.Visibility = ActualWidth >= 768 && Words.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

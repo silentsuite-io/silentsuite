@@ -753,7 +753,7 @@ Check 'the next sign-in stores the session again' {
     if (Find-Name 'Back to Settings') { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
     Invoke-Element (Wait-Id 'SettingsAccount')
     Wait-For 'server preferences loaded' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
-    Select-Item 'dayStartHour' '08:00'
+    Choose-Preference 'dayStartHour' 'Day starts' '{HOME}{DOWN 8}' '08:00'
     Wait-Name 'Changes saved on this device only.' | Out-Null
     Invoke-Element (Wait-Id 'SendSettings')
     Wait-For 'settings confirmed' { -not (Find-Name 'Changes saved on this device only.') } | Out-Null

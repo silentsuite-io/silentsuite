@@ -341,7 +341,7 @@ public sealed partial class WeekView : UserControl
             }
             else
             {
-                var minute = DayLayout.Snap(span.Start.Hour * 60 + span.Start.Minute + (point.Y - anchor) * 60 / hourHeight);
+                var minute = DayLayout.MovedStart(span.Start.Hour * 60 + span.Start.Minute, (point.Y - anchor) * 60 / hourHeight);
                 start = date.AddMinutes(Math.Clamp(minute, first, last - duration.TotalMinutes));
                 end = start + duration;
             }

@@ -66,5 +66,8 @@ internal static class DayLayout
         return (start, end > start ? end : Math.Min(start + 30, 1440));
     }
 
+    // Snap the drag distance so moving a 09:15 event sideways keeps it at 09:15.
+    internal static int MovedStart(int start, double delta) => start + Snap(delta);
+
     internal static int Snap(double minutes) => 30 * (int)Math.Floor((minutes + 15) / 30);
 }

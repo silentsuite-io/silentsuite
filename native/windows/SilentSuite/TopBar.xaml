@@ -11,13 +11,20 @@
       BorderBrush="{ThemeResource border}"
       BorderThickness="0,0,0,1">
     <Grid>
-      <TextBlock
-          x:Name="PageName"
-          Margin="0,0,0,1"
-          VerticalAlignment="Center"
-          AutomationProperties.HeadingLevel="Level1"
-          FontSize="14"
-          FontWeight="SemiBold" />
+      <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" Spacing="8">
+        <TextBlock
+            x:Name="PageName"
+            Margin="0,0,0,1"
+            VerticalAlignment="Center"
+            AutomationProperties.HeadingLevel="Level1"
+            FontSize="14"
+            FontWeight="SemiBold" />
+        <ContentControl VerticalAlignment="Center" IsTabStop="False" Background="Transparent"
+            AutomationProperties.Name="End-to-end encrypted" AutomationProperties.AccessibilityView="Content"
+            ToolTipService.ToolTip="End-to-end encrypted">
+          <local:Icon FontSize="16" Foreground="{ThemeResource success-500}" Symbol="lock" />
+        </ContentControl>
+      </StackPanel>
       <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Grid
@@ -76,25 +83,6 @@
             </Button.Resources>
           </Button>
         </StackPanel>
-        <Border
-            x:Name="EncryptionBadge"
-            Height="23"
-            Margin="0,11,0,0"
-            Padding="8,0"
-            VerticalAlignment="Top"
-            Background="{ThemeResource success-500-10}"
-            CornerRadius="11.5">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <local:Icon VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource success-text}" Symbol="lock" />
-            <TextBlock
-                Margin="0,0,0,2"
-                VerticalAlignment="Center"
-                FontSize="10"
-                FontWeight="Medium"
-                Foreground="{ThemeResource success-text}"
-                Text="E2E Encrypted" />
-          </StackPanel>
-        </Border>
         <DropDownButton
             x:Name="ThemeButton"
             AutomationProperties.Name="Toggle theme"

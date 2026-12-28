@@ -118,6 +118,8 @@ foreach ($theme in 'light', 'dark') {
         Send '^2'
         Wait-Name 'Week 52' | Out-Null
         Wait-Event 'Planning' | Out-Null
+        # Let the week finish taking focus before entering the sync button.
+        Start-Sleep -Milliseconds 500
         Point-At 'Sync now' -Hover
         Take 'shell-sync' -KeepsPointer
         Point-At 'Contacts' $types::RadioButton -Hover

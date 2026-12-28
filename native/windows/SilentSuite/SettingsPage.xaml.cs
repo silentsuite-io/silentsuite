@@ -172,7 +172,8 @@ public sealed partial class SettingsPage : UserControl
         {
             var bounds = key is "dayStartHour" or "dayEndHour";
             box.IsEnabled = enabled && (!bounds || page.HasDayBounds);
-            if (settings is null) continue;
+            // Do not reselect the previous value inside SelectionChanged while saving.
+            if (busy || settings is null) continue;
             var value = key switch
             {
                 "defaultReminder" => settings.DefaultReminder,

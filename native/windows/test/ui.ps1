@@ -65,8 +65,11 @@ Check 'calendar actions, default and confirmed deletion' {
     Send '{ESC}'
     Assert (-not (Find-Name 'Hide New calendar')) 'cancel does not create a calendar'
     Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Assert (-not (Wait-Name 'Create' $types::Button).Current.IsEnabled) 'a name is required'
     Set-Text 'ListName' 'Travel'
-    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Select color #3b82f6' $types::Button)
+    Wait-For 'blue selected without creating the calendar' { (Find-Name 'Select color #3b82f6').Current.ItemStatus -eq 'Selected' } | Out-Null
+    Invoke-Element (Wait-Name 'Create' $types::Button)
     Invoke-Element (Wait-Name 'Open Travel actions' $types::Button)
     Invoke-Element (Wait-Name 'Rename' $types::MenuItem)
     Set-Text 'ListName' 'Trips'
@@ -1269,7 +1272,7 @@ Check 'keyboard navigation in Settings' {
 Check 'new events use the visible reminder preference and allow removal' {
     Open-Preferences
     Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
-    Select-Item 'defaultReminder' '1 day before'
+    Choose-Preference 'defaultReminder' 'Default reminder' '{END}' '1 day before'
     Wait-Name 'Changes saved on this device only.' | Out-Null
     Choose-Account 'Log out'
     Wait-Name 'Logging out discards unsent settings and removes your data from this device.' | Out-Null
