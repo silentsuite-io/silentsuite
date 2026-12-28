@@ -7,6 +7,7 @@
 use super::*;
 use crate::queue::{read_name, ItemChange, Record, Version};
 
+mod importing;
 mod items;
 
 /// The type of the local collection that seals a waiting change. It is never uploaded.

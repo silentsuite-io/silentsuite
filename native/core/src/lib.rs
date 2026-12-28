@@ -13,7 +13,9 @@ mod export;
 mod fake;
 mod files;
 mod ical;
+mod import;
 mod kind;
+mod labels;
 mod lists;
 mod note;
 mod pins;
@@ -46,6 +48,7 @@ use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;
 use kind::Kind;
+pub use labels::label_style;
 use lists::ListEdit;
 use server::Hosted;
 use transport::HttpClient;
@@ -491,6 +494,42 @@ impl CoreClient {
         self.save(move |account| match account {
             Account::Fake(account) => account.export_data(kind, list_id.as_deref()),
             Account::Real(account) => account.export_data(kind, list_id.as_deref()),
+        })
+        .await
+    }
+
+    pub async fn preview_import(
+        &self,
+        kind: ListKind,
+        list_id: String,
+        files: Vec<ImportFile>,
+        restore: bool,
+    ) -> Result<ImportPreview> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.preview_import(kind, list_id, files, restore),
+            Account::Fake(_) => Err(CoreError::Unsupported {
+                detail: "import needs a sync server".to_owned(),
+            }),
+        })
+        .await
+    }
+
+    pub async fn import_step(
+        &self,
+        id: String,
+        choice: Option<DuplicateChoice>,
+    ) -> Result<ImportProgress> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.import_step(&id, choice),
+            Account::Fake(_) => Err(CoreError::NotFound),
+        })
+        .await
+    }
+
+    pub async fn cancel_import(&self, id: String) -> Result<()> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.cancel_import(&id),
+            Account::Fake(_) => Ok(()),
         })
         .await
     }

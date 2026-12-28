@@ -240,6 +240,20 @@ impl Event {
         }
     }
 
+    // A series can have every date excluded. Build the pending editor
+    // draft from its master anyway. A missing draft denotes a deletion.
+    pub(crate) fn import_draft(&self, list: &str, host: &TimeZone) -> EventDraft {
+        let start = self.start_at(host);
+        Shown {
+            key: None,
+            start,
+            end: self.end_from(start, host),
+            event: self,
+            series: self,
+        }
+        .draft(list, host)
+    }
+
     fn start_at(&self, host: &TimeZone) -> i64 {
         self.start
             .instant(self.zone(), host)

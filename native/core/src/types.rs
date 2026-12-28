@@ -759,6 +759,38 @@ pub enum ListKind {
 }
 
 #[derive(uniffi::Record)]
+pub struct ImportFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub modified_ms: Option<i64>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ImportPreview {
+    pub id: String,
+    pub titles: Vec<String>,
+    pub skipped: u32,
+    pub matches: u32,
+    pub ambiguous: u32,
+}
+
+#[derive(Clone, Default, uniffi::Record)]
+pub struct ImportProgress {
+    pub saved: u32,
+    pub skipped: u32,
+    pub pending: u32,
+    pub refused: u32,
+    pub done: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DuplicateChoice {
+    Skip,
+    AddCopies,
+    Update,
+}
+
+#[derive(uniffi::Record)]
 pub struct ExportFile {
     pub name: String,
     pub bytes: Vec<u8>,
@@ -877,4 +909,12 @@ pub struct ConnectionOverflow {
     pub excess: u32,
     pub file_label: Option<String>,
     pub blocked: bool,
+}
+
+/// Shared by the label editor and all the places that show a label.
+#[derive(uniffi::Record)]
+pub struct LabelStyle {
+    pub key: String,
+    pub background: String,
+    pub foreground: String,
 }

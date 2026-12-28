@@ -2,6 +2,7 @@
 //! so that an item another client wrote is read the same way here as in the web app.
 
 pub(crate) mod export;
+pub(crate) mod import;
 
 pub(crate) struct Property<'a> {
     /// In capitals.

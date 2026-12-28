@@ -1,0 +1,18 @@
+[
+  {"label":"Small","custom":null,"key":"small","background":"#f97316","foreground":"#ffffff"},
+  {"label":"WORK","custom":" #FFAABB ","key":"work","background":"#ffaabb","foreground":"#0f172a"},
+  {"label":"﻿Work ","custom":"#abcdef","key":"work","background":"#abcdef","foreground":"#0f172a"},
+  {"label":"New 🧪","custom":"#EEE","key":"new 🧪","background":"#8b5cf6","foreground":"#ffffff"},
+  {"label":"𝒜","custom":"#000000","key":"𝒜","background":"#000000","foreground":"#ffffff"},
+  {"label":"東京","custom":null,"key":"東京","background":"#ef4444","foreground":"#ffffff"},
+  {"label":"Groß","custom":"not-a-colour","key":"groß","background":"#ef4444","foreground":"#ffffff"},
+  {"label":"İ","custom":"#123456","key":"i̇","background":"#123456","foreground":"#ffffff"},
+  {"label":"ΣΟΣ","custom":null,"key":"σος","background":"#06b6d4","foreground":"#ffffff"},
+  {"label":" ","custom":null,"key":"","background":"#10b981","foreground":"#ffffff"},
+  {"label":"A","custom":null,"key":"a","background":"#3b82f6","foreground":"#ffffff"},
+  {"label":"blue","custom":null,"key":"blue","background":"#f59e0b","foreground":"#0f172a"},
+  {"label":"teal","custom":null,"key":"teal","background":"#8b5cf6","foreground":"#ffffff"},
+  {"label":"urgent","custom":null,"key":"urgent","background":"#f97316","foreground":"#ffffff"},
+  {"label":"Weekend","custom":null,"key":"weekend","background":"#f97316","foreground":"#ffffff"},
+  {"label":"Family","custom":null,"key":"family","background":"#8b5cf6","foreground":"#ffffff"}
+]

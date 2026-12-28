@@ -19,6 +19,8 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+# Same import identifiers as the web app. Already used by rustls.
+aws-lc-rs = { version = "=1.20.0", default-features = false }
 # Photos in contacts. reqwest brings it already.
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 # Written by scripts/prepare-etebase.sh. Without its own network client, see src/transport.rs.
