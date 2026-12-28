@@ -535,7 +535,8 @@ pub(crate) mod script {
     impl Http for Script {
         fn send(&self, request: &Request) -> Reply {
             if request.url.path() == "/api/v1/hosted-caldav/sources" {
-                assert_eq!(request.calendar_header(), Some(("X-SilentSuite-Native", "1")));
+                let native = ("X-SilentSuite-Native", "1");
+                assert_eq!(request.calendar_header(), Some(native));
             } else {
                 assert_eq!(request.calendar_header(), None);
             }
