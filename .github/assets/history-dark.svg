@@ -1,12 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="184" viewBox="0 0 600 184" role="img" aria-labelledby="title">
   <title id="title">EteSync (2017), EteSync 2.0 (2020), Etebase (2020), SilentSuite (2026)</title>
   <style>
-    .names { fill: #101923 }
-    .years { fill: #04694e }
-    @media (prefers-color-scheme: dark) {
-      .names { fill: #f0f6fc }
-      .years { fill: #34d399 }
-    }
+    .names { fill: #f0f6fc }
+    .years { fill: #34d399 }
   </style>
   <!-- EteSync and Etebase share the same official mark.
        https://www.etesync.com/static/img/logo.9725d5d60ec6.svg
