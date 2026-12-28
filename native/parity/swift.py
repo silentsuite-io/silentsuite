@@ -44,14 +44,39 @@ def shadows():
 
 
 def look():
-    light, dark = (COLOURS['resolved']['emerald']['normal'][theme] for theme in ('light', 'dark'))
-    # The others are opacities for the contrast setting, which the app does not have.
+    light = COLOURS['resolved']['emerald']['normal']['light']
+    # Resolve colours separately from opacity rules.
     tokens = [key for key, value in light.items() if str(value).startswith('#')]
     palettes = {'accent': COLOURS['accent_scales']['emerald'], **COLOURS['fixed_palettes_used']}
     layout = {key: value for key, value in TOKENS['layout'].items() if isinstance(value, (int, float))}
     lines = [HEAD, '/// What the web app looks like. A colour has a value for the light theme and one for the dark one.', 'enum Look {']
-    lines += [f'    static let {name(key)} = Color(light: 0x{light[key][1:]}, dark: 0x{dark[key][1:]})' for key in tokens]
-    lines += ['', '    /// The same in both themes.', '    enum Shade {']
+    accents = list(COLOURS['resolved'])
+    lines.append(f'    static let accents = {json.dumps(accents)}')
+    lines.append('    static let swatches = [' + ', '.join(
+        "Color(0x" + COLOURS['accent_scales'][accent]['600'][1:] + ")" for accent in accents) + ']')
+
+    def colours(indent, prop, pairs):
+        if len(set(pairs)) == 1:
+            return [f'{indent}static let {prop} = Color(light: 0x{pairs[0][0]}, dark: 0x{pairs[0][1]})']
+        index = 'LocalPalette.shared.index'
+        if pairs[::2] == pairs[1::2]:
+            index, pairs = 'LocalPalette.shared.accent', pairs[::2]
+        elif pairs == pairs[:2] * len(accents):
+            index, pairs = 'LocalPalette.shared.contrast ? 1 : 0', pairs[:2]
+        entries = [f'Color(0x{day})' if day == night else f'Color(light: 0x{day}, dark: 0x{night})'
+                   for day, night in pairs]
+        return [f'{indent}@MainActor static var {prop}: Color {{ {prop}Values[{index}] }}',
+                f'{indent}private static let {prop}Values = [',
+                *[indent + '    ' + ', '.join(entries[i:i+2]) + ',' for i in range(0, len(entries), 2)],
+                indent + ']']
+
+    for key in tokens:
+        lines += colours('    ', name(key), [(preset['light'][key][1:], preset['dark'][key][1:])
+            for accent in accents for preset in (COLOURS['resolved'][accent][c] for c in ('normal', 'more'))])
+    lines += ['', '    enum Shade {']
+    for shade in palettes.pop('accent'):
+        lines += colours('        ', 'accent' + shade, [(COLOURS['accent_scales'][accent][shade][1:],) * 2
+            for accent in accents for _ in range(2)])
     for palette, shades in palettes.items():
         # Black and white have names in SwiftUI.
         if 'DEFAULT' not in shades:

@@ -55,7 +55,7 @@ extension AppModel {
 enum GridLook {
     static let frame = Color(0xc4c7c5)
     static let day = Color(0x79747e)
-    static let today = Look.primaryStrong
+    @MainActor static var today: Color { Look.primaryStrong }
 }
 
 extension DayEvent {

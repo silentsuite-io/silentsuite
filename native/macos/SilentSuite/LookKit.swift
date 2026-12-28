@@ -212,3 +212,62 @@ final class KeyUse {
         }
     }
 }
+
+/// Shared by the main window, editors and reminder settings. Never changes collection colours.
+@MainActor @Observable
+final class LocalPalette {
+    static let shared = LocalPalette()
+    @ObservationIgnored private var settings: UserDefaults?
+    private(set) var accent = 0
+    var contrast = false {
+        didSet { settings?.set(contrast, forKey: "moreContrast") }
+    }
+
+    // The generator emits the normal and higher contrast pair for each accent.
+    var index: Int { accent * 2 + (contrast ? 1 : 0) }
+
+    func load(_ defaults: UserDefaults) {
+        settings = defaults
+        accent = Look.accents.firstIndex(of: defaults.string(forKey: "accent") ?? "") ?? 0
+        contrast = defaults.bool(forKey: "moreContrast")
+    }
+
+    func choose(_ next: Int) {
+        accent = next
+        settings?.set(Look.accents[next], forKey: "accent")
+    }
+}
+
+struct LocalColours: View {
+    @Bindable private var palette = LocalPalette.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Increase contrast", isOn: $palette.contrast)
+                .toggleStyle(WebCheckbox(box: 20))
+                .accessibilityIdentifier("moreContrast")
+            Text("Stronger text, borders and focus outlines.").paragraph(.sm).foregroundStyle(Look.muted)
+            Text("Accent colour").paragraph(.sm, .medium)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), alignment: .leading)], spacing: 4) {
+                ForEach(Look.accents.indices, id: \.self) { i in
+                    let name = i == 0 ? "Emerald (original)" : Look.accents[i].capitalized
+                    Button { palette.choose(i) } label: {
+                        HStack(spacing: 12) {
+                            Circle().strokeBorder(palette.accent == i ? Look.focusRing : Look.muted)
+                                .overlay { if palette.accent == i { Circle().fill(Look.focusRing).padding(3) } }
+                                .frame(width: 16, height: 16)
+                            Circle().fill(Look.swatches[i]).frame(width: 20, height: 20)
+                            Text(name).line(.sm)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(.rect).focusMark()
+                    }
+                    .buttonStyle(Bare())
+                    .accessibilityLabel(Text(name))
+                    .accessibilityIdentifier("accent-" + Look.accents[i])
+                    .accessibilityAddTraits(palette.accent == i ? .isSelected : [])
+                }
+            }
+        }
+    }
+}

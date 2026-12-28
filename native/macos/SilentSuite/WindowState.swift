@@ -134,6 +134,7 @@ final class WindowState {
 
     /// What the user chose before. Without a choice the sidebar is open where there is room for it.
     func readChoices(_ settings: UserDefaults, width: CGFloat) {
+        LocalPalette.shared.load(settings)
         area = settings.string(forKey: Self.areaKey).flatMap(WindowArea.init(rawValue:)) ?? .calendar
         language = settings.string(forKey: "appLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .en
         preferences = settings

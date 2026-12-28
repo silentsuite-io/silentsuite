@@ -4,46 +4,249 @@ import SwiftUI
 
 /// What the web app looks like. A colour has a value for the light theme and one for the dark one.
 enum Look {
+    static let accents = ["emerald", "cyan", "blue", "violet", "pink", "graphite"]
+    static let swatches = [Color(0x059669), Color(0x0391a8), Color(0x4d81e3), Color(0x9171dd), Color(0xd15a8f), Color(0x7a8493)]
     static let background = Color(light: 0xfcfdff, dark: 0x0a1018)
     static let surface = Color(light: 0xf3f5f9, dark: 0x111b27)
-    static let foreground = Color(light: 0x111b27, dark: 0xd9dfe8)
-    static let muted = Color(light: 0x475569, dark: 0xa3b3c9)
-    static let border = Color(light: 0xc8d2de, dark: 0x253549)
-    static let primary = Color(light: 0x10b981, dark: 0x34d399)
-    static let primaryHover = Color(light: 0x059669, dark: 0x10b981)
-    static let focusRing = Color(light: 0x059669, dark: 0x34d399)
-    static let primaryText = Color(light: 0x047857, dark: 0x34d399)
-    static let primaryStrong = Color(light: 0x047857, dark: 0x047857)
-    static let primaryStrongHover = Color(light: 0x065f46, dark: 0x065f46)
-    static let dangerText = Color(light: 0xb91c1c, dark: 0xf87171)
+    @MainActor static var foreground: Color { foregroundValues[LocalPalette.shared.contrast ? 1 : 0] }
+    private static let foregroundValues = [
+        Color(light: 0x111b27, dark: 0xd9dfe8), Color(light: 0x000000, dark: 0xffffff),
+    ]
+    @MainActor static var muted: Color { mutedValues[LocalPalette.shared.contrast ? 1 : 0] }
+    private static let mutedValues = [
+        Color(light: 0x475569, dark: 0xa3b3c9), Color(light: 0x334155, dark: 0xe2e8f0),
+    ]
+    @MainActor static var border: Color { borderValues[LocalPalette.shared.contrast ? 1 : 0] }
+    private static let borderValues = [
+        Color(light: 0xc8d2de, dark: 0x253549), Color(0x64748b),
+    ]
+    @MainActor static var primary: Color { primaryValues[LocalPalette.shared.accent] }
+    private static let primaryValues = [
+        Color(light: 0x10b981, dark: 0x34d399), Color(light: 0x03b2d0, dark: 0x07ccee),
+        Color(light: 0x70a2ff, dark: 0x97bbfe), Color(light: 0xaf91ff, dark: 0xc3afff),
+        Color(light: 0xfe73af, dark: 0xff9dc4), Color(light: 0x98a3b2, dark: 0xb1bccb),
+    ]
+    @MainActor static var primaryHover: Color { primaryHoverValues[LocalPalette.shared.accent] }
+    private static let primaryHoverValues = [
+        Color(light: 0x059669, dark: 0x10b981), Color(light: 0x0391a8, dark: 0x03b2d0),
+        Color(light: 0x4d81e3, dark: 0x70a2ff), Color(light: 0x9171dd, dark: 0xaf91ff),
+        Color(light: 0xd15a8f, dark: 0xfe73af), Color(light: 0x7a8493, dark: 0x98a3b2),
+    ]
+    @MainActor static var focusRing: Color { focusRingValues[LocalPalette.shared.index] }
+    private static let focusRingValues = [
+        Color(light: 0x059669, dark: 0x34d399), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var primaryText: Color { primaryTextValues[LocalPalette.shared.index] }
+    private static let primaryTextValues = [
+        Color(light: 0x047857, dark: 0x34d399), Color(light: 0x065f46, dark: 0x6ee7b7),
+        Color(light: 0x035c6b, dark: 0x07ccee), Color(light: 0x035c6b, dark: 0x5de1ff),
+        Color(light: 0x315290, dark: 0x97bbfe), Color(light: 0x315290, dark: 0xbad2fe),
+        Color(light: 0x5b478c, dark: 0xc3afff), Color(light: 0x5b478c, dark: 0xd6caff),
+        Color(light: 0x85395a, dark: 0xff9dc4), Color(light: 0x85395a, dark: 0xffc0d7),
+        Color(light: 0x4a5461, dark: 0xb1bccb), Color(light: 0x4a5461, dark: 0xc7d3e2),
+    ]
+    @MainActor static var primaryStrong: Color { primaryStrongValues[LocalPalette.shared.accent] }
+    private static let primaryStrongValues = [
+        Color(0x047857), Color(0x037387),
+        Color(0x3b66ba), Color(0x7458b4),
+        Color(0xaa4672), Color(0x606a78),
+    ]
+    @MainActor static var primaryStrongHover: Color { primaryStrongHoverValues[LocalPalette.shared.accent] }
+    private static let primaryStrongHoverValues = [
+        Color(0x065f46), Color(0x035c6b),
+        Color(0x315290), Color(0x5b478c),
+        Color(0x85395a), Color(0x4a5461),
+    ]
+    @MainActor static var dangerText: Color { dangerTextValues[LocalPalette.shared.contrast ? 1 : 0] }
+    private static let dangerTextValues = [
+        Color(light: 0xb91c1c, dark: 0xf87171), Color(light: 0x991b1b, dark: 0xfca5a5),
+    ]
     static let success = Color(light: 0x10b981, dark: 0x34d399)
-    static let successText = Color(light: 0x047857, dark: 0x34d399)
-    static let accentLine300 = Color(light: 0x6ee7b7, dark: 0x6ee7b7)
-    static let accentLine400 = Color(light: 0x34d399, dark: 0x34d399)
-    static let accentLine500 = Color(light: 0x10b981, dark: 0x10b981)
-    static let accentLine600 = Color(light: 0x059669, dark: 0x059669)
-    static let accentLine700 = Color(light: 0x047857, dark: 0x047857)
-    static let accentSolid = Color(light: 0x10b981, dark: 0x10b981)
-    static let accentSolidHover = Color(light: 0x059669, dark: 0x059669)
-    static let accentText700 = Color(light: 0x047857, dark: 0x047857)
-    static let accentLinkHover = Color(light: 0x6ee7b7, dark: 0x6ee7b7)
-    static let accentTealText400 = Color(light: 0x34d399, dark: 0x34d399)
-    static let accentTealText500 = Color(light: 0x10b981, dark: 0x10b981)
-    static let accentTealText600 = Color(light: 0x059669, dark: 0x059669)
+    @MainActor static var successText: Color { successTextValues[LocalPalette.shared.contrast ? 1 : 0] }
+    private static let successTextValues = [
+        Color(light: 0x047857, dark: 0x34d399), Color(light: 0x065f46, dark: 0x6ee7b7),
+    ]
+    @MainActor static var accentLine300: Color { accentLine300Values[LocalPalette.shared.index] }
+    private static let accentLine300Values = [
+        Color(0x6ee7b7), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentLine400: Color { accentLine400Values[LocalPalette.shared.index] }
+    private static let accentLine400Values = [
+        Color(0x34d399), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentLine500: Color { accentLine500Values[LocalPalette.shared.index] }
+    private static let accentLine500Values = [
+        Color(0x10b981), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentLine600: Color { accentLine600Values[LocalPalette.shared.index] }
+    private static let accentLine600Values = [
+        Color(0x059669), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentLine700: Color { accentLine700Values[LocalPalette.shared.index] }
+    private static let accentLine700Values = [
+        Color(0x047857), Color(light: 0x047857, dark: 0x6ee7b7),
+        Color(light: 0x0391a8, dark: 0x07ccee), Color(light: 0x037387, dark: 0x5de1ff),
+        Color(light: 0x4d81e3, dark: 0x97bbfe), Color(light: 0x3b66ba, dark: 0xbad2fe),
+        Color(light: 0x9171dd, dark: 0xc3afff), Color(light: 0x7458b4, dark: 0xd6caff),
+        Color(light: 0xd15a8f, dark: 0xff9dc4), Color(light: 0xaa4672, dark: 0xffc0d7),
+        Color(light: 0x7a8493, dark: 0xb1bccb), Color(light: 0x606a78, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentSolid: Color { accentSolidValues[LocalPalette.shared.index] }
+    private static let accentSolidValues = [
+        Color(0x10b981), Color(0x047857),
+        Color(0x037387), Color(0x037387),
+        Color(0x3b66ba), Color(0x3b66ba),
+        Color(0x7458b4), Color(0x7458b4),
+        Color(0xaa4672), Color(0xaa4672),
+        Color(0x606a78), Color(0x606a78),
+    ]
+    @MainActor static var accentSolidHover: Color { accentSolidHoverValues[LocalPalette.shared.index] }
+    private static let accentSolidHoverValues = [
+        Color(0x059669), Color(0x065f46),
+        Color(0x035c6b), Color(0x035c6b),
+        Color(0x315290), Color(0x315290),
+        Color(0x5b478c), Color(0x5b478c),
+        Color(0x85395a), Color(0x85395a),
+        Color(0x4a5461), Color(0x4a5461),
+    ]
+    @MainActor static var accentText700: Color { accentText700Values[LocalPalette.shared.index] }
+    private static let accentText700Values = [
+        Color(0x047857), Color(light: 0x064e3b, dark: 0x047857),
+        Color(light: 0x014b59, dark: 0x037387), Color(light: 0x014b59, dark: 0x037387),
+        Color(light: 0x294375, dark: 0x3b66ba), Color(light: 0x294375, dark: 0x3b66ba),
+        Color(light: 0x4a3b71, dark: 0x7458b4), Color(light: 0x4a3b71, dark: 0x7458b4),
+        Color(light: 0x6c314a, dark: 0xaa4672), Color(light: 0x6c314a, dark: 0xaa4672),
+        Color(light: 0x3b4552, dark: 0x606a78), Color(light: 0x3b4552, dark: 0x606a78),
+    ]
+    @MainActor static var accentLinkHover: Color { accentLinkHoverValues[LocalPalette.shared.index] }
+    private static let accentLinkHoverValues = [
+        Color(0x6ee7b7), Color(light: 0x064e3b, dark: 0x6ee7b7),
+        Color(light: 0x014b59, dark: 0x5de1ff), Color(light: 0x014b59, dark: 0x5de1ff),
+        Color(light: 0x294375, dark: 0xbad2fe), Color(light: 0x294375, dark: 0xbad2fe),
+        Color(light: 0x4a3b71, dark: 0xd6caff), Color(light: 0x4a3b71, dark: 0xd6caff),
+        Color(light: 0x6c314a, dark: 0xffc0d7), Color(light: 0x6c314a, dark: 0xffc0d7),
+        Color(light: 0x3b4552, dark: 0xc7d3e2), Color(light: 0x3b4552, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentTealText400: Color { accentTealText400Values[LocalPalette.shared.index] }
+    private static let accentTealText400Values = [
+        Color(0x34d399), Color(light: 0x065f46, dark: 0x6ee7b7),
+        Color(light: 0x035c6b, dark: 0x07ccee), Color(light: 0x035c6b, dark: 0x5de1ff),
+        Color(light: 0x315290, dark: 0x97bbfe), Color(light: 0x315290, dark: 0xbad2fe),
+        Color(light: 0x5b478c, dark: 0xc3afff), Color(light: 0x5b478c, dark: 0xd6caff),
+        Color(light: 0x85395a, dark: 0xff9dc4), Color(light: 0x85395a, dark: 0xffc0d7),
+        Color(light: 0x4a5461, dark: 0xb1bccb), Color(light: 0x4a5461, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentTealText500: Color { accentTealText500Values[LocalPalette.shared.index] }
+    private static let accentTealText500Values = [
+        Color(0x10b981), Color(light: 0x065f46, dark: 0x6ee7b7),
+        Color(light: 0x035c6b, dark: 0x07ccee), Color(light: 0x035c6b, dark: 0x5de1ff),
+        Color(light: 0x315290, dark: 0x97bbfe), Color(light: 0x315290, dark: 0xbad2fe),
+        Color(light: 0x5b478c, dark: 0xc3afff), Color(light: 0x5b478c, dark: 0xd6caff),
+        Color(light: 0x85395a, dark: 0xff9dc4), Color(light: 0x85395a, dark: 0xffc0d7),
+        Color(light: 0x4a5461, dark: 0xb1bccb), Color(light: 0x4a5461, dark: 0xc7d3e2),
+    ]
+    @MainActor static var accentTealText600: Color { accentTealText600Values[LocalPalette.shared.index] }
+    private static let accentTealText600Values = [
+        Color(0x059669), Color(light: 0x065f46, dark: 0x6ee7b7),
+        Color(light: 0x035c6b, dark: 0x07ccee), Color(light: 0x035c6b, dark: 0x5de1ff),
+        Color(light: 0x315290, dark: 0x97bbfe), Color(light: 0x315290, dark: 0xbad2fe),
+        Color(light: 0x5b478c, dark: 0xc3afff), Color(light: 0x5b478c, dark: 0xd6caff),
+        Color(light: 0x85395a, dark: 0xff9dc4), Color(light: 0x85395a, dark: 0xffc0d7),
+        Color(light: 0x4a5461, dark: 0xb1bccb), Color(light: 0x4a5461, dark: 0xc7d3e2),
+    ]
 
-    /// The same in both themes.
     enum Shade {
-        static let accent50 = Color(0xecfdf5)
-        static let accent100 = Color(0xd1fae5)
-        static let accent200 = Color(0xa7f3d0)
-        static let accent300 = Color(0x6ee7b7)
-        static let accent400 = Color(0x34d399)
-        static let accent500 = Color(0x10b981)
-        static let accent600 = Color(0x059669)
-        static let accent700 = Color(0x047857)
-        static let accent800 = Color(0x065f46)
-        static let accent900 = Color(0x064e3b)
-        static let accent950 = Color(0x022c22)
+        @MainActor static var accent50: Color { accent50Values[LocalPalette.shared.accent] }
+        private static let accent50Values = [
+            Color(0xecfdf5), Color(0xeffbff),
+            Color(0xf6faff), Color(0xfaf8fe),
+            Color(0xfff7f9), Color(0xf6f9ff),
+        ]
+        @MainActor static var accent100: Color { accent100Values[LocalPalette.shared.accent] }
+        private static let accent100Values = [
+            Color(0xd1fae5), Color(0xd7f7ff),
+            Color(0xe9f1ff), Color(0xf2efff),
+            Color(0xffecf2), Color(0xe7f2ff),
+        ]
+        @MainActor static var accent200: Color { accent200Values[LocalPalette.shared.accent] }
+        private static let accent200Values = [
+            Color(0xa7f3d0), Color(0xa9eeff),
+            Color(0xd6e4fe), Color(0xe6dfff),
+            Color(0xffd9e6), Color(0xd8e5f4),
+        ]
+        @MainActor static var accent300: Color { accent300Values[LocalPalette.shared.accent] }
+        private static let accent300Values = [
+            Color(0x6ee7b7), Color(0x5de1ff),
+            Color(0xbad2fe), Color(0xd6caff),
+            Color(0xffc0d7), Color(0xc7d3e2),
+        ]
+        @MainActor static var accent400: Color { accent400Values[LocalPalette.shared.accent] }
+        private static let accent400Values = [
+            Color(0x34d399), Color(0x07ccee),
+            Color(0x97bbfe), Color(0xc3afff),
+            Color(0xff9dc4), Color(0xb1bccb),
+        ]
+        @MainActor static var accent500: Color { accent500Values[LocalPalette.shared.accent] }
+        private static let accent500Values = [
+            Color(0x10b981), Color(0x03b2d0),
+            Color(0x70a2ff), Color(0xaf91ff),
+            Color(0xfe73af), Color(0x98a3b2),
+        ]
+        @MainActor static var accent600: Color { accent600Values[LocalPalette.shared.accent] }
+        private static let accent600Values = [
+            Color(0x059669), Color(0x0391a8),
+            Color(0x4d81e3), Color(0x9171dd),
+            Color(0xd15a8f), Color(0x7a8493),
+        ]
+        @MainActor static var accent700: Color { accent700Values[LocalPalette.shared.accent] }
+        private static let accent700Values = [
+            Color(0x047857), Color(0x037387),
+            Color(0x3b66ba), Color(0x7458b4),
+            Color(0xaa4672), Color(0x606a78),
+        ]
+        @MainActor static var accent800: Color { accent800Values[LocalPalette.shared.accent] }
+        private static let accent800Values = [
+            Color(0x065f46), Color(0x035c6b),
+            Color(0x315290), Color(0x5b478c),
+            Color(0x85395a), Color(0x4a5461),
+        ]
+        @MainActor static var accent900: Color { accent900Values[LocalPalette.shared.accent] }
+        private static let accent900Values = [
+            Color(0x064e3b), Color(0x014b59),
+            Color(0x294375), Color(0x4a3b71),
+            Color(0x6c314a), Color(0x3b4552),
+        ]
+        @MainActor static var accent950: Color { accent950Values[LocalPalette.shared.accent] }
+        private static let accent950Values = [
+            Color(0x022c22), Color(0x012a33),
+            Color(0x162543), Color(0x2a2141),
+            Color(0x3e1a29), Color(0x1e2732),
+        ]
         static let slate100 = Color(0xf1f5f9)
         static let slate400 = Color(0x94a3b8)
         static let slate500 = Color(0x64748b)
