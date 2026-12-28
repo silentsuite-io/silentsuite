@@ -133,6 +133,16 @@ sign_in() {
     $UI dump "$x"; ids="$($UI ids "$x")"
     if grep -qx sync_now <<<"$ids"; then log "$phase: dashboard reached"; shot "$phase-dashboard"; return 0; fi
     if grep -qx permission_allow_button <<<"$ids"; then $UI tap "$x" id:permission_allow_button; sleep 2; continue; fi
+    # The web sign-in opens by itself where it can run. Its server form (#server) hands the URL to the native form.
+    if grep -qx server <<<"$ids"; then
+      $UI tap "$x" id:server; adb shell input text "$SERVER_URL"
+      hide_keyboard; $UI dump "$x"
+      $UI tap "$x" "text:continue"; sleep 3; continue
+    fi
+    if grep -qx email <<<"$ids"; then
+      $UI tap "$x" "text:own server" || adb shell input swipe 160 420 160 120 300
+      sleep 2; continue
+    fi
     if grep -qx account_choice_sign_in <<<"$ids"; then
       # The form with the server field is a separate button, below the fold here, where Sign in opens the web app.
       adb shell input swipe 160 420 160 120 300; sleep 1; $UI dump "$x"
@@ -150,7 +160,9 @@ sign_in() {
         $UI tap "$x" id:show_advanced >/dev/null 2>&1 && { sleep 1; continue; }
         adb shell input swipe 160 420 160 120 300; sleep 1
       done
-      $UI tap "$x" id:custom_server && adb shell input text "$SERVER_URL"
+      # Filled in already when the web sign-in handed the server over.
+      $UI has-text "$x" custom_server "$SERVER_URL" ||
+        { $UI tap "$x" id:custom_server && adb shell input text "$SERVER_URL"; }
       hide_keyboard; $UI dump "$x"
       shot "$phase-credentials"; cp "$x" "$OUT/$phase-credentials.xml"
       # Never sign in anywhere but the CI server: no tap unless the field holds its URL.

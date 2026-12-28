@@ -276,6 +276,7 @@
   "Login": {
     "forgotPassword": "Password dimenticata?",
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",
+    "setupExists": "Questo account è già su questo telefono.",
     "setupSignInFailed": "Accesso non riuscito.",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
     "invalidEmail": "Inserisci un indirizzo email valido.",
@@ -299,6 +300,11 @@
     "advanced": "Impostazioni avanzate",
     "server": "URL del server",
     "serverHint": "Lascia vuoto per usare il server predefinito silentsuite.io. Se gestisci un server, inserisci il suo URL.",
+    "ownServer": "Server personale",
+    "invalidServer": "Inserisci un URL del server valido.",
+    "next": "Continua",
+    "back": "Indietro",
+    "signupFailed": "Impossibile aprire la registrazione. Riprova.",
     "signupHint": "Non hai un account?",
     "signup": "Registrati"
   },
@@ -1996,6 +2002,8 @@
     "footer": "Puoi cambiare la scelta più tardi nelle Impostazioni.",
     "failed": "Impossibile salvare. Riprova.",
     "back": "Indietro",
+    "access": "Android chiederà ora l’accesso. Le altre app con questo accesso possono leggere questi dati.",
+    "how": "Come funziona",
     "progress": "Avanzamento della configurazione",
     "continue": "Continua",
     "info": {

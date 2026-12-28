@@ -13,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
+import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import io.silentsuite.sync.R
@@ -50,6 +51,8 @@ class AccountChoiceFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        // The web sign-in opens over this screen, which must not flash up before or after it.
+        view?.isInvisible = (activity as? LoginActivity)?.usesWebSignIn() == true
         // Where the web sign-in cannot run, Sign in itself opens the native form.
         nativeButton?.isVisible = WebSignInActivity.entryAllowed()
         refreshHostedSignupAdmission()

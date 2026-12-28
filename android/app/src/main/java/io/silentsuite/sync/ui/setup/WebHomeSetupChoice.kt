@@ -2,6 +2,7 @@
 
 package io.silentsuite.sync.ui.setup
 
+import android.accounts.Account
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,16 +10,18 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebAppActivity.SetupOutcome
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebHome
+import io.silentsuite.sync.utils.TaskProviderHandling
 
 /**
  * Before Android is configured, a row that chose web home picks where each type lives on the
  * bundled /setup/ page. Configuration waits while [WebHome.setupPending] holds, so nothing reaches
- * the phone without that choice or the explicit "Keep Android home" in [ask].
+ * the phone without that choice or the explicit recommended setup in [ask].
  * The page opens by itself at most once per screen; every later attempt is the person's Try again.
  */
 internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) {
@@ -99,18 +102,20 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
 
     private fun ask(row: ExactAccountIdentity) {
         asking = true
-        val notice = activity.getString(R.string.web_home_setup_keep_android_notice)
+        // A build without web home cannot recover; Keep Android home is the way on.
+        val webHome = WebCalendar.get().canOpenInBuild()
+        val notice = activity.getString(
+            if (webHome) R.string.web_home_setup_recommended_notice else R.string.web_home_setup_keep_android_notice)
         val builder = MaterialAlertDialogBuilder(activity)
             .setMessage(if (failed) activity.getString(R.string.web_home_setup_page_failed) + "\n\n" + notice else notice)
-            .setNegativeButton(R.string.web_home_keep_android) { _, _ ->
-                if (WebHome.setChoice(activity, row, enabled = false)) {
+            .setNegativeButton(if (webHome) R.string.web_home_setup_recommended else R.string.web_home_keep_android) { _, _ ->
+                if (if (webHome) saveRecommended(row) else WebHome.setChoice(activity, row, enabled = false)) {
                     asking = false
                     failed = false
                 } else Toast.makeText(activity, R.string.web_home_choice_failed, Toast.LENGTH_LONG).show()
             }
             .setCancelable(false)
-        // A build without web home cannot recover; Keep Android home is the way on.
-        if (WebCalendar.get().canOpenInBuild()) builder.setPositiveButton(R.string.dashboard_retry_sync) { _, _ ->
+        if (webHome) builder.setPositiveButton(R.string.dashboard_retry_sync) { _, _ ->
             repair(row)
             if (WebHome.canOpenSetup(row)) open(row) else failed = true
         }
@@ -121,6 +126,15 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
             }
         }
     }
+
+    /** What the page preselects, for when it cannot open. Web home, or its recovery screen, follows. */
+    private fun saveRecommended(row: ExactAccountIdentity): Boolean = runCatching {
+        val modes = SystemSyncPolicy.setupModes(
+            SystemSyncPolicy.Type.entries.associateWith { SystemSyncPolicy.Mode.ANDROID_ONLY },
+            taskApp = TaskProviderHandling.wantedForSyncPolicy(activity) != null)
+        WebHome.setupPending(activity, row) == true && SystemSyncPolicy(activity.applicationContext)
+            .saveSetupModes(Account(row.name, row.type), row.creationId, modes) == SystemSyncPolicy.Result.APPLIED
+    }.getOrDefault(false)
 
     fun close() {
         dialog?.setOnDismissListener(null)

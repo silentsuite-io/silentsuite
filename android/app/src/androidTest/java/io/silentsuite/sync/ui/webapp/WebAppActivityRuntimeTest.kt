@@ -192,12 +192,15 @@ class WebAppActivityRuntimeTest {
         previousNotesToggleEffect = NativeSyncSettings.notesToggleEffectOverride
         NativeSyncSettings.notesToggleEffectOverride = { _, _, _, _ -> }
         WebAppActivity.assetsOverride = instrumentation.context.assets
+        // Account entry shows its native choice, whatever this device's WebView can do.
+        WebSignInActivity.entryAllowedForTesting = false
     }
 
     @After
     fun tearDown() {
         NativeSyncSettings.notesToggleEffectOverride = previousNotesToggleEffect
         WebHomeGateOverride.forceOff = false
+        WebSignInActivity.entryAllowedForTesting = null
         WebAppActivity.requestObserverForTesting = null
         WebSettingsActions.beforeAccountReadForTesting = null
         WebSettingsActions.notesClockForTesting = null
@@ -2828,11 +2831,12 @@ class WebAppActivityRuntimeTest {
             assertNothingConfigured(f)
             assertEquals(2, f.monitor.hits)
 
-            // The explicit, explained legacy route is the only way on without the page.
-            onView(withText(R.string.web_home_keep_android)).inRoot(isDialog()).perform(click())
-            await("legacy configuration after Keep Android home") { true.takeIf { f.calls.get() > 0 } }
-            assertEquals(false, WebHome.choice(context, f.row))
-            assertFalse(SystemSyncPolicy(context).hasManagedModes(f.account))
+            // The explicit, explained recommended setup is the only way on without the page.
+            onView(withText(R.string.web_home_setup_recommended)).inRoot(isDialog()).perform(click())
+            val snapshot = await("configuration after the recommended setup") { f.configured.get() }
+            assertEquals(SystemSyncPolicy.Mode.ANDROID_ONLY, snapshot.types.getValue(SystemSyncPolicy.Type.CALENDAR).mode)
+            assertEquals(SystemSyncPolicy.Mode.ANDROID_ONLY, snapshot.types.getValue(SystemSyncPolicy.Type.CONTACTS).mode)
+            assertEquals(true, WebHome.choice(context, f.row))
         }
     }
 
@@ -2851,7 +2855,7 @@ class WebAppActivityRuntimeTest {
     fun aBuildWithoutWebHomeOffersOnlyKeepAndroidHome() = firstOpenSetup("setup-build") { f ->
         WebHomeGateOverride.forceOff = true
         ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
-            assertSetupDialog(failed = true)
+            assertSetupDialog(failed = true, R.string.web_home_setup_keep_android_notice)
             onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).check(doesNotExist())
             assertEquals(0, f.monitor.hits)
             assertNothingConfigured(f)
@@ -2925,8 +2929,8 @@ class WebAppActivityRuntimeTest {
         assertFalse(SystemSyncPolicy(context).hasManagedModes(f.account))
     }
 
-    private fun assertSetupDialog(failed: Boolean) {
-        val notice = context.getString(R.string.web_home_setup_keep_android_notice)
+    private fun assertSetupDialog(failed: Boolean, noticeId: Int = R.string.web_home_setup_recommended_notice) {
+        val notice = context.getString(noticeId)
         val message = if (failed) context.getString(R.string.web_home_setup_page_failed) + "\n\n" + notice else notice
         onView(withText(message)).inRoot(isDialog()).check(matches(isDisplayed()))
     }

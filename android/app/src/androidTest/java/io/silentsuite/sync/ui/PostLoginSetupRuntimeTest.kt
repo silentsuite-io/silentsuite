@@ -36,6 +36,7 @@ import io.silentsuite.sync.ui.setup.PostLoginStartupOutcome
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.StartupDiagnosticReport
 import io.silentsuite.sync.ui.setup.StartupDiagnosticReportDialog
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import io.silentsuite.sync.utils.AndroidCompat
 import io.silentsuite.sync.utils.NotificationUtils
 import at.bitfire.ical4android.TaskProvider
@@ -48,6 +49,10 @@ import java.lang.reflect.Modifier
 
 @RunWith(AndroidJUnit4::class)
 class PostLoginSetupRuntimeTest {
+    /** The device's WebView must not decide which sign-in a test gets. */
+    @org.junit.Before fun useNativeSignIn() { WebSignInActivity.entryAllowedForTesting = false }
+    @org.junit.After fun restoreSignIn() { WebSignInActivity.entryAllowedForTesting = null }
+
     @Test fun accountCreatedSyncConfigurationEnablesCoreAuthoritiesWithoutRecovery() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext; val manager=AccountManager.get(context)
         val account=Account("sync-${System.nanoTime()}@example.invalid",App.accountType); val id="sync-generation"

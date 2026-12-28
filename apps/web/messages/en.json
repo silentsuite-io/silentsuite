@@ -276,6 +276,7 @@
   "Login": {
     "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",
+    "setupExists": "This account is already on this phone.",
     "setupSignInFailed": "Sign-in failed.",
     "setupStaysSignedIn": "This device stays signed in.",
     "invalidEmail": "Please enter a valid email address",
@@ -299,6 +300,11 @@
     "advanced": "Advanced Settings",
     "server": "Server URL",
     "serverHint": "Leave empty to use the default silentsuite.io server. Self-hosters: enter your own server URL.",
+    "ownServer": "Own server",
+    "invalidServer": "Enter a valid server URL.",
+    "next": "Continue",
+    "back": "Back",
+    "signupFailed": "Could not open sign-up. Try again.",
     "signupHint": "Don't have an account?",
     "signup": "Sign up"
   },
@@ -1996,6 +2002,8 @@
     "footer": "You can change this later in Settings.",
     "failed": "Could not save. Try again.",
     "back": "Back",
+    "access": "Android asks for access next. Other apps with that access can read these entries.",
+    "how": "How it works",
     "progress": "Setup progress",
     "continue": "Continue",
     "info": {

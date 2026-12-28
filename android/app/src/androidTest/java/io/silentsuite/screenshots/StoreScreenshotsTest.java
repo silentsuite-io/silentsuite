@@ -143,16 +143,16 @@ public class StoreScreenshotsTest {
         Context targetContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Intent intent = new Intent(targetContext, io.silentsuite.sync.ui.setup.LoginActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        targetContext.startActivity(intent);
-        device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), LAUNCH_TIMEOUT);
-        SystemClock.sleep(2000);
-        UiObject2 signIn = device.findObject(By.res(PACKAGE, "account_choice_sign_in"));
-        if (signIn == null) {
-            throw new AssertionError("Account-choice Sign in action was not available");
-        }
-        // These captures show the native form, also where Sign in would open the web app.
+        // These captures show the native form, also where account entry would open the web app.
         io.silentsuite.sync.ui.webapp.WebHomeGateOverride.INSTANCE.setForceOff(true);
         try {
+            targetContext.startActivity(intent);
+            device.wait(Until.hasObject(By.pkg(PACKAGE).depth(0)), LAUNCH_TIMEOUT);
+            SystemClock.sleep(2000);
+            UiObject2 signIn = device.findObject(By.res(PACKAGE, "account_choice_sign_in"));
+            if (signIn == null) {
+                throw new AssertionError("Account-choice Sign in action was not available");
+            }
             signIn.click();
             device.wait(Until.hasObject(By.res(PACKAGE, "user_name")), LAUNCH_TIMEOUT);
         } finally {

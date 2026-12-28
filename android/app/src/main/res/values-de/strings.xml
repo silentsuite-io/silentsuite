@@ -518,6 +518,7 @@
     <string name="post_login_stage_prepare">Android-Apps</string>
     <string name="post_login_stage_ready">Bereit</string>
     <string name="post_login_stepper_description">Einrichtungsfortschritt, Schritt %1$d von 3, %2$s</string>
+    <string name="post_login_web_progress">Einrichtung läuft…</string>
     <string name="post_login_creating_title">Diese Einrichtung reparieren</string>
     <string name="post_login_creating_body">Die Kontoerstellung wurde unterbrochen, bevor die Einrichtung abgeschlossen war. Entferne dieses unvollständige Konto und melde dich erneut an.</string>
     <string name="post_login_account_created_title">Android-Synchronisierung wird vorbereitet…</string>
@@ -1146,6 +1147,8 @@
     <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
     <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
     <string name="sync_items_pending">Ausstehende Einträge: %1$d. Die Synchronisierung versucht es erneut.</string>
+    <string name="web_home_setup_recommended">Empfohlene Einrichtung verwenden</string>
+    <string name="web_home_setup_recommended_notice">Kalender, Kontakte und Aufgaben werden mit diesem Handy synchronisiert. Andere berechtigte Apps können Kopien auf dem Handy lesen.</string>
     <string name="web_home_setup_page_failed">Die Einrichtungsseite konnte nicht geöffnet werden.</string>
     <string name="web_home_setup_keep_android_notice">Mit der Android-Startansicht werden Kalender, Kontakte und Aufgaben mit diesem Handy synchronisiert. Andere berechtigte Apps können Kopien auf dem Handy lesen.</string>
     <!-- Faster calendar updates (experimental, self-hosted) -->

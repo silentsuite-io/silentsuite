@@ -624,6 +624,7 @@
     <string name="post_login_stage_prepare">Android apps</string>
     <string name="post_login_stage_ready">Ready</string>
     <string name="post_login_stepper_description">Setup progress, step %1$d of 3, %2$s</string>
+    <string name="post_login_web_progress">Setting up…</string>
     <string name="post_login_creating_title">Let\'s repair this setup</string>
     <string name="post_login_creating_body">Account creation was interrupted before setup finished. Remove this incomplete account and sign in again.</string>
     <string name="post_login_account_created_title">Preparing Android sync…</string>
@@ -1264,6 +1265,8 @@
     <string name="hosted_choices_read_only">Note choices are read-only. Pull down to sync. If still locked, choose your notes in the web app under Settings › Subscription, then sync again.</string>
 
     <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
+    <string name="web_home_setup_recommended">Use the recommended setup</string>
+    <string name="web_home_setup_recommended_notice">Calendars, contacts and tasks sync to this phone. Other allowed apps can read phone copies.</string>
     <string name="web_home_setup_page_failed">The setup page did not open.</string>
     <string name="web_home_setup_keep_android_notice">Keep Android home syncs calendars, contacts and tasks to this phone. Other allowed apps can read phone copies.</string>
     <!-- Faster calendar updates (experimental, self-hosted) -->

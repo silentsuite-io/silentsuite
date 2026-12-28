@@ -2,7 +2,7 @@
 
 import { ErasureStatus } from '@/app/components/erasure-status'
 import { isIOSStore } from '@/app/lib/ios-store'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -19,7 +19,8 @@ import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
-import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
+import { isMfaLoginCancelled } from '@/app/lib/mfa'
+import { adoptAndroidSession, androidSetupBridge, handOffSession, leaveSetup } from '@/app/lib/android-setup'
 
 type LoginFormData = { email: string; password: string }
 
@@ -84,6 +85,55 @@ function DesktopLoginNotice() {
           </Button>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Android sign-in to another server. Android's own form signs in there until this page can. */
+function OwnServerForm() {
+  const t = useTranslations('Login')
+  const [server, setServer] = useState('')
+  const [error, setError] = useState('')
+  const [leaving, setLeaving] = useState(false)
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const bridge = androidSetupBridge()
+    if (!bridge || leaving) return
+    const url = normalizeServerUrl(server)
+    try {
+      new URL(url)
+    } catch {
+      return setError(t('invalidServer'))
+    }
+    setError('')
+    setLeaving(true)
+    if (await leaveSetup(bridge, { op: 'server', server: url })) return
+    setLeaving(false)
+    setError(t('setupFailed'))
+  }
+  return (
+    <div className="max-w-md mx-auto space-y-6">
+      <h2 className="text-center text-xl font-semibold text-[rgb(var(--foreground))]">{t('ownServer')}</h2>
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        <div className="space-y-2">
+          <label htmlFor="server" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">{t('server')}</label>
+          <Input
+            id="server"
+            type="url"
+            autoFocus
+            autoCapitalize="none"
+            placeholder="https://sync.example.com"
+            value={server}
+            onChange={(e) => setServer(e.target.value)}
+            aria-invalid={!!error}
+            aria-describedby={error ? 'server-error' : undefined}
+            className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
+          />
+          {error && <p id="server-error" role="alert" className="text-xs text-red-400">{error}</p>}
+        </div>
+        <Button type="submit" disabled={leaving} className="w-full">{t('next')}</Button>
+        <Button type="button" variant="ghost" className="min-h-11 w-full" onClick={() => window.history.back()}>{t('back')}</Button>
+      </form>
     </div>
   )
 }
@@ -197,6 +247,29 @@ const loginSchema = z.object({
   // first is admitted, and the first attempt would read that refusal and end its own session.
   const setupInFlight = useRef(false)
 
+  // The form for another server is a history entry, so Android's Back returns from it to this one.
+  const [ownServer, setOwnServer] = useState(false)
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => setOwnServer(event.state?.ownServer === true)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+  const openOwnServer = () => {
+    window.history.pushState({ ...window.history.state, ownServer: true }, '')
+    setOwnServer(true)
+  }
+  const [signingUp, setSigningUp] = useState(false)
+  const [signupFailed, setSignupFailed] = useState(false)
+  const openSignup = async () => {
+    const setup = androidSetupBridge()
+    if (!setup || setupInFlight.current) return
+    setSignupFailed(false)
+    setSigningUp(true)
+    if (await leaveSetup(setup, { op: 'signup' })) return
+    setSigningUp(false)
+    setSignupFailed(true)
+  }
+
   const onSubmit = async (data: LoginFormData) => {
     // The Android sign-in screen: sign in once here and hand the session to the new account.
     const setup = androidSetupBridge()
@@ -213,9 +286,10 @@ const loginSchema = z.object({
           savedSession: result.savedSession,
         })
         if (outcome === 'rejected') setError('email', { message: t('setupFailed') })
-      } catch {
-        // A cancelled 2FA step or wrong password: nothing was handed over.
-        setError('password', { message: t('setupSignInFailed') })
+        if (outcome === 'exists') setError('email', { message: t('setupExists') })
+      } catch (err) {
+        // Nothing was handed over. Going back from the 2FA step is a choice, not an error.
+        if (!isMfaLoginCancelled(err)) setError('password', { message: t('setupSignInFailed') })
       } finally {
         setupInFlight.current = false
       }
@@ -249,19 +323,20 @@ const loginSchema = z.object({
   }
 
   if (isDesktopBundle && desktopAuthIssue === 'offline') return <DesktopLoginNotice />
+  if (androidSetup && ownServer) return <OwnServerForm />
 
   return (
     <div className="max-w-md mx-auto space-y-6">
       {!isAuthenticated && !isLoading && <ErasureStatus />}
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-          {isUnlock ? t('unlock') : t('welcome')}
+          {isUnlock ? t('unlock') : androidSetup ? t('login') : t('welcome')}
         </h2>
-        <p className="text-sm text-[rgb(var(--muted))]">
+        {!androidSetup && <p className="text-sm text-[rgb(var(--muted))]">
           {isUnlock
             ? t('unlockHint')
             : t('hint')}
-        </p>
+        </p>}
       </div>
 
       <form className="space-y-4" onSubmit={handleSubmit(onSubmit)}>
@@ -374,7 +449,7 @@ const loginSchema = z.object({
           </label>
         )}
 
-        <Button type="submit" disabled={isLoading || (androidSetup && isSubmitting)} className="w-full">
+        <Button type="submit" disabled={isLoading || (androidSetup && (isSubmitting || signingUp))} className="w-full">
           {isLoading ? t('loggingIn') : t('login')}
         </Button>
 
@@ -401,6 +476,19 @@ const loginSchema = z.object({
           </div>
         </details>}
       </form>
+
+      {androidSetup && (
+        <div className="space-y-2 text-center">
+          <p className="text-sm text-[rgb(var(--muted))]">{t('signupHint')}</p>
+          <Button type="button" variant="outline" className="min-h-11 w-full" disabled={isSubmitting || signingUp} onClick={() => { void openSignup() }}>
+            {t('signup')}
+          </Button>
+          {signupFailed && <p role="alert" className="text-xs text-red-400">{t('signupFailed')}</p>}
+          <Button type="button" variant="ghost" className="min-h-11 w-full" disabled={isSubmitting || signingUp} onClick={openOwnServer}>
+            {t('ownServer')}
+          </Button>
+        </div>
+      )}
 
       {!isAndroidBundle && !isIOSStore && <p className="text-center text-sm text-[rgb(var(--muted))]">
         {t('signupHint')}{' '}

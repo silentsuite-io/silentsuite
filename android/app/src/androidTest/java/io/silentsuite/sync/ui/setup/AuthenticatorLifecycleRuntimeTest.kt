@@ -24,6 +24,10 @@ import java.util.concurrent.TimeUnit
 /** Runtime policy coverage; dead binder delivery is intentionally not claimed. */
 @RunWith(AndroidJUnit4::class)
 class AuthenticatorLifecycleRuntimeTest {
+    /** The device's WebView must not decide which sign-in a test gets. */
+    @org.junit.Before fun useNativeSignIn() { WebSignInActivity.entryAllowedForTesting = false }
+    @org.junit.After fun restoreSignIn() { WebSignInActivity.entryAllowedForTesting = null }
+
     @Test fun cleanInstallBootstrapPublishesMarkerAfterReconciliation() {
         val targetContext = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = targetContext.getSharedPreferences("post_login_setup_migration", android.content.Context.MODE_PRIVATE)
@@ -55,7 +59,6 @@ class AuthenticatorLifecycleRuntimeTest {
         val delivery = Fake()
         LoginActivity.controllerFactory = { _, _ -> AuthenticatorResponseController(delivery, null) }
         // Sign in opens the native form here, also where this device could run the web sign-in.
-        WebSignInActivity.entryAllowedForTesting = false
         try {
             val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             val targetContext = instrumentation.targetContext
@@ -169,7 +172,7 @@ class AuthenticatorLifecycleRuntimeTest {
             existingGenerationRoutesToSettingsResolution(injectUnexpectedFailure = false)
             existingGenerationRoutesToSettingsResolution(injectUnexpectedFailure = true)
             assertEquals(0, delivery.results)
-        } finally { LoginActivity.controllerFactory = null; WebSignInActivity.entryAllowedForTesting = null }
+        } finally { LoginActivity.controllerFactory = null }
     }
 
     private fun creatorGenerationReplacementRoutesToSettingsResolution() {

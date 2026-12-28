@@ -8,13 +8,16 @@ class SetupContinuationPolicyTest {
         PostLoginSetupState.values().forEach { state ->
             PostLoginSetupOrchestrator.InventoryOutcome.values().forEach { outcome ->
                 SetupContinuationPolicy.Action.values().forEach { action ->
-                    val expected = state == PostLoginSetupState.PERMISSIONS && when (action) {
+                    val expected = when (action) {
                         SetupContinuationPolicy.Action.Continue,
                         SetupContinuationPolicy.Action.SkipIntegrations ->
-                            outcome == PostLoginSetupOrchestrator.InventoryOutcome.USABLE ||
-                                outcome == PostLoginSetupOrchestrator.InventoryOutcome.LIMITED
+                            state == PostLoginSetupState.PERMISSIONS &&
+                                (outcome == PostLoginSetupOrchestrator.InventoryOutcome.USABLE ||
+                                    outcome == PostLoginSetupOrchestrator.InventoryOutcome.LIMITED)
                         SetupContinuationPolicy.Action.RetryInventory ->
-                            outcome == PostLoginSetupOrchestrator.InventoryOutcome.RECOVERY
+                            (state == PostLoginSetupState.COLLECTIONS ||
+                                state == PostLoginSetupState.PERMISSIONS) &&
+                                outcome == PostLoginSetupOrchestrator.InventoryOutcome.RECOVERY
                     }
                     assertEquals(
                         "$state / $outcome / $action",

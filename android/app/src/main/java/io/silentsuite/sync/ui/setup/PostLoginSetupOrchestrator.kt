@@ -65,6 +65,10 @@ object PostLoginSetupOrchestrator {
         val permissions: Map<Integration, PermissionEvidence> = emptyMap(),
         val initialSyncRequestId: String? = null,
         val appOnlySetup: Boolean = false,
+        /** The setup page of web home already took every choice; the person has nothing left to confirm. */
+        val webSetup: Boolean = false,
+        /** Android has answered this screen's permission request, whatever the answer was. */
+        val permissionsAnswered: Boolean = false,
     )
 
     sealed class Decision {
@@ -129,7 +133,7 @@ object PostLoginSetupOrchestrator {
                 input.initialSyncRequestId?.let(Decision::DispatchInitialSync)
                     ?: Decision.PrepareInitialSyncRequestId
             PostLoginSetupState.READY ->
-                if (input.userDecision == UserDecision.DONE) {
+                if (input.webSetup || input.userDecision == UserDecision.DONE) {
                     Decision.PersistState(PostLoginSetupState.COMPLETE)
                 } else {
                     Decision.AwaitDone
@@ -165,6 +169,7 @@ object PostLoginSetupOrchestrator {
             InventoryOutcome.USABLE,
             InventoryOutcome.LIMITED -> Unit
         }
+        if (input.webSetup) return webPermissionsDecision(input)
 
         return when (input.userDecision) {
             // Continue on the welcome page already confirmed this choice. An empty
@@ -181,6 +186,24 @@ object PostLoginSetupOrchestrator {
             UserDecision.REMOVE_INCOMPLETE,
             UserDecision.OPEN_ANDROID_SETTINGS -> Decision.IgnoreUserDecision
         }
+    }
+
+    /**
+     * Android asks once and setup goes on with whatever it allows: web home shows missing access
+     * and offers it again, so a refusal is no reason to stop someone from bringing their data.
+     */
+    private fun webPermissionsDecision(input: Input): Decision {
+        val requestable = input.permissions.filterValues {
+            it == PermissionEvidence.NEWLY_ELIGIBLE ||
+                it == PermissionEvidence.UNKNOWN_AFTER_LAUNCH_WITHOUT_RESULT
+        }.keys
+        if (requestable.isNotEmpty() && !input.permissionsAnswered) {
+            return Decision.RequestPermissions(requestable)
+        }
+        return Decision.BeginInitialSync(
+            limited = input.inventory == InventoryOutcome.LIMITED ||
+                input.permissions.values.any { it != PermissionEvidence.GRANTED },
+        )
     }
 
     private fun continueWithPermissions(input: Input): Decision {

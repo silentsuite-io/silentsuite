@@ -77,6 +77,7 @@ import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.LoginFlowOwnerRegistry
 import io.silentsuite.sync.ui.setup.SetupSecretHolder
 import io.silentsuite.sync.ui.setup.SignupContinuationRegistry
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import io.silentsuite.sync.utils.AccountRowChanges
 import io.silentsuite.sync.utils.AndroidCompat
 import io.silentsuite.sync.utils.NotificationUtils
@@ -110,6 +111,10 @@ private const val ANOTHER_PROCESS = "another-process"
 
 @RunWith(AndroidJUnit4::class)
 class SettingsRuntimeTest {
+    /** The device's WebView must not decide which sign-in a test gets. */
+    @org.junit.Before fun useNativeSignIn() { WebSignInActivity.entryAllowedForTesting = false }
+    @org.junit.After fun restoreSignIn() { WebSignInActivity.entryAllowedForTesting = null }
+
     @Test
     fun languagePickerAppliesBothLanguagesAndRestoresSystemDefault() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

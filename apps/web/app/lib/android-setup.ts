@@ -16,7 +16,7 @@ interface SetupBridge {
   removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
 }
 
-export type HandoffOutcome = 'committed' | 'rejected' | 'unknown'
+export type HandoffOutcome = 'committed' | 'rejected' | 'exists' | 'unknown'
 
 export function androidSetupBridge(): SetupBridge | null {
   if (!isAndroidBundle || typeof window === 'undefined') return null
@@ -46,8 +46,8 @@ function request(bridge: SetupBridge, message: Record<string, unknown>): Promise
 }
 
 /**
- * Hands one signed-in session to Android. Only an explicit `rejected` means Android wrote
- * nothing; then this page ends the session it created. A lost or unclear answer leaves the
+ * Hands one signed-in session to Android. Only an explicit rejection means Android wrote
+ * nothing (`exists`: the phone already has this account); then this page ends the session it created. A lost or unclear answer leaves the
  * session alone, because an account may already hold it.
  */
 export async function handOffSession(
@@ -70,9 +70,21 @@ export async function handOffSession(
   if (reply?.outcome === 'committed') return 'committed'
   if (reply?.outcome === 'rejected' || reply?.error === 'invalid') {
     await endSession(input.savedSession)
-    return 'rejected'
+    return reply.reason === 'exists' ? 'exists' : 'rejected'
   }
   return 'unknown'
+}
+
+/**
+ * Leaves this screen for one Android opens instead: sign-up in the browser, or the form for another
+ * server. True once Android has taken it over and is closing this page.
+ */
+export async function leaveSetup(
+  bridge: SetupBridge,
+  target: { op: 'signup' } | { op: 'server'; server: string },
+): Promise<boolean> {
+  const reply = await request(bridge, target)
+  return reply !== null && reply.error === undefined
 }
 
 async function endSession(savedSession: string): Promise<void> {

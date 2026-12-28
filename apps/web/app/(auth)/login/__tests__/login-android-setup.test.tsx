@@ -1,7 +1,7 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { adoptAndroidSession, handOffSession } from '@/app/lib/android-setup'
+import { adoptAndroidSession, handOffSession, leaveSetup } from '@/app/lib/android-setup'
 
 const bridge = vi.hoisted(() => ({ present: false }))
 const authState = {
@@ -40,14 +40,19 @@ vi.mock('@/app/lib/android-setup', () => ({
   androidSetupBridge: () => (bridge.present ? { postMessage: vi.fn() } : null),
   adoptAndroidSession: vi.fn(async () => null),
   handOffSession: vi.fn(async () => 'committed'),
+  leaveSetup: vi.fn(async () => true),
 }))
 
 import LoginPage from '../page'
+import { etebaseLogIn } from '@/app/lib/etebase-auth'
+import { MfaLoginCancelled } from '@/app/lib/mfa'
 
 beforeEach(() => {
   bridge.present = false
   bound.account = null
+  window.history.replaceState(null, '')
   vi.mocked(handOffSession).mockClear()
+  vi.mocked(leaveSetup).mockReset()
   vi.mocked(adoptAndroidSession).mockReset().mockResolvedValue(null)
   authState.login.mockClear()
 })
@@ -60,19 +65,71 @@ describe('Android sign-in screen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Keep me signed in on this device' })).not.toBeInTheDocument()
   })
 
-  it('offers neither another server nor a sign-up link: Android accepts hosted sessions only', async () => {
+  it('hands sign-up to Android and says so when it could not open', async () => {
+    bridge.present = true
+    vi.mocked(leaveSetup).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    renderWithIntl(<LoginPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign up' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not open sign-up. Try again.')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign up' }))
+    await waitFor(() => expect(leaveSetup).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(leaveSetup).mock.calls[1][1]).toEqual({ op: 'signup' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign up' })).toBeDisabled()
+  })
+
+  it('hands another server to Android and never signs in there against the hosted one', async () => {
+    bridge.present = true
+    vi.mocked(leaveSetup).mockResolvedValue(true)
+    const { container } = renderWithIntl(<LoginPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Own server' }))
+    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
+    const field = screen.getByLabelText('Server URL')
+    const submit = () => act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    await submit()
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid server URL.')
+    expect(leaveSetup).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'sync.example.com/?bootstrap_token=x' } })
+    await submit()
+    expect(vi.mocked(leaveSetup).mock.calls[0][1]).toEqual({ op: 'server', server: 'https://sync.example.com/' })
+    expect(handOffSession).not.toHaveBeenCalled()
+  })
+
+  it('shows an error for a refused sign-in, but not for leaving the 2FA step', async () => {
+    bridge.present = true
+    const { container } = renderWithIntl(<LoginPage />)
+    await screen.findByText('This device stays signed in.')
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'user@example.com' } })
+    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'secret' } })
+    const submit = () => act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    vi.mocked(etebaseLogIn).mockRejectedValueOnce(new MfaLoginCancelled())
+    await submit()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    vi.mocked(etebaseLogIn).mockRejectedValueOnce(new Error('refused'))
+    await submit()
+    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in failed.')
+    expect(handOffSession).not.toHaveBeenCalled()
+    vi.mocked(handOffSession).mockResolvedValueOnce('exists')
+    await submit()
+    await act(async () => { logIn.release() })
+    expect(await screen.findByText('This account is already on this phone.')).toBeInTheDocument()
+  })
+
+  it('returns from the server form with Back', async () => {
     bridge.present = true
     renderWithIntl(<LoginPage />)
-    await screen.findByText('This device stays signed in.')
-    expect(screen.queryByText('Advanced Settings')).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('https://sync.example.com')).not.toBeInTheDocument()
-    expect(screen.queryByText('Sign up')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Own server' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByLabelText(/^password$/i)).toBeInTheDocument()
   })
 
   it('keeps the remember choice in the ordinary bundle login', () => {
     renderWithIntl(<LoginPage />)
     expect(screen.getByRole('checkbox', { name: 'Keep me signed in on this device' })).toBeInTheDocument()
     expect(screen.queryByText('This device stays signed in.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Own server' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Sign up')).not.toBeInTheDocument()
   })
 
   it('hands over one session when the form is submitted again while the first attempt runs', async () => {
@@ -83,7 +140,7 @@ describe('Android sign-in screen', () => {
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'secret' } })
     const form = container.querySelector('form')!
     await act(async () => { fireEvent.submit(form) })
-    await waitFor(() => expect(screen.getByRole('button', { name: /log|sign/i })).toBeDisabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Log in' })).toBeDisabled())
     await act(async () => { fireEvent.submit(form) })
     await act(async () => { logIn.release() })
     await waitFor(() => expect(handOffSession).toHaveBeenCalledTimes(1))

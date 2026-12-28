@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Menu
 import android.view.MenuItem
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -26,13 +27,18 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.UnsyncedNotesEntry
+import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
 import io.silentsuite.sync.ui.setup.SessionHandoff
 import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.SequenceInputStream
 import java.net.URI
@@ -48,6 +54,9 @@ import java.util.concurrent.atomic.AtomicLong
  * in front. Nothing here saves the view's state, so no credential reaches saved state or intents.
  */
 class WebSignInActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
+    private val unsyncedNotes = UnsyncedNotesEntry(this)
     private var webView: WebView? = null
     private var profileName: String? = null
     private val handoff = SessionHandoff { SystemClock.elapsedRealtime() }
@@ -72,10 +81,18 @@ class WebSignInActivity : BaseActivity() {
         EngineHost.webActivityCreated()
         // A recreated page has lost its sign-in. After process death the login screen may also restart
         // without taking this result (Android's Add account), so the sign-in starts again from there.
-        if (savedInstanceState != null) return finish()
+        if (savedInstanceState != null) return restart()
+        // The page's own heading is enough. The title stays set for screen readers.
+        supportActionBar?.setDisplayShowTitleEnabled(false)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val view = webView
+                if (view != null && view.canGoBack()) view.goBack() else finish()
+            }
+        })
         onBackPressedDispatcher.addCallback(this, stayWhileAdmitting)
         val bundle = WebCalendar.get().bundle()
-        if (!entryAllowed() || bundle == null) return finish()
+        if (!entryAllowed() || bundle == null) return failed()
         deleteStaleProfiles()
         val name = PROFILE_PREFIX + UUID.randomUUID().toString().replace("-", "")
         val view = try {
@@ -170,7 +187,7 @@ class WebSignInActivity : BaseActivity() {
                 // An account being created still finishes and reports itself.
                 pageLost = true
                 // Behind another app, Android may only have reclaimed the page's memory.
-                if (!admitting) if (resumed) failed() else finish()
+                if (!admitting) if (resumed) failed() else restart()
                 return true
             }
         }
@@ -183,8 +200,16 @@ class WebSignInActivity : BaseActivity() {
         view.loadUrl(bundle.originUrl + bundle.startPath)
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.activity_login, menu)
+        unsyncedNotes.addTo(menu)
+        return true
+    }
+
+    fun showHelp(item: MenuItem) = WebViewActivity.openUrl(this, Constants.androidSignInDocsUri)
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        (admitting && item.itemId == android.R.id.home) || super.onOptionsItemSelected(item)
+        (admitting && item.itemId == android.R.id.home) || unsyncedNotes.opens(item) || super.onOptionsItemSelected(item)
 
     override fun onResume() {
         super.onResume()
@@ -247,6 +272,20 @@ class WebSignInActivity : BaseActivity() {
                     }
                 }
             }
+            "signup" -> if (fields.keys == setOf("v", "op") && fields["v"] == 1 && !admitting) {
+                send(reply)
+                setResult(RESULT_SIGNUP)
+                finish()
+            } else send(reply, error = "invalid")
+            "server" -> {
+                val server = (fields["server"] as? String)
+                    ?.takeIf { it.length <= MAX_SERVER_CHARS && it.toHttpUrlOrNull() != null }
+                if (server == null || fields.keys != setOf("v", "op", "server") || fields["v"] != 1 || admitting)
+                    return send(reply, error = "invalid")
+                send(reply)
+                setResult(RESULT_SERVER, Intent().putExtra(EXTRA_SERVER, server))
+                finish()
+            }
             else -> send(reply, error = "invalid")
         }
     }
@@ -270,6 +309,11 @@ class WebSignInActivity : BaseActivity() {
         finish()
     }
 
+    private fun restart() {
+        setResult(RESULT_RESTART)
+        finish()
+    }
+
     override fun finish() {
         super.finish()
         val name = profileName ?: return
@@ -288,6 +332,14 @@ class WebSignInActivity : BaseActivity() {
         const val RESULT_FAILED = android.app.Activity.RESULT_FIRST_USER
         /** An account may exist; app start finishes or recovers it. */
         const val RESULT_UNKNOWN = android.app.Activity.RESULT_FIRST_USER + 1
+        /** Android dropped the page before anyone signed in; the caller opens it again. */
+        const val RESULT_RESTART = android.app.Activity.RESULT_FIRST_USER + 2
+        /** Sign-up was chosen; the caller opens it in the browser. */
+        const val RESULT_SIGNUP = android.app.Activity.RESULT_FIRST_USER + 3
+        /** Another server was chosen, in [EXTRA_SERVER]; the caller signs in there. */
+        const val RESULT_SERVER = android.app.Activity.RESULT_FIRST_USER + 4
+        const val EXTRA_SERVER = "server"
+        private const val MAX_SERVER_CHARS = 2048
         private const val BRIDGE = "silentSuiteAndroidSetup"
         private const val PROFILE_PREFIX = "websignin-"
 

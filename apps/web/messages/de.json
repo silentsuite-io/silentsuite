@@ -276,6 +276,7 @@
   "Login": {
     "forgotPassword": "Passwort vergessen?",
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
+    "setupExists": "Dieses Konto ist schon auf diesem Handy.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
@@ -299,6 +300,11 @@
     "advanced": "Erweiterte Einstellungen",
     "server": "Server-URL",
     "serverHint": "Für den Standardserver silentsuite.io leer lassen. Wenn du selbst hostest, gib deine Server-URL ein.",
+    "ownServer": "Eigener Server",
+    "invalidServer": "Gib eine gültige Server-URL ein.",
+    "next": "Weiter",
+    "back": "Zurück",
+    "signupFailed": "Die Registrierung konnte nicht geöffnet werden. Versuche es erneut.",
     "signupHint": "Noch kein Konto?",
     "signup": "Registrieren"
   },
@@ -1996,6 +2002,8 @@
     "footer": "Du kannst das später in den Einstellungen ändern.",
     "failed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
     "back": "Zurück",
+    "access": "Android fragt gleich nach dem Zugriff. Andere Apps mit diesem Zugriff können diese Einträge lesen.",
+    "how": "So funktioniert es",
     "progress": "Fortschritt der Einrichtung",
     "continue": "Weiter",
     "info": {

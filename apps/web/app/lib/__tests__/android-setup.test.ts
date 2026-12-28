@@ -5,7 +5,7 @@ vi.mock('@/app/lib/android-bundle', () => ({ isAndroidBundle: true }))
 vi.mock('@/app/lib/config', () => ({ ETEBASE_SERVER_URL: 'https://server.example.test/' }))
 vi.mock('@silentsuite/core', () => ({ restoreSession: vi.fn(async () => ({ logout })) }))
 
-import { androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
+import { androidSetupBridge, handOffSession, leaveSetup } from '@/app/lib/android-setup'
 
 type Listener = (event: { data: unknown }) => void
 
@@ -50,8 +50,12 @@ describe('android setup handoff', () => {
 
   it('ends the session only on an explicit rejection', async () => {
     const rejected = bridge((m) => (m.op === 'begin' ? { v: 1, attempt } : { v: 1, outcome: 'rejected', reason: 'exists' }))
-    await expect(handOffSession(rejected, input)).resolves.toBe('rejected')
+    await expect(handOffSession(rejected, input)).resolves.toBe('exists')
     expect(logout).toHaveBeenCalledTimes(1)
+
+    const refused = bridge((m) => (m.op === 'begin' ? { v: 1, attempt } : { v: 1, outcome: 'rejected', reason: 'network' }))
+    await expect(handOffSession(refused, input)).resolves.toBe('rejected')
+    expect(logout).toHaveBeenCalledTimes(2)
 
     logout.mockReset()
     const unclear = bridge((m) => (m.op === 'begin' ? { v: 1, attempt } : { v: 1, outcome: 'unknown' }))
@@ -65,6 +69,15 @@ describe('android setup handoff', () => {
     expect(window.location.href).not.toContain(input.savedSession)
     expect(JSON.stringify({ ...window.localStorage })).not.toContain(input.savedSession)
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(input.savedSession)
+  })
+})
+
+describe('leaving the sign-in screen', () => {
+  it('reports whether Android took over', async () => {
+    const taken = bridge(() => ({ v: 1 }))
+    await expect(leaveSetup(taken, { op: 'server', server: 'https://sync.example.com/' })).resolves.toBe(true)
+    expect(taken.sent).toEqual([{ v: 1, op: 'server', server: 'https://sync.example.com/' }])
+    await expect(leaveSetup(bridge(() => ({ v: 1, error: 'unavailable' })), { op: 'signup' })).resolves.toBe(false)
   })
 })
 
