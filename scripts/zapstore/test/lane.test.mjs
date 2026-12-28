@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -409,6 +409,17 @@ test('template is repository-relative, carries the six approved screenshots and 
   assert.throws(() => loadTemplate(join(dir, 'chan.json')), /channel must stay main/)
 })
 
+test('the staged Zapstore listing matches the English Fastlane text and seven screenshots', () => {
+  const listing = JSON.parse(readFileSync(join(here, '..', 'next-listing.json'), 'utf8'))
+  const en = 'android/fastlane/metadata/android/en-US/'
+  const copy = (name) => readFileSync(join(root, en, name), 'utf8').trim()
+  assert.equal(listing.summary, copy('short_description.txt'))
+  assert.equal(listing.description, copy('full_description.txt').replace(/<\/?b>/g, '') + '\n')
+  const names = ['encrypted', 'everything', 'calendar', 'tasks', 'contacts', 'notes', 'devices']
+  assert.deepEqual(listing.images, names.map((name, i) => en + 'images/phoneScreenshots/' + (i + 1) + '-' + name + '.png'))
+  for (const path of listing.images) assert.ok(statSync(join(root, path)).size > 0, path)
+})
+
 test('media staged from the checkout hash to the recorded approved hashes; changelog is bound by version code and source commit', () => {
   const template = loadTemplate(join(here, '..', 'release-template.json'))
   const inputs = JSON.parse(fixture('zsp-unsigned-offline-inputs.json'))
@@ -416,7 +427,11 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   const media = stageMedia({ template, sourceRoot: root, outDir: join(dir, 'media') })
   const recorded = Object.fromEntries(inputs.map((i) => [i.path, i.sha256]))
   assert.equal(media.icon.sha256, recorded[template.icon])
-  media.images.forEach((image, i) => assert.equal(image.sha256, recorded[template.images[i]], template.images[i]))
+  // The original manifest records the Fastlane paths before the gallery moved.
+  for (const image of media.images) {
+    const original = 'android/fastlane/metadata/android/en-US/images/phoneScreenshots/' + basename(image.path)
+    assert.equal(image.sha256, recorded[original], image.path)
+  }
   const reads = []
   const changelog = resolveChangelog({ template, versionCode: 20, sourceSha: SHA, outDir: dir, readAtSource: (sha, path) => { reads.push([sha, path]); return readFileSync(join(root, path), 'utf8') } })
   assert.deepEqual(reads, [[SHA, 'android/fastlane/metadata/android/en-US/changelogs/20.txt']])
