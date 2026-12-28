@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronLeft, ChevronRight, Plus, Folder, Layers, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -15,6 +15,7 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
+import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { CalendarViewSwitcher } from './components/CalendarViewSwitcher'
 import { MonthYearPicker } from './components/MonthYearPicker'
@@ -182,7 +183,6 @@ interface CreateDialogState {
 }
 
 function CalendarPageBody() {
-  const t = useTranslations('Collections')
   const calendarText = useTranslations('CalendarWorkspace')
   const viewText = useTranslations('CalendarViewsSwitcher')
   const planningText = useTranslations('CalendarViewsPlanning')
@@ -217,6 +217,7 @@ function CalendarPageBody() {
   const [eventInstanceDate, setEventInstanceDate] = useState<Date | undefined>(undefined)
   const [eventDropped, setEventDropped] = useState<EventClickInfo['dropped']>(undefined)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
+  useCollectionMenu('calendar', () => setCollectionSheetOpen(true))
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
   const customText = useTranslations('CustomCalendarViews')
   const isOnline = useSyncStore((s) => s.isOnline)
@@ -523,16 +524,6 @@ function CalendarPageBody() {
     clearLinkedEvent(null)
   }, [linkedEvent, events, userTz, setCurrentDate, setSelectedEvent, clearLinkedEvent])
 
-  const collectionButton = (
-    <button
-      onClick={() => setCollectionSheetOpen(true)}
-      className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
-      aria-label={t('manageCalendars')}
-    >
-      {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
-    </button>
-  )
-
   const searchResults = searchQuery.trim() !== '' ? (
     <div className="mt-2 max-w-md space-y-1">
       {visibleSearchResults.map(({ event: e, startDate, instanceDate }) => {
@@ -672,7 +663,6 @@ function CalendarPageBody() {
               <ChevronRight className="h-5 w-5" />
             </button>
           </div>
-          {!isAndroidBundle && collectionButton}
         </div>
         <div className={isAndroidBundle ? 'flex min-w-0 grow basis-[9.5rem] items-center gap-1' : 'flex items-center gap-2 px-1'}>
           {isAndroidBundle ? (
@@ -712,7 +702,6 @@ function CalendarPageBody() {
               {calendarText('week', { number: weekNumber })}
             </span>
           )}
-          {isAndroidBundle && collectionButton}
         </div>
         <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={isAndroidBundle} className={isAndroidBundle ? 'basis-full px-1 py-1' : 'px-1'} />
         {!isAndroidBundle && <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
@@ -844,7 +833,7 @@ function CalendarPageBody() {
                 )}
               </PullToRefresh>
             ) : (
-              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[520px] pb-1'} overflow-x-auto overflow-y-hidden`}>
+              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[520px]'} overflow-x-auto overflow-y-hidden ${canWrite ? 'pb-20' : isAndroidBundle ? '' : 'pb-1'}`}>
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}

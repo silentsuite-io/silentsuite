@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import TasksPage from '../page'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import messages from '@/messages/en.json'
 import type { Task } from '@silentsuite/core'
 import type { TaskList } from '@/app/stores/use-task-list-store'
@@ -14,14 +15,6 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate } from '@/app/lib/date'
 
-// Mobile reachability smoke test for the Tasks page (epic #295). jsdom does not
-// evaluate CSS media queries, so these assert that the primary create action and
-// the collection switcher render with their accessible labels and carry the
-// expected responsive / touch-target classes, complementing manual width QA.
-// Accessible names that are backed by next-intl messages are resolved from the
-// message catalog so the tests do not couple to English copy.
-
-const manageTaskLists = messages.Collections.manageTaskLists
 const build = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
@@ -146,13 +139,11 @@ describe('TasksPage mobile reachability', () => {
     expect(screen.queryByText(messages.Collections.tasksLoadFailedTitle)).not.toBeInTheDocument()
   })
 
-  it('exposes the primary create action on all widths', () => {
+  it('keeps the desktop create button in the header', () => {
     renderWithIntl(<TasksPage />)
     const createButton = screen.getByRole('button', { name: 'New task' })
     expect(createButton).toBeInTheDocument()
-    // Not hidden behind a desktop-only breakpoint.
-    expect(createButton.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-    expect(createButton.className).not.toContain('md:flex')
+    expect(createButton).toHaveTextContent('New task')
   })
 
   it('exposes an inline quick-add on mobile', () => {
@@ -192,13 +183,31 @@ describe('TasksPage mobile reachability', () => {
     expect(input).toBeDisabled()
   })
 
-  it('exposes a mobile collection switcher with a 44px touch target', () => {
+  it('opens the sheet from the side menu without a second header trigger', () => {
     renderWithIntl(<TasksPage />)
-    const folderButton = screen.getByRole('button', { name: manageTaskLists })
-    expect(folderButton).toBeInTheDocument()
-    // Mobile-only control that meets the minimum touch target.
-    expect(folderButton.className).toContain('md:hidden')
-    expect(folderButton.className).toContain('touch-target')
+    expect(screen.queryByRole('button', { name: messages.Collections.manageTaskLists })).toBeNull()
+    act(() => openCollectionMenu('tasks'))
+    expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
+  })
+
+  it('opens the phone form on the current writable collection and lets the user change it', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('767'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    onTestFinished(() => vi.unstubAllGlobals())
+    storeMock.taskListState.lists = [
+      { id: 'home', name: 'Home', color: '#334455', visible: true, accessLevel: 1 },
+      { id: 'work', name: 'Work', color: '#112233', visible: true, accessLevel: 2 },
+    ]
+    storeMock.taskListState.activeListId = 'work'
+    renderWithIntl(<TasksPage />)
+    const add = screen.getByRole('button', { name: 'New task' })
+    expect(add).toHaveAttribute('data-floating-add')
+    fireEvent.click(add)
+    const dialog = within(screen.getByRole('dialog', { name: 'New Task' }))
+    expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(dialog.getByRole('button', { name: 'Home' }))
+    expect(dialog.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 

@@ -149,6 +149,7 @@ describe('Android Settings', () => {
   })
 
   it('shows the last device sync and clears it after switching to app only', async () => {
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     let phone = true
     repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations, calendar: {
       ...integration, mode: phone ? 'androidOnly' : 'webOnly',
@@ -156,10 +157,13 @@ describe('Android Settings', () => {
     } } }))
     expect(await screen.findByText('Check your connection')).toBeVisible()
     expect(screen.getByText(/Last synced ·/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Calendars' })).toHaveAttribute('href', '/calendar/')
+    expect(screen.queryByRole('link', { name: 'Address books' })).toBeNull()
     phone = false
     window.dispatchEvent(new Event('systemsyncchange'))
     await waitFor(() => expect(screen.queryByText(/Last synced ·/)).toBeNull())
     expect(screen.queryByText('Check your connection')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Calendars' })).toBeNull()
   })
 
   it('requests one device sync alongside the app refresh', async () => {

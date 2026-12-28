@@ -142,13 +142,13 @@ const picker = () => screen.getByRole('button', { name: /^Show notes from: / })
 const noPicker = () => expect(screen.queryByRole('button', { name: /^Show notes from: / })).not.toBeInTheDocument()
 const clearButton = () => within(label()).getByRole('button', { name: 'Show all notebooks' })
 const announcement = () => screen.getByTestId('notebook-filter-status')
-// With a note open on a phone the page draws a second New note beside Link contacts, after the heading row's; this is the heading row's.
+// The desktop split button's primary action.
 const main = () => within(screen.getAllByRole('group', { name: 'New note' })[0]!).getByRole<HTMLButtonElement>('button', { name: 'New note' })
 const heading = () => screen.getByRole('heading', { name: /Notes/ })
 
 beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('min-width'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
   localStorage.clear()
   useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
@@ -181,6 +181,19 @@ describe('the list narrowed to the selection', () => {
     expect(listedTitles()).toEqual(['c1', 'w1', 'w2'])
     expect(document.querySelector('[data-note-id="w1"]')).toHaveTextContent('Work')
     expect(document.querySelector('[data-note-id="c1"]')).toHaveTextContent('Café')
+  })
+
+  it('names the writable fallback on a phone when the selection is read-only', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width'), media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }))
+    renderApp()
+    await select('Read me')
+    expect(screen.getByText('New note in Personal', { selector: 'p' })).toBeVisible()
+    const create = screen.getByRole('button', { name: 'New note' })
+    expect(create).toHaveAccessibleDescription('in Personal')
+    await act(async () => { fireEvent.click(create) })
+    expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
   })
 
   it('takes New note\'s target from the selection', async () => {

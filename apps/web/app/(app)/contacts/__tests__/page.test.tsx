@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import ContactsPage from '../page'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import messages from '@/messages/en.json'
 import type { Contact } from '@silentsuite/core'
 import type { ContactList } from '@/app/stores/use-contact-list-store'
@@ -10,15 +11,6 @@ import { useContactStore } from '@/app/stores/use-contact-store'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 
-// Mobile reachability smoke test for the Contacts page (epic #295). jsdom does
-// not evaluate CSS media queries, so these assert that the primary create
-// action, search, and the collection switcher render with their accessible
-// labels and carry the expected responsive / touch-target classes,
-// complementing manual width QA. Accessible names that are backed by next-intl
-// messages are resolved from the message catalog so the tests do not couple to
-// English copy.
-
-const manageAddressBooks = messages.Collections.manageAddressBooks
 const build = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
@@ -509,13 +501,11 @@ describe('ContactsPage mobile reachability', () => {
     })
   })
 
-  it('exposes the primary create action on all widths', () => {
+  it('keeps the desktop create button in the header', () => {
     renderWithIntl(<ContactsPage />)
     const createButton = screen.getByRole('button', { name: 'New Contact' })
     expect(createButton).toBeInTheDocument()
-    // Not hidden behind a desktop-only breakpoint.
-    expect(createButton.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-    expect(createButton.className).not.toContain('md:flex')
+    expect(createButton).toHaveTextContent('New Contact')
   })
 
   it('exposes search on mobile', () => {
@@ -523,13 +513,31 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.getByLabelText('Search contacts')).toBeInTheDocument()
   })
 
-  it('exposes a mobile collection switcher with a 44px touch target', () => {
+  it('opens the sheet from the side menu without a second header trigger', () => {
     renderWithIntl(<ContactsPage />)
-    const folderButton = screen.getByRole('button', { name: manageAddressBooks })
-    expect(folderButton).toBeInTheDocument()
-    // Mobile-only control that meets the minimum touch target.
-    expect(folderButton.className).toContain('md:hidden')
-    expect(folderButton.className).toContain('touch-target')
+    expect(screen.queryByRole('button', { name: messages.Collections.manageAddressBooks })).toBeNull()
+    act(() => openCollectionMenu('contacts'))
+    expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
+  })
+
+  it('opens the phone form on the current writable collection and lets the user change it', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('767'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    onTestFinished(() => vi.unstubAllGlobals())
+    storeMock.contactListState.lists = [
+      { id: 'home', name: 'Home', color: '#334455', visible: true, accessLevel: 1 },
+      { id: 'work', name: 'Work', color: '#112233', visible: true, accessLevel: 2 },
+    ]
+    storeMock.contactListState.activeListId = 'work'
+    renderWithIntl(<ContactsPage />)
+    const add = screen.getByRole('button', { name: 'New Contact' })
+    expect(add).toHaveAttribute('data-floating-add')
+    fireEvent.click(add)
+    const dialog = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(dialog.getByRole('button', { name: 'Home' }))
+    expect(dialog.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('uses mobile-only 44px classes on contact actions', () => {

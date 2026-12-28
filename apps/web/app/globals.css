@@ -1125,7 +1125,7 @@ html[data-android-insets] {
   }
 }
 
-/* Below md the calendar's add button (h-14, FloatingAddButton.tsx) sits just above
+/* Below md the add button (h-14, MobileAddButton.tsx) sits just above
    the nav, so the toast stack goes above the button instead of over it. */
 @media not all and (min-width: 768px) {
   body:has([data-floating-add]) [data-toast-stack] {

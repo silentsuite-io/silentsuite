@@ -26,7 +26,7 @@ Notes are grouped into notebooks. Each notebook is its own encrypted collection,
 - The selection lasts until you leave Notes or reload the page. It is not saved anywhere.
 - The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's color square, or **Hide notebook** and **Show notebook** in its actions menu, to hide or show it. The menu also has **Rename**, **Add to selection** or **Remove from selection**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - A hidden notebook's notes are not listed or searched, and it is not offered for a new note or a move. It also leaves the selection. Selecting its name shows it again.
-- When the sidebar is collapsed, the folder button next to **New note** opens it. On a phone, that button opens the notebooks sheet; selecting a name or **All notebooks** there closes it, unless a notebook name is still in a field or being created there.
+- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap the menu at the top left. In the Android app, then tap **Manage notebooks**. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
 - Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
@@ -50,23 +50,25 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 
 The note saves automatically (see [Saving](#saving)). Creating a note needs a connection.
 
-With notebooks selected, a new note goes to one of them:
+On a phone, tap **+** at the bottom right. If you have a note open, its notebook takes priority over the default within your selection. To change the destination, choose another notebook under the title and select **Move**. If the original notebook is shared, its members may already have seen the note. To start in a specific notebook, use the **+** on that notebook’s row.
+
+On a computer, a new note goes to one of the selected notebooks in this order:
 
 1. The default notebook, if it is selected.
 2. Otherwise the notebook of the note you are reading, if it is selected.
 3. Otherwise the first selected notebook by name.
 
-With all notebooks listed, or when none of the selected notebooks can take a note, it goes to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name, in the sidebar's order. Hidden and read-only notebooks are skipped.
+When all notebooks are listed or none of the selected ones can take a note, the same order applies across all visible notebooks. Phones still prefer the open note’s notebook. Hidden and read-only notebooks are skipped.
 
 If notebooks are selected and a new note goes to another one, that notebook joins the selection, so the note is listed.
 
-To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebooks sheet with the folder button first; it closes once the note is created, unless you are typing a notebook name or confirming a delete in it then.
+To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebook panel from the top left first. It closes when you create the note unless you are typing a notebook name or confirming a deletion.
 
 - A hidden notebook is shown again.
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
 - The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
-**New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes"; on a phone the right one shows that notebook as its color dot. The name changes when you select notebooks or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All notebooks** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
+On a computer, **New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes". The name changes when you select notebooks or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All notebooks** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
 
 The right part opens a list of the notebooks you can write to (**New note in**), with a **Find a notebook** field. Choose one to create a single note there.
 
@@ -81,8 +83,8 @@ Select a note in the list to open it. The list shows the most recently edited no
 
 On a phone, an open note takes the whole screen, with these parts:
 
-- **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
-- **New note** sits at the right end of the row with the notebook menu, as a "+" and the button for its notebook, while a note is open. Its name is still **New note** for a screen reader.
+- **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line.
+- **New note** is the **+** at the bottom right. If the keyboard covers that area, dismiss it to see the button again.
 
 The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. A title never contains a line break: Enter, also with Shift, closes it and moves to the start of the text, and a line break you paste becomes a space. Enter that ends an input method composition, as with Japanese on Android, only ends the composition. On a read-only note, and while the preview is shown, Enter only closes the title.
 

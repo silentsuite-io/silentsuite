@@ -1,3 +1,4 @@
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { useEffect, useRef, type ReactNode } from 'react'
@@ -988,14 +989,12 @@ describe('NotesPage', () => {
     expect(screen.getByRole('button', { name: 'New note' })).toBeDisabled()
   })
 
-  it('exposes the mobile notebook switcher and back button with touch targets', () => {
+  it('opens notebooks from the menu and returns from a note', () => {
     loaded([note('note-1', { title: 'Mobile' })])
     renderWithIntl(<NotesPage />)
 
-    const folderButton = screen.getByRole('button', { name: 'Manage notebooks' })
-    expect(folderButton.className).toContain('md:hidden')
-    expect(folderButton.className).toContain('touch-target')
-    fireEvent.click(folderButton)
+    expect(screen.queryByRole('button', { name: 'Manage notebooks' })).toBeNull()
+    act(() => { openCollectionMenu('notes') })
     expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Mobile/ }))
@@ -1402,7 +1401,7 @@ describe('NotesPage', () => {
     expect(desktopButton).toHaveClass(...NOTE_CONTROL.split(' '))
     fireEvent.click(desktopButton!)
     expect(useSidebarStore.getState().isExpanded).toBe(true)
-    expect(screen.getAllByRole('button', { name: 'Manage notebooks' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Manage notebooks' })).toBeNull()
   })
 
   describe('the one bar at the top of an open note', () => {
@@ -1413,9 +1412,9 @@ describe('NotesPage', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     }))
-    const open = () => {
+    const open = (tablet = false) => {
       loaded([note('n1', { title: 'Weekend plan' })])
-      useSidebarStore.setState({ isExpanded: false })
+      useSidebarStore.setState({ isExpanded: tablet })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
     }
@@ -1480,11 +1479,11 @@ describe('NotesPage', () => {
     })
 
     /** A screen that starts below the breakpoint; the returned function crosses it. */
-    const resizable = () => {
+    const resizable = (tablet = false) => {
       let phone = true
       const listeners = new Set<() => void>()
       vi.stubGlobal('matchMedia', (query: string) => ({
-        get matches() { return query.includes('max-width') ? phone : !phone },
+        get matches() { return query.includes('max-width') ? phone && (!tablet || query.includes('1023')) : !phone },
         media: query,
         addEventListener: (_name: string, listener: () => void) => listeners.add(listener),
         removeEventListener: (_name: string, listener: () => void) => listeners.delete(listener),
@@ -1631,9 +1630,9 @@ describe('NotesPage', () => {
     })
 
     it('moves focus to the header New note when the screen leaves one pane while the row\'s notebook list holds it', () => {
-      const resize = resizable()
-      open()
-      const slot = phoneNewNote().closest('.md\\:hidden') as HTMLElement
+      const resize = resizable(true)
+      open(true)
+      const slot = screen.getAllByRole('button', { name: 'New note' })[1]!.parentElement as HTMLElement
       fireEvent.click(within(slot).getByRole('button', { name: /Choose the notebook for a new note/ }))
       const search = screen.getByRole('searchbox', { name: 'Find a notebook' })
       act(() => search.focus())
@@ -1663,7 +1662,7 @@ describe('NotesPage', () => {
       open()
       act(() => phoneNewNote().focus())
       fireEvent.click(screen.getByRole('button', { name: 'Back to notes' }))
-      expect(headerNewNote()).not.toHaveFocus()
+      expect(screen.getByRole('button', { name: 'New note' })).not.toHaveFocus()
     })
 
     // jsdom applies no CSS, so a browser's refusal to focus a hidden button is simulated: the header's notebook part takes no focus.
@@ -1680,8 +1679,8 @@ describe('NotesPage', () => {
     }
 
     it('moves focus to Back when the header\'s New note list closes after its button hid behind an open note on one pane', () => {
-      resizable()
-      open()
+      resizable(true)
+      open(true)
       closeHeaderListThatCannotTakeFocus()
       expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveFocus()
     })
@@ -1737,10 +1736,10 @@ describe('NotesPage', () => {
       const row = heading().parentElement!.parentElement!
       expect(row).toHaveClass('max-md:sr-only')
       expect(heading()).toBeInTheDocument()
-      // Everything with a button in the row goes: the folder button and the header's New note.
+      // The open note owns the only floating action.
       const buttons = row.lastElementChild!
       expect(buttons).toHaveClass('max-md:hidden')
-      expect(within(buttons as HTMLElement).getByRole('button', { name: 'New note' })).toBeInTheDocument()
+      expect(within(buttons as HTMLElement).queryByRole('button', { name: 'New note' })).toBeNull()
     })
 
     it('keeps the heading row, with its New note, while the closing save replaces the editor', () => {
@@ -1804,9 +1803,7 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: false })
       const view = renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
-      const folder = screen.getAllByRole('button', { name: 'Manage notebooks' })[0]!
-      act(() => folder.focus())
-      fireEvent.click(folder)
+      act(() => { openCollectionMenu('notes') })
       expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
       storeMock.noteState.closingNoteIds = []
       view.rerender(<NotesPage />)
@@ -1828,22 +1825,13 @@ describe('NotesPage', () => {
       expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
     })
 
-    it('moves New note into the notebook row, beside the notebook menu, while a note is open on a phone', () => {
+    it('offers one floating button and the editable notebook in an open note', () => {
       onePane(true)
       open()
-      const bar = screen.getByTestId('note-bar')
-      const buttons = screen.getAllByRole('button', { name: 'New note' })
-      expect(buttons).toHaveLength(2)
-      const slot = buttons[1]!.closest('.md\\:hidden')!
-      expect(slot).not.toBeNull()
-      // The one row that holds the notebook menu, and nothing for Link contacts or Delete beside it.
-      expect(slot.closest('.flex-wrap')).toContainElement(screen.getByRole('combobox', { name: 'Notebook' }))
-      expect(screen.queryByRole('button', { name: 'Link contacts' })).toBeNull()
-      expect(bar.contains(buttons[1]!)).toBe(false)
-      // In the row the words give way to the "+" below 768px, so the save state keeps the room Preview and Delete had; the header's keep theirs.
-      expect(buttons[1]!.querySelector('span.whitespace-nowrap')).toHaveClass('max-md:sr-only')
-      expect(buttons[0]!.querySelector('span.whitespace-nowrap')).toHaveClass('max-[359px]:sr-only')
-      expect(buttons[0]!.querySelector('span.whitespace-nowrap')).not.toHaveClass('max-md:sr-only')
+      expect(screen.getByRole('button', { name: 'New note' })).toHaveClass('fixed')
+      expect(screen.getByTestId('note-bar').parentElement).toHaveClass('max-md:pb-20', '[[data-note-fit=on]_&]:pb-0')
+      expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Choose the notebook for a new note/ })).toBeNull()
     })
 
     it('draws the "..." menu in the bar beside Preview below the breakpoint, once, and opens it from there', () => {
@@ -1882,12 +1870,12 @@ describe('NotesPage', () => {
     })
 
     it('hands focus to Back, not the hidden heading, when the New note beside Link contacts loses it', () => {
-      onePane(true)
+      resizable(true)
       loaded([note('n1', { title: 'Weekend plan' })], [
         { id: 'a', name: 'Home', color: '#111', visible: true, accessLevel: 2 },
         { id: 'b', name: 'Work', color: '#222', visible: true, accessLevel: 2 },
       ])
-      useSidebarStore.setState({ isExpanded: false })
+      useSidebarStore.setState({ isExpanded: true })
       const view = renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
       const openers = screen.getAllByRole('button', { name: /^Choose the notebook for a new note/ })

@@ -3,6 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import en from '@/messages/en.json'
 import it_ from '@/messages/it.json'
+import { useCollectionMenu } from '../collection-menu'
 import { Header } from '../header'
 
 const nav = vi.hoisted(() => ({ pathname: '/tasks', android: false, plan: null as 'free' | 'premium' | null }))
@@ -217,4 +218,22 @@ it('keeps the user menu open and usable after a click on the email address', asy
   expect(screen.getAllByRole('menuitem').at(-1)).toHaveFocus()
   pointerClick(screen.getByRole('heading', { level: 1 }))
   expect(screen.queryByRole('menu')).toBeNull()
+})
+
+it('opens the current phone collection controls and keeps the separate account menu', () => {
+  nav.android = false
+  const open = vi.fn()
+  function Tasks() {
+    useCollectionMenu('tasks', open)
+    return null
+  }
+  renderHeader('en')
+  const page = render(<Tasks />)
+  const button = screen.getByRole('button', { name: 'Manage task lists' })
+  expect(button).toHaveClass('md:hidden')
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledOnce()
+  expect(screen.getByRole('button', { name: 'User menu' })).toBeVisible()
+  page.unmount()
+  expect(button).not.toBeInTheDocument()
 })

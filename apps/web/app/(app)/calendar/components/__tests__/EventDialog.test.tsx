@@ -430,6 +430,17 @@ describe('EventDialog edit calendar selection', () => {
     await waitFor(() => expect(mocks.updateEvent).toHaveBeenCalledWith('event-item-1', expect.objectContaining({ timezone: 'Europe/Berlin' })))
   })
 
+  it.each([
+    ['cal-a', false],
+    ['cal-b', true],
+  ] as const)('creates in calendar %s using the default or the editor choice', async (calendarId, change) => {
+    renderWithIntl(<EventDialog mode="create" startDate={new Date('2026-06-01T14:00:00Z')} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Planning' } })
+    if (change) fireEvent.click(screen.getByRole('button', { name: 'Family' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ calendarId })))
+  })
+
   it('includes calendarId in the edit patch when the selected calendar changes', async () => {
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
 
