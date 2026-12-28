@@ -328,7 +328,12 @@ pub(crate) fn create_with_reminder(
         check_reminder(&draft.span, minutes)?;
         let mut alarm = Component::new("VALARM");
         alarm.add("ACTION:DISPLAY".to_owned());
-        alarm.add(format!("TRIGGER:{}", trigger(minutes)));
+        let local = if matches!(draft.span, EventSpan::AllDay { .. }) {
+            ";X-SILENTSUITE-LOCAL=TRUE"
+        } else {
+            ""
+        };
+        alarm.add(format!("TRIGGER{local}:{}", trigger(minutes)));
         alarm.set_text("DESCRIPTION", draft.title.trim());
         event.add_inner(alarm);
     }
@@ -758,7 +763,7 @@ mod tests {
         assert!(save(&draft, Some(-1440)).is_err());
         for (minutes, expected) in [(-540, "PT9H"), (-570, "PT570M"), (-1439, "PT1439M")] {
             let content = save(&draft, Some(minutes)).unwrap();
-            assert!(content.contains(&format!("TRIGGER:{expected}\r\n")));
+            assert!(content.contains(&format!("TRIGGER;X-SILENTSUITE-LOCAL=TRUE:{expected}\r\n")));
         }
     }
 
