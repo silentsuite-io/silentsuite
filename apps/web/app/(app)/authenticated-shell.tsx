@@ -35,7 +35,18 @@ export default function AuthenticatedShell({ children }: { children: React.React
     if (!isAndroidBundle) return
     const root = document.documentElement
     root.dataset.androidInsets = '1'
-    return () => { delete root.dataset.androidInsets }
+    // Rotating with the keyboard open can leave the caret outside a dialog's scroll area.
+    function revealEditor() {
+      const field = document.activeElement
+      if (field?.matches('[role="dialog"] textarea, [role="dialog"] input')) {
+        field.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
+    window.addEventListener('resize', revealEditor)
+    return () => {
+      window.removeEventListener('resize', revealEditor)
+      delete root.dataset.androidInsets
+    }
   }, [])
 
   const Delivery = isAndroidBundle ? AndroidReminderProvider : NotificationProvider
