@@ -257,6 +257,10 @@ final class PictureTests: AppTestCase {
         func menu(_ name: String, _ button: String, _ item: String) {
             app.buttons[button].click()
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5), app.debugDescription)
+            if name == "calendar-menu-shared" {
+                XCTAssertTrue(text("Only an admin of this shared calendar can delete it.", in: app).exists)
+                XCTAssertFalse(app.buttons["Delete calendar"].isEnabled)
+            }
             take(name)
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(app.buttons[item].waitForNonExistence(timeout: 5), app.debugDescription)

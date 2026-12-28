@@ -235,7 +235,7 @@ private struct MenuView: View {
         HStack(spacing: 8) {
             if let icon = item.icon {
                 Icon(icon, menu.isSmall ? 14 : 16, isFilled: item.kind == .star)
-                    .foregroundStyle(item.kind == .star ? Look.star : item.kind == .danger ? Look.dangerText
+                    .foregroundStyle(item.kind == .star ? Look.star : item.kind == .danger && item.isOn ? Look.dangerText
                         : menu.isSmall ? Look.muted : Look.foreground)
             }
             Text(item.title)
