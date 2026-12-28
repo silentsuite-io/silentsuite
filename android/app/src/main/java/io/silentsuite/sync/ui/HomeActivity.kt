@@ -10,6 +10,7 @@ package io.silentsuite.sync.ui
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import io.silentsuite.sync.AccountSettings
@@ -36,10 +37,11 @@ class HomeActivity : BaseActivity() {
     private fun route() {
         val manager = AccountManager.get(this)
         // Old shortcuts can name a row. A malformed or stale one must never select a sibling.
-        val explicit = intent.hasExtra(AccountActivity.EXTRA_ACCOUNT) || intent.hasExtra(AccountActivity.EXTRA_CREATION_ID)
+        val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME
+        val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)
         val row = if (explicit) {
-            val account = runCatching { intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT) }.getOrNull()
-            val id = intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID)
+            val account = runCatching { intent.getParcelableExtra<Account>(EXTRA_ACCOUNT) }.getOrNull()
+            val id = intent.getStringExtra(EXTRA_CREATION_ID)
             if (account == null || id.isNullOrBlank()) null else ExactAccountIdentity(account.type, account.name, id)
         } else ActiveAccountManager.getActiveIdentity(this)
         val account = row?.let {
@@ -59,8 +61,8 @@ class HomeActivity : BaseActivity() {
             startActivity(DeviceSignOutActivity.newIntent(this, marker))
             return
         }
-        if (!explicit) {
-            val launcher = intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+        if (!explicit || selectedHome) {
+            val launcher = !explicit && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
                 intent.data == null
             if (WebHome.open(this, row, launcher)) return
             WebHome.recoveryReason(this, row)?.let { reason ->
@@ -68,9 +70,25 @@ class HomeActivity : BaseActivity() {
                 return
             }
         }
-        // The legacy shortcut clears an existing overview. The entry itself has already finished on a warm launch.
+        // Legacy shortcuts target Sync directly. Self-hosted and unconsented rows still need
+        // this overview until web home supports them without changing server or consent.
         val overview = AccountActivity.newIntent(this, account, row.creationId)
         if (intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0) overview.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(overview)
+    }
+
+    companion object {
+        // Keep the installed shortcut keys stable. Only the internal component requests home.
+        private const val EXTRA_ACCOUNT = "account"
+        private const val EXTRA_CREATION_ID = "account_creation_id"
+        private const val ACTION_OPEN_HOME = "io.silentsuite.sync.action.OPEN_HOME"
+
+        internal fun newIntent(context: Context, row: ExactAccountIdentity): Intent {
+            require(row.creationId.isNotBlank())
+            return Intent(context, HomeActivity::class.java)
+                .setAction(ACTION_OPEN_HOME)
+                .putExtra(EXTRA_ACCOUNT, Account(row.name, row.type))
+                .putExtra(EXTRA_CREATION_ID, row.creationId)
+        }
     }
 }

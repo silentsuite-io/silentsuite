@@ -40,6 +40,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckedTextView
 import android.widget.TextView
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContract
@@ -106,6 +107,7 @@ import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.RecoveryAddressBook
 import io.silentsuite.sync.ui.UnsyncedNotesDialogFragment
@@ -228,26 +230,41 @@ class WebAppActivityRuntimeTest {
             assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
             assertFalse(onMain { WebHome.canUpgrade(context, row) })
             assertNull(WebHome.choice(context, identity(sibling)))
-            // Re-entering completed setup must dispatch directly and must not offer a fresh import.
-            val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
-            try {
-                context.startActivity(PostLoginSetupActivity.newIntent(context, account, row.creationId)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                val resumed = await("completed setup to open the exact home") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<WebAppActivity>().singleOrNull { it.matchesBoundRow(row) && it.isHome }
-                    }
-                }
+            // The installed shortcut still asks for Sync, even when the row has web home.
+            val shortcut = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+                .putExtra(AccountActivity.EXTRA_ACCOUNT, account)
+                .putExtra(AccountActivity.EXTRA_CREATION_ID, row.creationId)
+            context.startActivity(shortcut.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val sync = awaitNativeDashboard(account)
+            onMain { sync.finish() }
+            instrumentation.waitForIdleSync()
+
+            // Both completed setup and explicit selection must ignore the active sibling.
+            for (entry in listOf(
+                PostLoginSetupActivity.newIntent(context, account, row.creationId),
+                HomeActivity.newIntent(context, row),
+            )) {
+                assertTrue(ActiveAccountManager.setActiveAccount(context, identity(sibling)))
+                val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
                 try {
-                    assertEquals(0, overview.hits)
-                    assertFalse(onMain { io.silentsuite.sync.ui.importlocal.ImportGuide.takeOffer(row.creationId) })
+                    context.startActivity(entry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val resumed = await("the selected row to open the exact home") {
+                        onMain {
+                            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                                .filterIsInstance<WebAppActivity>().singleOrNull { it.matchesBoundRow(row) && it.isHome }
+                        }
+                    }
+                    try {
+                        assertEquals(0, overview.hits)
+                        assertEquals(row, ActiveAccountManager.getActiveIdentity(context))
+                        assertFalse(onMain { io.silentsuite.sync.ui.importlocal.ImportGuide.takeOffer(row.creationId) })
+                    } finally {
+                        onMain { resumed.finish() }
+                        instrumentation.waitForIdleSync()
+                    }
                 } finally {
-                    onMain { resumed.finish() }
-                    instrumentation.waitForIdleSync()
+                    instrumentation.removeMonitor(overview)
                 }
-            } finally {
-                instrumentation.removeMonitor(overview)
             }
             val launcherOverview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
             val home = try {
@@ -909,6 +926,28 @@ class WebAppActivityRuntimeTest {
                 snapshot(scenario, useHome = false, canRecover = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
+                val back = postSettings(scenario, "openAccountPicker")
+                fun checkRow(name: String, current: Boolean) {
+                    onView(withText(name)).inRoot(isDialog()).check { view, missing ->
+                        if (missing != null) throw missing
+                        val choice = view as CheckedTextView
+                        assertEquals(current, choice.isChecked)
+                        val color = if (current) R.color.semantic_action_text else R.color.semantic_on_surface
+                        assertEquals(ContextCompat.getColor(choice.context, color), choice.currentTextColor)
+                    }
+                }
+                checkRow(account.name, true)
+                checkRow(sibling.name, false)
+                UiDevice.getInstance(instrumentation).pressBack()
+                val cancelled = awaitSettingsReply(scenario, back)
+                assertEquals("cancelled", cancelled.getString("error"))
+                assertFalse(cancelled.toString().contains(sibling.name))
+                scenario.onActivity { assertTrue(it.matchesBoundRow(row)) }
+
+                val same = postSettings(scenario, "openAccountPicker")
+                onView(withText(account.name)).inRoot(isDialog()).perform(click())
+                assertEquals("cancelled", awaitSettingsReply(scenario, same).getString("error"))
+
                 val picker = postSettings(scenario, "openAccountPicker")
                 onView(withText(sibling.name)).inRoot(isDialog()).check(matches(isDisplayed()))
                 pressDialog(android.R.string.cancel)
@@ -986,6 +1025,24 @@ class WebAppActivityRuntimeTest {
                     }
                 } finally {
                     instrumentation.removeMonitor(overview)
+                }
+            }
+            val local = addAccount(uniqueName("local"), "local-row", "https://etebase.example.invalid/")
+            launch(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                val entry = instrumentation.addMonitor(HomeActivity::class.java.name, null, false)
+                try {
+                    postSettings(scenario, "openAccountPicker")
+                    onView(withText(local.name)).inRoot(isDialog()).perform(click())
+                    finishExactOverview(local)
+                    assertEquals(1, entry.hits)
+                    assertEquals(identity(local), ActiveAccountManager.getActiveIdentity(context))
+                    await("the previous account to close after switching") {
+                        true.takeIf { scenario.state == Lifecycle.State.DESTROYED }
+                    }
+                } finally {
+                    instrumentation.removeMonitor(entry)
                 }
             }
             assertSyncRepairCapabilities()

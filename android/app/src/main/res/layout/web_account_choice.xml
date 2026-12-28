@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CheckedTextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="@dimen/touch_target_min"
+    android:gravity="center_vertical"
+    android:paddingStart="@dimen/spacing_24"
+    android:paddingEnd="@dimen/spacing_24"
+    android:paddingTop="@dimen/spacing_8"
+    android:paddingBottom="@dimen/spacing_8"
+    android:background="?attr/selectableItemBackground"
+    android:checkMark="@null"
+    android:drawableEnd="@drawable/web_account_check"
+    android:drawablePadding="@dimen/spacing_12"
+    android:textAppearance="@style/TextAppearance.AppTheme.Material3.Body"
+    android:textColor="@color/web_account_choice" />

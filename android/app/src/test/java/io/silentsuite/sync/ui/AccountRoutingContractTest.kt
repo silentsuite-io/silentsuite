@@ -41,11 +41,11 @@ class AccountRoutingContractTest {
             """val exact = exactAccount\(\) \?: return true\s+val creationId = accountCreationId \?: return false\s+""" +
                 """val home = ExactAccountIdentity\(exact\.type, exact\.name, creationId\)\s+""" +
                 """if \(!WebHome\.openSelected\(this, home\)\)\s*\{\s*""" +
-                """startActivity\(AccountActivity\.newHomeIntent\(this, exact, creationId\)\)"""
+                """startActivity\(HomeActivity\.newIntent\(this, home\)\)"""
         ).containsMatchIn(setup))
         val dispatch = setup.substringAfter("if (!WebHome.openSelected(this, home))")
             .substringBefore("finish()").filterNot { it.isWhitespace() }
-        assertTrue(dispatch.startsWith("{startActivity(AccountActivity.newHomeIntent(this,exact,creationId))}" +
+        assertTrue(dispatch.startsWith("{startActivity(HomeActivity.newIntent(this,home))}" +
             "elseif(model.freshGuideGeneration==creationId&&exactAccount()!=null&&WebHome.canOpen(this,home)){"))
         assertTrue(dispatch.substringAfter("WebHome.canOpen(this,home)){").substringBefore("}").contains("ImportGuide.offer(creationId)"))
         assertEquals(1, setup.split("ImportGuide.offer(").size - 1)
@@ -54,9 +54,9 @@ class AccountRoutingContractTest {
         assertTrue(Regex(
             """ExactAccountRouting\.validate\(\s*account,\s*accountCreationId,\s*App\.accountType,"""
         ).containsMatchIn(exactAccount))
+        assertFalse(setup.contains("AccountActivity"))
         val homeIntent = accountActivity.substringAfter("internal fun newHomeIntent").substringBefore("@VisibleForTesting")
         assertTrue(homeIntent.contains("newIntent(context, account, creationId).putExtra(EXTRA_OPEN_HOME, true)"))
-        assertFalse(Regex("""AccountActivity\.new(?:Home)?Intent\(this, account\b""").containsMatchIn(setup))
     }
 
     @Test

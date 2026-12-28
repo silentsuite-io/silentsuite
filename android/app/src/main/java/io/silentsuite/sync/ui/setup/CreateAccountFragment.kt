@@ -20,7 +20,7 @@ import io.silentsuite.sync.utils.AccountRowChanges
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
 import io.silentsuite.sync.ui.ActiveAccountManager
-import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.util.logging.Level
 
@@ -152,13 +152,16 @@ class CreateAccountFragment : DialogFragment() {
                 dismissAllowingStateLoss()
                 return
             }
-            val kind = if (attempt is CreationAttempt.Completed) AccountCreationCompletionDispatcher.Kind.Dashboard else AccountCreationCompletionDispatcher.Kind.Setup
+            val kind = if (attempt is CreationAttempt.Completed) AccountCreationCompletionDispatcher.Kind.Home else AccountCreationCompletionDispatcher.Kind.Setup
             val dispatched = AccountCreationCompletionDispatcher(object : AccountCreationCompletionDispatcher.Seams {
                 override fun stageExact(name: String, type: String, id: String) =
                     accountManager.getUserData(account, AccountSettings.KEY_CREATION_ID) == id &&
                         ((activity as? LoginActivity)?.onAccountCreated(account, id) ?: true)
                 override fun openSetup() { startActivity(PostLoginSetupActivity.newIntent(requireContext(), account, expectedId)) }
-                override fun openDashboard() { startActivity(AccountActivity.newIntent(requireContext(), account, expectedId)) }
+                override fun openHome() {
+                    val row = ExactAccountIdentity(account.type, account.name, expectedId)
+                    startActivity(HomeActivity.newIntent(requireContext(), row))
+                }
                 override fun finish() { activity.setResult(Activity.RESULT_OK); lease?.let(SetupSecretHolder::revoke); activity.finish() }
             }).dispatch(kind, account.name, account.type, expectedId)
             if (!dispatched) { notifyRecoverableFailure(R.string.setup_account_busy_retry); dismissAllowingStateLoss() }
