@@ -175,7 +175,8 @@ private struct PageTools: View {
                         Button { state.createNew() } label: {
                             HStack(spacing: 6) {
                                 Icon(.plus, 16)
-                                if state.area != .calendar { Text(new) }
+                                if state.area == .tasks { Text("New task") }
+                                else if state.area != .calendar { Text(new) }
                                 else if width >= 880 { Text("New event") }
                             }
                         }
@@ -185,7 +186,9 @@ private struct PageTools: View {
                         .fixedSize()
                     }
                 }
-                if state.area != .calendar {
+                if state.area == .tasks {
+                    TaskTools(model: model, state: state)
+                } else if state.area != .calendar {
                     SearchField(text: $state.search, requests: state.searchRequests)
                 } else {
                     if width < 720 {

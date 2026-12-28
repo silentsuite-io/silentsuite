@@ -10,6 +10,58 @@ final class TaskTests: AppTestCase {
         return app
     }
 
+    func testQuickAddAndRowActions() {
+        let app = launchTasks()
+        let input = app.textFields["quick-task"]
+        let add = app.buttons["Add"]
+        XCTAssertFalse(add.isEnabled)
+        type("  Buy flowers  ", into: input)
+        app.buttons["quick-due"].click()
+        app.buttons["Choose date..."].click()
+        XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Apply"].click()
+        app.buttons["Clear due date"].click()
+        app.buttons["quick-due"].click()
+        app.buttons["Today"].click()
+        add.click()
+        let flowers = text("Buy flowers", in: app)
+        XCTAssertTrue(flowers.waitForExistence(timeout: 5))
+        XCTAssertFalse(add.isEnabled)
+        flowers.hover()
+        app.buttons["Edit task"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Buy flowers")
+        XCTAssertTrue(app.datePickers.firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        flowers.hover()
+        app.buttons["Delete task"].firstMatch.click()
+        choose("Delete Task", in: app)
+        XCTAssertTrue(flowers.waitForNonExistence(timeout: 5))
+    }
+
+    func testQuickAddKeepsUnconfirmedCreateInRecovery() {
+        let app = launchTasks()
+        let input = app.textFields["quick-task"]
+        type("unconfirmed refused", into: input)
+        input.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5))
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: input)], timeout: 5)
+        XCTAssertFalse(app.buttons["Add"].isEnabled)
+        XCTAssertNotEqual(input.value as? String, "unconfirmed refused")
+    }
+
+    func testHostedDemoCanCompleteWritableTask() {
+        let app = launchDemo()
+        changeAccount(to: "hosted", in: app)
+        app.typeKey("2", modifierFlags: [.command, .option])
+        let plants = app.checkBoxes["Water the plants"]
+        XCTAssertTrue(plants.waitForExistence(timeout: 5))
+        plants.click()
+        XCTAssertTrue(plants.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.checkBoxes["Order coffee"].isEnabled)
+    }
+
     func testList() {
         let app = launchTasks()
         for heading in ["Overdue", "Today", "Next 7 Days", "Later", "No Date", "Completed", "Cancelled"] {

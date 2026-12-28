@@ -109,7 +109,30 @@ final class PictureTests: AppTestCase {
             if name == "notes" {
                 XCTAssertTrue(text("Lisbon in December", in: app).waitForExistence(timeout: 5))
             }
+            if name == "tasks" {
+                XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
+            }
             take("\(name)-list")
+            if name == "tasks" {
+                text("Tax return", in: app).hover()
+                XCTAssertTrue(app.buttons["Edit task"].firstMatch.waitForExistence(timeout: 5))
+                take("tasks-hover", keepsPointer: true)
+                let search = app.textFields["search"]
+                type("plan", into: search)
+                XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
+                take("tasks-search")
+                type("no matches here", into: search)
+                XCTAssertTrue(text("No tasks match your search", in: app).waitForExistence(timeout: 5))
+                take("tasks-search-none")
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
+                type("Buy flowers", into: app.textFields["quick-task"])
+                app.buttons["quick-due"].click()
+                XCTAssertTrue(app.buttons["Tomorrow"].waitForExistence(timeout: 5))
+                take("tasks-quick-add")
+                app.buttons["Tomorrow"].click()
+                take("tasks-quick-add-due")
+            }
             if name == "notes" {
                 text("Lisbon in December", in: app).click()
                 XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
