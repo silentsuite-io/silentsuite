@@ -100,7 +100,7 @@ pub struct EventDraft {
     pub span: EventSpan,
     pub repeat: RepeatRule,
     /// Absent in older drafts. None preserves stored labels, Some([]) clears them.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
 }
 
