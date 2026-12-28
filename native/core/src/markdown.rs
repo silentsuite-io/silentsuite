@@ -5,26 +5,42 @@ use pulldown_cmark::{Alignment, Event, LinkType, Options, Parser, Tag, TagEnd};
 #[derive(Debug, uniffi::Enum)]
 pub enum NotePart {
     Paragraph,
-    Heading { level: u8 },
+    Heading {
+        level: u8,
+    },
     Quote,
     CodeBlock,
     HtmlBlock,
-    List { start: Option<u64> },
+    List {
+        start: Option<u64>,
+    },
     Item,
-    Table { alignment: Vec<NoteAlignment> },
+    Table {
+        alignment: Vec<NoteAlignment>,
+    },
     HeaderRow,
     Row,
     Cell,
     Strong,
     Emphasis,
     Strike,
-    Link { target: Option<String> },
+    Link {
+        target: Option<String>,
+    },
     /// Closes one of the containers above.
     End,
-    Text { value: String },
-    Code { value: String },
-    Image { alt: String },
-    Checkbox { checked: bool },
+    Text {
+        value: String,
+    },
+    Code {
+        value: String,
+    },
+    Image {
+        alt: String,
+    },
+    Checkbox {
+        checked: bool,
+    },
     Rule,
     HardBreak,
 }
@@ -92,7 +108,11 @@ fn too_deep(line: &str) -> bool {
     let mut rest = line.trim_start_matches('\u{feff}').as_bytes();
     let mut columns = 0;
     while let Some(&next) = rest.first() {
-        let digits = rest.iter().take(9).take_while(|c| c.is_ascii_digit()).count();
+        let digits = rest
+            .iter()
+            .take(9)
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         let marker = match next {
             b' ' | b'\t' => {
                 columns += if next == b' ' { 1 } else { 4 };
@@ -121,7 +141,8 @@ pub fn note_blocks(text: String) -> Option<Vec<NotePart>> {
         return None;
     }
     let text = text.replace('\0', "\u{fffd}");
-    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     let mut parts = Vec::new();
     let mut images = 0;
     let mut alt = String::new();
