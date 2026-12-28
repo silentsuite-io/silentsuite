@@ -47,6 +47,34 @@ class SourceSelection(StrictInput):
     kind: SourceKind
 
 
+CalendarNames = Annotated[list[str | None], Field(min_length=1, max_length=MAX_FULL_SOURCES)]
+CalendarColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+CalendarColors = Annotated[list[CalendarColor | None], Field(min_length=1, max_length=MAX_FULL_SOURCES)]
+
+
+def valid_color_slots(mode, eligible, colors):
+    return (
+        mode == "full" and any(eligible) and isinstance(colors, list) and len(eligible) == len(colors)
+        and all(allowed or color is None for allowed, color in zip(eligible, colors, strict=True))
+    )
+
+
+def validate_calendar_names(mode, sources, names):
+    if mode != "full" or not sources or len(names) != len(sources) or not any(names):
+        raise ValueError("invalid calendar selection")
+    for source, name in zip(sources, names, strict=True):
+        if name is None:
+            continue
+        if isinstance(source, SourceSelection) and source.kind != "events":
+            raise ValueError("not a calendar")
+        # XML text without C0 controls. Preserve the exact confirmed Unicode, including joiners.
+        if len(name) > 128 or re.search(r"[\x00-\x1f\ud800-\udfff\ufffe\uffff]", name):
+            raise ValueError("invalid calendar name")
+        # Match the browser's trim() whitespace after excluding controls.
+        if not re.search(r"[^ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]", name):
+            raise ValueError("invalid calendar name")
+
+
 class CreateGrant(StrictInput):
     sourceUid: NativeId | None = None
     mode: Literal["full", "scheduler"]
@@ -56,6 +84,20 @@ class CreateGrant(StrictInput):
     zone: Annotated[str, Field(min_length=1, max_length=100)]
     # Scheduler only: extra calendars whose busy time the share also covers.
     busySourceUids: Annotated[list[NativeId], Field(max_length=MAX_SCHEDULER_SOURCES - 1)] | None = None
+    calendarNames: CalendarNames = Field(default_factory=list)
+    calendarColors: CalendarColors = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_calendar_metadata(self):
+        if "sourceUid" in self.model_fields_set and self.model_fields_set & {"calendarNames", "calendarColors"}:
+            raise ValueError("explicit sources required")
+        if self.calendarColors and not valid_color_slots(
+            self.mode, [s.kind == "events" for s in self.sources or []], self.calendarColors
+        ):
+            raise ValueError("invalid calendar colors")
+        if "calendarNames" in self.model_fields_set:
+            validate_calendar_names(self.mode, self.sources, self.calendarNames)
+        return self
 
     @field_validator("label")
     @classmethod
@@ -101,9 +143,13 @@ class FullResource(NativeBinding):
         return self
 
 
-class FullPublication(RevisionGuard):
+class FullProjection(RevisionGuard):
     full: Annotated[list[FullResource], Field(max_length=MAX_OBJECTS)]
     skipped: Annotated[list[NativeBinding], Field(max_length=MAX_OBJECTS)] = Field(default_factory=list)
+
+
+class FullPublication(FullProjection):
+    calendarColors: CalendarColors = Field(default_factory=list)
 
 
 class Unavailable(RevisionGuard):
@@ -251,7 +297,8 @@ class PairPrepare(PairDecision):
     @field_validator("share")
     @classmethod
     def full_only(cls, share):
-        if share.mode != "full" or share.model_fields_set != {"mode", "label", "zone", "accessLevel", "sources"}:
+        required = {"mode", "label", "zone", "accessLevel", "sources"}
+        if share.mode != "full" or share.model_fields_set - {"calendarNames", "calendarColors"} != required:
             raise ValueError("full selection required")
         if not share.sources:
             raise ValueError("sources required")
@@ -309,6 +356,18 @@ class ScopeV2(StrictInput):
 
 class CreateV2(ScopeV2):
     label: Annotated[str, Field(min_length=1, max_length=100)]
+    calendarNames: CalendarNames = Field(default_factory=list)
+    calendarColors: CalendarColors = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_calendar_metadata(self):
+        if self.calendarColors and not valid_color_slots(
+            self.mode, [s.origin == "native" for s in self.sources], self.calendarColors
+        ):
+            raise ValueError("invalid calendar colors")
+        if "calendarNames" in self.model_fields_set:
+            validate_calendar_names(self.mode, self.sources, self.calendarNames)
+        return self
 
     @field_validator("label")
     @classmethod
@@ -324,6 +383,7 @@ class ApprovalV2(ScopeV2):
 
 class PublishV2(RevisionGuard):
     projection: dict
+    calendarColors: CalendarColors = Field(default_factory=list)
 
 
 class ConfirmV2(RevisionGuard):

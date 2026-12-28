@@ -1,10 +1,14 @@
 'use client'
 
+import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
+import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { useState, useCallback } from 'react'
 import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { recordImport } from '@/app/lib/onboarding-import'
+import { useNoteImport } from '@/app/components/import/NoteImportSetting'
+import NoteImport from '@/app/components/import/NoteImport'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
 import ContactImport from '@/app/components/import/ContactImport'
@@ -190,7 +194,12 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
 }
 
 export default function ImportPage() {
+  return <ImportGuideEntry manual><ImportForm /></ImportGuideEntry>
+}
+
+function ImportForm() {
   const epoch = getAccountEpoch()
+  const { enabled, fingerprint } = useNoteImport()
   const [toasts, setToasts] = useState<Toast[]>([])
 
   const showToast = useCallback((message: string) => {
@@ -203,10 +212,12 @@ export default function ImportPage() {
 
   return (
     <div className="space-y-8">
+      <ConnectedCalendarsSetting />
+
       <div>
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Import Data</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-          Import your existing calendar events, tasks, and contacts from other apps.
+          Import your existing calendar events, tasks, {enabled ? 'contacts, and notes' : 'and contacts'} from other apps.
           Files are parsed locally in your browser.
         </p>
       </div>
@@ -258,6 +269,8 @@ export default function ImportPage() {
           }}
         />
       </section>
+
+      {enabled && <NoteImport key={fingerprint} />}
 
       {/* Toast notifications */}
       {toasts.length > 0 && <PageToast>

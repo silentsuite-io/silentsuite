@@ -267,6 +267,10 @@ export {
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesAfter,
+  hasMismatchedRecurrenceId,
+  fixedOverrideDates,
+  conflictsWithFixedDates,
+  overridesInSeries,
   overridesBefore,
   overridesInForm,
 } from './models/calendar-event.js';

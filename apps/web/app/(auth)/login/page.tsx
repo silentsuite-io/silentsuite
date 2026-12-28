@@ -11,7 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Eye, EyeOff } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { Input } from '@silentsuite/ui'
 import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-store'
@@ -102,6 +102,7 @@ const loginSchema = z.object({
   const [serverUrl, setServerUrl] = useState('')
   const [isRetryingRestore, setIsRetryingRestore] = useState(false)
   const [rememberDevice, setRememberDevice] = useState(isAndroidBundle)
+  const [showPassword, setShowPassword] = useState(false)
   const isUnlock = searchParams.get('reason') === 'unlock'
   const isBillingReauth = searchParams.get('reason') === 'billing'
 
@@ -327,14 +328,27 @@ const loginSchema = z.object({
               {t('forgotPassword')}
             </a>
           </div>
-          <Input
-            id="password"
-            type="password"
-            aria-invalid={!!errors.password}
-            aria-describedby={errors.password ? 'password-error' : undefined}
-            {...register('password')}
-            className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
-          />
+          <div className="relative">
+            <Input
+              id="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              aria-invalid={!!errors.password}
+              aria-describedby={errors.password ? 'password-error' : undefined}
+              {...register('password')}
+              className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))] pr-12"
+            />
+            <button
+              type="button"
+              aria-label={showPassword ? t('hidePassword') : t('showPassword')}
+              aria-pressed={showPassword}
+              aria-controls="password"
+              onClick={() => setShowPassword((current) => !current)}
+              className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+            >
+              {showPassword ? <Eye aria-hidden="true" className="h-4 w-4" /> : <EyeOff aria-hidden="true" className="h-4 w-4" />}
+            </button>
+          </div>
           <div className="min-h-4">
             {errors.password && (
               <p id="password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>

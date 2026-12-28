@@ -96,7 +96,7 @@ function SignupSuccessInner() {
     }
     recordSignupStep('completed')
     recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
-    completeSignup()
+    completeSignup(!returnTo)
     if (returnTo) {
       setShowReturnFallback(false)
       window.location.href = returnTo

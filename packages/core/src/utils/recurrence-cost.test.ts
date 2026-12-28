@@ -92,3 +92,10 @@ describe('old all-day series candidate cost', () => {
     expect(constructions).toBeLessThan(budget);
   });
 });
+
+it.each(['BYDAY=MO', 'BYMONTH=1', 'BYMONTHDAY=1', 'BYSETPOS=1'])('keeps only DTSTART for oversized %s lists', selector => {
+  const start = new Date('2024-01-01T10:00:00Z');
+  const range = { start, end: new Date('2024-02-16T10:00:00Z') };
+  const rule = 'FREQ=DAILY;' + selector + (',' + selector.split('=')[1]).repeat(128);
+  expect(expandRecurrence(rule, start, range, [], { timeZone: 'UTC' })).toEqual([start]);
+});

@@ -653,6 +653,40 @@ class LostBatchAnswerDuplicateRuntimeTest {
 
         assertEquals("one server item", 1, liveServerItems(remote).size)
         assertEquals("one local event: ${localRows(local)}", 1, localRows(local).size)
+
+        // A downloaded exception has ORIGINAL_ID but no sync ID of its own.
+        val series = listOf(
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN",
+            "BEGIN:VEVENT", "UID:series", "DTSTAMP:20270101T110000Z", "DTSTART:20270101T120000Z",
+            "DTEND:20270101T130000Z", "RRULE:FREQ=DAILY;COUNT=2", "SUMMARY:Series", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:series", "DTSTAMP:20270101T110000Z", "RECURRENCE-ID:20270102T120000Z",
+            "DTSTART:20270102T123000Z", "DTEND:20270102T133000Z", "SUMMARY:Exception", "END:VEVENT",
+            "END:VCALENDAR", ""
+        ).joinToString("\r\n")
+        val event = at.bitfire.ical4android.Event.eventsFromReader(java.io.StringReader(series)).single()
+        io.silentsuite.sync.resource.LocalEvent(local, event, "series", "version").add()
+        assertTrue(localRows(local).any { it.title == "Exception" && it.syncId == null && it.dirty == 0L })
+
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        val client = checkNotNull(provider)
+        val settings = AccountSettings(context, account)
+        val cached = synchronized(cache) {
+            val current = cache.collectionGet(server.collectionManager, remote.uid)
+            cache.collectionUnset(server.collectionManager, remote.uid)
+            requireNotNull(current)
+        }
+        updateLocalCalendars(context, client, account, settings)
+        assertNull(LocalCalendar.findByName(account, client, LocalCalendar.Factory, remote.uid))
+
+        // Repeat removal with a real, unsent calendar app insert.
+        LocalCalendar.create(account, client, cached)
+        val offline = checkNotNull(LocalCalendar.findByName(account, client, LocalCalendar.Factory, remote.uid))
+        val id = insertAsCalendarApp(offline, "Offline event")
+        repeat(2) {
+            val inventory = updateLocalCalendars(context, client, account, settings)
+            assertEquals(id, localRows(offline).single().id)
+            assertFalse(calendarsToSync(account, client, inventory).any { it.id == offline.id })
+        }
     }
 
     @Test fun nativeCalendarSyncReminderAndWidgetReadWithWebCalendarOffAndOn() {

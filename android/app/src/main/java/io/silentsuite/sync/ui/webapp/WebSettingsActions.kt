@@ -14,6 +14,7 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import android.os.SystemClock
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -46,10 +47,11 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.report.ReportProblemActivity
@@ -317,7 +319,6 @@ internal class WebSettingsActions(
                             JSONObject().apply {
                                 state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
-                                put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                                 if (binding != null) put("offlineBinding", binding)
                             }
                         }.getOrNull() ?: return unavailable()
@@ -344,7 +345,7 @@ internal class WebSettingsActions(
                         val entry = JSONObject().put("mode", (if (inApp) SystemSyncPolicy.Mode.WEB_ONLY else state.mode).wireName())
                         if (!inApp) {
                             val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
-                            entry.put("label", page.label(type, state))
+                            page.writeStatus(entry, type, state, includeTime = false)
                         }
                         summary.put(type.name.lowercase(), entry)
                     }
@@ -407,12 +408,38 @@ internal class WebSettingsActions(
                     requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
                     done()
                 }
-                WebSettingsProtocol.Operation.openSyncOverview ->
-                    done(open(AccountActivity.newIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openAccountPicker -> {
-                    val opened = open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.PICKER))
-                    done(opened)
-                    if (opened) activity.closeProfile()
+                    if (dialog != null) return unavailable()
+                    // Other account names stay on the device side of the settings channel.
+                    val choices = manager.getAccountsByType(App.accountType).mapNotNull { candidate ->
+                        manager.getUserData(candidate, AccountSettings.KEY_CREATION_ID)?.takeIf(String::isNotBlank)?.let {
+                            ExactAccountIdentity(candidate.type, candidate.name, it)
+                        }
+                    }.sortedBy { it.name }
+                    val current = choices.indexOf(row)
+                    if (current < 0) return unavailable()
+                    fun cancel() = complete(null, WebSettingsProtocol.Error.CANCELLED)
+                    val builder = WebCalendarPrompts.dialogBuilder(activity)
+                    val rows = ArrayAdapter(builder.context, R.layout.web_account_choice, choices.map { it.name })
+                    dialog = builder
+                        .setTitle(R.string.web_account_switch)
+                        .setSingleChoiceItems(rows, current) { picker, index ->
+                            picker.dismiss()
+                            if (!allowed()) return@setSingleChoiceItems
+                            val selected = choices[index]
+                            if (selected == row) return@setSingleChoiceItems cancel()
+                            if (!WebCalendar.get().current(selected))
+                                return@setSingleChoiceItems unavailable()
+                            val opened = WebHome.openSelected(activity, selected) ||
+                                open(HomeActivity.newIntent(activity, selected))
+                            done(opened)
+                            if (opened) activity.closeProfile()
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
+                        .setOnCancelListener { cancel() }
+                        .show().also { shown ->
+                            shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                        }
                 }
                 WebSettingsProtocol.Operation.addAccount -> done(open(Intent(activity, LoginActivity::class.java)))
                 WebSettingsProtocol.Operation.openSubscription ->
@@ -771,6 +798,8 @@ internal class WebSettingsActions(
                     complete(null, null)
                 }
                 // Answered by the channel before admission, on the sign-in document only.
+                // Guide operations require the fragment and lifecycle checks in WebSettingsChannel.
+                Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
                 WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {
@@ -859,7 +888,12 @@ internal class WebSettingsActions(
                     !state.manual -> "waiting"
                     else -> "ready"
                 })
-                .put("automatic", state.automatic))
+                .put("automatic", state.automatic).apply {
+                    if (androidSettings && active && sync.readable && state.mode.allowsAndroid) {
+                        val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                        put("status", JSONObject().also { page.writeStatus(it, type, state, includeTime = true) })
+                    }
+                })
         }
         val interval = if (policy.hasManagedModes(account)) sync.interval else integrations.values.filterNotNull()
             .firstNotNullOfOrNull { settings.getSyncInterval(it.authority) }

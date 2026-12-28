@@ -26,6 +26,8 @@ export interface PublisherStatus {
   kinds?: readonly SourceKind[]
   agentPairing?: boolean
   availabilityOnly?: boolean
+  calendarNames?: boolean
+  calendarColors?: boolean
   grantsV2?: boolean
   manageGrantsV2?: boolean
   calendarGrants?: ListedGrant[]
@@ -80,7 +82,7 @@ export function startPolling(
   const queued = new Map<string, Grant>()
   let group = 0
   const refreshing = new Set<string>()
-  const latestAttempt = new Map<string, number>()
+  const latestAttempt = new Map<string, { token: string; at: number }>()
   const latestCopy = new Map<string, { attempt: string; at: number }>()
   const forceRefresh = new Set<string>()
   // The approval key each share was last checked at, and when a check last started.
@@ -89,6 +91,7 @@ export function startPolling(
   let kinds: readonly SourceKind[] | undefined
   let agentPairing: boolean | undefined
   let availabilityOnly: boolean | undefined
+  let calendarNames = false
   let grantsV2 = false
   let manageGrantsV2 = false
   let calendarGrants: ListedGrant[] | undefined
@@ -96,7 +99,7 @@ export function startPolling(
   let publishingCalendars = false
   let ready = false
   function showLists() {
-    if (ready && !stopped && !signal.aborted) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+    if (ready && !stopped && !signal.aborted) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, calendarColors: context.calendarColors, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
   }
   async function calendars() {
     if (publishingCalendars || Date.now() < nextCalendarRead) return
@@ -169,7 +172,10 @@ export function startPolling(
     const due = forceRefresh.has(g.id) || !currentCopy
       || (scheduler && Date.parse(g.coverageEnd ?? '') <= now + SCHEDULER_RENEW_BEFORE_MS)
       || (!scheduler && (!Number.isFinite(published) || published > now || now - published >= RENEW_AFTER_MS))
-    return due && !refreshing.has(g.id) && now - (latestAttempt.get(g.id) ?? -Infinity) >= REFRESH_RETRY_MS
+    // A write through another share can invalidate a copy we just published.
+    // Back off retries of the same version, not the next calendar change.
+    const last = latestAttempt.get(g.id)
+    return due && !refreshing.has(g.id) && (!last || last.token !== g.sourceToken || now - last.at >= REFRESH_RETRY_MS)
   }
 
   // Stagger starts only. A slow read or commit must never occupy a slot needed
@@ -223,7 +229,7 @@ export function startPolling(
         return
       }
       if (!needsSnapshot(state.grant, now) || refreshing.size >= MAX_SNAPSHOT_READS) return
-      latestAttempt.set(g.id, now)
+      latestAttempt.set(g.id, { token: state.grant.sourceToken, at: now })
       forceRefresh.delete(g.id)
       refreshing.add(g.id)
       void refreshSnapshot(context, state).catch(() => undefined).finally(() => refreshing.delete(g.id))
@@ -246,6 +252,8 @@ export function startPolling(
     kinds = capability.kinds
     agentPairing = capability.agentPairing
     availabilityOnly = capability.availabilityOnly
+    calendarNames = !!capability.calendarNames
+    context.calendarColors = !!capability.calendarColors
     grantsV2 = !!capability.grantsV2
     manageGrantsV2 = !!capability.manageGrantsV2
     capable = true
@@ -331,7 +339,7 @@ export function startPolling(
           retry = Math.min(retry * 2, MAX_RETRY_MS)
         }
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, calendarNames, calendarColors: context.calendarColors, grantsV2, manageGrantsV2, calendarGrants, busyProblems: busyProblems() })
       }
     } finally {
       listing = false

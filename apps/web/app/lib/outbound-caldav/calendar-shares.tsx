@@ -4,6 +4,8 @@ import { ShareNotice } from './share-focus'
 
 import { useEffect, useRef, useState } from 'react'
 import { listSources, openHostedScope, useHostedEnabled } from '../hosted-caldav/client'
+import { normalizeCalendarColor } from './calendar-colors'
+import { calendarName, CalendarNameNotice, CalendarColorNotice } from './calendar-names'
 import { approvalV2, sameScope, sourceKey, type CalendarGrant, type CalendarSource, type CredentialsV2,
   type ListedGrant, type Selection } from './grants-v2'
 import { openOwnerScope, type useOutboundSession } from './session'
@@ -12,7 +14,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 type Session = NonNullable<ReturnType<typeof useOutboundSession>>
 type Scope = ReturnType<typeof openOwnerScope>
-type Calendar = { source: CalendarSource; name: string; writable: boolean; bookings: boolean }
+type Calendar = { source: CalendarSource; name: string; rawName?: string; color?: string | null; writable: boolean; bookings: boolean }
 const button = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
 const primary = button + ' bg-[rgb(var(--primary-strong))] text-white'
 const field = button + ' mt-1 block w-full min-w-0 bg-[rgb(var(--background))]'
@@ -30,14 +32,15 @@ async function choices(session: Session, scope: Scope, hosted: boolean) {
     const read = openHostedScope(session, 'read')
     scope.signal.addEventListener('abort', read.close)
     try {
-      const result = await listSources(read)
+      // Connected calendars are optional. resolve() still rejects a missing selected source.
+      const result = await listSources(read).catch(() => undefined)
       read.assertCurrent()
-      if (result.enabled) for (const s of result.sources) {
-        if (s.state !== 'active' || !s.label || s.stale || !s.rights.includes('read') || !s.lastSuccess ||
+      if (result?.enabled) for (const s of result.sources) {
+        if (s.state !== 'active' || s.label === null || s.stale || !s.rights.includes('read') || !s.lastSuccess ||
             Date.parse(s.lastSuccess) + 600_000 <= Date.now() || (s.validUntil && Date.parse(s.validUntil) <= Date.now())) continue
         const write = s.rights.includes('create') && s.rights.includes('update') && s.rights.includes('delete')
         calendars.push({ source: { origin: 'hosted', uid: s.sourceId, epoch: s.epoch },
-          name: s.label + ' · Connected', writable: write, bookings: write })
+          rawName: s.label, name: (s.label || 'Calendar') + ' · Connected', writable: write, bookings: write })
       }
     } finally { read.close(); scope.signal.removeEventListener('abort', read.close) }
   }
@@ -47,8 +50,11 @@ async function choices(session: Session, scope: Scope, hosted: boolean) {
   for (const { uid } of useEtebaseStore.getState().collections.calendar ?? []) {
     if (!eligible.has(uid)) continue
     const collection = await nativeSource(session.account, uid, 'events', scope.assertCurrent)
-    if (collection) calendars.push({ source: { origin: 'native', uid, epoch: null },
-      name: (collection.getMeta().name || 'Calendar') + ' · SilentSuite', writable: true, bookings: true })
+    if (collection) {
+      const { name: rawName, color } = collection.getMeta()
+      calendars.push({ source: { origin: 'native', uid, epoch: null },
+        rawName, color: normalizeCalendarColor(color), name: (rawName || 'Calendar') + ' · SilentSuite', writable: true, bookings: true })
+    }
   }
   scope.assertCurrent()
   return calendars
@@ -63,7 +69,7 @@ function resolve(input: Selection, calendars: Calendar[]) {
   })
 }
 
-async function activate(session: Session, scope: Scope, g: CalendarGrant) {
+async function activate(session: Session, scope: Scope, g: CalendarGrant, shareColors = false) {
   const next = g.phase === 'pending' ? g.sources : g.proposedSources
   if (!next || !['pending', 'reconfirm'].includes(g.phase)) throw new Error('Invalid share')
   const { saveApprovalV2, verifyApprovalV2 } = await import('./approval')
@@ -74,7 +80,7 @@ async function activate(session: Session, scope: Scope, g: CalendarGrant) {
     // Recovery may follow a lost activation response, but never trust a different prior scope.
     await verifyApprovalV2(g.id, approvalV2(session, g), scope).catch(() => verifyApprovalV2(g.id, content, scope))
   }
-  await saveApprovalV2(g.id, content, scope, g.phase === 'pending' ? 'create' : 'replace')
+  await saveApprovalV2(g.id, content, scope, g.phase === 'pending' ? 'create' : 'replace', shareColors)
   scope.assertCurrent()
   const api = scope.control.calendars
   const active = await api.activate(g, next).catch(async () => (await api.state(g.id)).grant)
@@ -101,7 +107,7 @@ function Disclosure({ selection }: { selection: Selection }) {
   </div>
 }
 
-export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean; session: Session; onBusy: (busy: boolean) => void }) {
+export function CalendarShareForm({ namesEnabled, colorsEnabled, paused, session, onBusy }: { namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; session: Session; onBusy: (busy: boolean) => void }) {
   const hosted = useHostedEnabled(session)
   const [calendars, setCalendars] = useState<Calendar[]>()
   const [level, setLevel] = useState('availability')
@@ -110,6 +116,8 @@ export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean
   const [label, setLabel] = useState('')
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [consent, setConsent] = useState(false)
+  // Reconnects can change the disclosure. Keep any one-time password on screen.
+  useEffect(() => { setConsent(false) }, [namesEnabled, colorsEnabled])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [credentials, setCredentials] = useState<CredentialsV2>()
@@ -139,6 +147,8 @@ export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean
     accessLevel: scheduler || level === 'full' ? 'read_write' : 'read_only',
     sources: ordered.map((c) => c.source), destination: target ? { origin: target.source.origin, uid: target.source.uid } : null,
   }
+  const shareColors = colorsEnabled && selection.mode === 'full' && ordered.some((c) => c.source.origin === 'native')
+  const names = namesEnabled && selection.mode === 'full' ? ordered.map((c) => calendarName(c.rawName)) : undefined
   const ready = !paused && selection.label && selection.zone && chosen.length && (!scheduler || target)
   async function create() {
     if (!ready || !consent || pending.current || credentials) return
@@ -149,9 +159,12 @@ export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean
     try {
       new Intl.DateTimeFormat('en', { timeZone: selection.zone })
       const checked = resolve(selection, await choices(session, scope, hosted))
-      if (checked.some((c, i) => c.name !== ordered[i]!.name)) throw new Error('Calendar changed')
-      const created = await scope.control.calendars.create(selection)
-      await activate(session, scope, created.grant)
+      if (checked.some((c, i) => c.rawName !== ordered[i]!.rawName)) throw new Error('Calendar changed')
+      const created = await scope.control.calendars.create({
+        ...selection, calendarNames: names,
+        ...(shareColors ? { calendarColors: checked.map((c) => c.color ?? null) } : {}),
+      })
+      await activate(session, scope, created.grant, shareColors)
       scope.assertCurrent()
       setCredentials(created)
       setPicked([])
@@ -200,7 +213,8 @@ export function CalendarShareForm({ paused, session, onBusy }: { paused: boolean
     </fieldset>
     {calendars?.length === 0 && <p>No eligible calendars.</p>}
     {!!chosen.length && <><Disclosure selection={selection} />
-      <ol>{ordered.map((c) => <li key={sourceKey(c.source)}><bdi>{c.name}</bdi>{c === target && ' · Booking destination'}</li>)}</ol>
+      {shareColors && <CalendarColorNotice />}
+      {names ? <CalendarNameNotice names={names} /> : <ol>{ordered.map((c) => <li key={sourceKey(c.source)}><bdi>{c.name}</bdi>{c === target && ' · Booking destination'}</li>)}</ol>}
     </>}
     <label className="flex gap-2"><input type="checkbox" disabled={!ready || busy} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
       I confirm this recipient, access, calendars and timezone.</label>

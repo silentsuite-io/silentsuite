@@ -56,6 +56,7 @@ class SystemSyncPolicyRuntimeTest {
     @Test fun setupPersistsThreeIndependentModesBeforeConfiguringAuthorities() {
         mixedSetupModes()
         calendarEnabledAfterAppOnlySetup()
+        providerGrantsAfterAppOnlySetup()
     }
 
     private fun calendarEnabledAfterAppOnlySetup() = withAccount { account ->
@@ -71,7 +72,7 @@ class SystemSyncPolicyRuntimeTest {
             awaitReconciled(account, Type.CALENDAR, "App-only Calendar")
             assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
             assertEquals(Result.WAITING, policy.setMode(account, generation, Type.CALENDAR, Mode.ANDROID_ONLY))
-            policy.resumeCalendarActivation(account, generation)
+            policy.resumePendingActivations(account, generation)
             assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
 
             // Keep the process-wide settings observer from completing activation on our behalf.
@@ -79,9 +80,9 @@ class SystemSyncPolicyRuntimeTest {
                 SystemSyncPolicy.permissionGrantedForTesting = {
                     it == Manifest.permission.READ_CALENDAR || it == Manifest.permission.WRITE_CALENDAR
                 }
-                policy.resumeCalendarActivation(account, "stale")
+                policy.resumePendingActivations(account, "stale")
                 assertFalse(policy.allowsRequest(account, CalendarContract.AUTHORITY, true))
-                policy.resumeCalendarActivation(account, generation)
+                policy.resumePendingActivations(account, generation)
                 val types = requireNotNull(policy.read(account, generation)).types
                 assertTrue(types.getValue(Type.CALENDAR).manual)
                 assertFalse(types.getValue(Type.CALENDAR).waiting)
@@ -93,6 +94,73 @@ class SystemSyncPolicyRuntimeTest {
         } finally {
             requestSyncDispatchOverride = previousDispatch
             SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+        }
+    }
+
+    private fun providerGrantsAfterAppOnlySetup() = withAccount { account ->
+        val oldProvider = TaskProviderHandling.wantedProviderResolver
+        val oldPermission = SystemSyncPolicy.permissionGrantedForTesting
+        val oldDispatch = requestSyncDispatchOverride
+        val tasks = TaskProvider.ProviderName.TasksOrg
+        val dispatched = mutableListOf<String>()
+        try {
+            TaskProviderHandling.wantedProviderResolver = { tasks }
+            SystemSyncPolicy.permissionGrantedForTesting = { false }
+            requestSyncDispatchOverride = { owner, authority, extras ->
+                if (owner == account) {
+                    assertTrue(extras.getBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED))
+                    assertFalse(extras.getBoolean(ContentResolver.SYNC_EXTRAS_MANUAL))
+                    dispatched.add(authority)
+                }
+            }
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+            assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, Type.entries.associateWith { Mode.WEB_ONLY }))
+            assertEquals(true, policy.configureSetup(account))
+            Type.entries.forEach { awaitReconciled(account, it, "App-only $it") }
+            assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+            ContentResolver.setMasterSyncAutomatically(true)
+            val missing = SystemSyncPolicy(context, periodicSyncs = { _, _ -> emptyList() })
+            for ((type, authority) in listOf(Type.TASKS to tasks.authority, Type.CONTACTS to App.addressBooksAuthority,
+                    Type.CALENDAR to CalendarContract.AUTHORITY)) {
+                repeat(2) { attempt ->
+                    dispatched.clear()
+                    assertEquals(Result.WAITING, policy.setMode(account, generation, type, Mode.ANDROID_ONLY))
+                    policy.resumePendingActivations(account, generation)
+                    assertTrue(dispatched.isEmpty())
+                    policy.whileScheduling {
+                        SystemSyncPolicy.permissionGrantedForTesting = { true }
+                        policy.resumePendingActivations(account, "stale")
+                        assertFalse(policy.allowsRequest(account, authority, true))
+                        policy.resumePendingActivations(account, generation)
+                        policy.resumePendingActivations(account, generation)
+                        assertTrue(policy.allowsRequest(account, authority, false))
+                        assertEquals(listOf(authority), dispatched)
+                        assertEquals(SyncSchedule.MISSING, missing.schedules(account, generation)[type])
+                        for (other in Type.entries - type)
+                            assertEquals(SyncSchedule.APP_ONLY, policy.schedules(account, generation)[other])
+                    }
+                    awaitSystemSync("hourly $type job after grant $attempt") {
+                        policy.schedules(account, generation)[type] == SyncSchedule.AUTOMATIC &&
+                            ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 3600L && it.extras.isEmpty }
+                    }
+                    if (type == Type.CALENDAR && attempt == 1) policy.whileScheduling {
+                        // Model the stale read immediately after changing an existing job.
+                        // Android may update its period without delivering another settings event.
+                        assertEquals(Result.WAITING, missing.setInterval(account, generation, 14400L))
+                        awaitSystemSync("four-hour job visible before reconciliation") {
+                            policy.schedules(account, generation)[type] == SyncSchedule.AUTOMATIC &&
+                                ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 14400L }
+                        }
+                    }
+                    policy.setMode(account, generation, type, Mode.WEB_ONLY)
+                    awaitReconciled(account, type, "$type pause before regrant")
+                    SystemSyncPolicy.permissionGrantedForTesting = { false }
+                }
+            }
+        } finally {
+            requestSyncDispatchOverride = oldDispatch
+            SystemSyncPolicy.permissionGrantedForTesting = oldPermission
+            TaskProviderHandling.wantedProviderResolver = oldProvider
         }
     }
 

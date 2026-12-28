@@ -94,7 +94,7 @@ describe('accent utilities', () => {
   })
 
   it.each([false, true])('dark=%s: the import list keeps its original selected-colour ring when nothing is stored', (dark) => {
-    const source = readFileSync(path.join(__dirname, '..', 'components', 'import', 'ImportListSelector.tsx'), 'utf8')
+    const source = readFileSync(path.join(__dirname, '..', 'components', 'CollectionColorPicker.tsx'), 'utf8')
     expect(source).toContain('ring-[rgb(var(--accent-line-500))] dark:ring-[rgb(var(--accent-line-400))]')
     const tokens = resolveTokens({ dark })
     expect(tokens[dark ? 'accent-line-400' : 'accent-line-500']).toBe(tokens.primary)

@@ -12,6 +12,7 @@ How-to guides for using SilentSuite -- your private, end-to-end encrypted sync f
 | [Contacts](./contacts.md) | How to manage your encrypted contacts |
 | [Tasks](./tasks.md) | How to manage your encrypted tasks |
 | [Notes](./notes.md) | How to manage your encrypted Markdown notes, and [what the server can and can't see](./notes-server-sees.md) about them |
+| [Connected Calendars](./connected-calendars.md) | Sync calendars from another provider over CalDAV |
 | [External Sharing](./external-sharing.md) | Give an app or AI agent access to chosen collections (shared collections are not end-to-end encrypted) |
 | [How Encryption Works](./encryption-explained.md) | Understand what's encrypted, how, and why it matters |
 | [FAQ](./faq.md) | Frequently asked questions |
@@ -28,7 +29,9 @@ How-to guides for using SilentSuite -- your private, end-to-end encrypted sync f
 
 ## How SilentSuite Works
 
-All your data -- events, contacts, tasks, and notes -- is encrypted on your device before it leaves. The server only ever stores and syncs encrypted blobs. Nobody, including the SilentSuite team, can read your data. The one exception is what you choose to share through [External sharing](./external-sharing.md): while a collection is shared, the server keeps a readable copy of it, and a Scheduling share keeps your combined busy times and its bookings readable.
+Your devices encrypt your SilentSuite collections before syncing them. If you [connect a calendar](./connected-calendars.md), the server can read your provider login and the events in that calendar. [External sharing](./external-sharing.md) gives the server a readable copy of the collections you share, or busy times and any bookings for scheduling.
+
+Here’s how encrypted sync works.
 
 ```
 Your Device          SilentSuite Server          Your Other Device

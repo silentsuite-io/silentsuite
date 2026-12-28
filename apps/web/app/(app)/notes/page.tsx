@@ -63,6 +63,8 @@ import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
+import { useMatchMedia, usePhoneLayout } from '@/app/hooks/use-match-media'
+import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
@@ -71,7 +73,7 @@ import { FocusReporter, NewNoteButton } from './NewNoteButton'
 import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel'
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
-import { NoteBar, NoteRowSlot, useMatchMedia, type OnePaneBar } from './NoteBar'
+import { NoteBar, NoteRowSlot, type OnePaneBar } from './NoteBar'
 import { useNoteAboveKeyboard } from './visible-area'
 import { NotePreviewPending } from './NotePreviewPending'
 import { loadedNotePreview, scheduleNotePreviewWarmup } from './note-preview-warmup'
@@ -1630,6 +1632,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const noteNewNoteRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
+  useCollectionMenu('notes', () => setCollectionSheetOpen(true))
+  const isPhone = usePhoneLayout()
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   // The notebooks the list is narrowed to, chosen in the sidebar or the phone picker; empty is all.
@@ -1713,12 +1717,15 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     [orderedNotebooks, selectedNote?.notebookId],
   )
   const canCopySelected = canEditSelected || ((selectedNotebookGone || selectedNotebookReadOnly) && canWrite && copyTargets.length > 0)
-  // Where New note puts a note: one of the selected notebooks, else the starred default,
-  // the open note's notebook, or the first shown writable notebook by name.
-  const newNoteTarget = useMemo(
-    () => newNoteNotebook(notebooks, activeListId, { filterIds: narrowedListIds, openNotebookId: selectedNote?.notebookId }),
-    [notebooks, activeListId, narrowedListIds, selectedNote?.notebookId],
-  )
+  // Within the selected notebooks, phones prefer the open note's notebook.
+  // Keep the starred notebook as a fallback if the open one is read-only.
+  const newNoteTarget = useMemo(() => {
+    const current = isPhone && selectedNote?.notebookId
+    return newNoteNotebook(notebooks, current || activeListId, {
+      filterIds: narrowedListIds,
+      openNotebookId: current ? activeListId : selectedNote?.notebookId,
+    })
+  }, [notebooks, activeListId, isPhone, narrowedListIds, selectedNote?.notebookId])
   // One create at a time: a second click, or the empty-state action, while one runs would add a second note.
   // The ref closes the gap before the state has rendered; the state turns the buttons off meanwhile.
   const createInFlight = useRef(false)
@@ -1798,16 +1805,12 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     if (!notebookId || !canStartNote || atLimitFor(notebookId) || createInFlight.current) return
     createInFlight.current = true
     const fromHeader = rowNotebookId === undefined || fromList
-    // A name being typed or a delete waiting to be confirmed, in the sidebar or the phone sheet,
-    // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
-    // save half a name, and closing the sheet fires no blur and drops the name or the question.
-    // An empty field without focus is one whose notebook is still being created.
-    // New note and the header's notebook list left the sidebar before the create, so a name
-    // without focus there was left behind and the title takes over; one typed while the create
-    // ran has the focus, and keeps it like a row's.
+    // Keep an active editor or color picker open. A submitted name stays visible but is
+    // read-only, so a new note can still open over it once the user leaves the form.
     const isPanelInUse = () => document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+      || !!document.activeElement?.closest('[data-notebook-panel] [data-new-collection]')
       || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
-        .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
+        .some((field) => field === document.activeElement || (!fromHeader && !field.readOnly && field.value !== ''))
     // Before the first await: iOS opens the keyboard only for a focus made in the tap.
     const hold = isPanelInUse() ? null : holdTitleFocus(t('titleLabel'))
     const accountEpoch = getAccountEpoch()
@@ -2097,15 +2100,19 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     // Only when the layout changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnePane])
+  const headingButtonHadFocus = useRef(false)
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
   // heading itself is left alone: a focus request that waited on it moves to the title.
   useLayoutEffect(() => {
+    const lostFocus = headingButtonHadFocus.current
+    headingButtonHadFocus.current = false
     if (!noteReplacesHeading || !isOnePane) return
     const row = headingRowRef.current
     const active = document.activeElement
-    if (row && active && row !== active && active !== headingRef.current && row.contains(active)) backRef.current?.focus()
+    if ((lostFocus && active === document.body) ||
+        (row && active && row !== active && active !== headingRef.current && row.contains(active))) backRef.current?.focus()
   }, [noteReplacesHeading, isOnePane])
   // The notebook sheet puts focus back on the button that opened it. When that button has hidden
   // meanwhile the browser cannot focus it, and focus would stay on the page.
@@ -2139,6 +2146,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
+      floating={isPhone}
       canCreate={canCreateNote}
       atLimitFor={atLimitFor}
       loading={isLoading}
@@ -2217,14 +2225,6 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           </h2>
         </div>
         <div className={`ml-auto flex max-w-full items-center gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
-          <button
-            type="button"
-            onClick={() => setCollectionSheetOpen(true)}
-            aria-label={collectionsT('manageNotebooks')}
-            className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 md:hidden"
-          >
-            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
-          </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
               Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
@@ -2239,7 +2239,11 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
             </button>
           )}
-          {renderNewNoteButton(newNoteRef, focusHeaderNewNoteLost)}
+          {(!isPhone || !noteReplacesHeading) && (
+            <FocusReporter onUnmount={held => { headingButtonHadFocus.current = held }}>
+              {renderNewNoteButton(newNoteRef, focusHeaderNewNoteLost)}
+            </FocusReporter>
+          )}
         </div>
       </div>
 
@@ -2271,7 +2275,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               title={notes.length > 0 ? t('noVisibleNotes') : t('noNotesYet')}
               description={notes.length > 0 ? t('noVisibleNotesDescription') : createNeedsConnection ? t('emptyOfflineDescription') : t('emptyDescription')}
               actionLabel={t('newNote')}
-              onAddNote={canCreateNote ? () => void handleCreate() : undefined}
+              onAddNote={!isPhone && canCreateNote ? () => void handleCreate() : undefined}
             />
           ) : (
             <>
@@ -2311,9 +2315,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                       // "Here" only when the one selected notebook can take a note.
                       : selectedNotebooks.length === 1 && canWriteNotebook(selectedNotebooks[0])
                         ? t('noNotesInNotebookDescription')
-                        : t('noNotesInSelectedDescription')}
+                        : isPhone ? t('newNoteInNotebook', { name: newNoteTarget.name }) : t('noNotesInSelectedDescription')}
                     actionLabel={t('newNote')}
-                    onAddNote={canCreateNote ? () => void handleCreate() : undefined}
+                    onAddNote={!isPhone && canCreateNote ? () => void handleCreate() : undefined}
                   />
                 )
               ) : (
@@ -2322,7 +2326,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                     {/* role="list" keeps the list semantics that list-style: none drops in Safari. */}
                     {/* A grid with a gap, not space-y: space-y is a sibling rule, so a row added at the top made the
                         browser restyle every row after it, which cost about 200 ms at 5,000 rows with content-visibility. */}
-                    <ul ref={listRef} role="list" className="grid grid-cols-1 gap-1.5" onKeyDown={handleListKeyDown}>
+                    <ul ref={listRef} role="list" className="grid grid-cols-1 gap-1.5 max-md:pb-20" onKeyDown={handleListKeyDown}>
                       {listedNotes.map((note) => (
                         // content-visibility: auto skips style, layout and paint for rows outside the
                         // scroll area, while every row stays in the DOM, so the arrow, Home and End keys,
@@ -2351,7 +2355,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           )}
         </div>
 
-        <div className={`min-w-0 flex-1 ${selectedNote ? 'flex' : layout.detailWhileClosed} min-h-0 flex-col gap-2`}>
+        <div className={`min-w-0 flex-1 max-md:pb-20 [[data-note-fit=on]_&]:pb-0 ${selectedNote ? 'flex' : layout.detailWhileClosed} min-h-0 flex-col gap-2`}>
           {/* The bar belongs to the page, so Back keeps focus when the editor is replaced. */}
           {/* Mounted on a phone too, where its host stays empty and takes no space: a row that moves in at the breakpoint is
               then drawn into a host that is already in the page, so a button that had focus can take it again. */}

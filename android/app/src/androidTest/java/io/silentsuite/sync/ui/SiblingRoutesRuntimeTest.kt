@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.Manifest
@@ -647,8 +648,8 @@ class SiblingRoutesRuntimeTest {
         val reads = mutableListOf<Pair<Account, String>>()
         val previousBootstrap = App.postLoginBootstrapSucceeded
         App.postLoginBootstrapSucceeded = true
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
-            AccountActivity.AccountInfo().also { check(exact == account); check(creationId == "fingerprint-dashboard-generation") }
+        AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
+            AccountInfo().also { check(exact == account); check(creationId == "fingerprint-dashboard-generation") }
         }
         FingerprintDialogFragment.fingerprintProviderOverride = { _, exact ->
             reads += exact to requireNotNull(manager.getUserData(exact, AccountSettings.KEY_CREATION_ID))
@@ -713,7 +714,7 @@ class SiblingRoutesRuntimeTest {
             }
         } finally {
             FingerprintDialogFragment.fingerprintProviderOverride = null
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
             App.postLoginBootstrapSucceeded = previousBootstrap
             removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)

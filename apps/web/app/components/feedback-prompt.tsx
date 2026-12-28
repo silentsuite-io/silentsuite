@@ -123,7 +123,7 @@ export function FeedbackPrompt() {
         onFocus={onFocus}
         onKeyDown={onKeyDown}
         data-feedback-prompt=""
-        className="fixed inset-x-0 bottom-0 z-[55] rounded-t-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[rgb(var(--foreground))] shadow-2xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[360px] md:rounded-xl md:pb-5"
+        className="fixed inset-x-0 bottom-0 z-[55] rounded-t-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-5 pb-[calc(1.25rem+var(--android-bottom,env(safe-area-inset-bottom)))] text-[rgb(var(--foreground))] shadow-2xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[360px] md:rounded-xl md:pb-5"
       >
         <h2 id={titleId} className="text-base font-semibold">{t('title')}</h2>
         <p id={bodyId} className="mt-1.5 text-sm text-[rgb(var(--muted))]">{t('body')}</p>

@@ -18,6 +18,8 @@ Install **Tasks.org** from one of these sources:
 3. Open SilentSuite and sign in to your account. If you already used SilentSuite on this phone before installing Tasks.org, set **Tasks** to **Android only** in **Settings → Sync**. If the **Tasks** row says **Permission needed**, tap **Allow access** → **Request Tasks.org permissions** → **Allow**.
 4. Tap **Sync now** in SilentSuite. Open the navigation drawer in Tasks.org and look for your list under the account labeled **SilentSuite**. The default list is **Personal Tasks**.
 
+If the list still shows its old name or color after syncing, pull down in Tasks.org to refresh, then reopen the list.
+
 Create tasks in that list to sync them back to SilentSuite. Tasks saved under **Local lists** stay on the device.
 
 ### Alternative setup with the built-in EteSync connector

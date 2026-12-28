@@ -680,7 +680,7 @@ open class LoginActivity : BaseActivity() {
             WebSignInActivity.RESULT_FAILED -> return@registerForActivityResult navigateToCredentials(fromCallback = false)
             WebSignInActivity.RESULT_UNKNOWN -> {
                 // App start opens setup or recovery for an account that exists, and this screen for none.
-                startActivity(Intent(this, io.silentsuite.sync.ui.AccountActivity::class.java))
+                startActivity(Intent(this, io.silentsuite.sync.ui.HomeActivity::class.java))
                 return@registerForActivityResult finish()
             }
         }

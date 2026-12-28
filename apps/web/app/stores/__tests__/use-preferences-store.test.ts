@@ -4,7 +4,7 @@ import { usePreferencesStore } from '../use-preferences-store'
 
 function resetPreferencesStore() {
   usePreferencesStore.getState().resetSyncedPreferences()
-  usePreferencesStore.setState({ notificationSound: true })
+  usePreferencesStore.setState({ notificationSound: true, notificationSnoozeMinutes: 5 })
 }
 
 describe('usePreferencesStore synced preferences', () => {
@@ -49,6 +49,18 @@ describe('usePreferencesStore synced preferences', () => {
       dayStartHour: 7,
       dayEndHour: 23,
     })
+  })
+
+  it('keeps the existing 5 minute snooze by default and accepts only offered durations', () => {
+    expect(usePreferencesStore.getState().notificationSnoozeMinutes).toBe(5)
+    usePreferencesStore.getState().setNotificationSnoozeMinutes(10)
+    expect(usePreferencesStore.getState().notificationSnoozeMinutes).toBe(10)
+    usePreferencesStore.getState().setNotificationSnoozeMinutes(60)
+    expect(usePreferencesStore.getState().notificationSnoozeMinutes).toBe(60)
+    usePreferencesStore.getState().setNotificationSnoozeMinutes(999 as never)
+    expect(usePreferencesStore.getState().notificationSnoozeMinutes).toBe(5)
+    const serialized = serializePreferences(usePreferencesStore.getState().toSyncedPreferences())
+    expect(serialized).not.toContain('notificationSnoozeMinutes')
   })
 
   it('does not include notificationSound in remote preferences', () => {

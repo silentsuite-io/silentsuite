@@ -34,8 +34,6 @@ const NOT_TEXT: Record<string, { minimum: number; reason: string }> = {
   'app/components/empty-state.tsx: text-[rgb(var(--primary-text))]/60 on bg-[rgb(var(--primary))]/10': { minimum: 1, reason: 'large decorative illustration icon above the empty-state heading and text' },
   'app/(app)/tasks/page.tsx: text-white on bg-[rgb(var(--accent-solid))]': { minimum: 3, reason: 'check mark icon in the completed-task circle' },
   'app/components/OnboardingChecklist.tsx: text-success-500 on bg-success-500/20': { minimum: 3, reason: 'check mark icon of a completed onboarding step' },
-  'app/(app)/calendar/components/EventDialog.tsx: text-emerald-500/80 on bg-[rgb(var(--surface))]/55': { minimum: 3, reason: 'field icons in the event dialog (iconClass)' },
-  'app/(app)/calendar/components/EventDialog.tsx: text-emerald-500/80 on bg-[rgb(var(--background))]/60': { minimum: 3, reason: 'field icons in the event dialog (iconClass)' },
   'app/setup/sync-setup.tsx: text-[rgb(var(--foreground))] on bg-[rgb(var(--primary-strong))]': { minimum: 1, reason: 'empty segments of the setup progress bar; no text is drawn on them' },
 }
 

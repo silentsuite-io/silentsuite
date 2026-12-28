@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
 // "Manage imported data" offers Delete only on collections this user
 // administers: deleting a shared one would remove it for its owner and every

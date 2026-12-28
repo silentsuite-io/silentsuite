@@ -208,6 +208,7 @@ class Publisher:
 
     def __init__(self):
         self.capable = False
+        self.calendar_colors = False
         self.refresh_after = {}
         self.work_after = {}
         # Grant id -> the generations for which an unapproved grant was already reported.
@@ -269,9 +270,10 @@ class Publisher:
 
         def owner(method, path, body=None):
             check()
+            query = "?kinds=1&calendarColors=1" if path == "/capability" else "?kinds=1"
             # A 401 renews the session once and re-sends this request.
             response = session_renewal.token_request(
-                session.etebase, lambda endpoint: request(endpoint, method, path + "?kinds=1", body),
+                session.etebase, lambda endpoint: request(endpoint, method, path + query, body),
             )
             check()
             return response
@@ -286,6 +288,7 @@ class Publisher:
             if capability.get("enabled") is not True or not set(COLLECTION_TYPES) <= set(capability.get("kinds", ())):
                 return 60
             self.capable = True
+            self.calendar_colors = capability.get("calendarColors") is True
 
         try:
             grants = owner("GET", "/grants")["grants"]
@@ -373,8 +376,11 @@ class Publisher:
         if due:
             grant_id, state = min(due, key=lambda row: self.refresh_after.get(row[0], 0))
             try:
-                if self._approved(state["grant"], approvals, owner) and _refresh(session, check, owner, state):
-                    self._updated()
+                grant = state["grant"]
+                if self._approved(grant, approvals, owner):
+                    colors = self.calendar_colors and sharing_approvals.allows_colors(approvals(), grant)
+                    if _refresh(session, check, owner, state, colors=colors):
+                        self._updated()
             except _PausedError:
                 check()
             except Exception:  # noqa: BLE001 - retried after REFRESH_RETRY
@@ -490,17 +496,23 @@ def _content(items, item, check):
     return item.content
 
 
-def _snapshot(session, check, state, sources, by_uid, by_href, change=None):
+def _snapshot(session, check, state, sources, by_uid, by_href, change=None, *, colors=False):
     """The encoded publication of every source.
 
     ``change`` is a recipient write that is not committed yet: ``(replaced_uid, row)``. Its
     published row takes the place of the native item it replaces, or is added for a create.
     """
     full, skipped = [], []
+    calendar_colors = []
     total = 0
     for uid, source in sources.items():
         kind = source["kind"]
         collection, items = _open_source(session, check, source)
+        if colors:
+            color = _read_meta(collection).get("color") if kind == "events" else None
+            # Some CalDAV clients store #RRGGBBAA. The sharing API carries RGB only.
+            valid = isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", color)
+            calendar_colors.append(color[:7].upper() if valid else None)
         resource_uids = set()
         changed = change is not None and change[1]["sourceUid"] == uid
         # A create adds a native row that every later scan of this source must also read.
@@ -545,17 +557,23 @@ def _snapshot(session, check, state, sources, by_uid, by_href, change=None):
     snapshot = {**_guard(state["grant"]), "full": full}
     if skipped:
         snapshot["skipped"] = skipped
+    if calendar_colors:
+        # Optional metadata must never displace a snapshot that fits the original write limit.
+        try:
+            return _encode({**snapshot, "calendarColors": calendar_colors})
+        except ProjectionError:
+            pass
     return _encode(snapshot)
 
 
-def _refresh(session, check, owner, state):
+def _refresh(session, check, owner, state, *, colors):
     grant = state["grant"]
     path = f"/grants/{grant['id']}"
     sources = _sources(grant)
     _require_idle(session, sources)
     try:
         by_uid, by_href = _bindings(state, sources)
-        payload = _snapshot(session, check, state, sources, by_uid, by_href)
+        payload = _snapshot(session, check, state, sources, by_uid, by_href, colors=colors)
     except _PausedError:
         raise
     except ProjectionError as error:

@@ -1,3 +1,4 @@
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -340,7 +341,6 @@ describe('a notebook row "+" on the Notes page', () => {
     expect(useNotebookNewNoteStore.getState().createInNotebook).toBeNull()
   })
 
-  // The field saves on blur, so taking the focus would save half a name.
   it('leaves the focus in a notebook name being typed in the sidebar', async () => {
     const finish = pendingCreate()
     renderApp()
@@ -377,7 +377,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
   describe('in the phone notebooks sheet', () => {
     const openSheet = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
+      act(() => { openCollectionMenu('notes') })
       return within(screen.getByRole('dialog', { name: 'Notebooks' }))
     }
 
@@ -392,7 +392,6 @@ describe('a notebook row "+" on the Notes page', () => {
       expect(title()).toHaveFocus()
     })
 
-    // The sheet's fields save on blur, and closing it under one fires none.
     it('stays open, and keeps focus, while a name is being typed in it', async () => {
       const finish = pendingCreate()
       renderApp()
@@ -412,7 +411,22 @@ describe('a notebook row "+" on the Notes page', () => {
       expect(title()).toHaveValue('Untitled')
     })
 
-    // The add field stays, emptied, while its notebook is created: no name is being typed.
+    it('keeps the color picker focused when a pending note opens', async () => {
+      const finish = pendingCreate()
+      renderApp()
+      const sheet = openSheet()
+      fireEvent.click(sheet.getByRole('button', { name: 'New note in Work' }))
+      fireEvent.click(sheet.getByRole('button', { name: 'Add notebook' }))
+      const color = sheet.getByLabelText('Custom color')
+      act(() => color.focus())
+
+      await finish()
+
+      expect(color).toHaveFocus()
+      expect(screen.getByRole('dialog', { name: 'Notebooks' })).toContainElement(color)
+    })
+
+    // A submitted name stays visible but is read-only while the request runs.
     it('closes although a notebook is still being created', async () => {
       storeMock.etebaseState.createCollection = vi.fn(() => new Promise<string>(() => {}))
       const finish = pendingCreate()
@@ -421,9 +435,10 @@ describe('a notebook row "+" on the Notes page', () => {
       fireEvent.click(sheet.getByRole('button', { name: 'Add notebook' }))
       const name = sheet.getByRole<HTMLInputElement>('textbox', { name: 'Notebook name' })
       fireEvent.change(name, { target: { value: 'Trips' } })
+      fireEvent.keyDown(name, { key: 'Enter' })
       act(() => name.blur())
       expect(storeMock.etebaseState.createCollection).toHaveBeenCalledTimes(1)
-      expect(name).toHaveValue('')
+      expect(name).toHaveAttribute('readonly')
       fireEvent.click(sheet.getByRole('button', { name: 'New note in Work' }))
       expect(name).toBeInTheDocument()
 
@@ -478,7 +493,7 @@ describe.each([
     renderApp()
     startCreate()
     expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1)
-    if (where === 'phone sheet') fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
+    if (where === 'phone sheet') act(() => { openCollectionMenu('notes') })
     const panel = where === 'sidebar' ? sidebar() : within(screen.getByRole('dialog', { name: 'Notebooks' }))
     fireEvent.click(panel.getByRole('button', { name: 'Add notebook' }))
     const name = panel.getByRole('textbox', { name: 'Notebook name' })
@@ -505,7 +520,8 @@ describe.each([
     fireEvent.click(sidebar().getByRole('button', { name: 'Add notebook' }))
     const name = sidebar().getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(name, { target: { value: 'Groc' } })
-    await act(async () => { name.blur() })
+    await act(async () => { fireEvent.keyDown(name, { key: 'Enter' }) })
+    act(() => name.blur())
     expect(name).toHaveValue('Groc')
 
     startCreate()

@@ -21,7 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Also offers account actions from the first sign-in page before the settings bridge is available.
  * Shown instead of web home when a row that chose it cannot open it on this device: the
  * bundle is unreadable, the WebView is missing or too old, its renderer died, or the start
  * page failed. It needs no WebView and deletes nothing: web storage, the offline copy, queued
@@ -52,6 +53,13 @@ class WebRecoveryActivity : BaseActivity() {
         setContentView(R.layout.activity_web_recovery)
         retry = findViewById(R.id.web_recovery_retry)
         retry.setOnClickListener {
+            if (!canRetry()) return@setOnClickListener
+            // Sign-in options sit over the live form. Reopening its writer in a shared task
+            // would discard unfinished input. After process death there may be no form to resume.
+            if (reason == WebHome.RecoveryReason.SIGN_IN && WebCalendar.get().hasLiveHome(row, taskId)) {
+                finish()
+                return@setOnClickListener
+            }
             retry.isEnabled = false
             if (WebHome.open(this, row)) {
                 finish()
@@ -63,12 +71,25 @@ class WebRecoveryActivity : BaseActivity() {
         }
         findViewById<View>(R.id.web_recovery_update).setOnClickListener { openWebViewStore() }
         findViewById<View>(R.id.web_recovery_report).setOnClickListener {
-            startActivity(DebugInfoActivity.newIntent(this).putExtra(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name))
+            val report = DebugInfoActivity.newIntent(this)
+            if (reason != WebHome.RecoveryReason.SIGN_IN) report.putExtra(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)
+            startActivity(report)
+        }
+        findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener {
+            if (!canRetry()) return@setOnClickListener
+            // The profile ledger is available even when Android cannot create a WebView.
+            val profile = WebCalendar.get().reminderProfile(row) ?: return@setOnClickListener
+            val target = DeviceSignOut.Marker(row, profile.name, profile.generation)
+            DeviceSignOut.dropReview(row)
+            startActivity(DeviceSignOutActivity.newIntent(this, target, reason))
+            finish()
         }
         // Web home can be switched off only in the web app's own Settings, which cannot load here.
         // While the native overview exists, offer it; remove this with the legacy screens.
         findViewById<View>(R.id.web_recovery_native).setOnClickListener {
-            if (WebHome.setChoice(this, row, enabled = false)) {
+            if (!canRetry()) return@setOnClickListener
+            // Opening Sync overview from sign-in must never change the chosen home.
+            if (reason == WebHome.RecoveryReason.SIGN_IN || WebHome.setChoice(this, row, enabled = false)) {
                 startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
                 finish()
             }
@@ -93,15 +114,29 @@ class WebRecoveryActivity : BaseActivity() {
         outState.putString(EXTRA_REASON, reason.name)
     }
 
-    /** Never opens web home. A row that no longer chose it goes where the launcher would send it. */
-    private fun revalidate() {
-        if (!WebHome.optedIn(this, row)) {
-            startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
-            finish()
-            return
+    // A sign-out can start or the selected account can change while this screen is visible.
+    private fun canRetry(): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val marker = DeviceSignOut.readMarker(this)
+        when {
+            marker?.row == row -> startActivity(DeviceSignOutActivity.newIntent(this, marker, reason))
+            WebHome.optedIn(this, row) -> return true
+            else -> startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
         }
+        finish()
+        return false
+    }
+
+    private fun revalidate() {
+        if (!canRetry()) return
         // A device check that passes keeps the reason a running web view reported.
         WebHome.capabilityFailure(this, row)?.let { reason = it }
+        val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
+        findViewById<TextView>(R.id.web_recovery_message).text =
+            if (signingIn) row.name else getString(R.string.web_recovery_failed)
+        retry.setText(if (signingIn) R.string.account_choice_sign_in else R.string.retry)
+        findViewById<MaterialButton>(R.id.web_recovery_native).setText(
+            if (signingIn) R.string.post_login_open_sync_overview else R.string.web_home_keep_android)
         val webView = reason == WebHome.RecoveryReason.WEBVIEW_MISSING || reason == WebHome.RecoveryReason.WEBVIEW_OUTDATED
         findViewById<TextView>(R.id.web_recovery_detail).apply {
             visibility = if (webView) View.VISIBLE else View.GONE

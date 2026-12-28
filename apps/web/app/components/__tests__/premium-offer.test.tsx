@@ -35,6 +35,8 @@ describe('Premium button', () => {
     fireEvent.click(opener())
     expect(await screen.findByText('€3 a month, billed yearly')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.getByText('Connect external calendars')).toBeInTheDocument()
+    expect(screen.queryByText(/Thunderbird|Apple Calendar/)).toBeNull()
     const link = screen.getByRole('link', { name: 'Get Premium' })
     expect(link).toHaveAttribute('href', '/settings/subscription')
     fireEvent.click(link)

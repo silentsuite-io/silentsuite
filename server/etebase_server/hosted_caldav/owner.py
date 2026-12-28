@@ -1,4 +1,5 @@
 """Authenticated control plane. Provider requests run only in the isolated worker."""
+from math import ceil
 from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
@@ -16,6 +17,7 @@ from etebase_server.outbound_caldav.service import ShareError, clean_database
 
 from . import config, control, schema
 from .models import RequestBudget
+from .transport import ProviderError, absolute
 
 ERRORS = {
     400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
@@ -25,11 +27,14 @@ READ = {"sources", "changes", "discovery", "operation-status"}
 ROOT = {"sources", "discover", "discovery", "connect"}
 
 
-def error(status):
+def error(status, retry=60):
     if status not in ERRORS:
         status = 400 if status < 500 else 503
-    headers = {"Retry-After": "60"} if status == 429 else {}
-    return JSONResponse({"code": ERRORS[status]}, status_code=status, headers=headers)
+    if status == 429:
+        # The browser may not be able to read Retry-After across origins.
+        return JSONResponse({"code": ERRORS[status], "retryAfter": retry}, status_code=429,
+                            headers={"Retry-After": str(retry)})
+    return JSONResponse({"code": ERRORS[status]}, status_code=status)
 
 
 class HostedBoundary:
@@ -85,20 +90,37 @@ def take_budget(user, discover):
     now = timezone.now().timestamp()
     budget.requests = [t for t in budget.requests if t > now - 60]
     budget.discoveries = [t for t in budget.discoveries if t > now - 3600]
-    if len(budget.requests) >= 120 or (discover and len(budget.discoveries) >= 5):
-        raise HTTPException(429)
+    if len(budget.requests) >= 120:
+        return max(1, ceil(min(budget.requests) + 60 - now))
     budget.requests.append(now)
+    retry = None
     if discover:
-        budget.discoveries.append(now)
+        if len(budget.discoveries) >= 5:
+            retry = max(1, ceil(min(budget.discoveries) + 3600 - now))
+        else:
+            budget.discoveries.append(now)
     budget.save()
+    return retry
 
 
 @clean_database
 def handle(action, session, raw, source_id):
     user, token = session
-    take_budget(user, action == "discover")
-    body = load_body(raw)
-    if not isinstance(body, dict):
+    # Invalid syntax never reaches a provider. Still count it against the API
+    # limit. Every request that can reach DNS consumes a discovery attempt.
+    valid = False
+    try:
+        body = load_body(raw)
+        if isinstance(body, dict):
+            if action == "discover":
+                absolute(schema.Discover.model_validate(body).endpoint)
+            valid = True
+    except (ValueError, RecursionError, ProviderError, ShareError):
+        pass
+    retry = take_budget(user, valid and action == "discover")
+    if retry:
+        return error(429, retry)
+    if not valid:
         raise HTTPException(400)
     result = control.dispatch(action, user, token, body, source_id)
     response = JSONResponse(result, status_code=202 if action in ("discover", "operations") else 200)

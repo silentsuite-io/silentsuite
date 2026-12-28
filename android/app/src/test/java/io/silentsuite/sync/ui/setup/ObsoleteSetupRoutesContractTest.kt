@@ -13,7 +13,7 @@ class ObsoleteSetupRoutesContractTest {
     fun supportedRoutesUsePostLoginSetupAndRetainExternalSignupReturn() {
         val manifest = File(main, "AndroidManifest.xml").readText()
         val creation = File(main, "java/io/silentsuite/sync/ui/setup/CreateAccountFragment.kt").readText()
-        val launcher = File(main, "java/io/silentsuite/sync/ui/AccountActivity.kt").readText()
+        val launcher = File(main, "java/io/silentsuite/sync/ui/HomeActivity.kt").readText()
         val runtime = File(androidTest, "java/io/silentsuite/sync/ui/AccountActivityRecreationTest.kt").readText()
         val screenshotProvisioner = File(androidTest, "java/io/silentsuite/screenshots/ScreenshotAccountProvisioner.kt").readText()
 

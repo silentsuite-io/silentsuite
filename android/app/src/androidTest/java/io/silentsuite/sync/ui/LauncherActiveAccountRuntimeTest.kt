@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -45,11 +46,12 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(saved.account)
         assertOnlyRows(sibling.account)
 
-        launchFromLauncher { scenario, login, setup ->
+        launchFromLauncher { dashboard, login, setup ->
             assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
             assertEquals("A COMPLETE sibling must not be sent to setup", 0, setup.hits)
-            assertEquals(Lifecycle.State.RESUMED, scenario.state)
-            scenario.onActivity { activity ->
+            val activity = requireNotNull(dashboard)
+            instrumentation.runOnMainSync {
+                assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
                 assertEquals(sibling.account.name, activity.title.toString())
                 assertEquals(sibling.account.name,
                     activity.findViewById<TextView>(R.id.dashboard_account_identity).text.toString())
@@ -66,10 +68,10 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(saved.account)
         assertOnlyRows(sibling.account)
 
-        launchFromLauncher { scenario, login, setup ->
+        launchFromLauncher { dashboard, login, setup ->
             assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
             assertEquals("A recovery sibling must be routed to setup", 1, setup.hits)
-            assertEquals("A recovery sibling must never open the dashboard", Lifecycle.State.DESTROYED, scenario.state)
+            assertNull("A recovery sibling must never open the dashboard", dashboard)
         }
         assertSaved("The recovery sibling's original generation must be persisted", sibling.account.name, sibling.generation)
         assertEquals(PostLoginSetupState.RECOVERY_REQUIRED, AccountSettings.setupState(manager, sibling.account, true))
@@ -89,10 +91,10 @@ class LauncherActiveAccountRuntimeTest {
                 manager, sibling.account, AccountSettings.KEY_CREATION_ID, replacementGeneration))
         }
 
-        launchFromLauncher { scenario, login, _ ->
+        launchFromLauncher { dashboard, login, _ ->
             assertEquals("The fallback commit was not witnessed by afterExactSetCommitForTest", 1, hookCalls)
             assertEquals("A sibling replaced after the commit must not open a dashboard", 1, login.hits)
-            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+            assertNull(dashboard)
         }
         assertNotEquals("The replacement generation must never be persisted",
             replacementGeneration, savedCreationId())
@@ -108,10 +110,10 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(saved.account)
         assertOnlyRows(first.account, second.account)
 
-        launchFromLauncher { scenario, login, setup ->
+        launchFromLauncher { dashboard, login, setup ->
             assertEquals("Two eligible siblings must not be chosen between", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+            assertNull(dashboard)
         }
         assertSaved("An ambiguous launch must leave the saved identity unchanged", saved.account.name, saved.generation)
     }
@@ -123,10 +125,10 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(replaced.account)
         val replacement = rows.add("same-name", generation = "same-name-replacement", name = replaced.account.name)
         assertOnlyRows(replacement.account)
-        launchFromLauncher { scenario, login, setup ->
+        launchFromLauncher { dashboard, login, setup ->
             assertEquals("A same-name replacement generation must not be adopted", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+            assertNull(dashboard)
         }
         assertSaved("A same-name replacement must leave the saved identity unchanged",
             replaced.account.name, replaced.generation)
@@ -137,10 +139,10 @@ class LauncherActiveAccountRuntimeTest {
         val sibling = rows.add("same-name-sibling")
         assertOnlyRows(generationless.account, sibling.account)
         assertNull(manager.getUserData(generationless.account, AccountSettings.KEY_CREATION_ID))
-        launchFromLauncher { scenario, login, setup ->
+        launchFromLauncher { dashboard, login, setup ->
             assertEquals("A generationless same-name row must block the sibling fallback", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+            assertNull(dashboard)
         }
         assertSaved("A generationless same-name row must leave the saved identity unchanged",
             replaced.account.name, replaced.generation)
@@ -162,6 +164,11 @@ class LauncherActiveAccountRuntimeTest {
                 assertEquals(0, setup.hits)
                 assertTrue(login.hits <= 1)
             }
+        }
+        launchFromLauncher(saved) { dashboard, login, setup ->
+            assertNull("An old shortcut must not open another account", dashboard)
+            assertEquals(1, login.hits)
+            assertEquals(0, setup.hits)
         }
         assertSaved("A stale explicit route must leave the saved identity unchanged", saved.account.name, saved.generation)
     }
@@ -187,11 +194,14 @@ class LauncherActiveAccountRuntimeTest {
             assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling.account, true))
             assertEquals(sibling.generation, manager.getUserData(sibling.account, AccountSettings.KEY_CREATION_ID))
 
-            launchFromLauncher { scenario, login, setup ->
+            launchFromLauncher { dashboard, login, setup ->
                 assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
                 assertEquals(0, setup.hits)
-                assertEquals(Lifecycle.State.RESUMED, scenario.state)
-                scenario.onActivity { activity -> assertEquals(sibling.account.name, activity.title.toString()) }
+                val activity = requireNotNull(dashboard)
+                instrumentation.runOnMainSync {
+                    assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
+                    assertEquals(sibling.account.name, activity.title.toString())
+                }
             }
             assertSaved("The sole sibling's original generation must be persisted", sibling.account.name, sibling.generation)
         } finally {
@@ -244,8 +254,8 @@ class LauncherActiveAccountRuntimeTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             instrumentation.uiAutomation
                 .executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}").close()
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountActivity.AccountInfo() }
-        AccountActivity.billingStatusOverride = { _, _, _ ->
+        AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountInfo() }
+        AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
             io.silentsuite.sync.billing.BillingManager.SubscriptionStatus("active", null, null, null, null)
         }
         AccountActivity.syncRequestOverride = { _, _ -> }
@@ -257,8 +267,8 @@ class LauncherActiveAccountRuntimeTest {
             block(rows)
         } finally {
             ActiveAccountManager.afterExactSetCommitForTest = null
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
-            AccountActivity.billingStatusOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.billingStatusOverride = null
             AccountActivity.syncRequestOverride = null
             AccountActivity.syncActiveOverride = null
             AccountActivity.fingerprintLoaderOverride = null
@@ -281,17 +291,39 @@ class LauncherActiveAccountRuntimeTest {
     }
 
     private fun launchFromLauncher(
-        block: (ActivityScenario<AccountActivity>, Instrumentation.ActivityMonitor, Instrumentation.ActivityMonitor) -> Unit,
+        shortcut: Row? = null,
+        block: (AccountActivity?, Instrumentation.ActivityMonitor, Instrumentation.ActivityMonitor) -> Unit,
     ) {
         val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-        assertEquals(AccountActivity::class.java.name, intent.component?.className)
+        assertEquals("io.silentsuite.sync.ui.AccountActivity", intent.component?.className)
+        assertEquals(HomeActivity::class.java.name, context.packageManager.getActivityInfo(
+            requireNotNull(intent.component), 0).targetActivity)
         assertEquals(Intent.ACTION_MAIN, intent.action)
         assertNull("The launcher intent names no account", intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
         assertNull("The launcher intent names no generation", intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
+        assertEquals(1, context.packageManager.queryIntentActivities(launcher, 0).size)
+        if (shortcut != null) {
+            intent.putExtra(AccountActivity.EXTRA_ACCOUNT, shortcut.account)
+            intent.putExtra(AccountActivity.EXTRA_CREATION_ID, requireNotNull(shortcut.generation))
+        }
         withMonitors { login, setup ->
-            ActivityScenario.launch<AccountActivity>(intent).use { scenario ->
+            val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
+            var dashboard: AccountActivity? = null
+            try {
+                ActivityScenario.launch<HomeActivity>(intent).use { entry ->
+                    instrumentation.waitForIdleSync()
+                    assertEquals(Lifecycle.State.DESTROYED, entry.state)
+                    if (overview.hits > 0) {
+                        dashboard = requireNotNull(overview.waitForActivityWithTimeout(10_000) as? AccountActivity)
+                        instrumentation.waitForIdleSync()
+                    }
+                    block(dashboard, login, setup)
+                }
+            } finally {
+                instrumentation.removeMonitor(overview)
+                instrumentation.runOnMainSync { dashboard?.finish() }
                 instrumentation.waitForIdleSync()
-                block(scenario, login, setup)
             }
         }
     }

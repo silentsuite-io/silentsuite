@@ -12,8 +12,8 @@ class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
-        val transfers = setOf("readTransfers", "importCollection", "exportData")
-        val shared = setOf("readPresentation", "readNavigation", "syncAll", "openSyncOverview", "readReminders", "beginReminders",
+        val transfers = setOf("readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide")
+        val shared = setOf("readPresentation", "readNavigation", "syncAll", "readReminders", "beginReminders",
             "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
@@ -77,7 +77,7 @@ class WebCalendarChoiceContractTest {
         assertTrue(choice.contains("ContextThemeWrapper(activity, theme)"))
         assertTrue(choice.contains("applyStyle(R.style.AppTheme_Material3, true)"))
 
-        for (host in listOf("AppSettingsActivity.kt", "AccountActivity.kt", "setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("AppSettingsActivity.kt", "account/AccountActivity.kt", "setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared end-use choice", ui.resolve(host).readText().contains("WebCalendarPrompts.endUse("))
         }
         for (host in listOf("AppSettingsActivity.kt", "webapp/WebCalendarNotice.kt")) {

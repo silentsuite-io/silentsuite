@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
@@ -22,6 +22,9 @@ import { currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
 import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
 
 import { PullToRefresh } from '@/app/components/PullToRefresh'
+import { MobileAddButton } from '@/app/components/MobileAddButton'
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
+import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { EmptyState, TasksEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
@@ -497,7 +500,7 @@ function TaskQuickAdd() {
         <button
           type="submit"
           disabled={!title.trim() || !canWrite || pending || dueDate === null}
-          className={`rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
+          className={`${!title.trim() ? 'max-md:invisible' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         >
           {tp('add')}
@@ -787,7 +790,7 @@ function TaskDialog({
     <>
       <div className="fixed inset-0 z-[60] bg-black/40" aria-hidden="true" onClick={close} />
       <div className="fixed inset-0 z-[61] flex items-end justify-center sm:items-center sm:p-4">
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
           {/* Mobile drag handle */}
           <div className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-[rgb(var(--border))] sm:hidden" />
 
@@ -841,7 +844,6 @@ function TaskDialog({
             {/* Dates */}
             <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
               <label className="flex items-center gap-3">
-                <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                 <span className="sr-only">{tp('startDate')}</span>
                 <div className="flex flex-1 items-center gap-2">
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
@@ -855,7 +857,6 @@ function TaskDialog({
                 </div>
               </label>
               <div className="flex items-center gap-3">
-                <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
                 <div className="flex flex-1 items-center gap-2">
                   <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
@@ -1017,7 +1018,7 @@ function TaskDialog({
                       onClick={() => setSelectedListId(list.id)}
                       disabled={keepsList && list.id !== selectedListId}
                       aria-pressed={list.id === selectedListId}
-                      className={`disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border max-md:max-w-full ${
+                      className={`disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border max-md:max-w-full max-md:min-h-11 ${
                         selectedListId === list.id
                           ? 'border-transparent text-white'
                           : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] bg-[rgb(var(--surface))]'
@@ -1196,7 +1197,6 @@ function DateInput({
   const tp = useTranslations('TasksPage')
   return (
     <div className="flex items-center gap-1">
-      <Calendar className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
       <TaskDateInput
         value={dateInputValue(value)}
         onChange={(iso) => onChange(iso ?? '')}
@@ -1427,26 +1427,26 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onEdit(task) }}
-              className="flex rounded max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-[rgb(var(--primary-text))] transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="flex rounded-xl max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-[rgb(var(--background))]/50 hover:text-[rgb(var(--primary-text))] transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('editTask')}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setExpanded(!expanded) }}
-              className="hidden md:flex rounded p-1 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-[rgb(var(--primary-text))] transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="hidden md:flex rounded-xl p-1 max-md:min-h-[44px] max-md:min-w-[44px] md:min-h-0 md:min-w-0 items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-[rgb(var(--background))]/50 hover:text-[rgb(var(--primary-text))] transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('editTask')}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </button>
           )}
           {canWrite && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setConfirmDelete(true) }}
-              className="rounded p-1 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:text-red-400 transition-all focus:outline-none focus:opacity-100 md:p-0.5"
+              className="ml-1 rounded-xl p-1 max-md:min-h-[44px] max-md:min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center text-[rgb(var(--muted))] md:opacity-0 md:group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400 transition-all motion-reduce:transition-none focus:outline-none focus:opacity-100 md:p-1"
               aria-label={tp('deleteTask')}
             >
               <X className="h-4 w-4" />
@@ -1564,6 +1564,9 @@ export default function TasksPage() {
   const [showDialog, setShowDialog] = useState(false)
   const [editTask, setEditTask] = useState<Task | null>(null)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
+  useCollectionMenu('tasks', () => setCollectionSheetOpen(true))
+  const phone = usePhoneLayout()
+  const createTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined
   const [taskQuery, setTaskQuery] = useState('')
 
   // Visible lists first, then local search, then the existing sort.
@@ -1615,24 +1618,24 @@ export default function TasksPage() {
         <div className="flex items-center gap-3">
           {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('tasks')}</h2>}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setCollectionSheetOpen(true)}
-            className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            aria-label={t('manageTaskLists')}
-          >
-            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
-          </button>
+        {phone ? (
+          <MobileAddButton
+            label={taskText('newTask')}
+            onClick={() => setShowDialog(true)}
+            disabled={!canWrite}
+            title={createTitle}
+          />
+        ) : (
           <button
             onClick={() => setShowDialog(true)}
             disabled={!canWrite}
             className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 max-md:min-h-[44px] text-sm font-medium text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${!canWrite ? 'opacity-50 cursor-not-allowed' : 'hover:bg-emerald-800'}`}
-            title={listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined}
+            title={createTitle}
           >
             <Plus className="h-4 w-4" />
             {taskText('newTask')}
           </button>
-        </div>
+        )}
       </div>
 
       {/* Quick add */}
@@ -1668,7 +1671,7 @@ export default function TasksPage() {
           {/* Headings and rows are keyed siblings of one parent, not nested per heading, so a row
               that moves heading (at midnight or after a due-date edit) keeps its open editor and
               unsaved draft instead of remounting. */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 max-md:pb-20">
             {taskGroups.flatMap((group, index) => {
               const headingClass = `px-1 pb-0.5 text-xs font-medium text-[rgb(var(--muted))] ${index > 0 ? 'pt-3' : ''}`
               const rows = group.tasks.map((task) => (

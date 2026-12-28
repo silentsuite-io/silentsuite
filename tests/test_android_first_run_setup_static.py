@@ -27,7 +27,7 @@ def string_resources() -> dict[str, str]:
 def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
     header = source(RES / "layout/nav_header_accounts.xml")
     row = source(RES / "layout/nav_account_row.xml")
-    activity = source(JAVA / "ui/AccountActivity.kt")
+    activity = source(JAVA / "ui/account/AccountActivity.kt")
     active = source(JAVA / "ui/ActiveAccountManager.kt")
 
     assert "@android:drawable/arrow_down_float" not in header
@@ -57,6 +57,24 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
         "@VisibleForTesting", 1
     )[0]
 
+    entry = source(JAVA / "ui/HomeActivity.kt")
+    assert "ExactAccountRouting.validate(Account(it.name, it.type), it.creationId, App.accountType, manager)" in entry
+    assert "ActiveAccountManager.getActiveIdentity(this)" in entry
+    assert "val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME" in entry
+    assert "val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)" in entry
+    assert ".putExtra(EXTRA_ACCOUNT, Account(row.name, row.type))" in entry
+    assert ".putExtra(EXTRA_CREATION_ID, row.creationId)" in entry
+    assert entry.index("PostLoginSetupActivity.newIntent(") < entry.index("ActiveAccountManager.setActiveAccount(this, row)")
+    assert re.search(
+        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == row \}\?\.let \{ marker ->\s*"
+        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*return\s*\}\s*"
+        r"if \(!explicit \|\| selectedHome\)\s*\{\s*"
+        r"val launcher = !explicit && intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) &&\s*"
+        r"intent\.data == null\s*if \(WebHome\.open\(this, row, launcher\)\) return\s*"
+        r"WebHome\.recoveryReason\(this, row\)\?\.let\s*\{ reason ->\s*"
+        r"startActivity\(WebRecoveryActivity\.newIntent\(this, row, reason\)\)\s*return\s*\}\s*\}",
+        entry,
+    )
     launch = activity.split("override fun onCreate(", 1)[1].split("setContentView(R.layout.activity_account)", 1)[0]
     assert re.search(
         r"ExactAccountRouting\.validate\(\s*account, creationId, App\.accountType, accountManager\) == null\)"
@@ -64,13 +82,20 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
         launch,
     )
     assert "val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)" in launch
+    # Neither the web home nor recovery may cover an interrupted sign-out review.
     assert re.search(
-        r"if \(savedInstanceState == null && webDestination == null && !deviceSignOut &&\s*"
-        r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\) &&\s*"
-        r"WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
+        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == selectedRow \}\?\.let \{ marker ->\s*"
+        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*"
+        r"finish\(\)\s*return\s*\}\s*"
+        r"if \(savedInstanceState == null &&\s*"
+        r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\)\)\s*\{\s*"
+        r"if \(WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
         r"intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) && "
         r"intent\.data == null\)\)"
-        r"\s*\{\s*finish\(\)\s*return\s*\}",
+        r"\s*\{\s*finish\(\)\s*return\s*\}\s*"
+        r"WebHome\.recoveryReason\(this, selectedRow\)\?\.let\s*\{\s*reason ->\s*"
+        r"startActivity\(WebRecoveryActivity\.newIntent\(this, selectedRow, reason\)\)\s*"
+        r"finish\(\)\s*return\s*\}\s*\}",
         launch,
     )
     web = source(JAVA / "ui/webapp/WebAppActivity.kt")

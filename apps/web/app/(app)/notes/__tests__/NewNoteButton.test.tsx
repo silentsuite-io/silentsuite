@@ -160,8 +160,9 @@ beforeEach(() => {
   wide = true
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({
-    // A max-width query is the one-pane layout: it matches on a phone, not on a wide screen.
-    matches: query.includes('max-width') ? !wide : wide,
+    // Exercise both placements of the split button's picker independently of
+    // the phone layout, where the editor itself offers the destination.
+    matches: query.includes('min-width') && wide,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -354,7 +355,7 @@ describe('the notebook list of the split button', () => {
     fireEvent.click(sidebar.getByRole('button', { name: 'Add notebook' }))
     const name = sidebar.getByRole('textbox', { name: 'Notebook name' })
     fireEvent.change(name, { target: { value: 'Plans' } })
-    // Focus leaving the field saves it, once; the refusal puts the name back.
+    await act(async () => { fireEvent.keyDown(name, { key: 'Enter' }) })
     await act(async () => { opener().focus() })
     expect(storeMock.etebaseState.createCollection).toHaveBeenCalledTimes(1)
     expect(sidebar.getByRole('textbox', { name: 'Notebook name' })).toHaveValue('Plans')

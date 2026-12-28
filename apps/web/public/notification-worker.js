@@ -1,9 +1,15 @@
 /** Imported by the main service worker. Never persist event text or event IDs. */
 (() => {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-  const snoozes = new Map()
+  const snoozeDurations = { snooze: 300000, 'snooze-5': 300000, 'snooze-10': 600000, 'snooze-60': 3600000 }
+  const actionLabels = {
+    en: { 5: 'Snooze 5 min', 10: 'Snooze 10 min', 60: 'Snooze 1 hour', dismiss: 'Dismiss', body: 'Reminder' },
+    de: { 5: '5 Min. schlummern', 10: '10 Min. schlummern', 60: '1 Std. schlummern', dismiss: 'Schließen', body: 'Erinnerung' },
+    it: { 5: 'Rimanda di 5 min', 10: 'Rimanda di 10 min', 60: 'Rimanda di 1 ora', dismiss: 'Ignora', body: 'Promemoria' },
+  }
   let writes = Promise.resolve()
   let cleared = 0
+  const snoozes = new Map()
 
   function alarms(mode, operation) {
     return new Promise((resolve, reject) => {
@@ -71,12 +77,18 @@
 
   function sanitize(raw) {
     if (typeof raw?.id !== 'string' || !uuid.test(raw.id) || !Number.isSafeInteger(raw.triggerAt)) return null
-    const { id, triggerAt, generation, expires, iv, ct } = raw
-    if (generation === undefined) return { id, triggerAt }
+    const { id, triggerAt, generation, expires, iv, ct, locale, snoozeMinutes, snoozeUntil, fired } = raw
+    if (locale !== undefined && !Object.hasOwn(actionLabels, locale)) return null
+    if (snoozeUntil !== undefined && !Number.isSafeInteger(snoozeUntil)) return null
+    if (snoozeMinutes !== undefined && ![5, 10, 60].includes(snoozeMinutes)) return null
+    if (fired !== undefined && typeof fired !== 'boolean') return null
+    const common = { id, triggerAt, ...(locale ? { locale } : {}),
+      ...(snoozeMinutes ? { snoozeMinutes } : {}), ...(snoozeUntil ? { snoozeUntil } : {}), ...(fired ? { fired } : {}) }
+    if (generation === undefined) return common
     if (typeof generation !== 'string' || !uuid.test(generation) || !Number.isSafeInteger(expires)
       || Object.prototype.toString.call(iv) !== '[object Uint8Array]' || iv.length !== 12
       || Object.prototype.toString.call(ct) !== '[object ArrayBuffer]' || ct.byteLength < 16) return null
-    return { id, triggerAt, generation, expires, iv, ct }
+    return { ...common, generation, expires, iv, ct }
   }
 
   function schedule(rows, clear = false) {
@@ -90,12 +102,29 @@
       await alarms('readwrite', store => {
         const old = store.getAll()
         old.onsuccess = () => {
+          const now = Date.now()
+          const incomingIds = new Set(batch.map(row => row.id))
           store.clear()
-          // Keep the sealed row briefly so a click can resolve its opaque handle.
+          // Keep fired rows briefly for click resolution, and preserve missed
+          // unfired reminders or snoozes still within the 1 hour recovery window.
           if (!clear) for (const row of old.result) {
-            if (row.fired && row.triggerAt > Date.now() - 86400000) store.put(row)
+            const snoozed = Number.isSafeInteger(row.snoozeUntil)
+            const keepFired = row.fired && Math.max(row.triggerAt, row.snoozeUntil ?? 0) > now - 86400000
+            const keepMissed = !incomingIds.has(row.id) && (
+              snoozed ? row.snoozeUntil > now - 3600000
+                : !row.fired && row.triggerAt <= now && row.triggerAt > now - 3600000
+            )
+            if (keepFired || keepMissed) store.put(row)
           }
-          for (const row of batch) store.put(row)
+          const previous = new Map(old.result.map(row => [row.id, row]))
+          for (const row of batch) {
+            const before = previous.get(row.id)
+            // A routine schedule refresh must not cancel a snooze the user just chose.
+            if (!clear && before?.snoozeUntil && before.triggerAt === row.triggerAt
+              && before.generation === row.generation) {
+              store.put({ ...row, fired: true, snoozeUntil: before.snoozeUntil })
+            } else store.put(row)
+          }
         }
       })
     })
@@ -110,10 +139,29 @@
     }
   }
 
+  async function markFired(id, delivered) {
+    if (!uuid.test(id)) return
+    const generation = cleared
+    await alarms('readwrite', store => {
+      const req = store.get(id)
+      req.onsuccess = () => {
+        if (generation !== cleared || !req.result) return
+        // A click can snooze the notification before showNotification resolves.
+        if (delivered && (req.result.triggerAt !== delivered.triggerAt
+          || req.result.generation !== delivered.generation || req.result.snoozeUntil !== delivered.snoozeUntil)) return
+        const { snoozeUntil, ...shown } = req.result
+        store.put({ ...shown, fired: true })
+      }
+    }).catch(() => {})
+  }
+
   async function clearAll() {
     cleared++
-    for (const [timer, resolve] of snoozes) { clearTimeout(timer); resolve() }
-    snoozes.clear()
+    for (const [timer, resolve] of snoozes) {
+      clearTimeout(timer)
+      snoozes.delete(timer)
+      resolve()
+    }
     await Promise.all([schedule([], true), closeShown().catch(() => {})])
   }
 
@@ -134,20 +182,44 @@
     }
     const current = await alarms('readonly', store => store.get(row.id))
     if (!current || current.triggerAt !== row.triggerAt || current.generation !== row.generation
+      || current.fired !== row.fired || current.snoozeUntil !== row.snoozeUntil
       || current.expires !== row.expires || String(current.iv) !== String(row.iv)) return
     if (row.generation && !authorized(row, await readAuthority())) return
     if (generation !== cleared) return
+    const labels = actionLabels[row.locale] ?? actionLabels.en
+    const minutes = [5, 10, 60].includes(row.snoozeMinutes) ? row.snoozeMinutes : 5
+    // Preserve the existing flow exactly: chosen Snooze duration, then Dismiss.
+    const actions = [
+      { action: `snooze-${minutes}`, title: labels[minutes] },
+      { action: 'dismiss', title: labels.dismiss },
+    ]
+    const when = new Date(row.snoozeUntil ?? row.triggerAt)
+    const time = new Intl.DateTimeFormat(row.locale ?? 'en', { hour: 'numeric', minute: '2-digit' }).format(when)
     await self.registration.showNotification(title, {
-      icon: '/icon-192.svg', tag: row.id,
-      actions: [{ action: 'snooze', title: 'Snooze 5 min' }, { action: 'dismiss', title: 'Dismiss' }],
+      body: `${labels.body} · ${time}`,
+      icon: '/icon-192.png', badge: '/notification-badge.svg', tag: row.id,
+      timestamp: when.getTime(), lang: row.locale ?? 'en', dir: 'auto',
+      renotify: true, requireInteraction: true, vibrate: [200, 100, 200],
+      actions: actions.slice(0, Math.max(0, self.Notification?.maxActions ?? 2)),
       data: { alarmId: row.id, generation: row.generation },
     })
     if (generation !== cleared || (row.generation && !authorized(row, await readAuthority()))) {
       for (const notification of await self.registration.getNotifications({ tag: row.id })) notification.close()
+      return
     }
+    return true
   }
 
-  async function check() {
+  // Keep the row retryable until delivery succeeds. Queue simultaneous wakeups
+  // so two checks cannot both display the same pending row.
+  let checks = Promise.resolve()
+  function check() {
+    const next = checks.then(checkDue)
+    checks = next.catch(() => {})
+    return next
+  }
+
+  async function checkDue() {
     const generation = cleared
     const now = Date.now()
     const due = []
@@ -163,10 +235,12 @@
         const row = cursor.value
         // A schedule can be replaced while the secure database is read.
         if (row.generation && !observed.has(row.generation)) { cursor.continue(); return }
-        if ((row.generation && !authorized(row, entry)) || row.triggerAt <= now - (row.fired ? 86400000 : 120000)) {
+        const snoozed = Number.isSafeInteger(row.snoozeUntil)
+        if ((row.generation && !authorized(row, entry))
+          || (snoozed ? row.snoozeUntil <= now - 86400000
+            : row.triggerAt <= now - (row.fired ? 86400000 : 3600000))) {
           cursor.delete()
-        } else if (!row.fired && row.triggerAt <= now) {
-          cursor.update({ ...row, fired: true })
+        } else if (snoozed ? row.snoozeUntil <= now : !row.fired && row.triggerAt <= now) {
           due.push(row)
         }
         cursor.continue()
@@ -176,12 +250,15 @@
       if (generation !== cleared) return
       // Do not replace a richer notification already shown by the open page.
       const shown = await self.registration.getNotifications({ tag: row.id }).catch(() => [])
-      if (!shown.some(notification => notification.tag === row.id)) await display(row, generation).catch(() => {})
+      if (shown.some(notification => notification.tag === row.id) || await display(row, generation).catch(() => false)) {
+        await markFired(row.id, row)
+      }
     }
   }
 
   self.addEventListener('activate', event => {
     event.waitUntil(Promise.all([
+      check().catch(() => {}),
       alarms('readonly', store => store.count()).catch(() => {}),
       self.registration.getNotifications().then(shown => {
         for (const notification of shown) {
@@ -198,7 +275,31 @@
     } else if (event.data?.type === 'CLEAR_ALARMS') {
       const done = clearAll()
       event.waitUntil?.(done)
+    } else if (event.data?.type === 'MARK_ALARM_FIRED' && uuid.test(event.data.alarmId)) {
+      const done = markFired(event.data.alarmId)
+      event.waitUntil?.(done)
+    } else if (event.data?.type === 'CHECK_ALARMS') {
+      const done = check().catch(() => {})
+      event.waitUntil?.(done)
+    } else if (event.data?.type === 'SYNC_SNOOZES') {
+      const done = (async () => {
+        const now = Date.now()
+        const rows = await alarms('readonly', store => store.getAll()).catch(() => [])
+        const pendingSnoozes = rows.filter(row => Number.isSafeInteger(row.snoozeUntil) && row.snoozeUntil > now)
+        if (!pendingSnoozes.length) return
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+        for (const client of clients) {
+          for (const row of pendingSnoozes) {
+            client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: row.id, snoozeUntil: row.snoozeUntil })
+          }
+        }
+      })()
+      event.waitUntil?.(done)
     }
+  })
+
+  self.addEventListener('sync', event => {
+    if (event.tag === 'check-alarms') event.waitUntil(check())
   })
 
   self.addEventListener('periodicsync', event => {
@@ -208,25 +309,48 @@
   self.addEventListener('notificationclick', event => {
     event.notification.close()
     const id = event.notification.data?.alarmId
-    if (event.action === 'snooze') {
+    if (Object.hasOwn(snoozeDurations, event.action)) {
       if (!uuid.test(id)) return
       const generation = cleared
-      event.waitUntil(new Promise(resolve => {
-        const timer = setTimeout(async () => {
-          snoozes.delete(timer)
-          try {
-            const row = await alarms('readonly', store => store.get(id))
-            if (row) await display(row, generation)
-          } catch { /* Permission or storage unavailable. */ }
-          resolve()
-        }, 300000)
-        snoozes.set(timer, resolve)
-      }))
-    } else if (event.action !== 'dismiss') {
-      event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
-        const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]
-        return client ? client.focus() : self.clients.openWindow('/calendar')
-      }))
+      const delay = snoozeDurations[event.action]
+      const snoozeUntil = Date.now() + delay
+      // Persist the choice on the sealed alarm row for restarts. For 5 minutes,
+      // keep the waitUntil timer so Chromium does not sleep past it; for 10 min
+      // and 1 hour, also notify any open window so it holds a real timer.
+      event.waitUntil((async () => {
+        const row = await alarms('readonly', store => store.get(id)).catch(() => null)
+        if (!row || generation !== cleared) return
+        if (row.generation && !authorized(row, await readAuthority())) return
+        await alarms('readwrite', store => {
+          if (generation === cleared) store.put({ ...row, fired: true, snoozeUntil })
+        }).catch(() => {})
+        if (generation !== cleared) return
+        if (delay <= 300000) {
+          await new Promise(resolve => {
+            const timer = setTimeout(async () => {
+              snoozes.delete(timer)
+              if (generation === cleared) await check().catch(() => {})
+              resolve()
+            }, delay)
+            snoozes.set(timer, resolve)
+          })
+        } else {
+          const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+          for (const client of clients) {
+            client.postMessage?.({ type: 'ALARM_SNOOZED', alarmId: id, snoozeUntil })
+          }
+        }
+      })())
+    } else if (event.action === 'dismiss') {
+      event.waitUntil(markFired(id))
+    } else {
+      event.waitUntil(Promise.all([
+        markFired(id),
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+          const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]
+          return client ? client.focus() : self.clients.openWindow('/calendar')
+        }),
+      ]))
     }
   })
 

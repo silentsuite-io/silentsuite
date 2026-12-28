@@ -4,11 +4,15 @@ Your calendar events are end-to-end encrypted by default. If you use [External s
 
 ## Overview
 
-In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). Title, location, description, guests and alarms are all encrypted on your device before sync.
+In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). For calendars you create in SilentSuite, your device encrypts titles, locations, descriptions, guests and alarms before sync.
 
 The view switcher in the calendar header offers **Week** and **Month** views. On narrow screens the calendar shows a vertical agenda of upcoming events instead. The sidebar includes a mini calendar for quick navigation and a calendar list where you can toggle visibility of individual calendars.
 
 You can create multiple calendars. Each calendar is a separate encrypted collection with its own name, color, items, and DAV collection URL.
+
+Click the three dots beside the calendar name and choose **Rename** or **Change color**.
+
+By default, the next sync replaces a color you choose in Etar with the one set in SilentSuite.
 
 ## Create an Event
 
@@ -39,6 +43,8 @@ When you move **This event** or **This and all future events** of a recurring ev
 
 ## Import
 
+For ongoing sync with a CalDAV provider, use [Connected calendars](./connected-calendars.md) from the calendar list or **Settings → Import**. The server can read your provider login and the events in calendars you connect. Importing a file makes a one-time copy.
+
 You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. Your browser parses the file and encrypts the imported items for sync. The importer reads reminders (`VALARM`).
 
 When you select several `.ics` files at once, SilentSuite asks whether to create one calendar per file or import every file into a single calendar. Calendar names are suggested from the file metadata or filename before anything is imported.
@@ -68,7 +74,7 @@ When you edit or delete one occurrence of a recurring event, SilentSuite asks wh
 
 ## Birthdays Calendar
 
-SilentSuite can show your contacts' birthdays in a calendar named Birthdays. It is off until you turn it on, and the choice applies to the whole account:
+SilentSuite can show your contacts' birthdays in a calendar named Birthdays. On the hosted service, this feature requires Premium. It is off until you turn it on, and the choice applies to the whole account:
 
 - Web app and Android web home: **Settings → Extras → Birthdays calendar**.
 - Classic Android overview: the account's **Settings → Sync → Birthdays calendar**.

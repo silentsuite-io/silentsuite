@@ -1,6 +1,8 @@
 # SilentSuite Bridge
 
-SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows. Accounts on SilentSuite's hosted service need Premium to use it.
+SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows.
+
+The Bridge works with Free, Premium and self-hosted accounts. On Free, you can edit one calendar, one address book and one task list. You can also accept one encrypted share. On the hosted service, you need Premium for more collections, sharing with others, [External sharing](../external-sharing.md), [connected calendars](../connected-calendars.md) and the [Birthdays calendar](../calendar.md#birthdays-calendar).
 
 ## How It Works
 
@@ -364,11 +366,11 @@ On the dashboard, turn on **Keep the sign-in key in this computer's credential s
 
 ## External Sharing
 
-If you share collections with another app or an AI agent through [External sharing](../external-sharing.md), one of your own apps has to keep those shares up to date. The Bridge can do this, so no browser tab needs to stay open.
+To give an app or AI agent access to your collections, open **Settings → Sharing** in the web app. [External sharing](../external-sharing.md) requires a server that supports it. To sync a calendar from another provider instead, open **Settings → Import** and follow [Connected calendars](../connected-calendars.md).
 
-On the dashboard, turn on **Keep my shares up to date from this computer** under **External sharing** in the **Experimental** card. It is off by default. While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents into your encrypted collections. The card shows how many shares it publishes and when it last updated them.
+On the dashboard, turn on **Keep my shares up to date from this computer** under **External sharing**. It is off by default. While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents into your encrypted collections. The card shows how many shares it publishes and when it last updated them.
 
-The setting only affects shares you've created or confirmed in the web app; it doesn't create shares. It covers Full access and Read only shares. Scheduling shares keep working without any app open and are updated by the signed-in web app; see [Scheduling Shares](../external-sharing.md#scheduling-shares).
+The Bridge updates existing **Full access** and **Read only** shares of encrypted collections. It can’t create shares or connect a provider through this setting. [Scheduling shares](../external-sharing.md#scheduling-shares) remain available when you close the web app. Updates from encrypted calendars need a signed-in web app. The server refreshes connected calendars on its own.
 
 ### Request Access as an Agent
 

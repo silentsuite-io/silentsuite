@@ -318,3 +318,21 @@ def test_entitlement_loss_blocks_admission_and_allows_purge(auth, monkeypatch):
     Source.objects.update(state_changed_at=timezone.now() - timedelta(seconds=61))
     assert dispatch("sources", *auth, {}) == {"enabled": False, "sources": []}
     assert not Job.objects.exists()
+
+
+def test_initial_progress_only_exposes_current_checkpoint_counts(auth):
+    dispatch("connect", *auth, ready(auth))
+    source = Source.objects.get()
+    profile = keys.unseal(source)
+    profile["stage"] = {
+        "epoch": source.epoch, "revision": source.revision, "startedAt": timezone.now().isoformat(),
+        "data": {"resources": [{"ics": "private-event"}], "pending": ["private-path", "another-path"]},
+    }
+    keys.seal(source, profile)
+    source.save()
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["progress"] == {"done": 1, "total": 3}
+    assert "private" not in str(status) and status["rights"] == []
+    source.epoch += 1
+    source.save()
+    assert "progress" not in dispatch("sources", *auth, {})["sources"][0]

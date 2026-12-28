@@ -1,6 +1,7 @@
 name: iPhone simulator
 
 on:
+  workflow_call:
   # macOS runners are scarce and this check is not a merge gate. Pull requests
   # run it only when they change the iPhone app; web, desktop, package and
   # server changes are covered by the push to main below. Dispatch it on a

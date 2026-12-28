@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
@@ -302,10 +303,10 @@ class PostLoginSetupRuntimeTest {
         check(ActiveAccountManager.setActiveAccount(context, sibling))
         val previousBootstrap=App.postLoginBootstrapSucceeded
         App.postLoginBootstrapSucceeded=true
-        AccountActivity.AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
+        AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
             check(exact == target)
             check(creationId == "target-generation")
-            AccountActivity.AccountInfo()
+            AccountInfo()
         }
         PostLoginSetupViewModel.inventoryOverride={ candidate ->
             check(candidate==target)
@@ -313,7 +314,7 @@ class PostLoginSetupRuntimeTest {
         }
         val previousPermissionRequestOverride = AccountActivity.permissionRequestOverride
         var dashboardPermissionRequests = 0
-        var scenario: ActivityScenario<AccountActivity>?=null
+        var scenario: ActivityScenario<HomeActivity>? = null
         val registryPreferences = context.getSharedPreferences(
             "account_creation_registry", android.content.Context.MODE_PRIVATE,
         )
@@ -334,8 +335,21 @@ class PostLoginSetupRuntimeTest {
                 check(activity is AccountActivity)
                 dashboardPermissionRequests += 1
             }
+            val row = ExactAccountIdentity(target.type, target.name, "target-generation")
+            val login = instrumentation.addMonitor(LoginActivity::class.java.name, null, true)
+            try {
+                val stale = HomeActivity.newIntent(context, row.copy(creationId = "previous-generation"))
+                ActivityScenario.launch<HomeActivity>(stale).use {
+                    instrumentation.waitForIdleSync()
+                    assertEquals(1, login.hits)
+                    assertEquals(sibling, ActiveAccountManager.getActiveAccount(context))
+                    assertEquals(PostLoginSetupState.READY, AccountSettings.setupState(manager, target, true))
+                }
+            } finally {
+                instrumentation.removeMonitor(login)
+            }
             // Exact incomplete launcher route must not fall back to the active sibling.
-            scenario=ActivityScenario.launch<AccountActivity>(AccountActivity.newIntent(context, target, "target-generation"))
+            scenario = ActivityScenario.launch<HomeActivity>(HomeActivity.newIntent(context, row))
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             val setup = resumedActivity() as PostLoginSetupActivity
             org.junit.Assert.assertTrue(setup.findViewById<android.widget.Button>(R.id.setup_done).isShown)
@@ -450,7 +464,7 @@ class PostLoginSetupRuntimeTest {
             restoreRegistry()
             runCatching { scenario?.close() }
             AccountActivity.permissionRequestOverride = previousPermissionRequestOverride
-            AccountActivity.AccountInfoViewModel.accountLoaderOverride = null
+            AccountInfoViewModel.accountLoaderOverride = null
             PostLoginSetupViewModel.inventoryOverride=null
             App.postLoginBootstrapSucceeded=previousBootstrap
             val notificationRestore = notificationPreferences.edit()

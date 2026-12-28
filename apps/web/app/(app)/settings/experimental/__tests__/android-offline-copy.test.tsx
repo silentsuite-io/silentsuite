@@ -6,6 +6,7 @@ import { AndroidHomePolicy } from '@/app/components/android-home-policy'
 import { ProtectedRoute } from '@/app/components/protected-route'
 import { establishLogoutGeneration } from '@/app/lib/account-epoch'
 import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
+import { androidCalendarsEnabled } from '@/app/lib/hosted-caldav/android'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import * as cache from '@/app/lib/data-cache'
 import { admitOfflineCopy, canOfferOfflineCopy } from '@/app/lib/offline-admission'
@@ -19,7 +20,8 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { OfflineCopySetting } from '../offline-copy-setting'
 
 vi.hoisted(() => vi.stubEnv('NEXT_PUBLIC_ANDROID_BUNDLE', 'true'))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/calendar/' }))
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/calendar/' }))
 
 const identity = { id: 21, username: 'sdk-principal', loginVersion: 4 }
 const account = { user: { username: identity.username }, serverUrl: ETEBASE_SERVER_URL, authToken: 'synthetic' }
@@ -28,6 +30,8 @@ let binding: string | undefined
 const start = () => renderWithIntl(<AndroidHomePolicy><OfflineCopySetting /></AndroidHomePolicy>)
 
 beforeEach(async () => {
+  router.replace.mockReset()
+  router.push.mockReset()
   localStorage.clear()
   sessionStorage.clear()
   establishLogoutGeneration(null)
@@ -58,6 +62,15 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   await secureClear()
+})
+
+it('admits provider connections only for the bound account without a system calendar opt-in', async () => {
+  const view = start()
+  await screen.findByRole('switch', { name: 'Keep an offline copy on this device' })
+  expect(androidCalendarsEnabled('fingerprint')).toBe(true)
+  expect(androidCalendarsEnabled('another-account')).toBe(false)
+  view.unmount()
+  expect(androidCalendarsEnabled('fingerprint')).toBe(false)
 })
 
 it('requires a current native web home and a remembered session', async () => {

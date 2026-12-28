@@ -1,3 +1,4 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -77,7 +78,7 @@ function installCalendarAccount(batches: ('ok' | 'offline-before-apply' | 'appli
   let contentUnreadable = false
   let collectionSequence = 0
   let itemSequence = 0
-  const collection = (uid: string, meta: { name: string; color?: string }) => ({ uid, getMeta: () => meta })
+  const collection = (uid: string, meta: { name: string; color?: string }) => ({ uid, accessLevel: 1, getMeta: () => meta })
   const account = {
     getCollectionManager: () => ({
       create: async (_type: string, meta: { name: string; color?: string }) => collection(`created-${++collectionSequence}`, meta),
@@ -127,11 +128,35 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
   beforeEach(() => {
     _setEncryptedQueuePersistenceAvailableForTests(false)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
-    useAuthStore.setState({ canWrite: () => true } as any)
+    useAuthStore.setState({ hostedPlan: null, canWrite: () => true } as any)
     useCalendarStore.setState({ events: [] })
     useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true }], defaultCalendarId: 'cal-work' })
     toastMock.showErrorToast.mockReset()
     onlyPersonal = false
+  })
+
+  it('guided Only one previews and retries just the chosen Google calendar', async () => {
+    const written = installCalendarAccount(['offline-before-apply'])
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'google-import-fixture', activeIds: [], retiredIds: [] } })
+    useAuthStore.setState({ hostedPlan: 'free', user: { id: 'owner', email: 'owner@example.test', planId: 'free', isAdmin: false, onboardedAt: null } })
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+      revision: 1, storagePercent: 0, ownedCollections: ['cal-work'], editableCollections: ['cal-work'], incomingCollections: [],
+    } })
+    useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 1 }] })
+    const complete = vi.fn()
+    renderWithIntl(<CalendarImport guided onImportComplete={complete} />)
+    fireEvent.click(screen.getByText('Import from Google'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Only one' }))
+    const teamOption = screen.getByRole('option', { name: /Team/ }) as HTMLOptionElement
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: teamOption.value } })
+    expect(screen.queryByText('Dentist')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 events' }))
+    await screen.findByText(/Imported 0 of 2 events/)
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 events' }))
+    await waitFor(() => expect(complete).toHaveBeenCalledWith(2))
+    expect(written.copiesOnServer()).toHaveLength(2)
+    expect(written[1]!.contents.join('')).toContain('SUMMARY:Standup (moved)')
+    expect(written[1]!.contents.join('')).not.toContain('Dentist')
   })
 
   it('keeps moved and cancelled dates on the original series when updating from Google', async () => {

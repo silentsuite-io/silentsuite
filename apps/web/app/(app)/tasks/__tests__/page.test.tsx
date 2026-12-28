@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import TasksPage from '../page'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { openCollectionMenu } from '@/app/components/collection-menu'
 import messages from '@/messages/en.json'
 import type { Task } from '@silentsuite/core'
 import type { TaskList } from '@/app/stores/use-task-list-store'
@@ -14,14 +15,6 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate } from '@/app/lib/date'
 
-// Mobile reachability smoke test for the Tasks page (epic #295). jsdom does not
-// evaluate CSS media queries, so these assert that the primary create action and
-// the collection switcher render with their accessible labels and carry the
-// expected responsive / touch-target classes, complementing manual width QA.
-// Accessible names that are backed by next-intl messages are resolved from the
-// message catalog so the tests do not couple to English copy.
-
-const manageTaskLists = messages.Collections.manageTaskLists
 const build = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
@@ -146,13 +139,11 @@ describe('TasksPage mobile reachability', () => {
     expect(screen.queryByText(messages.Collections.tasksLoadFailedTitle)).not.toBeInTheDocument()
   })
 
-  it('exposes the primary create action on all widths', () => {
+  it('keeps the desktop create button in the header', () => {
     renderWithIntl(<TasksPage />)
     const createButton = screen.getByRole('button', { name: 'New task' })
     expect(createButton).toBeInTheDocument()
-    // Not hidden behind a desktop-only breakpoint.
-    expect(createButton.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-    expect(createButton.className).not.toContain('md:flex')
+    expect(createButton).toHaveTextContent('New task')
   })
 
   it('exposes an inline quick-add on mobile', () => {
@@ -192,13 +183,31 @@ describe('TasksPage mobile reachability', () => {
     expect(input).toBeDisabled()
   })
 
-  it('exposes a mobile collection switcher with a 44px touch target', () => {
+  it('opens the sheet from the side menu without a second header trigger', () => {
     renderWithIntl(<TasksPage />)
-    const folderButton = screen.getByRole('button', { name: manageTaskLists })
-    expect(folderButton).toBeInTheDocument()
-    // Mobile-only control that meets the minimum touch target.
-    expect(folderButton.className).toContain('md:hidden')
-    expect(folderButton.className).toContain('touch-target')
+    expect(screen.queryByRole('button', { name: messages.Collections.manageTaskLists })).toBeNull()
+    act(() => openCollectionMenu('tasks'))
+    expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
+  })
+
+  it('opens the phone form on the current writable collection and lets the user change it', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('767'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    onTestFinished(() => vi.unstubAllGlobals())
+    storeMock.taskListState.lists = [
+      { id: 'home', name: 'Home', color: '#334455', visible: true, accessLevel: 1 },
+      { id: 'work', name: 'Work', color: '#112233', visible: true, accessLevel: 2 },
+    ]
+    storeMock.taskListState.activeListId = 'work'
+    renderWithIntl(<TasksPage />)
+    const add = screen.getByRole('button', { name: 'New task' })
+    expect(add).toHaveAttribute('data-floating-add')
+    fireEvent.click(add)
+    const dialog = within(screen.getByRole('dialog', { name: 'New Task' }))
+    expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(dialog.getByRole('button', { name: 'Home' }))
+    expect(dialog.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 
@@ -274,6 +283,47 @@ describe('C3b task drafts survive an unsaved or unconfirmed create', () => {
     expect(screen.getByPlaceholderText('Task title')).toHaveValue('Draft title')
     expect(screen.getByPlaceholderText('Add notes...')).toHaveValue('Draft notes')
     expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
+  })
+
+  it.each(['Start date', 'Due date'])('Escape, backdrop and Tab in the %s picker close only the calendar and keep the draft', (field) => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    fireEvent.change(screen.getByPlaceholderText('Task title'), { target: { value: 'Draft title' } })
+    fireEvent.change(screen.getByPlaceholderText('Add notes...'), { target: { value: 'Draft notes' } })
+    const expectDraftKept = () => {
+      expect(dialog()).not.toBeNull()
+      expect(screen.getByPlaceholderText('Task title')).toHaveValue('Draft title')
+      expect(screen.getByPlaceholderText('Add notes...')).toHaveValue('Draft notes')
+      expect(storeMock.taskState.createTask).not.toHaveBeenCalled()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('grid')).toBeNull()
+    expectDraftKept()
+
+    // A tap on the dimmed area above Cancel: pointer down keeps the backdrop
+    // in place, then the click closes only the calendar.
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    const pickerBackdrop = screen.getByTestId('task-date-picker-backdrop')
+    fireEvent.pointerDown(pickerBackdrop)
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    fireEvent.click(pickerBackdrop)
+    expect(screen.queryByRole('grid')).toBeNull()
+    expectDraftKept()
+
+    // Tab wraps inside the picker, so Enter can never land on Cancel behind it.
+    fireEvent.click(screen.getByRole('button', { name: `Open calendar: ${field}` }))
+    expect(screen.getByRole('grid')).toBeInTheDocument()
+    const clear = screen.getByRole('button', { name: 'Clear date' })
+    clear.focus()
+    fireEvent.keyDown(clear, { key: 'Tab' })
+    expect(screen.getByRole('button', { name: 'Previous month' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true })
+    expect(clear).toHaveFocus()
+    expectDraftKept()
   })
 
   it('C3b-R12 dialog control: an acknowledged create closes the dialog without an outcome message', async () => {

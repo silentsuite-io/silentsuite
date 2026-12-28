@@ -1,5 +1,6 @@
 'use client'
 
+import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
 import { SearchAllSetting } from '@/app/components/android-search'
 import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
@@ -16,6 +17,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
+import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
@@ -33,7 +35,7 @@ function ExperimentalSettings() {
     const followLink = () => {
       const hash = window.location.hash
       if (hash === '#caldav-connections' || hash === '#connected-calendars') {
-        router.replace(isAndroidBundle ? '/settings/android/#caldav-connections' : '/settings/extras#caldav-connections')
+        router.replace(connectedCalendarsHref())
       }
       if (hash === '#enable-planning') router.replace(isAndroidBundle ? '/settings/android/#extras' : '/settings/extras#enable-planning')
       if (isAndroidBundle) return
@@ -62,6 +64,7 @@ function ExperimentalSettings() {
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}
+          <NoteImportSetting />
           {!isIOSStore && <GoogleImportSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}

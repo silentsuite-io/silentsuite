@@ -1,5 +1,7 @@
 'use client'
 
+import { normalizeCalendarColor } from './calendar-colors'
+import { calendarName, CalendarNameNotice, CalendarColorNotice } from './calendar-names'
 import { ShareNotice } from './share-focus'
 
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -23,7 +25,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 type Session = NonNullable<ReturnType<typeof useOutboundSession>>
 type Scope = ReturnType<typeof openOwnerScope>
 type Access = 'full' | 'read_only' | 'scheduler' | 'availability'
-type Collection = { uid: string; kind: SourceKind; name: string }
+type Collection = { uid: string; kind: SourceKind; name: string; rawName?: string }
 const OUTLINE = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
 const PRIMARY = `${OUTLINE} bg-[rgb(var(--primary-strong))] text-white`
 const FIELD = `${OUTLINE} block w-full bg-[rgb(var(--background))]`
@@ -168,7 +170,7 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
   return <div className="space-y-4">
     {form && (!agent || canWrite) && (agent && !pairing
       ? <p role="status" className="text-sm">This server doesn’t support agent pairing.</p>
-      : <ShareForms paused={!ready} key={String(agent)} agent={agent} onLocked={onLocked}
+      : <ShareForms namesEnabled={!!form.calendarNames} colorsEnabled={!!form.calendarColors} paused={!ready} key={String(agent)} agent={agent} onLocked={onLocked}
           session={session} kinds={form.kinds} calendars={!!form.grantsV2}
           availabilityOnly={!!form.availabilityOnly && !!form.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
             if (result) onCreated(result.grantId)
@@ -184,8 +186,8 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
 
 type PairingOutcome = { grantId: string; finished: boolean; expiresAt: string } | null
 
-function ShareForms({ paused, session, agent, onLocked, kinds, calendars, availabilityOnly, onCreated, onPairing }: {
-  paused: boolean; agent: boolean; onLocked: (locked: boolean) => void
+function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLocked, kinds, calendars, availabilityOnly, onCreated, onPairing }: {
+  namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; agent: boolean; onLocked: (locked: boolean) => void
   session: Session; kinds?: readonly SourceKind[]; calendars: boolean; availabilityOnly: boolean
   onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
 }) {
@@ -285,8 +287,8 @@ function ShareForms({ paused, session, agent, onLocked, kinds, calendars, availa
     </div>}
     {!agent && calendars && <button type="button" disabled={paused || creating || busy} className={OUTLINE}
       onClick={() => setDurable(!durable)}>{durable ? 'Back to standard shares' : 'Share connected or always-on calendars'}</button>}
-    {!agent && calendars && durable ? <CalendarShareForm paused={paused} session={session} onBusy={setCreating} />
-      : (!agent || review) && <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
+    {!agent && calendars && durable ? <CalendarShareForm namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} paused={paused} session={session} onBusy={setCreating} />
+      : (!agent || review) && <CreateShare namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} availabilityOnly={availabilityOnly} onCreated={onCreated}
       review={review} paused={paused} disabled={busy || paused} onBusy={setCreating} onPairing={(result) => {
         reset()
@@ -296,8 +298,8 @@ function ShareForms({ paused, session, agent, onLocked, kinds, calendars, availa
   </>
 }
 
-function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
-  paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
+function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
+  namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
   session: Session; kinds?: readonly SourceKind[]; onCreated: (grantId: string) => void
 }) {
   const calendarsInStore = useEtebaseStore((s) => s.collections.calendar)
@@ -315,6 +317,8 @@ function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, o
   const [label, setLabel] = useState('')
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [consent, setConsent] = useState(false)
+  // Reconnects can change the disclosure. Keep any one-time password on screen.
+  useEffect(() => { setConsent(false) }, [namesEnabled, colorsEnabled])
   const [credentials, setCredentials] = useState<GrantCredentials | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -359,12 +363,16 @@ function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, o
       for (let offset = 0; offset < candidates.length; offset += 8) {
         await Promise.all(candidates.slice(offset, offset + 8).map(async ({ uid, kind }) => {
           const collection = await nativeSource(session.account, uid, kind, scope.assertCurrent)
-          if (collection) eligible.push({ uid, kind, name: collection.getMeta().name || KINDS[kind].untitled })
+          if (collection) {
+            const rawName = collection.getMeta().name
+            eligible.push({ uid, kind, rawName, name: rawName || KINDS[kind].untitled })
+          }
         }))
         scope.assertCurrent()
       }
       eligible.sort((a, b) => SOURCE_KINDS.indexOf(a.kind) - SOURCE_KINDS.indexOf(b.kind)
         || a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid))
+      setConsent(false)
       setCollections(eligible)
       const calendars = eligible.filter((item) => item.kind === 'events')
       // Tick every busy calendar only when they fit the cap, so the owner picks the set when there are more.
@@ -384,6 +392,9 @@ function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, o
   const selected = calendars.find((calendar) => calendar.uid === primary && busyUids.includes(calendar.uid))
   const chosen = collections?.filter((item) => picked.includes(item.uid)) ?? []
   const chosenKinds = SOURCE_KINDS.filter((kind) => chosen.some((item) => item.kind === kind))
+  const shareColors = colorsEnabled && !legacy && !scheduler && chosenKinds.includes('events')
+  const names = namesEnabled && !legacy && !scheduler && chosenKinds.includes('events')
+    ? chosen.map((item) => item.kind === 'events' ? calendarName(item.rawName) : null) : undefined
   const ready = accessChoices.includes(access) && (scheduler ? !!selected : chosen.length > 0 && chosen.length <= maxPicked)
   const showZone = scheduler || chosenKinds.includes('events') || chosenKinds.includes('tasks')
   const toggleCalendar = (uid: string, checked: boolean) => {
@@ -424,18 +435,23 @@ function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, o
       const { nativeSource } = await import('@/app/lib/outbound-caldav/native')
       scope.assertCurrent()
       const expected = scheduler ? busyUids.map((uid) => calendars.find((item) => item.uid === uid)) : chosen
+      const colors: (string | null)[] = []
       for (const item of expected) {
         const collection = item && await nativeSource(session.account, item.uid, item.kind, scope.assertCurrent)
         scope.assertCurrent()
-        if (!item || !collection || (collection.getMeta().name || KINDS[item.kind].untitled) !== item.name) {
+        const meta = collection?.getMeta()
+        if (!item || !meta || meta.name !== item.rawName) {
           setConsent(false)
           setError('The selected collections changed. Reload the page and confirm the share again.')
           return
         }
+        if (shareColors) colors.push(item.kind === 'events' ? normalizeCalendarColor(meta.color) : null)
       }
       const base = { label: label.trim(), zone: validZone }
       const full: PairingShare = {
         ...base, mode: 'full', accessLevel: access === 'read_only' ? 'read_only' : 'read_write',
+        ...(shareColors ? { calendarColors: colors } : {}),
+        ...(names?.some(Boolean) ? { calendarNames: names } : {}),
         sources: chosen.map(({ uid, kind }) => ({ uid, kind })),
       }
       if (review) {
@@ -540,6 +556,8 @@ function CreateShare({ paused, session, kinds, notesEnabled, availabilityOnly, o
               <input className={FIELD} value={zone} maxLength={100} required onChange={(e) => { setZone(e.target.value); setConsent(false) }} />
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={availability || access === 'read_only'} />
+            {names && <CalendarNameNotice names={names.filter((_, i) => chosen[i]!.kind === 'events')} />}
+            {shareColors && <CalendarColorNotice />}
             {review && access === 'full' && <p className={WARNING}>Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />

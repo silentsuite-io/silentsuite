@@ -24,7 +24,8 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -261,8 +262,8 @@ class SystemSyncUpgradeRuntimeTest {
 
     private fun assertLaunchDestination(expectWeb: Boolean) {
         NotificationUtils.markPermissionRequested(context)
-        val getBilling = AccountActivity.billingStatusOverride
-        AccountActivity.billingStatusOverride = { _, _, _ ->
+        val getBilling = AccountInfoViewModel.billingStatusOverride
+        AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
             BillingManager.SubscriptionStatus("active", null, null, null, null)
         }
         try {
@@ -285,7 +286,7 @@ class SystemSyncUpgradeRuntimeTest {
             }
             instrumentation.waitForIdleSync()
         } finally {
-            AccountActivity.billingStatusOverride = getBilling
+            AccountInfoViewModel.billingStatusOverride = getBilling
         }
     }
 

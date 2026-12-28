@@ -7,6 +7,7 @@ import android.content.Context
 import android.provider.CalendarContract.Calendars
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
+import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalContact
@@ -44,28 +45,88 @@ internal object DeviceImporter {
     }
 
     suspend fun copyCalendar(
+        installation: Lazy<String>,
         source: LocalCalendar,
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
         result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): ResultFragment.ImportResult = copyCalendars(
+        installation, listOf(source), destination, stillCurrent, choose, result, progress, guided = false)
+
+    // Inspect all selected calendars together before the first write.
+    suspend fun copyCalendars(
+        installation: Lazy<String>,
+        sources: List<LocalCalendar>,
+        destination: LocalCalendar,
+        stillCurrent: () -> Boolean,
+        choose: suspend () -> DuplicateChoice,
+        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        guided: Boolean = true,
     ): ResultFragment.ImportResult {
-        val series = source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null)
+        val series = sources.sortedBy { it.id }.flatMap { source ->
+            source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null).map { source to it }
+        }
         result.total = series.size.toLong()
-        fun importUid(sourceRow: LocalEvent, ownUid: String?) =
+        fun importUid(source: LocalCalendar, sourceRow: LocalEvent, ownUid: String?) =
             DeviceImport.eventImportUid(ownUid, source.account.type, source.account.name,
                 source.id, sourceRow.fileName, sourceRow.id)
 
-        importBatch(series, result, { importUid(it, it.providerUid) }, destination::importMatches,
-            choose, stillCurrent, progress) { row, uid, existing ->
+        val keys = sources.associateWith(GuideEvent::calendarKey)
+        val candidates = series.map { (source, row) ->
+            val plain = importUid(source, row, row.providerUid)
+            val item = row.providerUid?.takeIf(String::isNotBlank)?.let { "uid:$it" }
+                ?: row.fileName?.takeIf(String::isNotBlank)?.let { "sync:$it" } ?: "row:${row.id}"
+            val calendar = keys.getValue(source)
+            val key = GuideEvent.sourceKey(source.account.type, source.account.name, calendar, item, installation)
+            // Both paths must protect row-based identities. For stable sources the old
+            // picker still recognizes UID-less copies already written by the guide.
+            if (guided || GuideEvent.local(calendar, item))
+                GuideEvent.Entry(source, row, plain, key)
+            else if (row.providerUid.isNullOrBlank()) {
+                val stable = GuideEvent.qualified(key)
+                if (destination.importMatches(stable).any { GuideEvent.matches(it, key) })
+                    GuideEvent.Entry(source, row, stable, key)
+                else GuideEvent.Entry(source, row, plain, null)
+            } else GuideEvent.Entry(source, row, plain, null)
+        }
+        val entries = GuideEvent.resolve(candidates, destination, result)
+        importBatch(entries, result, { it.uid }, destination::importMatches, choose, stillCurrent, progress,
+            preserve = entries.filter { it.preserve }.mapTo(mutableSetOf()) { it.uid }) { entry, uid, existing ->
+            val (source, row) = entry
             val event = requireNotNull(row.event)
-            check(importUid(row, event.uid) == importUid(row, row.providerUid))
+            check(importUid(source, row, event.uid) == importUid(source, row, row.providerUid))
+            entry.key?.let { key ->
+                check(existing == null || GuideEvent.matches(existing, key))
+                GuideEvent.mark(event, key)
+            }
             event.uid = uid
             if (existing != null) existing.updateAsDirty(event)
             else LocalEvent(destination, event, uid, null).addAsDirty()
         }
         return result
+    }
+
+    fun contactSources(resolver: ContentResolver): List<Account> {
+        val sourceAccounts = ArrayList<Account>()
+        val ownAccountTypes = setOf(App.accountType, App.addressBookAccountType)
+        resolver.query(RawContacts.CONTENT_URI,
+                arrayOf(RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE),
+                "${RawContacts.DELETED}=0", null,
+                RawContacts.ACCOUNT_NAME + " ASC, " + RawContacts.ACCOUNT_TYPE)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val accountName = cursor.getString(0)
+                val accountType = cursor.getString(1)
+                if (accountName.isNullOrBlank() || !DeviceImport.isImportSource(accountType, ownAccountTypes))
+                    continue
+                val sourceAccount = Account(accountName, accountType!!)
+                if (sourceAccounts.lastOrNull() != sourceAccount)
+                    sourceAccounts.add(sourceAccount)
+            }
+        }
+        return sourceAccounts
     }
 
     suspend fun copyContacts(

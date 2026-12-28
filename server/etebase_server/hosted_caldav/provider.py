@@ -1,14 +1,16 @@
 """Synchronous, storage-free CalDAV operations for the fenced worker only."""
 
+import re
 import uuid
 from datetime import datetime, timezone
 from functools import wraps
+from urllib.parse import unquote_to_bytes
 from xml.etree import ElementTree as ET
 
 from vobject.base import backslashEscape
 
 from .parsing import external_dav_parse as dav, external_ical as ical
-from .transport import ICS_LIMIT, Transport, absolute
+from .transport import ICS_LIMIT, EventTooLarge, ReadLimit, Transport, absolute, member_url
 
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
@@ -51,16 +53,22 @@ def _child(client, parent, href, *, calendar=False):
     return url
 
 
-def _multi(client, url, names, depth=0, *, report=None, selected=False):
+def _query(client, url, names, depth=0, *, report=None, discovery=False):
     request = report if report is not None else ET.Element(D + "propfind")
     prop = ET.SubElement(request, D + "prop")
     for name in names:
         ET.SubElement(prop, name)
-    status, headers, body = client.request(
+    return client.request(
         "REPORT" if report is not None else "PROPFIND", url,
         headers={"Depth": str(depth), "Content-Type": "application/xml"},
-        body=ET.tostring(request, encoding="utf-8"),
+        body=ET.tostring(request, encoding="utf-8"), discovery=discovery,
     )
+
+
+def _multi(client, url, names, depth=0, *, report=None, selected=False, response=None):
+    if response is None:
+        response = _query(client, url, names, depth, report=report)
+    status, headers, body = response
     if report is not None and status in (405, 501):
         return None
     if report is not None and status == 403:
@@ -75,7 +83,10 @@ def _multi(client, url, names, depth=0, *, report=None, selected=False):
         return None
     _require(status == 207 and headers.get_content_type() in ("application/xml", "text/xml")
              and "Content-Range" not in headers)
-    root = dav._xml(body)
+    try:
+        root = dav._xml(body)
+    except ProviderError:
+        raise ProviderError("uncertain") from None
     _require(root.tag == D + "multistatus")
     allowed = {D + "response", D + "responsedescription"}
     if report is not None:
@@ -91,12 +102,24 @@ def _multi(client, url, names, depth=0, *, report=None, selected=False):
     return root
 
 
-def _one(client, url, names, *, selected=False):
-    root = _multi(client, url, names, selected=selected)
+def _member_href(client, row, *, allow_collection=False):
+    try:
+        href = dav._text(row, D + "href")
+    except ProviderError:
+        raise ProviderError("uncertain") from None
+    return member_url(href, client.origin, client.collection, allow_collection=allow_collection)
+
+
+def _one(client, url, names, *, selected=False, response=None):
+    root = _multi(client, url, names, selected=selected, response=response)
     if root is None:
         return None
     rows = root.findall(D + "response")
-    _require(len(rows) == 1 and absolute(dav._text(rows[0], D + "href"), client.origin) == url)
+    _require(len(rows) == 1, "uncertain" if names == _MEMBER else "transient")
+    if names == _MEMBER:
+        _require(_member_href(client, rows[0]) == url, "uncertain")
+    else:
+        _require(absolute(dav._text(rows[0], D + "href"), client.origin) == url)
     if rows[0].find(D + "status") is not None:
         _require(rows[0].find(D + "propstat") is None)
         status = dav._status(rows[0])
@@ -122,6 +145,7 @@ def _link(client, props, tag):
 
 
 def _principal(client, props):
+    _require(props is not None, "not_found")
     _require(props and D + "current-user-principal" in props)
     return _link(client, props, D + "current-user-principal")
 
@@ -157,13 +181,35 @@ def _candidate(client, url, props, principal, identifier=None):
     }
 
 
+def _service_url(url):
+    # Nextcloud displays the service path without the collection slash.
+    return url + "/" if url.endswith("/remote.php/dav") else url
+
+
+def _entry(client):
+    url = _service_url(client.endpoint)
+    well_known = client.origin + "/.well-known/caldav"
+    response = _query(client, url, _COLLECTION, discovery=True)
+    if url == client.origin + "/" and response[0] in (404, 405):
+        url = well_known
+        response = _query(client, url, _COLLECTION, discovery=True)
+    if url == well_known and response[0] in (301, 302, 307, 308):
+        locations = response[1].get_all("Location", [])
+        _require(len(locations) == 1, "unsupported")
+        url = _service_url(absolute(locations[0], client.origin))
+        _require(url != well_known, "unsupported")
+        # A fresh guarded exchange checks DNS and TLS again. No second hop.
+        response = None
+    return url, _one(client, url, _COLLECTION, response=response)
+
+
 @_boundary
 def discover(credentials, *, guard=lambda: None):
     client = Transport(credentials, guard)
-    props = _one(client, client.endpoint, _COLLECTION)
+    url, props = _entry(client)
     principal = _principal(client, props)
     if _calendar(props):
-        return [_candidate(client, client.endpoint, props, principal)]
+        return [_candidate(client, url, props, principal)]
     homes = _one(client, principal, (C + "calendar-home-set",))
     _require(homes and C + "calendar-home-set" in homes)
     home = _link(client, homes, C + "calendar-home-set")
@@ -194,6 +240,7 @@ def _bind(profile, guard):
     url = absolute(old["collection"], client.origin)
     props = _one(client, url, _COLLECTION, selected=True)
     candidate = _candidate(client, url, props, old["principal"], old["candidateId"])
+    client.collection = url
     reports = props.get(D + "supported-report-set")
     sync = reports is not None and reports.find(".//" + D + "sync-collection") is not None
     return client, candidate, sync
@@ -209,7 +256,13 @@ def _member_info(props):
     return {"etag": etag, "scheduled": C + "schedule-tag" in props, "rights": rights}
 
 
-def _listing(client, url, stage, sync):
+def check_spelling(spellings, href):
+    # Decoded bytes are only a collision detector. Never use them as a target.
+    key = unquote_to_bytes(href.rsplit("/", 1)[-1])
+    _require(spellings.setdefault(key, href) == href, "uncertain")
+
+
+def _listing(client, url, stage, sync, spellings):
     root = None
     if sync:
         report = ET.Element(D + "sync-collection")
@@ -219,7 +272,8 @@ def _listing(client, url, stage, sync):
         root = _multi(client, url, _MEMBER, report=report)
     full = root is None
     if full:
-        _require(stage["pages"] < 32)
+        if stage["pages"] >= 32:
+            raise ReadLimit()
         stage.update(token=None, full=True, listed={})
         root = _multi(client, url, _MEMBER, 1)
     else:
@@ -228,8 +282,9 @@ def _listing(client, url, stage, sync):
         stage["token"] = token
     seen_self = False
     listed = stage["listed"]
+    fallback = False
     for row in root.findall(D + "response"):
-        href = absolute(dav._text(row, D + "href"), client.origin)
+        href = _member_href(client, row, allow_collection=True)
         if href == url:
             _require(not seen_self)
             seen_self = True
@@ -238,8 +293,10 @@ def _listing(client, url, stage, sync):
             else:
                 _require(dav._status(row) == 507 and row.find(D + "propstat") is None)
             continue
-        _child(client, url, href)
-        _require(href not in listed and len(listed) < 2 * _MAX_MEMBERS)
+        if len(listed) >= 2 * _MAX_MEMBERS:
+            raise ReadLimit()
+        check_spelling(spellings, href)
+        _require(href not in listed, "uncertain")
         if row.find(D + "status") is not None:
             _require(not full and dav._status(row) == 404 and row.find(D + "propstat") is None)
             listed[href] = False
@@ -248,12 +305,19 @@ def _listing(client, url, stage, sync):
             # Some REPORT implementations return only validators. Fall back
             # to a complete ACL listing without advancing the incomplete token.
             if not full and not {D + "resourcetype", D + "current-user-privilege-set"} <= props.keys():
-                return _listing(client, url, stage, False)
-            listed[href] = _member_info(props)
+                fallback = True
+                listed[href] = None
+            else:
+                listed[href] = _member_info(props)
+    if fallback:
+        # Keep every reported spelling, even those after the incomplete row.
+        return _listing(client, url, stage, False, spellings)
     stage["pages"] += 1
     _require(not full or seen_self)
     if not full and seen_self:
-        _require(stage["pages"] < 32 and token not in stage["seen"])
+        if stage["pages"] >= 32:
+            raise ReadLimit()
+        _require(token not in stage["seen"])
         stage["seen"].append(token)
         return False
     return True
@@ -282,17 +346,23 @@ def _member_rights(candidate, info):
 
 
 def _read(client, candidate, href, info=None):
-    _child(client, candidate["collection"], href)
+    _require(member_url(href, client.origin, candidate["collection"]) == href, "uncertain")
     if info is None:
         props = _one(client, href, _MEMBER)
         if props is not None:
             info = _member_info(props)
-    status, headers, body = client.request("GET", href, headers={"Accept": "text/calendar"})
-    if info is None and status == 404:
-        return None
-    _require(status not in (403, 404) and info is not None, "uncertain")
-    _require(status == 200)
-    _require(headers.get_content_type() == "text/calendar" and "Content-Range" not in headers)
+    try:
+        status, headers, body = client.request("GET", href, headers={"Accept": "text/calendar"})
+        if info is None and status == 404:
+            return None
+        _require(status not in (403, 404) and info is not None, "uncertain")
+        _require(status == 200)
+        _require(headers.get_content_type() == "text/calendar" and "Content-Range" not in headers)
+        if len(body) > ICS_LIMIT:
+            raise EventTooLarge()
+    except EventTooLarge as error:
+        error.overflow.update(oversized=1, fileLabel=_file_label(href))
+        raise
     dav._calendar_envelope(body)
     text = body.decode("utf-8")
     etag = dav._strong(headers.get("ETag"))
@@ -306,6 +376,11 @@ def _read(client, candidate, href, info=None):
     return {"href": href, "etag": etag, "ics": text, "rights": ["read", *allowed]}
 
 
+def _file_label(href):
+    leaf = href.rsplit("/", 1)[-1]
+    return leaf if re.fullmatch(r"[A-Za-z0-9_-]{1,60}\.ics", leaf, re.I | re.ASCII) else None
+
+
 @_boundary
 def snapshot(profile, previous, stage=None, *, guard=lambda: None):
     client, candidate, sync = _bind(profile, guard)
@@ -317,7 +392,14 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
     if "pending" not in stage:
         # A failed page must leave the worker's previous checkpoint retryable.
         stage = dict(stage, seen=stage["seen"].copy(), listed=stage["listed"].copy())
-        if not _listing(client, candidate["collection"], stage, sync):
+        spellings = {}
+        for item in previous:
+            check_spelling(spellings, item["href"])
+        for href in profile.get("intentHrefs", ()):
+            check_spelling(spellings, href)
+        for href in stage["listed"]:
+            check_spelling(spellings, href)
+        if not _listing(client, candidate["collection"], stage, sync, spellings):
             return stage
         old = {item["href"]: item for item in previous}
         _require(len(old) == len(previous) <= _MAX_MEMBERS)
@@ -325,15 +407,20 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
             # A sync token covers content, not necessarily ACL changes. Refresh
             # omitted members together without advancing past the report token.
             token, delta = stage["token"], stage["listed"]
-            _listing(client, candidate["collection"], stage, False)
+            _listing(client, candidate["collection"], stage, False, spellings)
             # Never advance past a new member omitted by a partial listing,
             # or let an older listing undo a reported deletion.
             _require(all(bool(info) == (href in stage["listed"]) for href, info in delta.items()), "uncertain")
             stage["token"] = token
         listed = stage["listed"]
         live = {href for href, present in listed.items() if present}
-        _require(len(live) <= _MAX_MEMBERS, "unsupported")
-        pending = old.keys() | live
+        # Pop all known paths and absence probes before admitting new files.
+        new = sorted(live - old.keys(), reverse=True)
+        pending = set(old)
+        stage.update(newCount=len(new), removed=[], liveCount=len(live))
+        if len(live) > _MAX_MEMBERS:
+            stage["overflow"] = {"listed": len(live), "oversized": 0, "excess": len(live) - _MAX_MEMBERS,
+                                 "fileLabel": None, "blocked": False}
         resources = []
         for href in sorted(live & old.keys()):
             info, cached = listed[href], old[href]
@@ -346,8 +433,10 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
                 resources.append(dict(cached, rights=rights))
                 pending.remove(href)
         size = sum(len(item["ics"].encode()) for item in resources)
-        _require(size <= 32 << 20, "unsupported")
-        stage.update(pending=sorted(pending), resources=resources, size=size,
+        if size > 32 << 20:
+            raise ReadLimit()
+        pending = new + sorted(pending)
+        stage.update(pending=pending, resources=resources, size=size,
                      listed={href: listed.get(href) or None for href in pending})
     elif stage["pending"]:
         href = stage["pending"][-1]
@@ -359,20 +448,47 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
                 # Check the parent's identity and read permission after both 404s.
                 _, current, _ = _bind(profile, guard)
                 _require(current["rights"] == candidate["rights"], "uncertain")
+        except EventTooLarge as error:
+            error.overflow.update(listed=stage.get("liveCount"))
+            # Older checkpoints cannot prove this is a new path.
+            if missing or len(stage["pending"]) > stage.get("newCount", 0):
+                raise
+            overflow = stage.setdefault("overflow", dict(error.overflow, blocked=False, oversized=0))
+            overflow["oversized"] += 1
+            if not overflow["fileLabel"]:
+                overflow["fileLabel"] = _file_label(href)
+            overflow["excess"] = max(0, stage["liveCount"] - overflow["oversized"] - _MAX_MEMBERS)
+            item = None
         except ProviderError as error:
-            if missing and error.code not in ("revoked", "unauthorized", "transient"):
+            if missing and error.code not in ("revoked", "unauthorized", "transient", "uncertain"):
                 raise ProviderError("uncertain", error.retry_after) from None
             raise
-        _require((item is None) == missing, "uncertain")
+        else:
+            _require((item is None) == missing, "uncertain")
+            if missing:
+                stage.setdefault("removed", []).append(href)
         if item is not None:
             size = stage["size"] + len(item["ics"].encode())
-            _require(size <= 32 << 20, "unsupported")
+            if size > 32 << 20:
+                raise ReadLimit()
             stage["size"] = size
             stage["resources"].append(item)
         stage["pending"].pop()
         del stage["listed"][href]
+    if "overflow" in stage:
+        stage["token"] = None
+        if stage["pending"] and len(stage["resources"]) == _MAX_MEMBERS:
+            _require(len(stage["pending"]) <= stage["newCount"], "uncertain")
+            overflow = stage["overflow"]
+            overflow["excess"] = len(stage["pending"])
+            if not overflow["fileLabel"]:
+                overflow["fileLabel"] = _file_label(stage["pending"][-1])
+            stage["pending"].clear()
     if not stage["pending"]:
-        return {"done": True, "candidate": candidate, "resources": stage["resources"], "token": stage["token"]}
+        result = {"done": True, "candidate": candidate, "resources": stage["resources"], "token": stage["token"]}
+        if "overflow" in stage:
+            result.update(overflow=stage["overflow"], removed=stage["removed"])
+        return result
     return stage
 
 
@@ -450,11 +566,13 @@ def dispatch(profile, intent, *, guard=lambda: None):
     """One already-recorded intent. Never retry even if the outcome is unknown."""
     action, base, href = intent["action"], intent["base"], intent["href"]
     client, candidate = _writable(profile, action, base, guard)
-    _child(client, candidate["collection"], href)
     if action == "create":
+        _child(client, candidate["collection"], href)
         headers = {"If-None-Match": "*"}
     else:
-        _require((href, intent["etag"]) == (base["href"], base["etag"]), "conflict")
+        # _writable validated the exact member target during its fresh read.
+        _require(href == base["href"], "uncertain")
+        _require(intent["etag"] == base["etag"], "conflict")
         headers = {"If-Match": base["etag"]}
     method, body = "DELETE", None
     if action != "delete":
@@ -485,6 +603,8 @@ def _postcondition(expected, actual):
 @_boundary
 def reconcile(profile, intent, *, guard=lambda: None, expired=False):
     client, candidate, _ = _bind(profile, guard)
+    if intent["base"] is not None:
+        _require(intent["href"] == intent["base"]["href"], "uncertain")
     item = _read(client, candidate, intent["href"])
     if item is None:
         _bind(profile, guard)

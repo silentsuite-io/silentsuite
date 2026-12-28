@@ -41,8 +41,8 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 | Hosted plan | Price | What you get |
 | --- | --- | --- |
-| **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. |
-| **Premium** | €36 a year | More collections and notes, encrypted shares with others and the Desktop Bridge. |
+| **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can use the Desktop Bridge and accept one encrypted share. |
+| **Premium** | €36 a year | More collections and notes, encrypted sharing with others, External sharing, connected calendars and the Birthdays calendar. |
 
 €36 a year is the Early Adopter price. The future Standard price is €48 a year. Card payments renew each year until you cancel. New accounts can request a full refund within 14 days of their first payment. [Compare plans](https://silentsuite.io/#pricing)
 
@@ -50,7 +50,7 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 | --- | --- |
 | [Web](https://app.silentsuite.io) | Sign in from a browser. Import calendars and contacts from ICS and vCard files. |
 | [Android](https://docs.silentsuite.io/user-guide/apps/android) | Install from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android/) or a signed APK. Choose which calendars, address books and task lists to sync. |
-| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. Hosted accounts need Premium. |
+| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. The Bridge works on both Free and Premium. |
 
 Find the signed Android APK, desktop downloads and checksums in the [latest release](https://github.com/silentsuite-io/silentsuite/releases/latest).
 
@@ -72,6 +72,7 @@ Your device encrypts each record before uploading it. Your other devices use you
 
 - **Hosted accounts.** The service can see account and billing records, IP addresses, storage usage and sync timing.
 - **Local apps.** The Bridge decrypts records on your computer. Android apps with permission can read the local copies you sync.
+- **[Connected calendars](https://docs.silentsuite.io/user-guide/connected-calendars).** To sync a calendar from another provider, the server needs to read your CalDAV login and the events in that calendar. Sharing it with someone else is a separate step.
 - **[External sharing](https://docs.silentsuite.io/user-guide/external-sharing).** This optional feature creates a readable server copy of each collection you connect to an outside app. Availability sharing exposes busy times. Scheduling also exposes bookings.
 
 SilentSuite is in public beta and has not completed an independent security audit. Read the [security model](https://silentsuite.io/security) or [report a vulnerability privately](./SECURITY.md).

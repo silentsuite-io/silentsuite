@@ -21,17 +21,16 @@ export function approvingControl(
     }
   }
 
-  async function approve(grant: ApprovalGrant, pairing = false) {
+  async function approve(grant: ApprovalGrant, shareCalendarColors: boolean) {
     let approval: typeof import('./approval') | undefined
     assertCurrent()
     try {
       approval = await import('./approval')
       assertCurrent()
-      if (pairing) await approval.writeGrantApproval(grant, context, 'create')
-      else await approval.writeGrantApproval(grant, context)
+      await approval.writeGrantApproval(grant, context, 'create', shareCalendarColors)
     } catch (error) {
       // A repeated ID may belong to another share. Leave both its grant and its record alone.
-      if (!pairing || !approval || !(error instanceof approval.ExistingApprovalError)) await revoke(grant.id).catch(() => undefined)
+      if (!approval || !(error instanceof approval.ExistingApprovalError)) await revoke(grant.id).catch(() => undefined)
       throw error
     }
     assertCurrent()
@@ -43,7 +42,7 @@ export function approvingControl(
     async create(input: CreateGrant) {
       const created = await owner.create(input)
       assertCurrent()
-      await approve(created.grant)
+      await approve(created.grant, 'sources' in input && !!input.calendarColors?.length)
       return created
     },
     async approvePairing(review: PairingReview, input: PairingShare) {
@@ -60,7 +59,7 @@ export function approvingControl(
       await approve({
         id: grantId, mode: 'full', accessLevel: share.accessLevel,
         sources: share.sources.map((s) => ({ ...s, token: null })),
-      }, true)
+      }, !!share.calendarColors?.length)
       assertCurrent()
       // A lost finish reply may mean the agent already has access. Reconcile both lists instead of rolling back.
       const finished = await owner.finishPairing(review.requestId, grantId).then(() => true, () => false)

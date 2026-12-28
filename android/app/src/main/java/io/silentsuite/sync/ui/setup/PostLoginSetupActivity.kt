@@ -32,7 +32,7 @@ import io.silentsuite.sync.resource.LocalTaskList
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.TaskProviderHandling
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
@@ -415,12 +415,19 @@ class PostLoginSetupActivity : BaseActivity() {
                     ) && exactAccount() != null
                 }
             }
-            PostLoginSetupOrchestrator.Decision.OpenDashboard -> {
-                // Two retry observers may both drain after one success; open the dashboard once.
+            PostLoginSetupOrchestrator.Decision.OpenHome -> {
+                // Two retry observers may drain after one success. Open home only once.
                 if (isFinishing) return false
                 val exact = exactAccount() ?: return true
                 val creationId = accountCreationId ?: return false
-                startActivity(AccountActivity.newHomeIntent(this, exact, creationId))
+                val home = ExactAccountIdentity(exact.type, exact.name, creationId)
+                if (!WebHome.openSelected(this, home)) {
+                    startActivity(HomeActivity.newIntent(this, home))
+                } else if (model.freshGuideGeneration == creationId && exactAccount() != null &&
+                    WebHome.canOpen(this, home)) {
+                    // Offer only after dispatch. The page consumes this once after permission prompts.
+                    io.silentsuite.sync.ui.importlocal.ImportGuide.offer(creationId)
+                }
                 if (exactAccount() == null) return false
                 finish()
                 false

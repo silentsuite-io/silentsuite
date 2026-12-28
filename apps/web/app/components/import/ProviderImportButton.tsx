@@ -1,5 +1,6 @@
 'use client'
 
+import { useGuidePicker } from './GuidePicker'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
@@ -60,6 +61,7 @@ function openBlankPopup(name: string, features: string): Window | null {
 }
 
 export default function ProviderImportButton({ provider, ...props }: ProviderImportButtonProps & { provider: ProviderDescriptor }) {
+  const picker = useGuidePicker()
   const [busy, setBusy] = useState(false)
   const run = useRef<{ controller: AbortController; importer: ProviderImporter | null } | null>(null)
 
@@ -133,7 +135,7 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-3">
+      <div className={picker ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
         <button
           type="button"
           onClick={start}
@@ -141,11 +143,12 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
           className="inline-flex items-center gap-2 rounded-lg border border-[rgb(var(--border))] px-4 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] disabled:opacity-50"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          {busy ? `Reading from ${provider.label}...` : `Import from ${provider.label}`}
+          {picker ? picker(busy ? 'reading' : 'provider', { provider: provider.label })
+            : busy ? `Reading from ${provider.label}...` : `Import from ${provider.label}`}
         </button>
         {busy && (
           <button type="button" onClick={cancel} className="text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]">
-            Cancel
+            {picker?.('cancel') ?? 'Cancel'}
           </button>
         )}
       </div>

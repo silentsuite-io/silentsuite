@@ -20,7 +20,7 @@ from etebase_server.fastapi.db_hack import django_db_cleanup
 from . import config
 from .kinds import collection_name, resource_kind
 from .models import Grant, GrantSource, Intent, Journal, Pairing, Reservation, Resource
-from .schema import utc_instant, utc_string
+from .schema import utc_instant, utc_string, valid_color_slots
 
 PENDING = 102
 COMMITTED = (201, 204)
@@ -351,6 +351,14 @@ def native_revision(source, native_uid):
         .select_related("item")
         .first()
     )
+
+
+def update_calendar_colors(grant, colors, eligible):
+    if not colors:
+        return
+    if not all(valid_color_slots(grant.mode, eligible, slots) for slots in (grant.calendar_colors, colors)):
+        raise invalid()
+    grant.calendar_colors = colors
 
 
 def source_specs(grant):

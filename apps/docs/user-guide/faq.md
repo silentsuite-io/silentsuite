@@ -8,13 +8,13 @@ SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryptio
 
 ### Is SilentSuite free?
 
-Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
+Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share and use the [Bridge](./apps/dav-bridge.md) to sync calendars, contacts and tasks with desktop apps. Free has a storage limit, and the app shows how much you have used.
 
 Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
 ### What does Premium cost?
 
-**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. It adds more collections and notes, encrypted shares with others, External sharing and the [Bridge](./apps/dav-bridge.md) for desktop apps.
+**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. Premium adds more collections and notes, encrypted sharing with others, [External sharing](./external-sharing.md), [connected calendars](./connected-calendars.md) and the [Birthdays calendar](./calendar.md#birthdays-calendar).
 
 Card payments renew each year until you cancel. A year prepaid with Bitcoin, Lightning or Monero does not renew. New accounts can request a full refund within 14 days of their first payment.
 
@@ -22,7 +22,7 @@ Accounts created before the Free plan opened on December 23, 2026 keep their ear
 
 ### What happens when Premium ends?
 
-New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. You can still export or delete your data.
+New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. Connected calendars also stop syncing. You can still export or delete your data.
 
 ### What platforms are supported?
 
@@ -37,7 +37,7 @@ SilentSuite currently supports the web, Android, and compatible desktop clients.
 
 ### Can SilentSuite read my data?
 
-Not by default. Even if compelled by a court order, SilentSuite cannot produce the plaintext of records you haven't shared through External sharing because it does not have the encryption keys. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
+By default, SilentSuite cannot read the contents of your encrypted collections. Only your devices hold the keys. If you [connect a calendar](./connected-calendars.md), the server can read your provider login and the events in that calendar. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
 
 ### What encryption does SilentSuite use?
 
@@ -49,7 +49,7 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 ### Are imports and exports also private?
 
-Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
+Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Your browser also encrypts [Markdown notes you import](./import-notes.md) and decrypts notes you export.
 
 ## Apps & Devices
 
@@ -104,4 +104,4 @@ No. An account belongs to a single server, which you pick when you sign up. To m
 
 If you import your contacts and turn on **Birthdays** on the new server, skip the old Birthdays calendar file. SilentSuite generates those events from contacts, so importing the file too can give you duplicate birthdays.
 
-SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [open Notes](./notes.md#open-notes) there and [create the note](./notes.md#create-a-note). Then type its title and paste in the text that follows the header at the top of its file.
+Before leaving the old server, [export your notebooks](./notes.md#export). Unzip the archive and [import the Markdown files](./import-notes.md) on the new server. Select **Restore SilentSuite export headers** to recover the original titles and dates.

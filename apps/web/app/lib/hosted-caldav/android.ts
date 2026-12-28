@@ -1,4 +1,4 @@
-// The native account owns this preference. Never restore it from another web account’s local storage.
+// Provider access follows the verified WebView account. Only the system calendar adapter needs the device opt-in.
 let readOwner: (() => string | null) | undefined
 const listeners = new Set<() => void>()
 

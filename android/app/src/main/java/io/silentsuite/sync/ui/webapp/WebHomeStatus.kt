@@ -13,9 +13,12 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.dashboardStatusLabel
+import io.silentsuite.sync.ui.AccountInfo
+import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.account.AccountDashboardAction
@@ -44,10 +47,10 @@ internal class WebHomeStatus(
     private val sync = activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button
     private val subscription = (activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button).apply {
         setOnClickListener {
-            if (current()) activity.openNativeDashboard(row, leaveWeb = false)
+            if (current()) activity.openStatusSettings(row, subscription = true)
         }
     }
-    private val model = ViewModelProvider(activity)[AccountActivity.AccountInfoViewModel::class.java]
+    private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
     private var billingJob: Job? = null
 
     init {
@@ -76,7 +79,7 @@ internal class WebHomeStatus(
         billingJob = activity.lifecycleScope.launch {
             val status = withContext(Dispatchers.IO) {
                 if (!WebCalendar.get().current(row)) return@withContext null
-                AccountActivity.billingStatusOverride?.invoke(activity, account, row.creationId)
+                AccountInfoViewModel.billingStatusOverride?.invoke(activity, account, row.creationId)
                     ?: BillingManager.getInstance().getSubscriptionStatus(activity, account, row.creationId)
             }
             if (!current() || status == null) return@launch
@@ -92,7 +95,7 @@ internal class WebHomeStatus(
         }
     }
 
-    private fun renderSync(info: AccountActivity.AccountInfo) {
+    private fun renderSync(info: AccountInfo) {
         if (!current()) return
         val policy = SystemSyncPolicy(activity).read(account, row.creationId) ?: return
         val master = ContentResolver.getMasterSyncAutomatically()
@@ -114,20 +117,22 @@ internal class WebHomeStatus(
         }
         val presentation = webHomePresentation(services)
         sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
-        sync.setText(AccountActivity.dashboardStatusLabel(presentation.label))
+        sync.setText(dashboardStatusLabel(presentation.label))
         ViewCompat.setAccessibilityLiveRegion(sync, if (model.shouldAnnounce(presentation))
             ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE else ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE)
         sync.setOnClickListener {
             if (!current()) return@setOnClickListener
             when (presentation.action) {
                 AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
-                else -> activity.openNativeDashboard(row, leaveWeb = false)
+                // A separate Android session can expire while the bundled app is still signed in.
+                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> activity.openNativeDashboard(row, leaveWeb = false)
+                else -> activity.openStatusSettings(row, subscription = false)
             }
         }
     }
 
     private companion object {
-        val quietLabels = setOf(AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED,
+        val quietLabels = setOf(AccountDashboardLabel.MANUAL, AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED,
             AccountDashboardLabel.SYNCING, AccountDashboardLabel.SETTLING, AccountDashboardLabel.QUEUED, AccountDashboardLabel.REQUESTED)
     }
 }
@@ -148,17 +153,20 @@ internal fun reduceWebHomeState(input: AccountDashboardInput): AccountDashboardM
     if (model.state != AccountDashboardState.QUEUED && model.state != AccountDashboardState.REQUESTED) return model
     val last = reduceAccountDashboardState(input.copy(pending = false, status = input.status?.copy(activeRequestId = null)))
     val requested = input.status?.activeRequestId != null
-    return if (last.failure != null || (!requested && last.state == AccountDashboardState.SUCCESS)) last else model
+    val settled = last.state == AccountDashboardState.SUCCESS || last.state == AccountDashboardState.MANUAL ||
+        last.state == AccountDashboardState.UNSCHEDULED
+    return if (last.failure != null || (!requested && settled)) last else model
 }
 
 internal fun systemDashboardState(
-    service: AccountActivity.AccountInfo.ServiceInfo?,
+    service: AccountInfo.ServiceInfo?,
     state: SystemSyncPolicy.Effective,
     master: Boolean,
     loadFailed: Boolean,
 ) = reduceWebHomeState(AccountDashboardInput(
     loaded = service != null, running = service?.refreshing == true, setupComplete = true,
     masterSyncEnabled = master, permissionReady = state.permissionGranted,
+    schedule = service?.schedule ?: SyncSchedule.MISSING,
     providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
     status = service?.status, loadFailed = loadFailed, pending = service?.pending == true, now = System.currentTimeMillis(),
 ))

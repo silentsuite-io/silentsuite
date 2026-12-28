@@ -6,6 +6,7 @@ import com.etebase.client.Collection
 import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.utils.EventEmailInvitation
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
@@ -328,7 +329,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
         private fun isUid(value: String) = UID.matches(value)
 
-        private fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
+        internal fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
         private val localCacheCache: HashMap<String, EtebaseLocalCache> = HashMap()
@@ -348,7 +349,11 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
         fun clearUserCache(context: Context, username: String) {
             val localCache = getInstance(context, username)
-            localCache.clearUserCache()
+            try {
+                localCache.clearUserCache()
+            } finally {
+                EventEmailInvitation.clearForAccount(context, username)
+            }
             localCacheCache.remove(username)
         }
 

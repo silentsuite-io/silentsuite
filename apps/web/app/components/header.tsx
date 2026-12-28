@@ -6,11 +6,12 @@ import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
+import { collectionLabels, openCollectionMenu, useCollectionType } from './collection-menu'
 import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { LogOut, Menu, Settings, Lock } from 'lucide-react'
+import { LogOut, Menu, Settings, Lock, UserRound } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -39,6 +40,8 @@ export function Header() {
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
   const { user, logout } = useAuthStore()
+  const collection = useCollectionType()
+  const collections = useTranslations('Collections')
   const [menuOpen, setMenuOpen] = useState(false)
   // Changes only on this device that a sign-out would delete, counted for this account.
   const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
@@ -138,7 +141,13 @@ export function Header() {
           aria-label={chrome('userMenu')} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
           <Menu size={19} />
         </button>}
-        {!isAndroidBundle && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
+        {!isAndroidBundle && collection && (
+          <button type="button" className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-lg md:hidden"
+            aria-label={collections(collectionLabels[collection])} aria-haspopup="dialog" onClick={() => openCollectionMenu(collection)}>
+            <Menu size={19} />
+          </button>
+        )}
+        {!isAndroidBundle && !collection && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
         </div>}
         <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${isAndroidBundle ? 'font-medium' : 'font-semibold'}`}>
@@ -175,7 +184,8 @@ export function Header() {
             <span className="hidden max-w-[140px] truncate text-xs text-[rgb(var(--muted))] [@container(min-width:38rem)]:inline">
               {user?.email}
             </span>
-            <Menu className="h-4 w-4 text-[rgb(var(--muted))]" />
+            {collection && <UserRound className="h-5 w-5 md:hidden" />}
+            <Menu className={`h-4 w-4 text-[rgb(var(--muted))] ${collection ? 'hidden md:block' : ''}`} />
           </button>
 
           {menuOpen && (

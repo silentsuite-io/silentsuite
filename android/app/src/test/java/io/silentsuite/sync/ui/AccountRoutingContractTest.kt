@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +17,7 @@ class AccountRoutingContractTest {
 
     @Test
     fun settingsAndPostLoginSetupKeepTheExactAccount() {
-        val accountActivity = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val accountActivity = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
         val appSettings = File(sourceRoot, "ui/AppSettingsActivity.kt").readText()
         val legacySettings = File(sourceRoot, "ui/AccountSettingsActivity.kt").readText()
         val notification = File(sourceRoot, "syncadapter/SyncNotification.kt").readText()
@@ -38,41 +39,49 @@ class AccountRoutingContractTest {
         assertTrue(notification.contains("detailsIntent.putExtras(extras)"))
         assertTrue("setup opens home for the exact generation it validated", Regex(
             """val exact = exactAccount\(\) \?: return true\s+val creationId = accountCreationId \?: return false\s+""" +
-                """startActivity\(AccountActivity\.newHomeIntent\(this, exact, creationId\)\)"""
+                """val home = ExactAccountIdentity\(exact\.type, exact\.name, creationId\)\s+""" +
+                """if \(!WebHome\.openSelected\(this, home\)\)\s*\{\s*""" +
+                """startActivity\(HomeActivity\.newIntent\(this, home\)\)"""
         ).containsMatchIn(setup))
+        val dispatch = setup.substringAfter("if (!WebHome.openSelected(this, home))")
+            .substringBefore("finish()").filterNot { it.isWhitespace() }
+        assertTrue(dispatch.startsWith("{startActivity(HomeActivity.newIntent(this,home))}" +
+            "elseif(model.freshGuideGeneration==creationId&&exactAccount()!=null&&WebHome.canOpen(this,home)){"))
+        assertTrue(dispatch.substringAfter("WebHome.canOpen(this,home)){").substringBefore("}").contains("ImportGuide.offer(creationId)"))
+        assertEquals(1, setup.split("ImportGuide.offer(").size - 1)
         val exactAccount = setup.substringAfter("private fun exactAccount(): Account? =")
             .substringBefore("private fun ")
         assertTrue(Regex(
             """ExactAccountRouting\.validate\(\s*account,\s*accountCreationId,\s*App\.accountType,"""
         ).containsMatchIn(exactAccount))
+        assertFalse(setup.contains("AccountActivity"))
         val homeIntent = accountActivity.substringAfter("internal fun newHomeIntent").substringBefore("@VisibleForTesting")
         assertTrue(homeIntent.contains("newIntent(context, account, creationId).putExtra(EXTRA_OPEN_HOME, true)"))
-        assertFalse(Regex("""AccountActivity\.new(?:Home)?Intent\(this, account\b""").containsMatchIn(setup))
     }
 
     @Test
     fun accountModelInitializesIdempotentlyAndEveryActivityObserves() {
-        val source = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val source = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
 
         assertTrue(source.contains("model.initialize(this, account, accountCreationId)"))
         assertTrue(source.contains("model.observe(this)"))
-        assertTrue(source.contains("private var initializedIdentity: ExactAccountIdentity? = null"))
-        assertTrue(source.contains("fun initialize(context: Context, account: Account, creationId: String)"))
-        assertTrue(source.contains("if (initializedIdentity == identity)"))
+        val model = File(sourceRoot, "ui/AccountInfoViewModel.kt").readText()
+        assertTrue(model.contains("private var initializedIdentity: ExactAccountIdentity? = null"))
+        assertTrue(model.contains("fun initialize(context: Context, account: Account, creationId: String)"))
+        assertTrue(model.contains("if (initializedIdentity == identity)"))
         assertTrue(source.contains("if (model.value == null)"))
     }
 
     @Test
     fun accountModelRejectsReplacementGenerationBeforePrivateReadsAndPublication() {
-        val source = File(sourceRoot, "ui/AccountActivity.kt").readText()
-        val model = source.substringAfter("class AccountInfoViewModel").substringBefore("/* LIST ADAPTERS */")
+        val model = File(sourceRoot, "ui/AccountInfoViewModel.kt").readText()
 
-        assertTrue(model.contains("((Context, Account, String) -> AccountActivity.AccountInfo)?"))
+        assertTrue(model.contains("((Context, Account, String) -> AccountInfo)?"))
         assertTrue(model.contains("loader(context, account, accountCreationId)"))
         assertTrue(model.contains("if (!exactGenerationStillCurrent()) return null"))
         assertTrue(model.contains("return info.takeIf { exactGenerationStillCurrent() }"))
         assertTrue(model.contains("info != null && !cleared && exactGenerationStillCurrent()"))
-        assertFalse(model.contains("AccountActivity.AccountInfo() else null"))
+        assertFalse(model.contains("AccountInfo() else null"))
         assertTrue(model.contains("var ordinaryFailure = false"))
         assertTrue(model.contains("loadFailed = true"))
     }

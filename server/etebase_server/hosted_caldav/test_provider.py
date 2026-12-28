@@ -65,7 +65,7 @@ def wire(monkeypatch):
         reports = []
         requests = []
 
-        def request(self, method, url, *, headers=None, body=None):
+        def request(self, method, url, *, headers=None, body=None, discovery=False):
             self.requests.append((method, url, headers, body))
             if method == "REPORT":
                 return self.reports.pop(0)
@@ -84,6 +84,12 @@ def wire(monkeypatch):
     wire.profile = {"input": CREDENTIALS, "candidate": p.discover(CREDENTIALS)[0], "consent": "write"}
     wire.requests.clear()
     return wire
+
+
+def test_missing_service_address(monkeypatch):
+    monkeypatch.setattr(p.Transport, "request", lambda *args, **kwargs: reply(404))
+    with pytest.raises(p.ProviderError, match="not_found"):
+        p.discover(CREDENTIALS)
 
 
 def test_principal_home_discovery(monkeypatch):
@@ -398,3 +404,221 @@ def test_etag_only_report_uses_complete_listing_instead_of_guessing_access(wire)
     result = p.snapshot(wire.profile, [BASE])
     assert result["done"] and result["token"] is None
     assert result["resources"] == [dict(BASE, rights=["read"])]
+
+
+@pytest.mark.parametrize("endpoint", ["/remote.php/dav", "/cloud/remote.php/dav", "/remote.php/dav/"])
+def test_nextcloud_service_address(monkeypatch, endpoint):
+    canonical = ORIGIN + endpoint.rstrip("/") + "/"
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append((method, url))
+        return multi(row(url, CAL))
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    choice, = p.discover(dict(CREDENTIALS, endpoint=ORIGIN + endpoint))
+    assert calls == [("PROPFIND", canonical)]
+    assert choice["collection"] == canonical
+
+
+@pytest.mark.parametrize("root_status", [None, 404, 405])
+@pytest.mark.parametrize("location", ["/remote.php/dav", ORIGIN + "/remote.php/dav/"])
+def test_discovery_hint(monkeypatch, root_status, location):
+    known = ORIGIN + "/.well-known/caldav"
+    service = ORIGIN + "/remote.php/dav/"
+    calls = []
+
+    def request(self, method, url, *, discovery, headers, body):
+        assert method == "PROPFIND" and headers["Depth"] == "0"
+        calls.append((url, discovery))
+        if url == ORIGIN + "/":
+            return reply(root_status)
+        if url == known:
+            return reply(301, Location=location)
+        return multi(row(service, CAL))
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    choice, = p.discover(dict(CREDENTIALS, endpoint=ORIGIN if root_status else known))
+    assert choice["collection"] == service
+    assert calls == ([(ORIGIN + "/", True)] if root_status else []) + [(known, True), (service, False)]
+
+
+@pytest.mark.parametrize("locations", [
+    [], ["/cal/", "/cal/"], ["/.well-known/caldav"], ["https://other.example.org/cal/"],
+    ["//dav.example.org/cal/"], ["http://dav.example.org/cal/"], [ORIGIN + ":8443/cal/"],
+    ["/cal/../"], ["/cal/?query"], ["/cal/%2F"], ["cal/"],
+])
+def test_bad_discovery_hint_stops_before_second_request(monkeypatch, locations):
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        result = reply(302)
+        for location in locations:
+            result[1]["Location"] = location
+        return result
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    known = ORIGIN + "/.well-known/caldav"
+    with pytest.raises(p.ProviderError):
+        p.discover(dict(CREDENTIALS, endpoint=known))
+    assert calls == [known]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_root_denial_or_outage_never_probes_another_address(monkeypatch, status):
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        return reply(status)
+
+    monkeypatch.setattr(p.Transport, "request", request)
+    with pytest.raises(p.ProviderError):
+        p.discover(dict(CREDENTIALS, endpoint=ORIGIN))
+    assert calls == [ORIGIN + "/"]
+
+
+def test_new_oversized_member_does_not_block_ordinary_files(wire):
+    wire.cal += SYNC
+    wire.reports = [multi(row(MEMBER, PROPS), row(URL + "big.ics", PROPS), "<sync-token>new</sync-token>")]
+    stage = p.snapshot(wire.profile, [])
+    wire.body = "x" * (p.ICS_LIMIT + 1)
+    stage = p.snapshot(wire.profile, [], stage)
+    assert not stage["done"] and stage["token"] is None
+    wire.body = ICS
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["resources"] == [BASE] and result["token"] is None and not result["removed"]
+    assert result["overflow"] == {
+        "listed": 2, "oversized": 1, "excess": 0, "fileLabel": "big.ics", "blocked": False,
+    }
+
+
+def test_existing_oversized_member_blocks_instead_of_skipping(wire):
+    wire.listing = multi(row(URL, CAL), row(MEMBER, PROPS), row(URL + "a.ics", PROPS))
+    stage = p.snapshot(wire.profile, [dict(BASE, etag='"old"')])
+    wire.body = "x" * (p.ICS_LIMIT + 1)
+    with pytest.raises(p.EventTooLarge, match="uncertain") as caught:
+        p.snapshot(wire.profile, [], stage)
+    assert caught.value.overflow["blocked"] and caught.value.overflow["fileLabel"] == "item.ics"
+    assert stage["pending"][-1] == MEMBER
+
+
+def test_over_capacity_preserves_known_members_and_confirms_removal(wire):
+    previous = [dict(BASE, href=URL + f"z{i}.ics") for i in range(2000)]
+    rows = [row(item["href"], PROPS) for item in previous]
+    wire.listing = multi(row(URL, CAL), *rows, row(MEMBER, PROPS))
+    result = p.snapshot(wire.profile, previous)
+    assert result["done"] and result["overflow"]["excess"] == 1
+    assert result["overflow"]["fileLabel"] == "item.ics"
+    assert {item["href"] for item in result["resources"]} == {item["href"] for item in previous}
+    assert not result["removed"] and all(method != "GET" for method, *_ in wire.requests)
+
+    wire.listing = multi(row(URL, CAL), *rows[1:], row(MEMBER, PROPS), row(URL + "other.ics", PROPS))
+    stage = p.snapshot(wire.profile, previous)
+    wire.props = wire.body = None
+    stage = p.snapshot(wire.profile, [], stage)
+    assert stage["removed"] == [previous[0]["href"]]
+    wire.body = ICS
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["overflow"]["excess"] == 1 and BASE in result["resources"]
+    wire.listing = multi(row(URL, CAL), *rows[1:], row(MEMBER, PROPS))
+    recovered = p.snapshot(wire.profile, result["resources"])
+    assert recovered["done"] and "overflow" not in recovered and len(recovered["resources"]) == 2000
+
+
+@pytest.mark.parametrize("leaf", ["a@b.ics", "a%20b.ics", "x" * 61 + ".ics", "private"])
+def test_overflow_label_excludes_provider_paths_and_unsafe_names(leaf):
+    assert p._file_label(URL + leaf) is None
+
+
+ESCAPED = URL + "item%40day%2B1%3A00.ics"
+LITERAL = URL + "item@day+1:00.ics"
+
+
+@pytest.mark.parametrize("href", [ESCAPED, URL + "check%2bone.ics", URL + "%7bM%c3%bcll%7d.ics"])
+@pytest.mark.parametrize("proposal,method", [(UPDATE, "PUT"), (DELETE, "DELETE")])
+def test_escaped_member_keeps_wire_spelling_through_readback(wire, proposal, method, href):
+    wire.listing = multi(row(URL, CAL), row(href[len(ORIGIN):], PROPS))
+    stage = p.snapshot(wire.profile, [])
+    item, = p.snapshot(wire.profile, [], stage)["resources"]
+    assert item == dict(BASE, href=href)
+    intent = p.prepare(wire.profile, proposal, item)
+    p.dispatch(wire.profile, intent)
+    write, = wire.writes
+    assert write[:2] == (method, href) and write[2]["If-Match"] == BASE["etag"]
+    wire.body = intent["ics"]
+    if method == "DELETE":
+        wire.props = None
+        assert p.reconcile(wire.profile, intent) is None
+    else:
+        assert p.reconcile(wire.profile, intent)["href"] == href
+    assert {req[1] for req in wire.requests} == {URL, href}
+
+
+def test_nextcloud_member_spelling_survives_report_fallback(wire):
+    href = URL + "check%2bone.ics"
+    wire.cal += SYNC
+    wire.reports = [multi(row(href, '<getetag>"one"</getetag>'), "<sync-token>new</sync-token>")]
+    wire.listing = multi(row(URL, CAL), row(href, PROPS))
+    stage = p.snapshot(wire.profile, [])
+    assert p.snapshot(wire.profile, [], stage)["resources"] == [dict(BASE, href=href)]
+    assert [(method, url) for method, url, *_ in wire.requests if method == "GET"] == [("GET", href)]
+
+
+def test_escape_case_change_does_not_retarget_cached_member(wire):
+    wire.listing = multi(row(URL, CAL), row(URL + "check%2bone.ics", PROPS))
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, [dict(BASE, href=URL + "check%2Bone.ics")])
+    assert all(req[1] == URL for req in wire.requests)
+
+
+@pytest.mark.parametrize("where", ["previous", "intent", "page", "fallback", "same"])
+def test_member_alias_suspends_before_reuse_or_absence_probe(wire, where):
+    previous = []
+    stage = None
+    wire.listing = multi(row(URL, CAL), row(ESCAPED, PROPS))
+    if where == "previous":
+        previous = [dict(BASE, href=LITERAL)]
+    elif where == "intent":
+        wire.profile["intentHrefs"] = [LITERAL]
+    elif where == "same":
+        wire.listing = multi(row(URL, CAL), row(ESCAPED, PROPS), row(LITERAL, PROPS))
+    elif where == "page":
+        wire.cal += SYNC
+        wire.reports = [
+            multi(row(LITERAL, PROPS), "<response><href>/cal/</href><status>HTTP/1.1 507 Limit</status></response>",
+                  "<sync-token>middle</sync-token>"),
+            multi(row(ESCAPED, PROPS), "<sync-token>next</sync-token>"),
+        ]
+        stage = p.snapshot(wire.profile, [])
+    else:
+        wire.cal += SYNC
+        wire.reports = [multi(row(MEMBER, '<getetag>"one"</getetag>'), row(LITERAL, PROPS),
+                              "<sync-token>new</sync-token>")]
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, previous, stage)
+    assert all(req[1] == URL for req in wire.requests)
+
+
+def test_member_alias_in_propfind_blocks_dispatch_and_readback(wire, monkeypatch):
+    intent = p.prepare(wire.profile, UPDATE, dict(BASE, href=ESCAPED))
+
+    def renamed(method, url, **kwargs):
+        if url == ESCAPED and method == "PROPFIND":
+            return multi(row(LITERAL, PROPS))
+        return wire.request(method, url, **kwargs)
+
+    monkeypatch.setattr(p.Transport, "request", staticmethod(renamed))
+    for operation in (p.dispatch, p.reconcile):
+        with pytest.raises(p.ProviderError, match="uncertain"):
+            operation(wire.profile, intent)
+    assert not wire.writes
+
+
+def test_intent_cannot_retarget_an_edit_to_alias(wire):
+    intent = p.prepare(wire.profile, DELETE, dict(BASE, href=ESCAPED))
+    for operation in (p.dispatch, p.reconcile):
+        with pytest.raises(p.ProviderError, match="uncertain"):
+            operation(wire.profile, dict(intent, href=LITERAL))
+    assert not wire.writes and all(req[1] != LITERAL for req in wire.requests)

@@ -66,6 +66,7 @@
     <string name="navigation_drawer_logout">Sign out</string>
     <string name="navigation_drawer_sync_overview">Sync overview</string>
     <string name="navigation_drawer_help_about">Help &amp; about</string>
+    <string name="web_account_switch">Switch account</string>
     <string name="account_switcher_description">Account switcher for %1$s</string>
     <string name="account_switcher_expanded">Expanded</string>
     <string name="account_switcher_collapsed">Collapsed</string>
@@ -547,6 +548,7 @@
     <string name="sync_phase_apply_remote_entries">applying remote entries</string>
     <string name="sync_phase_push_entries">pushing entries</string>
     <string name="sync_phase_post_processing">post processing</string>
+    <string name="sync_changes_kept">Sync stopped for some items. Unsent changes are still on this device.</string>
     <string name="sync_error_unauthorized">Authentication failed</string>
     <string name="sync_successfully_calendar">Calendar \"%s\" modified (%s)</string>
     <string name="sync_successfully_contacts">Contacts modified (%s)</string>

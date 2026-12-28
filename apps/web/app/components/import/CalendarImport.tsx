@@ -1,28 +1,36 @@
 'use client'
 
+import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useId, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
 import { resolveTimeZone, parseVCalendar, parseICalDateValue } from '@silentsuite/core'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { calendarMatches, copyEvent, replaceEvent } from './calendar-matches'
+import { qualifyCalendarFile, calendarMatches, copyEvent, replaceEvent } from './calendar-matches'
 import { useImportChoice } from './use-import-choice'
 import type { VEvent } from '@silentsuite/core/utils/ical-parser'
 import FileDropZone from './FileDropZone'
+import { CollectionColorPicker } from '../CollectionColorPicker'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
-import { assignImportUids } from './import-identity'
+import { assignImportUids, calendarImportIdentity } from './import-identity'
 import { vEventToImportEvent } from './import-mappers'
 import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { canWriteCollection } from '@/app/lib/collection-access'
+import { isConnectedId } from '@/app/lib/connected-calendar-id'
+import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { DEFAULT_CALENDAR_COLORS, useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
-import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
+import { useTranslations } from 'next-intl'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
+import { isSelfHosted } from '@/app/lib/self-hosted'
+import { shownCalendars, useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
 import { importOutcome, startImportReport } from '@/app/lib/import-report'
@@ -54,6 +62,7 @@ function incompleteImportMessage(saved: number, unsaved: number, uncertain: bool
 interface CalendarImportProps {
   onImportComplete: (count: number) => void
   heading?: string
+  guided?: boolean
 }
 
 interface CalendarImportGroup {
@@ -144,9 +153,73 @@ function inferCalendarName(fileName: string, text: string): string {
   return name || stripIcsExtension(fileName)
 }
 
-export default function CalendarImport({ onImportComplete, heading }: CalendarImportProps) {
-  const [groups, setGroups] = useState<CalendarImportGroup[]>([])
-  const [importMode, setImportMode] = useState<ImportMode>('single')
+export default function CalendarImport({ guided = false, ...props }: CalendarImportProps) {
+  return guided ? <GuidePicker><GuidedImport {...props} /></GuidePicker> : <ImportForm {...props} />
+}
+
+function ownedTarget(calendar: { id: string; accessLevel?: number }) {
+  return calendar.accessLevel === 1 && !!calendar.id && calendar.id !== 'default' && calendar.id !== 'all'
+    && !isConnectedId(calendar.id)
+}
+
+function stillOwned(id: string) {
+  const state = useEtebaseStore.getState()
+  const managed = selectManagedBirthdayCalendarIds(
+    useBirthdayMarkerStore.getState().snapshot, getAccountEpoch(), state.accountFingerprint)
+  return !managed.includes(id) && shownCalendars().some(calendar => calendar.id === id && ownedTarget(calendar))
+    && state.collections.calendar.some(collection => collection.uid === id && collection.accessLevel === 1)
+}
+
+// Free may also show writable shared calendars. Only use the owner's confirmed editable one.
+function guideDestination() {
+  const account = useAuthStore.getState()
+  if (!account.user || !account.canWrite()) return null
+  if (isSelfHosted || account.user?.id === 'self-hosted') return undefined
+  if (account.subscriptionStatus === 'billing_unavailable') return null
+  if (account.hostedPlan === 'premium' || (account.hostedPlan == null && account.legacyPlanConfirmed)) return undefined
+  const usage = currentUsage()
+  if (account.hostedPlan !== 'free' || !usage || usage.storagePercent === null) return null
+  const eligible = shownCalendars().filter(calendar => ownedTarget(calendar)
+    && usage.ownedCollections.includes(calendar.id) && usage.editableCollections.includes(calendar.id)
+    && !usage.incomingCollections.includes(calendar.id))
+  return eligible.length === 1 ? eligible[0]!.id : null
+}
+
+function GuidedImport(props: CalendarImportProps) {
+  const t = useTranslations('GuideChoice')
+  const calendars = useShownCalendars()
+  const owner = useAuthStore(s => s.user?.id)
+  useAuthStore(s => s.hostedPlan)
+  useAuthStore(s => s.legacyPlanConfirmed)
+  useAuthStore(s => s.subscriptionStatus)
+  useAuthStore(s => s.canWrite())
+  useFreeSelection(s => s.usage)
+  const destination = guideDestination()
+  if (destination === null) return <p role="status">{t('unavailable')}</p>
+  return <ImportForm {...props} guided t={t} key={JSON.stringify([getAccountEpoch(), owner, destination])}
+    owner={owner} fixedId={destination}
+    destinationName={calendars.find(calendar => calendar.id === destination)?.name} />
+}
+
+function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destinationName, t }: CalendarImportProps & {
+  owner?: string
+  t?: ReturnType<typeof useTranslations<'GuideChoice'>>
+  fixedId?: string
+  destinationName?: string
+}) {
+  const picker = useGuidePicker()
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const [sources, setSources] = useState<CalendarImportGroup[]>([])
+  const [only, setOnly] = useState('')
+  const choiceName = useId()
+  const groups = useMemo(() => fixedId && only && sources.length > 1
+    ? sources.filter(source => source.id === only) : sources, [sources, fixedId, only])
+  const [requestedMode, setImportMode] = useState<ImportMode>('single')
+  const importMode = fixedId ? 'single' : requestedMode
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
   const [failedSave, setFailedSave] = useState<string | null>(null)
@@ -166,11 +239,13 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
   const managedCalendarIds = useManagedBirthdayCalendarIds()
   // A managed Birthdays calendar is generated from contacts and is never an import target.
   const calendars = useMemo(
-    () => listedCalendars.filter((calendar) => !managedCalendarIds.includes(calendar.id)),
-    [listedCalendars, managedCalendarIds],
+    () => listedCalendars.filter((calendar) => !managedCalendarIds.includes(calendar.id)
+      && (!guided || (fixedId ? calendar.id === fixedId : ownedTarget(calendar)))),
+    [listedCalendars, managedCalendarIds, guided, fixedId],
   )
   const defaultCalendarId = useCalendarListStore((s) => s.defaultCalendarId)
-  const [selectedCalendarId, setSelectedCalendarId] = useState(defaultCalendarId)
+  const [chosenId, setSelectedCalendarId] = useState(defaultCalendarId)
+  const selectedCalendarId = fixedId ?? chosenId
   const createCollection = useEtebaseStore((s) => s.createCollection)
 
   const totalEvents = useMemo(
@@ -183,6 +258,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
   )
 
   useEffect(() => {
+    if (fixedId) return
     if (calendars.length === 0) {
       // No eligible calendar: never keep a managed (or vanished) default selected.
       if (selectedCalendarId !== '') setSelectedCalendarId('')
@@ -195,11 +271,11 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
     if (!calendars.some((cal) => cal.id === selectedCalendarId)) {
       setSelectedCalendarId(fallbackId)
     }
-  }, [calendars, defaultCalendarId, selectedCalendarId])
+  }, [calendars, defaultCalendarId, selectedCalendarId, fixedId])
 
   const handleFiles = useCallback(async (files: File[]) => {
     setError(null)
-    setGroups([])
+    setSources([])
     setImportedCount(null)
     setTodoWarning(null)
     setProviderNotice(null)
@@ -217,8 +293,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         const text = await readImportText(file)
         const parsed = await assignImportUids(parseVCalendar(text, { keepMissingUid: true }).map((event) => ({
           item: event,
-          // A fresh export can change DTSTAMP without changing the original series and slot.
-          text: event.detachedSource ?? JSON.stringify(event),
+          text: calendarImportIdentity(event),
         })))
         const todoMatches = text.match(/BEGIN:VTODO/gi)
         if (todoMatches) todoCount += todoMatches.length
@@ -228,12 +303,13 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           ?? DEFAULT_CALENDAR_COLORS[(calendars.length + index) % DEFAULT_CALENDAR_COLORS.length]
           ?? '#10b981'
         usedColors.add(color)
+        const name = inferCalendarName(file.name, text)
         parsedGroups.push({
           id: `${file.name}-${file.lastModified}-${index}`,
           fileName: file.name,
-          name: inferCalendarName(file.name, text),
+          name,
           color,
-          events: parsed,
+          events: guided ? await qualifyCalendarFile(parsed, file.name, name) : parsed,
         })
       }
 
@@ -248,11 +324,12 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         return
       }
       setImportMode(parsedGroups.length > 1 ? 'separate' : 'single')
-      setGroups(parsedGroups)
+      setOnly('')
+      setSources(parsedGroups)
     } catch {
       setError('Failed to parse the file. Please make sure it is a valid .ics file.')
     }
-  }, [calendars])
+  }, [calendars, guided])
 
   const handleProviderLoaded = useCallback((provider: ImportProviderLabel, result: GoogleCalendarImport) => {
     setError(null)
@@ -272,15 +349,22 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
     if (loaded.length === 0) notes.unshift(`Nothing new to import from ${provider}.`)
     setProviderNotice(notes.length > 0 ? notes.join(' ') : null)
     setImportMode(loaded.length > 1 ? 'separate' : 'single')
-    setGroups(loaded)
+    setOnly('')
+    setSources(loaded)
   }, [calendars])
 
   const updateGroup = useCallback((id: string, updates: Partial<Pick<CalendarImportGroup, 'name' | 'color'>>) => {
-    setGroups((current) => current.map((group) => group.id === id ? { ...group, ...updates } : group))
+    setSources((current) => current.map((group) => group.id === id ? { ...group, ...updates } : group))
   }, [])
 
   const handleImport = useCallback(async () => {
-    if (totalEvents === 0) return
+    const current = () => isCurrentAccountEpoch(epoch) && (!guided || (mounted.current
+      && useAuthStore.getState().user?.id === owner && guideDestination() === fixedId))
+    const guard = (id: string) => guided ? () => current() && stillOwned(id) : undefined
+    const complete = (count: number) => {
+      if (current()) onImportComplete(count)
+    }
+    if (totalEvents === 0 || !current()) return
     setIsImporting(true)
     setError(null)
     // One report row for the whole action, whatever the number of files and calendars.
@@ -289,20 +373,20 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
       if (skipped > 0) setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'event was' : 'events were'} skipped.`)
     }
     try {
-      if (!isCurrentAccountEpoch(epoch)) return
       const single = importMode === 'single' ? selectedCalendarId : undefined
-      if (single === '') {
+      if (single === '' || (guided && single && !calendars.some(calendar => calendar.id === single))) {
         setError('Choose or create a calendar to import into.')
         return
       }
       const destinations = new Map(calendars.filter(canWriteCollection).map(calendar => [calendar.id, calendar.name]))
-      const matches = await calendarMatches(groups, single, [...destinations.keys()], report.facts)
-      if (!isCurrentAccountEpoch(epoch)) return
-      if (!matches) {
+      const reconciliation = await calendarMatches(groups, single, [...destinations.keys()], report.facts)
+      if (!current()) return
+      if (!reconciliation) {
         report.finish('not_saved')
         failSave(RECONCILE_FAILED_MESSAGE)
         return
       }
+      const { matches, qualified } = reconciliation
       // Separate calendars have no single destination. Name the original
       // calendars before asking permission to replace any events in them.
       const names = new Set<string>()
@@ -310,11 +394,12 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         const name = original?.calendarId && destinations.get(original.calendarId)
         if (name) names.add(name)
       }
-      const detail = names.size ? `Updates will go to ${[...names].join(', ')}.` : undefined
-      const choice = matches.size ? await ask(matches.size, detail) : 'skip'
-      if (!choice || !isCurrentAccountEpoch(epoch)) return
+      const detail = names.size ? picker?.('targets', { names: [...names].join(', ') }) ?? `Updates will go to ${[...names].join(', ')}.` : undefined
+      const notice = reconciliation.changed ? t?.('changed', { count: reconciliation.changed }) : undefined
+      const choice = matches.size ? await ask(matches.size, detail, notice) : 'skip'
+      if (!choice || !current()) return
       const remainingGroups = () => groups.map(group => ({
-        ...group, events: group.events.filter(event => !matches.has(event)),
+        ...group, events: group.events.filter(event => !matches.has(event)).map(event => qualified.get(event) ?? event),
       })).filter(group => group.events.length > 0)
       let updated = 0
       if (choice === 'update') {
@@ -333,9 +418,9 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         }
         const done = new Set<VEvent>()
         for (const [event, original] of matches) {
-          if (!isCurrentAccountEpoch(epoch)) return
+          if (!current() || (guided && !stillOwned(original!.calendarId!))) return
           if (!await replaceEvent(event, original!).catch(() => false)) {
-            setGroups(groups.map(group => ({ ...group, events: group.events.filter(item => !done.has(item)) }))
+            setSources(groups.map(group => ({ ...group, events: group.events.filter(item => !done.has(item)) }))
               .filter(group => group.events.length > 0))
             report.finish(importOutcome(updated, totalEvents - updated, true))
             failSave(incompleteImportMessage(updated, totalEvents - updated, true, null))
@@ -345,21 +430,21 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           updated++
         }
       }
-      if (!isCurrentAccountEpoch(epoch)) return
+      if (!current()) return
       const importGroups = choice === 'add' ? groups.map(group => ({
-        ...group, events: group.events.map(event => matches.has(event) ? copyEvent(event) : event),
+        ...group, events: group.events.map(event => matches.has(event) ? copyEvent(event) : qualified.get(event) ?? event),
       })) : remainingGroups()
       if (choice === 'skip') showSkipped(matches.size)
       if (importGroups.length === 0) {
         report.finish('saved')
-        setGroups([])
+        setSources([])
         if (updated) {
           setImportedCount(updated)
-          onImportComplete(updated)
+          complete(updated)
         } else if (groups.some(group => group.provider)) setProviderNotice('Everything listed was already imported.')
         return
       }
-      if (updated) setGroups(importGroups)
+      if (updated) setSources(importGroups)
       if (importMode === 'separate') {
         // One calendar per file, even when a retry leaves a single file. Files are imported in
         // order; an uncertain save stops later files. Definite per-event rejections stay
@@ -376,7 +461,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             unsaved += group.events.length
             continue
           }
-          if (!isCurrentAccountEpoch(epoch)) return
+          if (!current()) return
           const calendarName = group.name.trim() || stripIcsExtension(group.fileName)
           const calendarId = group.calendarId ?? await createCollection('calendar', calendarName, group.color) ?? undefined
           if (!calendarId) {
@@ -386,10 +471,10 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             unsaved += group.events.length
             continue
           }
-          if (!isCurrentAccountEpoch(epoch)) return
+          if (!current()) return
           const events = group.events
           try {
-            saved += await importEvents(events.map((event) => vEventToImportEvent(event, calendarId)), report.facts)
+            saved += await importEvents(events.map((event) => vEventToImportEvent(event, calendarId)), report.facts, guard(calendarId))
           } catch (err) {
             if (isImportIncomplete(err)) {
               const unsavedPositions = new Set(err.unsaved)
@@ -408,14 +493,14 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         if (!genericFailure || saved > 0) report.finish(importOutcome(saved, unsaved, uncertain))
         if (remaining.length === 0) {
           if (saved === 0) {
-            setGroups([])
+            setSources([])
             return
           }
           setImportedCount(saved)
-          onImportComplete(saved)
+          complete(saved)
           return
         }
-        setGroups(remaining)
+        setSources(remaining)
         failSave(genericFailure
           ? 'An error occurred while importing events. Please try again.'
           : incompleteImportMessage(saved, unsaved, uncertain, unconfirmedCalendar))
@@ -424,10 +509,10 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
 
       try {
         const allEvents = importGroups.flatMap(group => group.events)
-        const count = updated + await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)), report.facts)
+        const count = updated + await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)), report.facts, guard(selectedCalendarId))
         report.finish('saved')
         setImportedCount(count)
-        onImportComplete(count)
+        complete(count)
       } catch (err) {
         if (!isImportIncomplete(err)) throw err
         report.finish(importOutcome(updated + err.saved, err.unsaved.length, err.uncertain))
@@ -437,7 +522,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         const remaining = importGroups
           .map((group) => ({ ...group, events: group.events.filter(() => unsavedPositions.has(position++)) }))
           .filter((group) => group.events.length > 0)
-        setGroups(remaining)
+        setSources(remaining)
         failSave(incompleteImportMessage(updated + err.saved, err.unsaved.length, err.uncertain, null))
       }
     } catch {
@@ -445,15 +530,16 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
     } finally {
       setIsImporting(false)
     }
-  }, [ask, calendars, epoch, createCollection, groups, importEvents, importMode, onImportComplete, selectedCalendarId, totalEvents, failSave])
+  }, [ask, t, calendars, epoch, guided, owner, fixedId, createCollection, groups, importEvents, importMode, onImportComplete, selectedCalendarId, totalEvents, failSave, picker])
 
   const handleCreateCalendar = useCallback(async (name: string, color: string) => {
+    if (guided && (!isCurrentAccountEpoch(epoch) || useAuthStore.getState().user?.id !== owner || guideDestination() !== undefined)) return
     const uid = await createCollection('calendar', name, color)
     if (uid) setSelectedCalendarId(uid)
-  }, [createCollection])
+  }, [createCollection, guided, epoch, owner])
 
   const handleCancel = useCallback(() => {
-    setGroups([])
+    setSources([])
     setError(null)
     setImportedCount(null)
     setProviderNotice(null)
@@ -468,7 +554,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         </h2>
       )}
       {/* Platform instructions */}
-      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!guided && !isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -506,7 +592,9 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
       </div>}
 
       {/* A lone file left by a one-per-file retry keeps its own destination, so the selector stays hidden for it. */}
-      {(importMode === 'single' || groups.length === 0) && (
+      {fixedId ? (
+        <p className="break-words text-sm">{t?.('into', { name: destinationName ?? '' })}</p>
+      ) : (importMode === 'single' || groups.length === 0) && (
         <ImportListSelector
           lists={calendars}
           selectedId={selectedCalendarId}
@@ -541,7 +629,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         <div className="flex flex-col items-center gap-3 rounded-lg bg-[rgb(var(--success))]/10 p-6">
           <CheckCircle2 className="h-10 w-10 text-[rgb(var(--success-text))]" />
           <p className="text-sm font-medium text-[rgb(var(--success-text))]">
-            {importedCount} events imported
+            {picker?.('eventsDone', { count: importedCount }) ?? `${importedCount} events imported`}
           </p>
         </div>
       )}
@@ -551,14 +639,39 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/50 p-3">
             <div>
               <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-                {totalEvents} events found in {groups.length} {groups[0]?.provider && groups.every((group) => group.provider === groups[0]!.provider) ? PROVIDER_CALENDAR[groups[0].provider] : 'file'}{groups.length !== 1 ? 's' : ''}
+                {picker ? picker('eventsFound', { count: totalEvents }) : (
+                  <>{totalEvents} events found in {groups.length} {groups[0]?.provider && groups.every((group) => group.provider === groups[0]!.provider) ? PROVIDER_CALENDAR[groups[0].provider] : 'file'}{groups.length !== 1 ? 's' : ''}</>
+                )}
               </p>
-              <p className="mt-1 text-xs text-[rgb(var(--muted))]">
+              {!guided && <p className="mt-1 text-xs text-[rgb(var(--muted))]">
                 Review the destination before importing. You can delete or clear calendars later from this page.
-              </p>
+              </p>}
             </div>
 
-            {groups.length > 1 && (
+            {fixedId && sources.length > 1 && (
+              <fieldset disabled={isImporting} className="min-w-0 space-y-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input type="radio" name={choiceName} checked={!only} onChange={() => setOnly('')} />
+                  {t?.('all')}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name={choiceName} checked={!!only} onChange={() => setOnly(sources[0]!.id)} />
+                  {t?.('one')}
+                </label>
+                {only && (
+                  <select aria-label={t?.('source')} value={only} onChange={event => setOnly(event.target.value)}
+                    className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-2">
+                    {sources.map((source, index) => (
+                      <option key={source.id} value={source.id}>
+                        {index + 1}. {source.name}{source.provider ? '' : ' (' + source.fileName + ')'}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </fieldset>
+            )}
+
+            {!fixedId && groups.length > 1 && (
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -569,8 +682,8 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
                       : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
                   }`}
                 >
-                  <span className="block font-medium">Create one calendar per file</span>
-                  <span className="mt-0.5 block text-xs opacity-80">Best when exports came from separate calendars.</span>
+                  <span className="block font-medium">{picker?.('separate') ?? 'Create one calendar per file'}</span>
+                  {!guided && <span className="mt-0.5 block text-xs opacity-80">Best when exports came from separate calendars.</span>}
                 </button>
                 <button
                   type="button"
@@ -581,8 +694,8 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
                       : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
                   }`}
                 >
-                  <span className="block font-medium">Import all into one calendar</span>
-                  <span className="mt-0.5 block text-xs opacity-80">Use this for split files from the same calendar.</span>
+                  <span className="block font-medium">{picker?.('single') ?? 'Import all into one calendar'}</span>
+                  {!guided && <span className="mt-0.5 block text-xs opacity-80">Use this for split files from the same calendar.</span>}
                 </button>
               </div>
             )}
@@ -591,26 +704,24 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
               <div className="space-y-2">
                 {groups.map((group) => (
                   <div key={group.id} className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3">
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="color"
-                        value={group.color}
-                        onChange={(event) => updateGroup(group.id, { color: event.target.value })}
-                        aria-label={`Color for ${group.name}`}
-                        className="mt-1 h-8 w-8 shrink-0 rounded border border-[rgb(var(--border))] bg-transparent p-0"
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
+                    <div className="space-y-2">
+                      <div className="space-y-1">
                         <input
                           type="text"
                           value={group.name}
                           onChange={(event) => updateGroup(group.id, { name: event.target.value })}
-                          aria-label={`Calendar name for ${group.fileName}`}
+                          aria-label={picker?.('nameFor', { name: group.fileName }) ?? `Calendar name for ${group.fileName}`}
                           className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                         <p className="truncate text-xs text-[rgb(var(--muted))]">
-                          {group.fileName} {'->'} {group.events.length} event{group.events.length !== 1 ? 's' : ''}
+                          {group.fileName} {'->'} {picker?.('events', { count: group.events.length }) ?? `${group.events.length} event${group.events.length !== 1 ? 's' : ''}`}
                         </p>
                       </div>
+                      <CollectionColorPicker
+                        value={group.color}
+                        onChange={color => updateGroup(group.id, { color })}
+                        label={picker?.('colorFor', { name: group.name }) ?? `Color for ${group.name}`}
+                      />
                     </div>
                   </div>
                 ))}
@@ -619,24 +730,24 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
               <div className="max-h-60 space-y-1 overflow-y-auto rounded-lg bg-[rgb(var(--background))]/70 p-2">
                 {previewEvents.slice(0, 10).map(({ event, group }, i) => (
                   <div key={`${group.id}-${i}`} className="rounded-md px-3 py-2 text-sm hover:bg-[rgb(var(--surface))]">
-                    <p className="text-[rgb(var(--foreground))]">{event.summary || 'Untitled Event'}</p>
+                    <p className="text-[rgb(var(--foreground))]">{event.summary || picker?.('noTitle') || 'Untitled Event'}</p>
                     {event.importError && <p className="text-sm text-red-600 dark:text-red-400">{event.importError}</p>}
                     <p className="text-xs text-[rgb(var(--muted))]">
                       {formatEventPreviewDate(event.dtstart, event.dtstartParams?.['TZID'])}
-                      {groups.length > 1 ? ` - ${group.fileName}` : ''}
+                      {groups.length > 1 ? ` - ${guided && group.provider ? group.name : group.fileName}` : ''}
                     </p>
                   </div>
                 ))}
                 {totalEvents > 10 && (
                   <p className="px-3 py-2 text-xs text-[rgb(var(--muted))]">
-                    ...and {totalEvents - 10} more
+                    {picker?.('more', { count: totalEvents - 10 }) ?? `...and ${totalEvents - 10} more`}
                   </p>
                 )}
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className={guided ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
             <button
               type="button"
               onClick={handleImport}
@@ -645,10 +756,10 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             >
               {isImporting && <Loader2 className="h-4 w-4 animate-spin" />}
               {isImporting
-                ? 'Importing...'
+                ? picker?.('busy') ?? 'Importing...'
                 : importMode === 'separate' && groups.length > 1
-                  ? `Import into ${groups.length} calendars`
-                  : `Import ${totalEvents} events`}
+                  ? picker?.('calendars', { count: groups.length }) ?? `Import into ${groups.length} calendars`
+                  : picker?.('eventsImport', { count: totalEvents }) ?? `Import ${totalEvents} events`}
             </button>
             <button
               type="button"
@@ -656,7 +767,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
               disabled={isImporting}
               className="text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50"
             >
-              Cancel
+              {picker?.('cancel') ?? 'Cancel'}
             </button>
           </div>
         </div>

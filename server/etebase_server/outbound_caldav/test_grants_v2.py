@@ -16,7 +16,7 @@ from etebase_server.hosted_caldav import config as hosted_config, keys
 from etebase_server.hosted_caldav.models import Source
 from etebase_server.hosted_caldav.test_races import race
 
-from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_persistence as legacy
+from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_dav, test_persistence as legacy
 from .models import DavMapping, DavReceipt, Grant, GrantSource, Journal, Reservation
 from .test_persistence import BASE, User, admin as admin, owner as owner, sharing as sharing
 
@@ -78,7 +78,6 @@ def activate(client, headers, grant):
 def test_upgrade_preserves_legacy_lease_and_database_defaults(owner):
     user, source, _ = owner
     before = ("outbound_caldav", "0004_agent_pairing")
-    after = ("hosted_caldav", "0003_renewal")
     until = timezone.now() + timedelta(seconds=60)
     try:
         MigrationExecutor(connection).migrate([before])
@@ -87,9 +86,9 @@ def test_upgrade_preserves_legacy_lease_and_database_defaults(owner):
                       salt=bytes(32), verifier=bytes(32), valid_until=until)
         old.objects.create(**values, username=_uid("grant"))
     finally:
-        MigrationExecutor(connection).migrate([after])
+        MigrationExecutor(connection).migrate(legacy.LATEST)
     old.objects.create(**values, username=_uid("grant"))
-    assert Grant.objects.filter(contract_version=1, valid_until=until).count() == 2
+    assert Grant.objects.filter(contract_version=1, valid_until=until, calendar_names=[]).count() == 2
     with pytest.raises(IntegrityError), transaction.atomic():
         Grant.objects.update(contract_version=2, expected_count=1)
 
@@ -216,9 +215,22 @@ def test_deactivate_before_hosted_trigger(sharing, owner, hosted):
 
 
 @pytest.mark.parametrize("state", ["paused", "unauthorized"])
-def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted, state):
+def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted, state, monkeypatch):
     _, source, headers = owner
-    issued = create(sharing, headers, selection(hosted, source))
+    names = ["Synthetic hosted 527", "Synthetic native 644"]
+    issued = create(sharing, headers, dict(selection(hosted, source), calendarNames=names))
+    assert "calendarNames" not in str(issued) and all(name not in str(issued) for name in names)
+    pending = issued["grant"]
+    target = f"{ROOT}/{pending['id']}"
+    for field in ("sources", "proposedSources"):
+        rows = pending[field]
+        injected = [dict(rows[0], calendarNames=names), rows[1]]
+        body = approval(pending) | {field: injected}
+        assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 400
+        body = approval(pending) | {field: rows[::-1]}
+        assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 409
+    body = dict(approval(pending), calendarNames=names)
+    assert sharing.post(target + "/activate", headers=headers, json=body).status_code == 400
     grant = activate(sharing, headers, issued["grant"])
     url = f"{ROOT}/{grant.pk}/reconfirm"
     credentials = issued["username"], issued["password"]
@@ -240,8 +252,25 @@ def test_reconfirm_requires_same_binding_and_live_epochs(sharing, owner, hosted,
     hosted.save()
     assert sharing.post(url, headers=headers, json=approval(previous)).status_code == 409
     current = listed()
-    assert sharing.post(url, headers=headers, json=approval(current)).json()["grant"]["phase"] == "stale"
+    assert all(name not in str(current) for name in names)
+    assert sharing.post(url, headers=headers, json=dict(approval(current), calendarNames=names)).status_code == 400
+    confirmed = sharing.post(url, headers=headers, json=approval(current)).json()["grant"]
+    assert confirmed["phase"] == "stale"
     assert dav_store.authenticate(*credentials, version=2) == str(grant.pk)
+    identity = grants_v2.unseal(grant.grantsource_set.get(ordinal=0))
+    assert set(identity) == {"principal", "collection"}
+    publication = legacy.guard(confirmed) | {"projection": {"full": []}}
+    published = sharing.post(target + "/publish", headers=headers, json=publication)
+    assert published.status_code == 200
+    for result in (confirmed, published.json(), sharing.get(target + "/state", headers=headers).json()):
+        assert "calendarNames" not in str(result) and all(name not in str(result) for name in names)
+    sharing.app.include_router(test_dav.dav.router)
+    monkeypatch.setitem(test_dav.CREDENTIALS, "full", credentials)
+    home = f"{config.DAV_V2_BASE}calendars/{grant.pk}/"
+    rows = test_dav.rows(test_dav.propfind(sharing, home, "<d:displayname/>", depth="1", account="full"))
+    assert {path: test_dav.property_values(row)[test_dav.D + "displayname"].text for path, row in rows.items()} == {
+        home: "SilentSuite CalDAV", home + "events-1/": names[0], home + "events-2/": names[1],
+    }
     profile = keys.unseal(hosted)
     profile["candidate"]["principal"] = "https://example.test/other/"
     keys.seal(hosted, profile)
@@ -395,3 +424,91 @@ def test_rotation_keeps_mixed_share_and_pending_records_readable(sharing, owner,
     for row in rows:
         row.refresh_from_db()
         assert row.key_version == 2 and grants_v2.unseal(row) == {"test": str(row.pk)}
+
+
+def test_calendar_names_never_extend_v2_scope(sharing, owner, hosted):
+    _, source, headers = owner
+    full = selection(source, hosted)
+    for names in (None, ["Wrong count"], [None, None], ["Synthetic", "Invalid\n"]):
+        assert sharing.post(ROOT, headers=headers, json=dict(full, calendarNames=names)).status_code == 400
+    for body in (selection(source, hosted, destination=1), dict(full, mode="scheduler", accessLevel="read_only")):
+        for names in (None, ["Synthetic", None]):
+            assert sharing.post(ROOT, headers=headers, json=dict(body, calendarNames=names)).status_code == 400
+    issued = create(sharing, headers, full)
+    grant = activate(sharing, headers, issued["grant"])
+    assert grant.calendar_names == []
+
+
+@pytest.mark.parametrize("_backend", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres_only)])
+def test_calendar_color_upgrade_and_rollback_preserve_contract(owner, _backend):
+    user, source, _ = owner
+    before = ("outbound_caldav", "0006_calendar_names")
+    values = dict(owner_id=user.pk, source_id=source.pk, label="Legacy", zone="UTC", mode="full",
+                  salt=bytes(32), verifier=bytes(32), calendar_names=["Original"])
+    try:
+        existing = Grant.objects.create(**values, username=_uid("grant"), calendar_colors=["#123456"])
+        MigrationExecutor(connection).migrate([before])
+        old = MigrationExecutor(connection).loader.project_state([before]).apps.get_model("outbound_caldav", "Grant")
+        assert old.objects.get(pk=existing.pk).calendar_names == ["Original"]
+        with pytest.raises(IntegrityError, match="immutable contract"), transaction.atomic():
+            old.objects.update(contract_version=2, expected_count=1)
+    finally:
+        MigrationExecutor(connection).migrate(legacy.LATEST)
+    # An older application can still create grants after the schema upgrade.
+    old.objects.create(**values, username=_uid("grant"))
+    assert Grant.objects.filter(calendar_names=["Original"], calendar_colors=[]).count() == 2
+    with pytest.raises(IntegrityError, match="immutable contract"), transaction.atomic():
+        Grant.objects.update(contract_version=2, expected_count=1)
+
+
+@pytest.mark.parametrize("_backend", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres_only)])
+def test_v2_calendar_colors_only_on_native_slots(sharing, owner, hosted, monkeypatch, _backend):
+    _, source, headers = owner
+    full = selection(hosted, source)
+    colors = [None, "#1234AB"]
+    for body in (
+        dict(selection(hosted), calendarColors=[None]),
+        dict(full, calendarColors=colors[::-1]),
+        dict(full, calendarColors=[None]),
+        dict(selection(hosted, source, destination=0), calendarColors=colors),
+        dict(full, mode="scheduler", accessLevel="read_only", calendarColors=colors),
+    ):
+        assert sharing.post(ROOT, headers=headers, json=body).status_code == 400
+    issued = create(sharing, headers, dict(full, calendarColors=colors))
+    assert "calendarColors" not in str(issued) and "#1234AB" not in str(issued)
+    grant = activate(sharing, headers, issued["grant"])
+    assert grant.calendar_colors == colors
+    target = f"{ROOT}/{grant.pk}"
+
+    def current():
+        return sharing.get(target + "/state", headers=headers).json()["grant"]
+
+    def publish(payload, status):
+        response = sharing.post(target + "/publish", headers=headers, json=payload)
+        assert response.status_code == status, response.text
+        assert "calendarColors" not in response.text and "#1234AB" not in response.text
+
+    data = dict(legacy.guard(current()), projection={"full": []})
+    publish(dict(data, calendarColors=colors[::-1]), 400)
+    publish(dict(data, projection=dict(full=[], calendarColors=colors)), 400)
+    publish(data, 200)
+    sharing.app.include_router(test_dav.dav.router)
+    monkeypatch.setitem(test_dav.CREDENTIALS, "full", (issued["username"], issued["password"]))
+    home = f"{config.DAV_V2_BASE}calendars/{grant.pk}/"
+    assert legacy.dav_colors(sharing, home) == {home + "events-2/": "#1234ABFF"}
+
+    update = dict(legacy.guard(current()), projection={"full": []}, calendarColors=[None, "#6789AB"])
+    legacy.native_write(source, source.uid, source.main_item.etag)
+    publish(update, 409)
+    grant.refresh_from_db()
+    assert grant.calendar_colors == colors
+    publish(update | legacy.guard(current()), 200)
+    assert legacy.dav_colors(sharing, home) == {home + "events-2/": "#6789ABFF"}
+
+    hosted.epoch += 1
+    hosted.save()
+    confirmed = sharing.post(target + "/reconfirm", headers=headers, json=approval(current()))
+    assert confirmed.status_code == 200
+    grant.refresh_from_db()
+    assert grant.calendar_colors == []
+    publish(update | legacy.guard(current()), 400)

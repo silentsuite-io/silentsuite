@@ -2343,7 +2343,7 @@ async function readNotebookFresh(core: typeof import('@silentsuite/core'), accou
 
 // Only the client knows which items are notes. Count against a fresh
 // notebook and submit its stoken so two devices cannot both take slot ten.
-async function commitNewNotes(
+export async function commitNewNotes(
   core: EtebaseCore, manager: any, notebook: any, items: any[], assertGuard: () => void,
 ) {
   assertGuard()
@@ -3115,7 +3115,10 @@ async function updateContactAtCapturedBase(
     assertGuard()
     const dispatch = (source: any, etag: string) => core.updateItemIfUnchanged(account, collection, source, content, undefined, {
       etagOverride: etag,
-      beforeDispatch: assertGuard,
+      beforeDispatch: () => {
+        assertGuard()
+        if (options.importCurrent && !options.importCurrent()) throw new Error('Import destination changed')
+      },
     })
     const publish = async (saved: { item: any; etag: string }): Promise<'remote'> => {
       assertGuard()
@@ -3747,13 +3750,17 @@ function collectionItemNoun(type: CollectionTypeKey): string {
 }
 
 async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAccountGuard, replay = false) {
+  return count <= await remainingNotePlaces(uid, guard, replay)
+}
+
+export async function remainingNotePlaces(uid: string, guard: OfflineQueueAccountGuard, replay = false) {
   const usage = currentUsage()
-  if (usage?.incomingCollections.includes(uid)) return true
+  if (usage?.incomingCollections.includes(uid)) return Infinity
   const { useNoteStore } = await import('./use-note-store')
   const entries = replay ? [] : await getQueuedMutations(guard)
   const state = useEtebaseStore.getState()
   assertOfflineQueueAccountGuard(guard, state)
-  if (state.domainLoadState.notes !== 'loaded') return false
+  if (state.domainLoadState.notes !== 'loaded') return -1
   const ids = new Set(ownNotes(useNoteStore.getState().notes, usage).map(note => note.id))
   // A replayed create is in the SDK cache before the Notes view refreshes.
   for (const [id, type] of state.itemTypeMap) {
@@ -3763,7 +3770,7 @@ async function canAddFreeNotes(uid: string, count: number, guard: OfflineQueueAc
     if (entry.type === 'create' && entry.collectionType === 'notes'
       && !usage?.incomingCollections.includes(entry.collectionUid ?? '')) ids.add(entry.confirmedTargetUid ?? entry.tempId ?? entry.id)
   }
-  return ids.size + count <= FREE_NOTES
+  return Math.max(0, FREE_NOTES - ids.size)
 }
 
 function freeLimit(message: string, feature?: PremiumFeature) {
@@ -3880,6 +3887,7 @@ export interface FileImportResult {
   item: any | null
 }
 export interface FileImportUpload {
+  current?: () => boolean
   /** SDK items from an earlier uncertain upload, replayed as they are, by content index. */
   replay?: ReadonlyMap<number, any>
   onProgress?: (saved: number, total: number) => void
@@ -3903,7 +3911,7 @@ function withRequestTimeout<T>(request: Promise<T>, ms: number, error: Error): P
   return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
 }
 
-function withFileImportTimeout<T>(request: Promise<T>): Promise<T> {
+export function withFileImportTimeout<T>(request: Promise<T>): Promise<T> {
   return withRequestTimeout(request, FILE_IMPORT_TIMEOUT_MS, new FileImportTimeoutError())
 }
 
@@ -3969,6 +3977,7 @@ async function createItemsForFileImport(
         try {
           assertCurrentAccountEpoch(accountEpoch)
           assertAndroidNotesAccess(notesAccess)
+          if (upload.current && !upload.current()) break batches
           await withFileImportTimeout(itemManager.batch(positions.map((position) => items[position])))
           assertCurrentAccountEpoch(accountEpoch)
           for (const position of positions) results[position]!.outcome = 'saved'
@@ -4228,7 +4237,7 @@ interface EtebaseActions {
     /** Receives each acknowledged SDK item with its temp id, after it is published (#744). */
     onCommitted?: (tempId: string, item: any) => void,
     /** File contact import only: bounded requests, retry policy, progress, per-item outcomes. */
-    options?: { fileImport?: FileImportUpload; report?: ImportFacts },
+    options?: { fileImport?: FileImportUpload; report?: ImportFacts; current?: () => boolean },
   ) => Promise<(string | null)[]>
 
   /** The concrete collection uid an alias such as 'default' resolves to, or null. */
@@ -4240,7 +4249,7 @@ interface EtebaseActions {
    * Null on any error, timeout, unreadable item, or a changed account.
    */
   /** `report.error` receives the read failure, for the import's problem-report cause only. */
-  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void) => Promise<Set<string> | null>
+  readCollectionUids: (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void, onCalendarContent?: (key: string, content: string) => void) => Promise<Set<string> | null>
 
   /**
    * Update an existing item by UID.
@@ -4250,6 +4259,7 @@ interface EtebaseActions {
     itemUid: string,
     content: string,
     options?: {
+      importCurrent?: () => boolean
       suppressErrorToast?: boolean
       persistEncryptedOfflineContent?: boolean
       taskBase?: string
@@ -6666,7 +6676,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   resolveCollectionUid: (type: CollectionTypeKey, collectionUid?: string) =>
     resolveCollection(get().collections, type, collectionUid)?.uid ?? null,
 
-  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void) => {
+  readCollectionUids: async (type: CollectionTypeKey, collectionUid: string, report?: ImportFacts, onMatch?: (key: string, itemId: string, etag: string) => void, onCalendarContent?: (key: string, content: string) => void) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections } = get()
     const collection = (collections[type] ?? []).find((candidate: any) => candidate.uid === collectionUid)
@@ -6702,6 +6712,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (key) {
               uids.add(key)
               onMatch?.(key, item.uid, item.etag)
+              if (type === 'calendar') onCalendarContent?.(key, text)
             }
             continue
           }
@@ -6725,7 +6736,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  createItemsBatch: async (type: CollectionTypeKey, contents: { content: string; tempId: string }[], collectionUid?: string, onCommitted?: (tempId: string, item: any) => void, options?: { fileImport?: FileImportUpload; report?: ImportFacts }) => {
+  createItemsBatch: async (type: CollectionTypeKey, contents: { content: string; tempId: string }[], collectionUid?: string, onCommitted?: (tempId: string, item: any) => void, options?: { fileImport?: FileImportUpload; report?: ImportFacts; current?: () => boolean }) => {
     if (paused(resolveCollection(get().collections, type, collectionUid)?.uid)) return contents.map(() => null)
     if (options?.fileImport) return createItemsForFileImport(get, set, type, contents, collectionUid, onCommitted, options.fileImport, options.report)
     const report = options?.report
@@ -6802,6 +6813,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         let succeeded = false
 
         while (attempt < MAX_BATCH_RETRIES) {
+          // A dismissed guide or a changed destination invalidates even a delayed retry.
+          // Settle the acknowledged prefix normally, without queuing a later blind replay.
+          if (options?.current && !options.current()) break
           try {
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free') {
@@ -6884,7 +6898,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
       // Went offline after an acknowledged chunk: the acknowledged items stay
       // published above; only the items never acknowledged go to the queue.
-      if (offlineAfterAck && !await enqueueCreates(contents.slice(lastSuccessfulItemIndex + 1))) {
+      if (offlineAfterAck && !options?.current && !await enqueueCreates(contents.slice(lastSuccessfulItemIndex + 1))) {
         return contents.map(() => null)
       }
       if (permanentFailure && report) report.error = permanentFailure
@@ -6895,7 +6909,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The queue outcome is unchanged; the error only gives the import's report row its cause.
       if (report) report.error = err
       if (isOfflineError(err)) {
-        if (!await enqueueCreates(contents)) return contents.map(() => null)
+        if (!options?.current && !await enqueueCreates(contents)) return contents.map(() => null)
       } else {
         console.error(`[etebase-store] Failed to batch create ${type} items`, getSafeErrorDetails(err))
         showErrorToast(`Failed to import ${type === 'calendar' ? 'events' : type === 'tasks' ? 'tasks' : type === 'contacts' ? 'contacts' : 'preferences'}. Please try again.`)

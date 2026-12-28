@@ -452,20 +452,26 @@ export function generateLastingVTimezone(tzid: string, zone: string, firstYear: 
 
 /** The span the VTIMEZONE of an invitation must cover, bounded so an open series is never expanded. */
 function zoneSpan(input: InvitationIcsInput): [number, number] {
-  const times = [input.event.startDate.getTime(), input.event.endDate.getTime()];
-  if (input.recurrenceId) times.push(input.recurrenceId.getTime());
+  // Keep the zone table anchored on DTSTART even for outlying exceptions.
+  const anchor = input.event.startDate.getTime();
+  const horizon = 10 * YEAR_MS;
+  let start = anchor;
+  let end = input.event.endDate.getTime();
+  function include(date: Date) {
+    start = Math.min(start, date.getTime());
+    end = Math.max(end, date.getTime());
+  }
+  if (input.recurrenceId) include(input.recurrenceId);
   for (const override of input.overrides ?? []) {
-    times.push(override.recurrenceId.getTime(), override.event.startDate.getTime(), override.event.endDate.getTime());
+    include(override.recurrenceId);
+    include(override.event.startDate);
+    include(override.event.endDate);
   }
-  for (const date of input.event.exceptions) times.push(date.getTime());
-  const start = Math.min(...times);
-  let end = Math.max(...times);
+  for (const date of input.event.exceptions) include(date);
   const rule = input.recurrenceId ? null : input.event.recurrenceRule;
-  if (rule) {
-    // An open series is covered for ten years; the last observance continues after that.
-    const until = ruleUntil(rule);
-    end = Math.max(end, Math.min(until ?? Infinity, start + 10 * YEAR_MS));
-  }
+  if (rule) end = Math.max(end, ruleUntil(rule) ?? Infinity);
+  start = Math.max(start, anchor - horizon);
+  end = Math.min(end, anchor + horizon);
   return [start - 24 * 60 * 60 * 1000, end + 24 * 60 * 60 * 1000];
 }
 
@@ -653,7 +659,12 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
  * With `move` (one of the series' days moved) each date follows its own day. When two of them fall
  * together the one that stayed keeps its changes, and a cancelled date cancels no other.
  */
-export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, move?: RecurrenceMove): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
+export function overridesMovedWith(
+  before: CalendarEvent,
+  after: CalendarEvent,
+  move?: RecurrenceMove,
+  fixedDates?: ReadonlySet<number>,
+): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
   if (!before.overrides?.length) return undefined;
   if (before.allDay !== after.allDay) return undefined;
   let moved = false;
@@ -663,6 +674,12 @@ export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent, 
   const overrides = before.overrides.map((block, blockIndex) => {
     const at = overrideRecurrenceId(before, block);
     if (!at) return block;
+    // Explicit RDATE lines stay at their own times when the continuation moves.
+    // Keep their changes attached to those same instants.
+    if (fixedDates?.has(at.getTime())) {
+      moved = true;
+      return overrideAt(block, at, after);
+    }
     let shifted: Date;
     if (move) {
       const slot = movedOccurrence(before, after, at, move);

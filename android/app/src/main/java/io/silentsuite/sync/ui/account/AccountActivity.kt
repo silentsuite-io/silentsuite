@@ -6,7 +6,7 @@
  * http://www.gnu.org/licenses/gpl.html
  */
 
-package io.silentsuite.sync.ui
+package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.HostedPlan
 import android.Manifest
@@ -18,9 +18,7 @@ import android.content.ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE
 import android.content.ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS
 import android.net.Uri
 import android.os.Bundle
-import android.os.IBinder
 import android.provider.CalendarContract
-import android.provider.ContactsContract
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.view.*
@@ -37,15 +35,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.observe
-import at.bitfire.ical4android.TaskProvider.Companion.TASK_PROVIDERS
-import at.bitfire.vcard4android.ContactsStorageException
-import com.etebase.client.CollectionAccessLevel
-import com.etebase.client.CollectionManager
 import com.etebase.client.Utils
 import io.silentsuite.sync.*
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_ADDRESS_BOOK
@@ -54,12 +45,10 @@ import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_NOTES
 import io.silentsuite.sync.Constants.KEY_ACCOUNT
 import io.silentsuite.sync.billing.BillingManager
-import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.dataexport.AndroidExportKind
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
-import io.silentsuite.sync.notes.NotesNetwork
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -67,19 +56,19 @@ import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.ui.notes.NotesActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.webapp.DeviceSignOut
+import io.silentsuite.sync.ui.webapp.DeviceSignOutActivity
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
-import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.report.ReportProblemActivity
-import io.silentsuite.sync.ui.account.*
-import io.silentsuite.sync.externalcaldav.ReplicaMembership
+import io.silentsuite.sync.ui.*
 import io.silentsuite.sync.externalcaldav.ReplicaStatusActivity
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.etebase.InvitationsActivity
 import io.silentsuite.sync.ui.setup.LoginActivity
@@ -91,11 +80,8 @@ import io.silentsuite.sync.utils.packageInstalled
 import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
 // Modified by Silent Suite - ACRA removed, will be replaced with Sentry in Phase 2
-import androidx.lifecycle.viewModelScope
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
@@ -220,17 +206,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
         accountCreationId = creationId
         val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)
-        val webDestination = takeWebSettingsDestination(intent, selectedRow)
-        // An interrupted device sign-out of this exact row asks again before anything else opens.
-        val deviceMarker = io.silentsuite.sync.ui.webapp.DeviceSignOut.readMarker(this)?.takeIf { it.row == selectedRow }
-        val deviceSignOut = webDestination == WebSettingsDestination.DEVICE_SIGN_OUT || deviceMarker != null
-        deviceProfile = when {
-            webDestination == WebSettingsDestination.DEVICE_SIGN_OUT ->
-                WebCalendar.get().enabledProfile(selectedRow)?.let { it.name to it.generation }
-            deviceMarker != null -> deviceMarker.profile to deviceMarker.generation
-            else -> null
-        }
-
         // Dashboard/startup permissions are only valid after the exact row has been explicitly
         // completed. READY is intentionally resumable and must show the setup surface instead.
         if (!App.postLoginBootstrapSucceeded || AccountSettings.setupState(accountManager, account,
@@ -249,16 +224,19 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             return
         }
 
-        if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
-            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) &&
-            WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
-                intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
+        // A pending sign-out review must stay reachable even when web home needs recovery.
+        DeviceSignOut.readMarker(this)?.takeIf { it.row == selectedRow }?.let { marker ->
+            startActivity(DeviceSignOutActivity.newIntent(this, marker))
             finish()
             return
         }
-        // A row that chose web home but cannot run it on this device gets the recovery screen.
-        if (savedInstanceState == null && webDestination == null &&
+        if (savedInstanceState == null &&
             (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false))) {
+            if (WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
+                    intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
+                finish()
+                return
+            }
             WebHome.recoveryReason(this, selectedRow)?.let { reason ->
                 startActivity(WebRecoveryActivity.newIntent(this, selectedRow, reason))
                 finish()
@@ -267,9 +245,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         title = account.name
-        signOutModel.initialize(account, creationId, deviceProfile?.let { (name, generation) ->
-            io.silentsuite.sync.ui.webapp.DeviceSignOut.Seams(applicationContext, selectedRow, name, generation)
-        })
+        signOutModel.initialize(account, creationId)
         if (!exactAccountStillCurrent()) { finish(); return }
         settings = AccountSettings(this, account)
         if (!exactAccountStillCurrent()) { finish(); return }
@@ -325,7 +301,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         // Setup nav header with account switcher
-        if (webDestination == WebSettingsDestination.PICKER) accountListExpanded = true
         setupNavHeader(navigationView)
         // Notes is an experimental per-account opt-in; its route only exists while enabled.
         navigationView.menu.findItem(R.id.nav_notes)?.isVisible = AccountSettings.notesEnabled(accountManager, account)
@@ -337,10 +312,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 val drawerLayout = findViewById<DrawerLayout>(R.id.drawer_layout)
                 if (drawerLayout.isDrawerOpen(GravityCompat.START))
                     drawerLayout.closeDrawer(GravityCompat.START)
-                else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
+                else leaveDashboardOrHome()
             }
         })
 
@@ -399,12 +371,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             model.loadAccount()
         }
 
-        when (webDestination) {
-            WebSettingsDestination.PICKER -> findViewById<DrawerLayout>(R.id.drawer_layout).openDrawer(GravityCompat.START)
-            WebSettingsDestination.REMOVAL -> confirmLogout()
-            WebSettingsDestination.DEVICE_SIGN_OUT -> confirmDeviceSignOut()
-            null -> if (deviceSignOut) confirmDeviceSignOut() else requestStartupPermissions()
-        }
+        requestStartupPermissions()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -546,7 +513,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         if (signOutOnly) return
         // A runtime grant resumes the overview without necessarily firing a sync settings event.
         lifecycleScope.launch(Dispatchers.IO) {
-            SystemSyncPolicy(applicationContext).resumeCalendarActivation(account, accountCreationId)
+            SystemSyncPolicy(applicationContext).resumePendingActivations(account, accountCreationId)
         }
         onStatusChanged(SYNC_OBSERVER_TYPE_SETTINGS)
         syncStatusObserver = ContentResolver.addStatusChangeListener(SYNC_OBSERVER_TYPE_SETTINGS, this)
@@ -749,61 +716,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
-    /** Device sign-out of the web home: the web profile this screen signs out, with its generation. */
-    private var deviceProfile: Pair<String, Long>? = null
-
-    /**
-     * The one question of the device sign-out. Counts the page's unsynced changes (sent with the review), the
-     * phone's unsent copies and the Notes drafts; any part that cannot be counted makes the answer unknown, and
-     * Sign out then is consent to lose what could not be counted. Only this tap can start the removal.
-     */
-    private fun confirmDeviceSignOut() {
-        signOutErrorSnackbar?.dismiss()
-        val row = signOutModel.identity() ?: return
-        val profile = deviceProfile?.first ?: return
-        withUnsyncedNotes { notes -> lifecycleScope.launch {
-            val keys = withContext(Dispatchers.IO) { io.silentsuite.sync.ui.webapp.DeviceSignOut.nativeKeys(applicationContext, row) }
-            val web = io.silentsuite.sync.ui.webapp.DeviceSignOut.review(row)?.webCount
-            val unknown = keys == null || web == null || notes.unreadable
-            val total = if (unknown) 0 else (web!! + keys!!.size + notes.count).toInt()
-            val notesMayBeGone = io.silentsuite.sync.ui.webapp.DeviceSignOut.readMarker(this@AccountActivity)
-                ?.takeIf { it.row == row }?.notesClearing == true
-            val message = (if (notesMayBeGone) getString(R.string.notes_sign_out_stopped) + "\n\n" else "") + when {
-                unknown -> getString(R.string.device_sign_out_unknown)
-                total > 0 -> resources.getQuantityString(R.plurals.device_sign_out_unsynced, total, total)
-                else -> getString(R.string.account_delete_confirmation_text)
-            }
-            fun leave(syncFirst: Boolean) {
-                if (syncFirst) {
-                    io.silentsuite.sync.ui.webapp.DeviceSignOut.requestSyncs(applicationContext, row)
-                    io.silentsuite.sync.ui.webapp.DeviceSignOut.requestSyncFirst(row, profile)
-                }
-                // Nothing is under way: an interrupted sign-out's marker goes, and the home opens again.
-                io.silentsuite.sync.ui.webapp.DeviceSignOut.deleteMarker(applicationContext, row)
-                io.silentsuite.sync.ui.webapp.DeviceSignOut.dropReview(row)
-                val state = signOutModel.currentState()
-                if (!syncFirst && (state is CurrentAccountSignOutState.RemovalFailed ||
-                        state is CurrentAccountSignOutState.NotesClearFailed || state is CurrentAccountSignOutState.CleanupFailed)) {
-                    onSignOutDialogClosedWithoutSignOut()
-                    return
-                }
-                WebCalendar.get().open(this@AccountActivity, row, home = true)
-                finish()
-            }
-            MaterialAlertDialogBuilder(this@AccountActivity)
-                .setTitle(R.string.account_delete_confirmation_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->
-                    signOutModel.confirmDevice(notes, if (unknown) null else keys)
-                    signOutModel.begin()
-                }
-                .setNeutralButton(R.string.account_synchronize_now) { _, _ -> leave(syncFirst = true) }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> leave(syncFirst = false) }
-                .setOnCancelListener { leave(syncFirst = false) }
-                .show()
-        } }
-    }
-
     private fun confirmLogout() {
         // A sign-out message that is still showing goes while the question is asked. When a dialog
         // reports that it ended without a sign-out and the last attempt failed, it is shown again.
@@ -969,9 +881,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             if (unsynced.anything) showUnsyncedNotes(UnsyncedNotesSignOutPolicy.Step.COUNT, unsynced)
             else signOutModel.begin()
         }
-        // A device sign-out that failed before removal asks its one question again, with a fresh count.
-        if (deviceProfile != null && failed !is CurrentAccountSignOutState.CleanupFailed) confirmDeviceSignOut()
-        else if (failed is CurrentAccountSignOutState.CleanupFailed) retry(UnsyncedNotes.NOTHING)
+        if (failed is CurrentAccountSignOutState.CleanupFailed) retry(UnsyncedNotes.NOTHING)
         else withUnsyncedNotes(retry)
     }
 
@@ -1047,12 +957,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             confirmLogout()
             return
         }
-        if (state is CurrentAccountSignOutState.ChangesFound) {
-            // The phone's copies changed after the tap, found before anything was cleared: ask again.
-            signOutModel.acknowledgeRefusal()
-            confirmDeviceSignOut()
-            return
-        }
         if (state is CurrentAccountSignOutState.WebCalendarBlocked) {
             signOutModel.acknowledgeRefusal()
             confirmLogout()
@@ -1074,50 +978,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         if (state is CurrentAccountSignOutState.Complete && !signOutCompletionHandled) {
             signOutCompletionHandled = true
             signOutErrorSnackbar?.dismiss()
-            if (state.sessionsUnverified)
-                android.widget.Toast.makeText(applicationContext, R.string.device_sign_out_sessions_unverified,
-                    android.widget.Toast.LENGTH_LONG).show()
-            else if (state.serverSignOutRetries)
-                android.widget.Toast.makeText(applicationContext, R.string.server_sign_out_retries,
-                    android.widget.Toast.LENGTH_LONG).show()
-            val replacement = state.replacement
-            val intent = if (replacement == null) Intent(this, LoginActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
-            } else newIntent(
-                this,
-                Account(replacement.name, replacement.type),
-                replacement.creationId,
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-            finish()
-        }
-    }
-
-    /* LOADERS AND LOADED DATA */
-
-    class AccountInfo {
-        internal var loadFailed: Boolean = false
-        internal var carddav: ServiceInfo? = null
-        internal var caldav: ServiceInfo? = null
-        internal var taskdav: ServiceInfo? = null
-        /** Present only while the account has the experimental Notes opt-in turned on. */
-        internal var notes: ServiceInfo? = null
-        internal var notesEnabled: Boolean = false
-
-        class ServiceInfo {
-            internal var refreshing: Boolean = false
-            internal var pending: Boolean = false
-            internal var status: SyncStatusStore.Status? = null
-
-            internal var infos: List<CollectionListItemInfo>? = null
-
-            /**
-             * Notes only: what refuses an automatic Notes run on the network read at load, the same
-             * rule as the Notes screen's line. Empty when nothing does or the network could not be read.
-             */
-            internal var networkBlockers: Set<NotesNetworkPolicy.Blocker> = emptySet()
+            finishSignOut(state)
         }
     }
 
@@ -1242,6 +1103,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 collectionsAvailable = collectionsAvailable,
                 status = service?.status,
                 pending = service?.pending == true,
+                schedule = service?.schedule ?: SyncSchedule.MISSING,
                 now = System.currentTimeMillis(),
             ))
 
@@ -1270,9 +1132,10 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         val taskReminder = presentAccountDashboard(aggregateAccountDashboard(services.map { it.model }), null)
             .label == AccountDashboardLabel.TASK_APP_NEEDED
         val reminderHidden = taskAppReminderDismissed || AppPreferences(this).hideTaskAppReminder
-        val headlineServices = if (reminderHidden)
-            services.filterNot { it.title == R.string.settings_taskdav && it.model.blockedBy == AccountDashboardBlock.PROVIDER }
-        else services
+        val headlineServices = services.filterNot {
+            it.model.state == AccountDashboardState.APP_ONLY ||
+                (reminderHidden && it.title == R.string.settings_taskdav && it.model.blockedBy == AccountDashboardBlock.PROVIDER)
+        }
         val aggregate = aggregateAccountDashboard(headlineServices.map { it.model })
         val row = findViewById<View>(R.id.dashboard_status_row)
         val reminderShown = taskReminder && !reminderHidden
@@ -1287,7 +1150,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // repeating the same sentence.
         findViewById<View>(R.id.taskdav_status_detail).visibility = if (overall.explainsTaskApp) View.GONE else View.VISIBLE
         // An all-success headline would imply Tasks sync too, so the headline is omitted instead.
-        if (headlineServices.size < services.size && aggregate.state == AccountDashboardState.SUCCESS) {
+        if (headlineServices.isEmpty() || (reminderHidden && taskReminder && aggregate.state == AccountDashboardState.SUCCESS)) {
             row.visibility = View.GONE
             renderDashboardAction(AccountDashboardAction.NONE, null)
             return
@@ -1338,7 +1201,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // Notes held back by a Wi-Fi rule say so instead of "Up to date" or "First sync pending", as
         // the Notes screen does. Running, queued and failed states keep their own words.
         val networkHeld = service.networkBlockers.isNotEmpty() &&
-            (presentation.label == AccountDashboardLabel.SYNCED || presentation.label == AccountDashboardLabel.NEVER_SYNCED)
+            (presentation.label == AccountDashboardLabel.SYNCED || presentation.label == AccountDashboardLabel.MANUAL ||
+                presentation.label == AccountDashboardLabel.NEVER_SYNCED)
         val statusText = if (networkHeld) networkHeldText(service.networkBlockers) else dashboardStatusText(presentation)
         val detailText = dashboardDetailText(presentation, result, service.destination)
         val statusView = findViewById<TextView>(service.statusView)
@@ -1356,7 +1220,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             else -> SyncStatusStore.Service.NOTES to R.id.notes_report_failure
         }
         val reportButton = findViewById<TextView>(reportButtonId)
-        val recovered = service.model.state == AccountDashboardState.SUCCESS
+        val recovered = service.model.state == AccountDashboardState.SUCCESS || service.model.state == AccountDashboardState.MANUAL
         val ref = if (service.model.failure != null || recovered) service.status?.let {
             reportStore.reportFailure(reportStore.identity(account, accountCreationId), reportService, it)
         } else null
@@ -1421,7 +1285,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         AccountDashboardLabel.PROVIDER -> getString(R.string.dashboard_detail_provider, dashboardServiceName(fallback))
         AccountDashboardLabel.PERMISSION_NEEDED -> getString(R.string.dashboard_detail_permission, dashboardServiceName(fallback))
         AccountDashboardLabel.SETUP_NEEDED -> getString(R.string.dashboard_detail_setup)
-        AccountDashboardLabel.SYNC_PAUSED -> getString(R.string.dashboard_detail_paused)
+        AccountDashboardLabel.SYNC_PAUSED -> getString(if (presentation.action == AccountDashboardAction.ENABLE_SYNC)
+            R.string.dashboard_detail_paused else R.string.dashboard_detail_setup)
         AccountDashboardLabel.TASK_APP_NEEDED -> getString(R.string.dashboard_detail_task_provider)
         AccountDashboardLabel.STORAGE -> getString(R.string.dashboard_detail_storage)
         AccountDashboardLabel.PARENT_REFRESH -> getString(R.string.dashboard_detail_parent_refresh)
@@ -1539,478 +1404,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
-
-    class AccountInfoViewModel : ViewModel(), AccountUpdateService.RefreshingStatusListener, ServiceConnection, SyncStatusObserver,
-        NotesSyncCoordinator.Listener {
-        private val holder = MutableLiveData<AccountActivity.AccountInfo>()
-        private lateinit var context: Context
-        private lateinit var account: Account
-        private lateinit var accountCreationId: String
-        private lateinit var statusIdentity: SyncStatusStore.MainIdentity
-        private var davService: AccountUpdateService.InfoBinder? = null
-        private var syncStatusListener: Any? = null
-        /** Whether a binding is registered, connected or not. Only [onCleared] unbinds it. */
-        private var serviceBound = false
-        private var initializedIdentity: ExactAccountIdentity? = null
-        private val dashboardTransitionDeduper = MeaningfulDashboardTransitionDeduper()
-        private val latestLoad = LatestRequestWins<AccountActivity.AccountInfo>()
-        private var loadJob: Job? = null
-        private var lifecycleDeadlineJob: Job? = null
-        private val lifecycleWindows: SyncLifecycleWindows
-            get() = lifecycleWindowsOverride ?: SyncLifecycleWindows()
-        @Volatile private var cleared = false
-        private var lastImmediateLifecycleDeadline: Long? = null
-
-        fun shouldAnnounce(presentation: AccountDashboardPresentation) =
-            dashboardTransitionDeduper.shouldAnnounce(presentation)
-
-        fun initialize(context: Context, account: Account, creationId: String) {
-            require(creationId.isNotBlank()) { "Account creation ID must be nonblank" }
-            val identity = ExactAccountIdentity(account.type, account.name, creationId)
-            if (initializedIdentity == identity)
-                return
-            check(initializedIdentity == null) { "AccountInfoViewModel cannot be reused for another exact account" }
-            this.context = context.applicationContext
-            this.account = account
-            this.accountCreationId = creationId
-            statusIdentity = SyncStatusStore(context).identity(account, creationId)
-            initializedIdentity = identity
-
-            syncStatusListener = ContentResolver.addStatusChangeListener(
-                SYNC_OBSERVER_TYPE_ACTIVE or ContentResolver.SYNC_OBSERVER_TYPE_PENDING, this)
-            // The in-app Notes job has no ContentResolver footprint; observe it directly.
-            NotesSyncCoordinator.addListener(this)
-
-            // Bind through the application context, the owner unbindService uses in onCleared. The
-            // binding lives as long as this model, across recreation. Binding through the Activity
-            // would register it under that Activity, which AppCompat-wrapped activities never clean
-            // up, so the unbind failed and every Activity that bound stayed reachable.
-            val appContext = this.context
-            appContext.bindService(Intent(appContext, AccountUpdateService::class.java), this, Context.BIND_AUTO_CREATE)
-            // The registration exists even if the call returned false or the model is cleared before
-            // the connection arrives, so it is always released in onCleared.
-            serviceBound = true
-        }
-
-        @VisibleForTesting
-        internal val serviceConnectedForTesting: Boolean
-            get() = davService != null
-
-        @Synchronized
-        fun loadAccount() {
-            if (cleared) return
-            val request = latestLoad.begin()
-            loadJob?.cancel()
-            loadJob = viewModelScope.launch {
-                var ordinaryFailure = false
-                val info = try {
-                    withContext(Dispatchers.IO) {
-                        if (exactGenerationStillCurrent()) doLoad() else null
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Logger.log.log(Level.SEVERE, "AccountInfoViewModel.loadAccount failed", e)
-                    ordinaryFailure = true
-                    null
-                }
-                // The IO loader validates after private reads. Validate on the publishing thread
-                // too, so a replacement between completion and delivery cannot update this UI.
-                if (info != null && !cleared && exactGenerationStillCurrent()) {
-                    latestLoad.publishIfLatest(request, info) {
-                        holder.value = it
-                        scheduleLifecycleDeadline(it)
-                    }
-                } else if (ordinaryFailure && !cleared && exactGenerationStillCurrent() && holder.value == null) {
-                    // An initial ordinary failure is terminal evidence, not perpetual loading.
-                    // Refresh failures retain the last valid dashboard instead.
-                    latestLoad.publishIfLatest(request, AccountActivity.AccountInfo().apply {
-                        loadFailed = true
-                    }) { holder.value = it }
-                    // Cache/session failure must not discard an already scheduled no-event
-                    // interruption boundary. Read only status evidence, never private account data.
-                    scheduleLifecycleDeadlineFromStore()
-                }
-            }
-        }
-
-        override fun onCleared() {
-            synchronized(this) {
-                cleared = true
-                // Cancellation alone is insufficient for blocking IO. Invalidate first so a
-                // completion already returning to the main dispatcher cannot publish afterward.
-                latestLoad.invalidate()
-                loadJob?.cancel()
-                loadJob = null
-                lifecycleDeadlineJob?.cancel()
-                lifecycleDeadlineJob = null
-            }
-            davService?.removeRefreshingStatusListener(this)
-            if (serviceBound) {
-                try {
-                    context.unbindService(this)
-                } catch (e: IllegalArgumentException) {
-                    // Defensive only: bind and unbind use the same application context.
-                    Logger.log.fine("Account update service was already unbound")
-                } finally {
-                    serviceBound = false
-                }
-            }
-
-            if (syncStatusListener != null) {
-                ContentResolver.removeStatusChangeListener(syncStatusListener)
-                syncStatusListener = null
-            }
-            NotesSyncCoordinator.removeListener(this)
-        }
-
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            davService = service as AccountUpdateService.InfoBinder
-            davService!!.addRefreshingStatusListener(this, false)
-
-            loadAccount()
-        }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            // The binding stays registered and reconnects, so it still needs onCleared's unbind.
-            davService = null
-        }
-
-        override fun onDavRefreshStatusChanged(id: Long, refreshing: Boolean) {
-            loadAccount()
-        }
-
-        override fun onStatusChanged(which: Int) {
-            loadAccount()
-        }
-
-        override fun onNotesSyncStateChanged(identity: ExactAccountIdentity) {
-            if (identity == initializedIdentity) loadAccount()
-        }
-
-        // Listing cached items can be expensive. Only the requested Android-only page needs counts.
-        @Volatile internal var countItemsFor: CollectionInfo.Type? = null
-
-        private fun getCollections(etebaseLocalCache: EtebaseLocalCache, colMgr: CollectionManager, type: CollectionInfo.Type): List<CollectionListItemInfo> {
-            val strType = when (type) {
-                CollectionInfo.Type.ADDRESS_BOOK -> ETEBASE_TYPE_ADDRESS_BOOK
-                CollectionInfo.Type.CALENDAR -> ETEBASE_TYPE_CALENDAR
-                CollectionInfo.Type.TASKS -> ETEBASE_TYPE_TASKS
-                CollectionInfo.Type.NOTES -> ETEBASE_TYPE_NOTES
-            }
-
-            // Display only: a collection another client wrote with metadata this client cannot
-            // decode is left off the card instead of failing the whole dashboard load.
-            synchronized(etebaseLocalCache) {
-                val types = if (type == CollectionInfo.Type.CALENDAR)
-                    listOf(strType, io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE) else listOf(strType)
-                return types.flatMap { collectionType ->
-                    etebaseLocalCache.decodableCollectionList(colMgr, collectionType) { _, error ->
-                        Logger.log.warning("Skipping a collection that could not be decoded: ${error.javaClass.name}")
-                    }
-                }
-                    // A retired (turned-off) Birthdays calendar is not listed; it is kept, never shown.
-                    .filterNot { type == CollectionInfo.Type.CALENDAR && BirthdayCollections.isRetired(it.col) }
-                    .map {
-                        val meta = it.meta
-                        val accessLevel = it.col.accessLevel
-                        val isReadOnly = accessLevel == CollectionAccessLevel.ReadOnly
-                        val isAdmin = accessLevel == CollectionAccessLevel.Admin
-
-                        val color = LocalCalendar.parseColorOrNull(meta.color)
-                        // Notebooks created by other clients may carry no name; the row falls back to the uid.
-                        val displayName = if (type == CollectionInfo.Type.NOTES ||
-                            it.collectionType == io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE)
-                            meta.name.orEmpty() else requireNotNull(meta.name)
-                        val count = if (type == countItemsFor) try {
-                            etebaseLocalCache.cachedItemCount(colMgr, it.col)
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            null // A missing or unreadable cache must not hide the collection.
-                        } else null
-                        CollectionListItemInfo(it.col.uid, type, displayName, meta.description
-                                ?: "", color, isReadOnly, isAdmin, itemCount = count)
-                    }
-            }
-        }
-
-        private fun exactGenerationStillCurrent() =
-            io.silentsuite.sync.ui.setup.ExactAccountRouting.validate(
-                account, accountCreationId, App.accountType, AccountManager.get(context)
-            ) != null
-
-        private fun doLoad(): AccountActivity.AccountInfo? {
-            // The Etebase account built on this client lives only for one load, so the client
-            // (and the certificate service binding it holds) is closed when the load ends.
-            var httpClient: HttpClient? = null
-            try {
-                return loadWith { HttpClient.Builder(context).build().also { httpClient = it } }
-            } finally {
-                httpClient?.close()
-            }
-        }
-
-        private fun loadWith(newHttpClient: () -> HttpClient): AccountActivity.AccountInfo? {
-            // Status maintenance must not depend on cache/session loading or its test seam.
-            // A no-event deadline can therefore expire durable evidence after an unrelated load fails.
-            maintainLifecycle()
-            SyncStatusStore(context).sweepReportHistory()
-            accountLoaderOverride?.let { loader ->
-                // Test loaders represent the complete private-load boundary and receive the
-                // retained generation explicitly, never a name-keyed re-read.
-                if (!exactGenerationStillCurrent()) return null
-                return loader(context, account, accountCreationId)
-                    .takeIf { exactGenerationStillCurrent() }
-            }
-            val info = AccountActivity.AccountInfo()
-            val settings: AccountSettings
-            val etebaseLocalCache: EtebaseLocalCache
-            val colMgr: CollectionManager
-            try {
-                // Settings/cache/session are account-name keyed. A same-name replacement must
-                // never be allowed to supply data to this retained generation.
-                if (!exactGenerationStillCurrent()) return null
-                settings = AccountSettings(context, account)
-                if (!exactGenerationStillCurrent()) return null
-                etebaseLocalCache = EtebaseLocalCache.getInstance(context, account.name)
-                if (!exactGenerationStillCurrent()) return null
-                val httpClient = newHttpClient().okHttpClient
-                // Issue #119: getEtebase throws IllegalStateException when userData hasn't yet
-                // propagated (first-login race) or when the persisted session is genuinely
-                // missing. Previously this propagated to viewModelScope.launch and crashed the
-                // app via the default uncaught-exception handler. Preserve any prior successful
-                // dashboard model; an ordinary current-generation failure must not synthesize an
-                // empty model over it.
-                if (!exactGenerationStillCurrent()) return null
-                val etebase = EtebaseLocalCache.getEtebase(context, httpClient, settings)
-                colMgr = etebase.collectionManager
-            } catch (e: InvalidAccountException) {
-                throw AccountLoadFailure(e)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Logger.log.log(Level.SEVERE, "AccountInfoViewModel.doLoad failed", e)
-                throw AccountLoadFailure(e)
-            }
-
-            // Revalidate immediately before status and collection reads from this session/cache.
-            if (!exactGenerationStillCurrent()) return null
-            val statusStore = SyncStatusStore(context)
-            info.carddav = AccountInfo.ServiceInfo()
-            info.carddav!!.refreshing = ContentResolver.isSyncActive(account, App.addressBooksAuthority)
-            info.carddav!!.pending = ContentResolver.isSyncPending(account, App.addressBooksAuthority)
-            if (!exactGenerationStillCurrent()) return null
-            info.carddav!!.infos = getCollections(etebaseLocalCache, colMgr, CollectionInfo.Type.ADDRESS_BOOK)
-
-            val accountManager = AccountManager.get(context)
-            for (addrBookAccount in accountManager.getAccountsByType(App.addressBookAccountType)) {
-                val addressBook = LocalAddressBook(context, addrBookAccount, null)
-                try {
-                    if (account == addressBook.mainAccount)
-                        info.carddav!!.refreshing = info.carddav!!.refreshing or ContentResolver.isSyncActive(addrBookAccount, ContactsContract.AUTHORITY)
-                    if (account == addressBook.mainAccount)
-                        info.carddav!!.pending = info.carddav!!.pending or ContentResolver.isSyncPending(addrBookAccount, ContactsContract.AUTHORITY)
-                } catch (e: ContactsStorageException) {
-                }
-
-            }
-            if (!exactGenerationStillCurrent()) return null
-            info.carddav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS,
-                info.carddav!!.refreshing, info.carddav!!.pending)
-
-            info.caldav = AccountInfo.ServiceInfo()
-            info.caldav!!.refreshing = ContentResolver.isSyncActive(account, CalendarContract.AUTHORITY)
-            info.caldav!!.pending = ContentResolver.isSyncPending(account, CalendarContract.AUTHORITY)
-            if (!exactGenerationStillCurrent()) return null
-            info.caldav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.CALENDAR,
-                info.caldav!!.refreshing, info.caldav!!.pending)
-            if (!exactGenerationStillCurrent()) return null
-            val calendars = getCollections(etebaseLocalCache, colMgr, CollectionInfo.Type.CALENDAR)
-            val directory = etebaseLocalCache.replicaDirectory(requireNotNull(settings.uri?.toHttpUrlOrNull()).toString(), accountCreationId)
-            val removed = ReplicaMembership(directory).use { links ->
-                if (!etebaseLocalCache.writeIfCurrent(::exactGenerationStillCurrent) {
-                        links.retireIfPermitted(context, account) { colMgr }
-                    }) return null
-                links.removals().toSet()
-            }
-            info.caldav!!.infos = calendars.filter { it.uid !in removed } + removed.map { uid ->
-                CollectionListItemInfo(uid, CollectionInfo.Type.CALENDAR, context.getString(R.string.linked_membership_removed),
-                    uid, null, true, false, removed = true)
-            }
-
-            info.taskdav = AccountInfo.ServiceInfo()
-            info.taskdav!!.refreshing = TASK_PROVIDERS.any {
-                ContentResolver.isSyncActive(account, it.authority)
-            }
-            info.taskdav!!.pending = taskSyncPending()
-            if (!exactGenerationStillCurrent()) return null
-            info.taskdav!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.TASKS,
-                info.taskdav!!.refreshing, info.taskdav!!.pending)
-            if (!exactGenerationStillCurrent()) return null
-            info.taskdav!!.infos = getCollections(etebaseLocalCache, colMgr, CollectionInfo.Type.TASKS)
-
-            // Notes is an in-app job: its active and pending facts come from the coordinator, and
-            // the service only enters the dashboard while the account has it enabled.
-            info.notesEnabled = AccountSettings.notesEnabled(accountManager, account)
-            if (info.notesEnabled) {
-                val notesIdentity = ExactAccountIdentity(account.type, account.name, accountCreationId)
-                info.notes = AccountInfo.ServiceInfo()
-                info.notes!!.refreshing = NotesSyncCoordinator.isActive(notesIdentity)
-                info.notes!!.pending = NotesSyncCoordinator.isPending(notesIdentity)
-                if (!exactGenerationStillCurrent()) return null
-                info.notes!!.status = lifecycleStatus(statusStore, SyncStatusStore.Service.NOTES,
-                    info.notes!!.refreshing, info.notes!!.pending)
-                if (!exactGenerationStillCurrent()) return null
-                info.notes!!.infos = getCollections(etebaseLocalCache, colMgr, CollectionInfo.Type.NOTES)
-                // The same verdict an automatic Notes run gets now. A reading that fails says nothing.
-                info.notes!!.networkBlockers = try {
-                    NotesNetwork.verdict(context, accountManager, account, settings, explicit = false).blockers
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    emptySet()
-                }
-            }
-
-            // This runs on Dispatchers.IO immediately after the final private read and before
-            // the result can reach the publisher.
-            return info.takeIf { exactGenerationStillCurrent() }
-        }
-
-        /** Cold-load lifecycle maintenance is explicit, IO-bound, and never a rendering effect. */
-        private fun lifecycleStatus(store: SyncStatusStore, service: SyncStatusStore.Service, active: Boolean, pending: Boolean): SyncStatusStore.Status {
-            val now = lifecycleNow()
-            store.rebaseFutureLifecycle(statusIdentity, service, ::lifecycleNow)
-            // Keep the observation's upper bound, but respect a rollback during rebase.
-            store.expireStale(statusIdentity, service, { minOf(now, lifecycleNow()) }, active, pending, lifecycleWindows.interruptionAfterMillis)
-            return store.status(statusIdentity, service)
-        }
-
-        // An inactive provider can retain Android's pending flag after a switch. Only the
-        // selected provider receives new requests, but an old one may still be running.
-        private fun taskSyncPending() = TaskProviderHandling.getWantedTaskSyncProvider(context)?.let {
-            ContentResolver.isSyncPending(account, it.authority)
-        } == true
-
-        private fun maintainLifecycle() {
-            if (!exactGenerationStillCurrent()) return
-            val store = SyncStatusStore(context)
-            val notesIdentity = ExactAccountIdentity(account.type, account.name, accountCreationId)
-            var contactsActive = ContentResolver.isSyncActive(account, App.addressBooksAuthority)
-            var contactsPending = ContentResolver.isSyncPending(account, App.addressBooksAuthority)
-            AccountManager.get(context).getAccountsByType(App.addressBookAccountType).forEach { child ->
-                try {
-                    if (LocalAddressBook(context, child, null).mainAccount == account) {
-                        contactsActive = contactsActive || ContentResolver.isSyncActive(child, ContactsContract.AUTHORITY)
-                        contactsPending = contactsPending || ContentResolver.isSyncPending(child, ContactsContract.AUTHORITY)
-                    }
-                } catch (_: ContactsStorageException) {
-                    // A child that cannot be resolved supplies no authority evidence.
-                }
-            }
-            val facts = listOf(
-                SyncStatusStore.Service.CALENDAR to (ContentResolver.isSyncActive(account, CalendarContract.AUTHORITY) to
-                    ContentResolver.isSyncPending(account, CalendarContract.AUTHORITY)),
-                SyncStatusStore.Service.CONTACTS to (contactsActive to contactsPending),
-                SyncStatusStore.Service.TASKS to (TASK_PROVIDERS.any { ContentResolver.isSyncActive(account, it.authority) } to
-                    taskSyncPending()),
-                SyncStatusStore.Service.NOTES to (NotesSyncCoordinator.isActive(notesIdentity) to
-                    NotesSyncCoordinator.isPending(notesIdentity)),
-            )
-            val now = lifecycleNow()
-            facts.forEach { (service, fact) ->
-                store.rebaseFutureLifecycle(statusIdentity, service, ::lifecycleNow)
-                store.expireStale(statusIdentity, service, { minOf(now, lifecycleNow()) }, fact.first, fact.second, lifecycleWindows.interruptionAfterMillis)
-            }
-        }
-
-        private fun scheduleLifecycleDeadline(info: AccountActivity.AccountInfo) {
-            lifecycleDeadlineJob?.cancel()
-            val now = lifecycleNow()
-            val deadline = listOf(info.caldav, info.carddav, info.taskdav, info.notes)
-                .filterNotNull()
-                .filter { service -> service.status?.let { !it.structuralStorageFailure } == true &&
-                    !service.refreshing && !service.pending }
-                .mapNotNull { service -> service.status?.let { status ->
-                    (status.attemptStartedAt ?: status.requestedAt)
-                        ?.let { saturatingAdd(it, lifecycleWindows.interruptionAfterMillis) }
-                } }
-                .minOrNull() ?: run {
-                    lastImmediateLifecycleDeadline = null
-                    return
-                }
-            if (deadline <= now) {
-                runDueLifecycleMaintenance(deadline)
-                return
-            }
-            lastImmediateLifecycleDeadline = null
-            lifecycleDeadlineJob = viewModelScope.launch {
-                delay(deadline - now)
-                withContext(Dispatchers.IO) { maintainLifecycle() }
-                loadAccount()
-            }
-        }
-
-        private fun scheduleLifecycleDeadlineFromStore() {
-            val now = lifecycleNow()
-            val deadline = SyncStatusStore.Service.values()
-                .map { SyncStatusStore(context).status(statusIdentity, it) }
-                .filterNot { it.structuralStorageFailure }
-                .mapNotNull { status -> (status.attemptStartedAt ?: status.requestedAt)
-                    ?.let { saturatingAdd(it, lifecycleWindows.interruptionAfterMillis) } }
-                .minOrNull() ?: run {
-                    lastImmediateLifecycleDeadline = null
-                    return
-                }
-            if (deadline <= now) {
-                runDueLifecycleMaintenance(deadline)
-                return
-            }
-            lastImmediateLifecycleDeadline = null
-            lifecycleDeadlineJob?.cancel()
-            lifecycleDeadlineJob = viewModelScope.launch {
-                delay(deadline - now)
-                withContext(Dispatchers.IO) { maintainLifecycle() }
-                loadAccount()
-            }
-        }
-
-        /** One immediate pass handles a deadline crossed between load and dispatch without a loop. */
-        private fun runDueLifecycleMaintenance(deadline: Long) {
-            if (lastImmediateLifecycleDeadline == deadline) return
-            lastImmediateLifecycleDeadline = deadline
-            lifecycleDeadlineJob = viewModelScope.launch {
-                withContext(Dispatchers.IO) { maintainLifecycle() }
-                loadAccount()
-            }
-        }
-
-        private fun saturatingAdd(value: Long, increment: Long): Long =
-            if (value > Long.MAX_VALUE - increment) Long.MAX_VALUE else value + increment
-
-        private fun lifecycleNow() = lifecycleNowOverride?.invoke() ?: System.currentTimeMillis()
-
-        fun observe(owner: LifecycleOwner, observer: (AccountActivity.AccountInfo) -> Unit) =
-                holder.observe(owner, observer)
-
-        val value: AccountActivity.AccountInfo?
-            get() = holder.value
-
-        companion object {
-            /** Deterministic no-network instrumentation seam; production leaves this null. */
-            @VisibleForTesting
-            @JvmField internal var accountLoaderOverride:
-                ((Context, Account, String) -> AccountActivity.AccountInfo)? = null
-            @VisibleForTesting
-            @JvmField internal var lifecycleWindowsOverride: SyncLifecycleWindows? = null
-            @VisibleForTesting
-            @JvmField internal var lifecycleNowOverride: (() -> Long)? = null
-        }
-
-        private class AccountLoadFailure(cause: Throwable) : Exception(cause)
-    }
-
-
     /* LIST ADAPTERS */
-
-    data class CollectionListItemInfo(val uid: String, val enumType: CollectionInfo.Type, val displayName: String, val description: String, val color: Int?, val isReadOnly: Boolean, val isAdmin: Boolean, val removed: Boolean = false, val itemCount: Int? = null)
 
     class CollectionListAdapter(context: Context, private val account: Account) : ArrayAdapter<CollectionListItemInfo>(context, R.layout.account_collection_item) {
 
@@ -2150,7 +1544,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         lifecycleScope.launch {
             val status = withContext(Dispatchers.IO) {
                 if (!exactAccountStillCurrent()) return@withContext null
-                val loaded = billingStatusOverride?.invoke(this@AccountActivity, account, accountCreationId)
+                val loaded = AccountInfoViewModel.billingStatusOverride?.invoke(this@AccountActivity, account, accountCreationId)
                     ?: BillingManager.getInstance().getSubscriptionStatus(
                         this@AccountActivity, account, accountCreationId)
                 loaded?.takeIf { exactAccountStillCurrent() }
@@ -2195,15 +1589,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
-    internal enum class WebSettingsDestination { PICKER, REMOVAL, DEVICE_SIGN_OUT }
-
-    private data class WebSettingsLaunch(
-        val token: String,
-        val row: ExactAccountIdentity,
-        val destination: WebSettingsDestination,
-        val expires: Long,
-    )
-
     companion object {
         internal fun dashboardOpenIntent(context: Context, destination: Int): Intent? = when (destination) {
             R.string.dashboard_calendar_destination ->
@@ -2240,30 +1625,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             }
         }
 
-        internal fun dashboardStatusLabel(label: AccountDashboardLabel): Int = when (label) {
-            AccountDashboardLabel.CHECKING -> R.string.dashboard_status_checking
-            AccountDashboardLabel.SYNCING -> R.string.dashboard_status_syncing
-            AccountDashboardLabel.SETTLING -> R.string.dashboard_status_settling
-            AccountDashboardLabel.QUEUED -> R.string.dashboard_status_queued
-            AccountDashboardLabel.REQUESTED -> R.string.dashboard_status_requested
-            AccountDashboardLabel.NEVER_SYNCED -> R.string.dashboard_status_never_synced
-            AccountDashboardLabel.SYNCED -> R.string.dashboard_status_synced
-            AccountDashboardLabel.INTERRUPTED -> R.string.dashboard_status_interrupted
-            AccountDashboardLabel.NETWORK -> R.string.dashboard_status_network
-            AccountDashboardLabel.AUTHENTICATION -> R.string.dashboard_status_authentication
-            AccountDashboardLabel.CONFIGURATION -> R.string.dashboard_status_configuration
-            AccountDashboardLabel.PROVIDER -> R.string.dashboard_status_provider
-            AccountDashboardLabel.STORAGE -> R.string.dashboard_status_storage
-            AccountDashboardLabel.PARENT_REFRESH -> R.string.dashboard_status_parent_refresh
-            AccountDashboardLabel.CHILD_REMOVED -> R.string.dashboard_status_child_removed
-            AccountDashboardLabel.UNKNOWN, AccountDashboardLabel.NEEDS_ATTENTION -> R.string.dashboard_status_unknown
-            AccountDashboardLabel.MIXED_FAILURE -> R.string.dashboard_status_mixed
-            AccountDashboardLabel.SYNC_PAUSED -> R.string.dashboard_status_paused
-            AccountDashboardLabel.PERMISSION_NEEDED -> R.string.dashboard_status_permission_needed
-            AccountDashboardLabel.TASK_APP_NEEDED -> R.string.dashboard_status_task_app_needed
-            AccountDashboardLabel.SETUP_NEEDED -> R.string.dashboard_status_setup_needed
-        }
-
         val EXTRA_ACCOUNT = "account"
         internal const val EXTRA_CREATION_ID = AppSettingsActivity.EXTRA_CREATION_ID
         private const val REQUEST_CREATE_EXPORT_DOCUMENT = 7501
@@ -2273,30 +1634,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         private const val KEY_TASK_APP_REMINDER_DISMISSED = "task_app_reminder_dismissed"
         private const val ACCOUNT_ROW_ID_MIN = 0x02000000
         private const val ACCOUNT_ROW_ID_MAX = 0x02ffffff
-        private const val EXTRA_WEB_SETTINGS_TOKEN = "web_settings_token"
         private const val EXTRA_OPEN_HOME = "open_account_home"
-        // This launcher activity is exported. An intent extra alone cannot request either entry.
-        // Issued and consumed on the UI thread, once, for one exact row.
-        private var webSettingsLaunch: WebSettingsLaunch? = null
-
-        internal fun webSettingsIntent(context: Context, row: ExactAccountIdentity, destination: WebSettingsDestination): Intent {
-            val token = java.util.UUID.randomUUID().toString()
-            webSettingsLaunch = WebSettingsLaunch(token, row, destination, android.os.SystemClock.elapsedRealtime() + 30_000)
-            return newIntent(context, Account(row.name, row.type), row.creationId)
-                .putExtra(EXTRA_WEB_SETTINGS_TOKEN, token)
-        }
-
-        private fun takeWebSettingsDestination(intent: Intent, row: ExactAccountIdentity): WebSettingsDestination? {
-            val token = intent.getStringExtra(EXTRA_WEB_SETTINGS_TOKEN) ?: return null
-            intent.removeExtra(EXTRA_WEB_SETTINGS_TOKEN)
-            val launch = webSettingsLaunch ?: return null
-            if (launch.token != token) return null
-            webSettingsLaunch = null
-            return launch.destination.takeIf {
-                launch.row == row && android.os.SystemClock.elapsedRealtime() <= launch.expires &&
-                    WebCalendar.get().enabledProfile(row) != null
-            }
-        }
         internal fun accountRowViewId(identity: ExactAccountIdentity) =
             ACCOUNT_ROW_ID_MIN or (identity.hashCode() and 0x00ffffff)
 
@@ -2363,8 +1701,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         @JvmField internal var exportDocumentLauncherOverride: ((Intent) -> Unit)? = null
         @VisibleForTesting
         @JvmField internal var exportWriterOverride: ((Context, Account, String, AndroidExportKind, Uri) -> Boolean)? = null
-        @VisibleForTesting
-        @JvmField internal var billingStatusOverride: ((Context, Account, String) -> BillingManager.SubscriptionStatus)? = null
         @VisibleForTesting
         @JvmField internal var accountRouteLauncherOverride: ((Intent) -> Unit)? = null
         @VisibleForTesting

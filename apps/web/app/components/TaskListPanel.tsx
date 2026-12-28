@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback } from 'react'
+import { NewCollectionForm } from './NewCollectionForm'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
@@ -18,23 +19,8 @@ export function TaskListPanel() {
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const [isAdding, setIsAdding] = useState(false)
   const offerPremiumIfFull = useNewCollectionOffer('tasks')
-  const [newName, setNewName] = useState('')
-  const isCreatingRef = useRef(false)
   // Show a skeleton, not the local "My Tasks" placeholder, until the real list names load.
   const listsLoading = useTaskListsLoading(lists)
-
-  const handleAdd = useCallback(async () => {
-    if (isCreatingRef.current) return
-    const name = newName.trim()
-    if (name) {
-      isCreatingRef.current = true
-      setNewName('')
-      const uid = await createCollection('tasks', name, getNextColor())
-      if (uid) setIsAdding(false)
-      else setNewName(name)
-      isCreatingRef.current = false
-    }
-  }, [createCollection, getNextColor, newName])
 
   const handleDelete = useCallback(async (id: string, name: string) => {
     if (lists.length <= 1) return
@@ -104,28 +90,12 @@ export function TaskListPanel() {
         ))}
 
         {isAdding && (
-          <div className="flex items-center gap-1 px-1">
-            <div
-              className="h-3 w-3 shrink-0 rounded-sm"
-              style={{ backgroundColor: getNextColor() }}
-            />
-            <input
-              autoFocus
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAdd()
-                if (e.key === 'Escape') setIsAdding(false)
-              }}
-              onBlur={() => {
-                if (newName.trim()) handleAdd()
-                else setIsAdding(false)
-              }}
-              placeholder={t('nameLabel')}
-              className="flex-1 min-w-0 bg-transparent text-xs text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] outline-none"
-            />
-          </div>
+          <NewCollectionForm
+            placeholder={t('nameLabel')}
+            initialColor={getNextColor()}
+            onCreate={(name, color) => createCollection('tasks', name, color)}
+            onClose={() => setIsAdding(false)}
+          />
         )}
       </div>
     </div>

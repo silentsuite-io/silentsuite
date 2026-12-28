@@ -42,7 +42,6 @@ import {
   toScheduleXDayBoundariesInternal,
 } from '../lib/calendar-day-boundaries'
 
-import { CHIP_SURFACES, readableTextColor } from '@/app/lib/readable-text-color'
 import '@schedule-x/theme-default/dist/index.css'
 
 // Temporal polyfill — patches globalThis.Temporal and registers types
@@ -359,13 +358,12 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       .map(([id, color]) => {
         const cls = `sx-cal-color-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
         const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#10b981'
-        // Schedule-X nests text spans inside event chips; keep descendants readable on custom colors.
-        // A translucent colour shows the page through it, so each theme judges its own composite.
-        const textColor = readableTextColor(safeColor, CHIP_SURFACES.light)
-        const darkTextColor = readableTextColor(safeColor, CHIP_SURFACES.dark)
-        return `.${cls} { background-color: ${safeColor} !important; color: ${textColor} !important; }
-.${cls} * { color: ${textColor} !important; }
-.dark .${cls}, .dark .${cls} * { color: ${darkTextColor} !important; }`
+        // Calm tinted chip surface with a solid left accent bar keeps each calendar's color
+        // identity while ensuring high-contrast foreground text across light, dark, and accent themes.
+        return `.${cls} { background-color: color-mix(in srgb, ${safeColor} 14%, rgb(var(--surface))) !important; box-shadow: inset 3px 0 0 ${safeColor} !important; color: rgb(var(--foreground)) !important; }
+.${cls} * { color: rgb(var(--foreground)) !important; }
+.dark .${cls} { background-color: color-mix(in srgb, ${safeColor} 20%, rgb(var(--surface))) !important; box-shadow: inset 3px 0 0 ${safeColor} !important; color: rgb(var(--foreground)) !important; }
+.dark .${cls} * { color: rgb(var(--foreground)) !important; }`
       })
       .join('\n')
     // Keep the shared style node in place across multiple CalendarGrid instances
@@ -1556,7 +1554,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   )
 
   const handleTouchMove = useCallback(
-    (e: React.TouchEvent) => {
+    (e: TouchEvent) => {
       if (longPressTimerRef.current && !isDragMovingRef.current) {
         // Cancel long-press if finger moves before 500ms
         const touch = e.touches[0]
@@ -1572,7 +1570,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       }
 
       if (!isDragMovingRef.current || !dragMoveStartRef.current) return
-      e.preventDefault() // Prevent page scroll
+      if (e.cancelable) e.preventDefault()
 
       const touch = e.touches[0]
       const wrapper = e.currentTarget as HTMLElement
@@ -1609,6 +1607,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     },
     [updateDragMovePosition],
   )
+
+  // React's passive touchmove listener cannot stop the calendar scrolling under
+  // a dragged event. Leave native scrolling alone until the long press activates.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    root.addEventListener('touchmove', handleTouchMove, { passive: false })
+    return () => root.removeEventListener('touchmove', handleTouchMove)
+  }, [handleTouchMove])
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
@@ -1734,12 +1741,17 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       <div
         ref={rootRef}
         className="sx-silentsuite-calendar relative flex-1 min-h-0"
+        // Schedule-X writes both sizes on :root. The hidden desktop or mobile grid
+        // can overwrite either one, so keep the axis and event scale local to this pane.
+        style={{
+          '--sx-week-grid-height': `${weekLayout.gridHeight}px`,
+          '--sx-week-grid-hour-height': `${weekLayout.gridHeight / (displayDayEndHour - displayDayStartHour)}px`,
+        } as React.CSSProperties}
         data-mobile-days={displayView && displayView !== 'month' ? effectiveWeekDays : undefined}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
         onDragOver={handleExternalDragOver}

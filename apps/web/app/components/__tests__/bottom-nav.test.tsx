@@ -1,6 +1,8 @@
-import { screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useCollectionMenu } from '../collection-menu'
 import { AndroidDrawer } from '../android-drawer'
+import * as syncStatus from '../android-sync-status'
 import { systemTone, worseTone } from '../android-sync-status'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
@@ -127,6 +129,76 @@ describe('BottomNav', () => {
     expect(mobileNav.closest('dialog')).toBeVisible()
   })
 
+  it('dismisses the drawer on a left swipe but allows vertical scrolling', () => {
+    nav.android = true
+    const close = vi.fn()
+    renderWithIntl(<AndroidDrawer close={close} signOut={vi.fn()} />)
+    const dialog = screen.getByRole('dialog')
+    function swipe(x: number, y: number) {
+      fireEvent.touchStart(dialog, { touches: [{ clientX: 200, clientY: 300 }] })
+      fireEvent.touchEnd(dialog, { changedTouches: [{ clientX: x, clientY: y }] })
+    }
+    swipe(130, 120)
+    swipe(285, 300)
+    expect(close).not.toHaveBeenCalled()
+    swipe(70, 315)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('only signs out after a live drawer exits (unmounted: %s)', async (unmounted) => {
+    nav.android = true
+    const calls: string[] = []
+    const view = renderWithIntl(<AndroidDrawer close={() => calls.push('close')} signOut={() => calls.push('sign out')} />)
+    const dialog = screen.getByRole('dialog')
+    let finish!: () => void
+    const finished = new Promise<void>(resolve => { finish = resolve })
+    Object.defineProperty(dialog, 'getAnimations', { value: () => [{ transitionProperty: 'transform', finished }] })
+    const button = screen.getByRole('button', { name: 'Sign out' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(calls).toEqual([])
+    if (unmounted) view.unmount()
+    await act(async () => { finish(); await finished })
+    expect(calls).toEqual(unmounted ? [] : ['close', 'sign out'])
+  })
+
+  it('rewinds the Android drawer before opening the current collection panel', async () => {
+    nav.android = true
+    const calls: string[] = []
+    function Calendar() {
+      useCollectionMenu('calendar', () => calls.push('panel'))
+      return null
+    }
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    onTestFinished(() => { back.mockRestore() })
+    renderWithIntl(<><Calendar /><AndroidDrawer close={() => calls.push('close')} signOut={vi.fn()} /></>)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Manage calendars' }))
+    expect(back).toHaveBeenCalledOnce()
+    expect(calls).toEqual([])
+    fireEvent.popState(window, { state: {} })
+    expect(calls).toEqual(['close', 'panel'])
+  })
+
+  it('keeps task lists available until Android can take over Tasks', () => {
+    nav.android = true
+    nav.pathname = '/tasks/'
+    const status = vi.spyOn(syncStatus, 'useNavigationStatus').mockReturnValue({
+      tasks: { mode: 'androidOnly', label: 'PERMISSION_NEEDED' },
+      calendar: { mode: 'webOnly' }, contacts: { mode: 'webOnly' },
+    })
+    onTestFinished(() => { status.mockRestore() })
+    function Tasks() {
+      useCollectionMenu('tasks', vi.fn())
+      return null
+    }
+    publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
+    renderWithIntl(<>{drawer}<AndroidDomainRoute><Tasks /></AndroidDomainRoute></>)
+    expect(screen.getByRole('button', { name: 'Manage task lists' })).toBeVisible()
+    act(() => publishAndroidPresentation({ calendar: true, tasks: false, contacts: true }))
+    expect(screen.queryByRole('button', { name: 'Manage task lists' })).toBeNull()
+  })
+
   it('keeps system tabs without mounting their web data or redirecting', () => {
     nav.android = true
     nav.pathname = '/calendar/'
@@ -136,7 +208,7 @@ describe('BottomNav', () => {
     renderWithIntl(<>{drawer}<AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
-      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/', '/settings/android/#system-sync'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
     expect(nav.replace).not.toHaveBeenCalled()
   })
@@ -155,6 +227,8 @@ it('shows every page, also one hidden with the former menu editor', () => {
 it.each([
   ['SYNCED', 'SETTLING', 'busy'],
   ['SYNCED', 'NEVER_SYNCED', 'off'],
+  ['SYNCED', 'MANUAL', 'off'],
+  ['SYNCED', 'CONFIGURATION', 'attention'],
   ['NETWORK', 'SYNCING', 'attention'],
 ] as const)('ranks %s and %s as %s', (a, b, worse) => {
   expect(worseTone(systemTone(a), systemTone(b))).toBe(worse)

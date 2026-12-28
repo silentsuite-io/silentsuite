@@ -1,3 +1,5 @@
+import { checkCalendarColors, type CalendarColors } from './calendar-colors'
+import type { CalendarNames } from './calendar-names'
 import { z } from 'zod'
 import type { EncryptedItemWire } from './wire'
 
@@ -64,8 +66,13 @@ export function calendarControl(request: Request) {
     async list() {
       return (await request(root, 'GET', z.object({ grants: z.array(z.union([grant, blocked])).max(16) }))).grants
     },
-    async create(input: Selection) {
-      const data = await request(root, 'POST', credentials, scopeOf(input), 201)
+    async create(input: Selection & CalendarNames & CalendarColors) {
+      checkCalendarColors(input.calendarColors, input.sources.map((s) => input.mode === 'full' && s.origin === 'native'))
+      const data = await request(root, 'POST', credentials, {
+        ...scopeOf(input),
+        ...(input.mode === 'full' && input.calendarNames?.some(Boolean) ? { calendarNames: input.calendarNames } : {}),
+        ...(input.calendarColors ? { calendarColors: input.calendarColors } : {}),
+      }, 201)
       const url = new URL(data.url)
       if (!sameScope(data.grant, input) || data.grant.active || data.grant.phase !== 'pending'
         || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
@@ -84,8 +91,8 @@ export function calendarControl(request: Request) {
         { generation, sources, proposedSources, mode, accessLevel, zone, destination, durable, approved: true })
       return data.grant
     },
-    publish(g: CalendarGrant, projection: unknown) {
-      return request(path(g.id) + '/publish', 'POST', result, { ...version(g), projection })
+    publish(g: CalendarGrant, projection: unknown, calendarColors?: (string | null)[]) {
+      return request(path(g.id) + '/publish', 'POST', result, { ...version(g), projection, ...(g.mode === 'full' && calendarColors ? { calendarColors } : {}) })
     },
     confirm(g: CalendarGrant, id: string, outcome: { item: EncryptedItemWire } | { conflict: true }) {
       return request(path(g.id) + '/work/' + uuid.parse(id) + '/confirm', 'POST',

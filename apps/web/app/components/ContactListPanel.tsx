@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useCallback, useMemo, useRef } from 'react'
+import { useState, useCallback, useMemo } from 'react'
+import { NewCollectionForm } from './NewCollectionForm'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
@@ -18,8 +19,6 @@ export function ContactListPanel() {
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const [isAdding, setIsAdding] = useState(false)
   const offerPremiumIfFull = useNewCollectionOffer('contacts')
-  const [newName, setNewName] = useState('')
-  const isCreatingRef = useRef(false)
   const t = useTranslations('Collections')
   const lt = useTranslations('ContactsLists')
   const contacts = useContactStore((s) => s.contacts)
@@ -34,19 +33,6 @@ export function ContactListPanel() {
     }
     return counts
   }, [contacts])
-
-  const handleAdd = useCallback(async () => {
-    if (isCreatingRef.current) return
-    const name = newName.trim()
-    if (name) {
-      isCreatingRef.current = true
-      setNewName('')
-      const uid = await createCollection('contacts', name, getNextColor())
-      if (uid) setIsAdding(false)
-      else setNewName(name)
-      isCreatingRef.current = false
-    }
-  }, [createCollection, getNextColor, newName])
 
   const handleDelete = useCallback(async (id: string, name: string) => {
     if (lists.length <= 1) return
@@ -108,28 +94,12 @@ export function ContactListPanel() {
         ))}
 
         {isAdding && (
-          <div className="flex items-center gap-1 px-1">
-            <div
-              className="h-3 w-3 shrink-0 rounded-sm"
-              style={{ backgroundColor: getNextColor() }}
-            />
-            <input
-              autoFocus
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAdd()
-                if (e.key === 'Escape') setIsAdding(false)
-              }}
-              onBlur={() => {
-                if (newName.trim()) handleAdd()
-                else setIsAdding(false)
-              }}
-              placeholder={lt('nameLabel')}
-              className="flex-1 min-w-0 bg-transparent text-xs text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] outline-none"
-            />
-          </div>
+          <NewCollectionForm
+            placeholder={lt('nameLabel')}
+            initialColor={getNextColor()}
+            onCreate={(name, color) => createCollection('contacts', name, color)}
+            onClose={() => setIsAdding(false)}
+          />
         )}
       </div>
     </div>

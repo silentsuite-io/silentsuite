@@ -78,7 +78,7 @@ def publish(grant, scope, payload, now):
                 raise invalid()
             grant.coverage_start, grant.coverage_end, grant.busy = control.prepare_busy(request)
             return
-        request = schema.FullPublication.model_validate({**guard, **payload})
+        request = schema.FullProjection.model_validate({**guard, **payload})
     except ValidationError:
         raise invalid() from None
     for incoming in request.full:

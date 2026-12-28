@@ -133,12 +133,29 @@ class SiblingMaterialAccessibilityContractTest {
 
     @Test
     fun dashboardExportAndFingerprintSurviveRecreationWithExactGeneration() {
-        val account = source("java/io/silentsuite/sync/ui/AccountActivity.kt")
+        val account = source("java/io/silentsuite/sync/ui/account/AccountActivity.kt")
         val fingerprint = source("java/io/silentsuite/sync/ui/FingerprintDialogFragment.kt")
 
         assertTrue(account.contains("KEY_PENDING_EXPORT_KIND"))
-        assertTrue(account.substringAfter("override fun onActivityResult").contains("accountCreationId"))
-        assertTrue(account.substringAfter("override fun onActivityResult").split("ExactAccountRouting.validate").size - 1 >= 2)
+        // The account loader has its own generation check. Pin the export guards to the actual write path.
+        val result = account.substringAfter("override fun onActivityResult").substringBefore("internal fun deliverActivityResultForTesting")
+        val picker = result.indexOf("if (!exactAccountStillCurrent()) return")
+        val io = result.indexOf("withContext(Dispatchers.IO)")
+        val guard = result.indexOf("if (!exactAccountStillCurrent()) return@withContext false")
+        val writer = result.indexOf("exportWriterOverride?.invoke")
+        val export = result.indexOf("AndroidDataExporter.writeExport(")
+        val publish = result.indexOf("AndroidDataExporter.finalizePublishedExport(")
+        assertTrue(picker >= 0 && picker < io && io < guard && guard < writer && writer < export && export < publish)
+        assertTrue(result.substring(export, publish).contains("account, accountCreationId, kind, uri"))
+        assertTrue(result.substring(publish).contains("exactGenerationStillCurrent = ::exactAccountStillCurrent"))
+        val exact = account.substringAfter("private fun exactAccountStillCurrent() =").substringBefore("@VisibleForTesting")
+            .filterNot { it.isWhitespace() }
+        assertTrue(exact.contains("signOutModel.ownsCurrentGeneration()&&"))
+        assertTrue(exact.contains("ExactAccountRouting.validate(account,accountCreationId,App.accountType,AccountManager.get(this))!=null"))
+        val loader = source("java/io/silentsuite/sync/ui/AccountInfoViewModel.kt")
+        assertTrue(loader.substringAfter("private fun exactGenerationStillCurrent()").substringBefore("private fun doLoad")
+            .filterNot { it.isWhitespace() }
+            .contains("ExactAccountRouting.validate(account,accountCreationId,App.accountType,AccountManager.get(context))!=null"))
         assertTrue(account.contains("FingerprintDialogFragment.newInstance(account, accountCreationId)"))
         assertTrue(fingerprint.contains("class FingerprintDialogFragment : DialogFragment()"))
         assertTrue(fingerprint.contains("ExactAccountRouting.validate"))

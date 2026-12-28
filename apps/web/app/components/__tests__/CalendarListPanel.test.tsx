@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
 const updateCollectionMeta = vi.fn()
@@ -37,6 +37,24 @@ describe('CalendarListPanel', () => {
     updateCollectionMeta.mockClear()
     mockCalendarListState.toggleVisibility.mockClear()
     mockCalendarListState.setDefaultCalendar.mockClear()
+  })
+
+  it('keeps the name while picking a color and creates only on confirmation', async () => {
+    mockEtebaseState.createCollection.mockResolvedValueOnce('new')
+    render(<CalendarListPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '  Travel  ' } })
+    fireEvent.blur(input)
+    expect(screen.getAllByRole('button', { name: /Select color #/ })).toHaveLength(8)
+    fireEvent.click(screen.getByLabelText('Select color #ef4444'))
+    const custom = screen.getByLabelText('Custom color')
+    expect(custom).toHaveValue('#ef4444')
+    fireEvent.change(custom, { target: { value: '#234567' } })
+    expect(mockEtebaseState.createCollection).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledWith('calendar', 'Travel', '#234567')
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
   })
 
   it('persists calendar color changes through collection metadata', () => {

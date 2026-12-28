@@ -93,7 +93,7 @@ interface TaskActions {
   toggleComplete: (id: string) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
-  importTasks: (newTasks: ImportedTask[], report?: ImportFacts, updates?: ReadonlyMap<number, TaskImportMatch>) => Promise<number>
+  importTasks: (newTasks: ImportedTask[], report?: ImportFacts, updates?: ReadonlyMap<number, TaskImportMatch>, current?: () => boolean) => Promise<number>
   syncFromRemote: (tasks: Task[]) => void
 }
 
@@ -270,6 +270,7 @@ async function replaceImportedTask(
   task: Task,
   { id, etag }: TaskImportMatch,
   onDispatch: () => void,
+  importCurrent?: () => boolean,
 ): Promise<boolean> {
   const etebase = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard(etebase)
@@ -295,7 +296,7 @@ async function replaceImportedTask(
     etagOverride: etag,
     beforeDispatch: async () => {
       const queued = await readOutstanding({ collectionType: 'tasks', itemUid: id }, guard)
-      if (queued.length || !current()) throw new Error('Task changed before import')
+      if (queued.length || !current() || (importCurrent && !importCurrent())) throw new Error('Task changed before import')
       onDispatch()
     },
   })
@@ -596,7 +597,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         await get().updateTask(id, completion)
       },
 
-      importTasks: async (newTasks, facts, updates) => {
+      importTasks: async (newTasks, facts, updates, current) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         if (newTasks.length === 0) return 0
         const importEpoch = getAccountEpoch()
@@ -641,7 +642,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
               assertCurrentAccountEpoch(importEpoch)
               let dispatched = false
               try {
-                if (await replaceImportedTask(core, tasks[position]!, match, () => { dispatched = true })) {
+                if (await replaceImportedTask(core, tasks[position]!, match, () => { dispatched = true }, current)) {
                   acknowledged.add(position)
                 }
               } catch (error) {
@@ -664,7 +665,15 @@ export const useTaskStore = create<TaskState & TaskActions>()(
               }))
               const alreadyUncertain: boolean = uncertain
               uncertain = true
-              const uids = await etebase.createItemsBatch('tasks', contents, targetCollectionUid, undefined, { report: facts })
+              // Guided uploads must stop between batches and cannot be queued for a later plan.
+              let unconfirmed = false
+              const uids = await etebase.createItemsBatch('tasks', contents, targetCollectionUid, undefined, {
+                report: facts,
+                fileImport: current ? {
+                  current,
+                  onSettled: results => { unconfirmed = results.some(result => result.outcome === 'uncertain') },
+                } : undefined,
+              })
               if (!isCurrentAccountEpoch(importEpoch)) break
               // Each acknowledged task takes its item id and keeps its own VTODO UID.
               const itemIds = new Map<string, string>()
@@ -674,7 +683,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
                 itemIds.set(tasks[position]!.id, itemUid)
                 acknowledged.add(position)
               })
-              uncertain = alreadyUncertain || itemIds.size !== positions.length
+              uncertain = alreadyUncertain || (current ? unconfirmed : itemIds.size !== positions.length)
               if (itemIds.size === 0) continue
               set((state) => ({
                 tasks: state.tasks.map((t) => {

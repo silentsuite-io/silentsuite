@@ -25,7 +25,14 @@ export const setupModes = ['androidOnly', 'webOnly'] as const
 export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
+type GuideDomain = { type: 'calendar' | 'contacts' }
+type GuideReview = GuideDomain & { id: string }
+
 export interface AndroidSettingsArgs {
+  readGuideStatus: GuideDomain
+  reviewGuide: GuideReview & { offset: number }
+  startGuide: GuideReview & { target: number; sources: string }
+  decideGuide: GuideReview & { choice: 'skip' | 'copy' | 'update' | 'cancel' }
   readReminders: { takeRoute: boolean }
   setReminders: { enabled: boolean }
   revokeReminders: NoArgs
@@ -53,7 +60,6 @@ export interface AndroidSettingsArgs {
   readBirthdaysState: NoArgs
   refreshAfterInvitation: NoArgs
   syncAll: NoArgs
-  openSyncOverview: NoArgs
   openAccountPicker: NoArgs
   addAccount: NoArgs
   openSubscription: NoArgs
@@ -109,21 +115,46 @@ export type AndroidSettingsRequest<O extends AndroidSettingsOperation = AndroidS
 
 const notesEditor = z.enum(['native', 'web', 'transition'])
 const birthdaysBlockCodes = ['contactsSyncPaused', 'contactsSyncEnabling'] as const
-const integration = z.object({
-  mode: z.enum(integrationModes),
-  availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
-  automatic: z.boolean(),
-}).strict()
-
 const systemLabel = z.enum([
-  'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED',
+  'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED', 'MANUAL',
   'INTERRUPTED', 'NETWORK', 'AUTHENTICATION', 'CONFIGURATION', 'PROVIDER', 'STORAGE',
   'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'SYNC_PAUSED', 'PERMISSION_NEEDED',
   'TASK_APP_NEEDED', 'SETUP_NEEDED',
 ])
+
+const integration = z.object({
+  mode: z.enum(integrationModes),
+  availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
+  automatic: z.boolean(),
+  status: z.object({
+    label: systemLabel,
+    lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
+  }).strict().optional(),
+}).strict()
+
 const navigationEntry = z.object({ mode: z.enum(integrationModes), label: systemLabel.optional() }).strict()
 
+const guideCount = z.number().int().nonnegative().safe()
+const guideLabel = z.string().max(80)
+const guideStatus = z.union([
+  z.object({ state: z.enum(['idle', 'interrupted']) }).strict(),
+  z.object({ state: z.enum(['running', 'choice']), id: z.string().uuid(), done: guideCount, total: guideCount }).strict(),
+  z.object({
+    state: z.literal('finished'), id: z.string().uuid(), added: guideCount, updated: guideCount,
+    failed: guideCount, total: guideCount, ambiguous: z.boolean(),
+  }).strict(),
+])
+
 export const androidSettingsReadResults = {
+  readGuideStatus: guideStatus,
+  reviewGuide: z.union([
+    z.object({ reason: z.enum(['permission', 'appOnly', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
+    z.object({
+      id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
+      sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),
+      targets: z.array(guideLabel).max(6),
+    }).strict(),
+  ]),
   readNavigation: z.object({ calendar: navigationEntry, contacts: navigationEntry, tasks: navigationEntry }).strict(),
   readTransfers: z.object({
     ready: z.array(z.enum(integrationTypes)).max(3),
@@ -134,6 +165,7 @@ export const androidSettingsReadResults = {
     more: z.boolean(),
   }).strict(),
   readPresentation: z.object({
+    guideOffer: z.literal(true).optional(),
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
     offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -206,6 +238,8 @@ export const androidSettingsReadResults = {
 
 const androidSettingsResults = {
   ...androidSettingsReadResults,
+  startGuide: guideStatus,
+  decideGuide: guideStatus,
   readReminders: z.object({
     enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(), retrying: z.boolean(),
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),

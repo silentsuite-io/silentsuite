@@ -5,7 +5,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
-  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Folder, Layers, Tag, Star, Map as MapIcon,
+  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, Map as MapIcon,
 } from 'lucide-react'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -35,6 +35,9 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 import { showSuccessToast } from '@/app/stores/use-toast-store'
 import { ContactsEmptyState, SearchEmptyState, ContactDetailEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
+import { MobileAddButton } from '@/app/components/MobileAddButton'
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
+import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { IOSShareContact } from './ios-share-contact'
@@ -496,7 +499,7 @@ function ContactForm({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 md:items-start md:p-4 md:pt-16">
       {/* Backdrop */}
       <div className="fixed inset-0" aria-hidden="true" onClick={leave} />
-      <div ref={modalRef} role="dialog" aria-modal="true" aria-label={workspace('newContact')} className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-8 pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
+      <div ref={modalRef} role="dialog" aria-modal="true" aria-label={workspace('newContact')} className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-[calc(2rem+var(--android-bottom,0px))] pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
         {/* Drag indicator (mobile) */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[rgb(var(--border))] md:hidden" />
         <div className="mb-4 flex items-center justify-between">
@@ -661,13 +664,14 @@ function ContactForm({
             <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('addressBook')}</legend>
             <div className="flex items-center gap-3">
               <BookUser className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex min-w-0 flex-wrap gap-1.5">
                 {writableLists.map((list) => (
                   <button
                     key={list.id}
                     type="button"
                     onClick={() => setSelectedListId(list.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border ${
+                    aria-pressed={selectedListId === list.id}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border max-md:min-h-11 max-md:max-w-full ${
                       selectedListId === list.id
                         ? 'border-transparent text-white'
                         : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] bg-[rgb(var(--surface))]'
@@ -678,7 +682,7 @@ function ContactForm({
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: list.color }}
                     />
-                    {list.name}
+                    <span className="max-md:truncate">{list.name}</span>
                   </button>
                 ))}
               </div>
@@ -1584,6 +1588,9 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [newFormEpoch, setNewFormEpoch] = useState<number | null>(null)
   const openNewForm = () => setNewFormEpoch(getAccountEpoch())
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
+  useCollectionMenu('contacts', () => setCollectionSheetOpen(true))
+  const phone = usePhoneLayout()
+  const createTitle = !canWriteAccount ? ct('subscriptionRequired') : !hasWritableList ? ct('bookReadOnly') : undefined
   const [contactView, setContactView] = useState<'all' | 'favorites'>('all')
   // Experimental map (#50). An open map belongs to the account and setting it was opened under:
   // any change of either closes it during render, so a stale map is never painted.
@@ -1647,26 +1654,25 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setCollectionSheetOpen(true)}
-            className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            aria-label={t('manageAddressBooks')}
-          >
-            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
-          </button>
+        {phone ? (
+          <MobileAddButton
+            label={contactsText('newContact')}
+            onClick={openNewForm}
+            disabled={!canWrite}
+            title={createTitle}
+          />
+        ) : (
           <button
             type="button"
             onClick={openNewForm}
             disabled={!canWrite}
             className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 max-md:min-h-[44px] text-sm font-medium text-white transition-colors ${!canWrite ? 'opacity-50 cursor-not-allowed' : 'hover:bg-emerald-800'}`}
-            title={!canWriteAccount ? ct('subscriptionRequired') : !hasWritableList ? ct('bookReadOnly') : undefined}
+            title={createTitle}
           >
             <Plus className="h-4 w-4" />
             {contactsText('newContact')}
           </button>
-        </div>
+        )}
       </div>
 
       {/* Search */}
@@ -1716,7 +1722,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {isLoading ? (
         <ContactSkeleton />
       ) : isEmpty ? (
-        <ContactsEmptyState onAddContact={canWrite ? openNewForm : undefined} />
+        <ContactsEmptyState onAddContact={!phone && canWrite ? openNewForm : undefined} />
       ) : isEmptyFavorites ? (
         <div className="flex flex-1 flex-col items-center justify-center text-center">
           <Star className="mb-3 h-10 w-10 text-[rgb(var(--muted))]" />
@@ -1730,7 +1736,8 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
           {showMap ? (
             // The map takes the list's place only; an open contact detail beside it stays mounted.
             // On narrow screens an open contact covers the map; on wider ones they share the width.
-            <div key="map" className={`min-h-0 flex-1 ${selectedContact ? 'hidden md:block' : ''}`}>
+            // Lift the map attribution control clear of the phone’s create button.
+            <div key="map" className={`min-h-0 flex-1 max-md:[&_.maplibregl-ctrl-bottom-right]:bottom-20 ${selectedContact ? 'hidden md:block' : ''}`}>
               <ContactsMap
                 key={`${fingerprint ?? ''}:${mapMode}`}
                 contacts={filtered}
@@ -1742,7 +1749,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
           /* Contact list */
           <div
             key="list"
-            className={`flex-1 overflow-y-auto space-y-0.5 md:max-w-xs xl:max-w-sm md:flex-none md:border-r md:border-[rgb(var(--border))] md:pr-4 ${
+            className={`android-scroll-tail flex-1 overflow-y-auto space-y-0.5 max-md:after:block max-md:after:h-20 md:max-w-xs xl:max-w-sm md:flex-none md:border-r md:border-[rgb(var(--border))] md:pr-4 ${
               selectedContact ? 'hidden md:block' : ''
             }`}
           >
@@ -1761,7 +1768,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
 
           {/* Detail panel */}
           {selectedContact ? (
-            <div className="flex-1 overflow-y-auto md:pl-2">
+            <div className="flex-1 overflow-y-auto max-md:pb-20 md:pl-2">
               <ContactDetail
                 key={selectedContact.id}
                 contact={selectedContact}

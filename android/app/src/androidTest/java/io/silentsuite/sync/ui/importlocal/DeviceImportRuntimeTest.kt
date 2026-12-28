@@ -77,6 +77,7 @@ class DeviceImportRuntimeTest {
     )
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val installation = GuideEvent.installation(context)
     private val manager = AccountManager.get(context)
     private val registeredAccounts = mutableListOf<Account>()
     private val localCalendarAccounts = mutableListOf<Account>()
@@ -147,7 +148,7 @@ class DeviceImportRuntimeTest {
         })
         val destination = destinationCalendar()
 
-        val first = DeviceImporter.copyCalendar(source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        val first = DeviceImporter.copyCalendar(installation, source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals(3L, first.total)
         assertEquals(3L, first.added)
         assertEquals(0L, first.failed)
@@ -157,7 +158,8 @@ class DeviceImportRuntimeTest {
         assertEquals(1, allDay.allDay)
         assertEquals(allDayStart, allDay.dtStart)
         assertEquals("an event without its own UID gets the derived UID",
-            DeviceImport.eventImportUid(null, source.account.type, source.account.name, source.id, null, allDayRow), allDay.uid)
+            GuideEvent.qualified(GuideEvent.sourceKey(source.account.type, source.account.name,
+                GuideEvent.calendarKey(source), "row:$allDayRow", installation)), allDay.uid)
         val newYork = copied.single { it.title == "New York" }
         assertEquals("America/New_York", newYork.timeZone)
         assertEquals(start + 3 * hour, newYork.dtStart)
@@ -181,7 +183,7 @@ class DeviceImportRuntimeTest {
         val encoded = changed.joinToString("\\")
         insertProperty(source, sourceMaster.id, EXT_CATEGORIES, "$encoded\\Updated")
         suspend fun reimportAndCheck(expected: List<String>) {
-            val again = DeviceImporter.copyCalendar(source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+            val again = DeviceImporter.copyCalendar(installation, source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
             assertEquals(0L, again.added)
             assertEquals(3L, again.updated)
             assertEquals(0L, again.failed)
@@ -200,6 +202,288 @@ class DeviceImportRuntimeTest {
     }
 
     @Test
+    fun equalLocalRowNumbersOnTwoPhonesNeverSkipOrReplaceTheOtherPhonesEvent() = runBlocking {
+        val source = sourceCalendar("Local")
+        val id = insertEvent(source, ContentValues().apply {
+            put(Events.TITLE, "Dentist")
+            put(Events.DTSTART, start)
+            put(Events.DTEND, start + hour)
+            put(Events.EVENT_TIMEZONE, berlin)
+        })
+        val eventUri = calendarSyncUri(ContentUris.withAppendedId(Events.CONTENT_URI, id), source.account)
+        fun rename(title: String) {
+            assertEquals(1, calendarProvider.update(eventUri, ContentValues().apply {
+                put(Events.TITLE, title)
+            }, null, null))
+        }
+        // Reuse the exact same account, owner, calendar and event row IDs on both phones.
+        val otherPhone = lazyOf("second-installation")
+        for (guided in listOf(true, false)) for (choice in listOf(DuplicateChoice.SKIP, DuplicateChoice.UPDATE)) {
+            val target = destinationCalendar()
+            suspend fun copy(phone: Lazy<String>, decision: DuplicateChoice) =
+                if (guided) DeviceImporter.copyCalendars(phone, listOf(source), target, { true }, { decision })
+                else DeviceImporter.copyCalendar(phone, source, target, { true }, { decision })
+
+            rename("Dentist")
+            assertEquals(1L, copy(installation, DuplicateChoice.SKIP).added)
+            assertEquals(1L, copy(GuideEvent.installation(context), DuplicateChoice.SKIP).skipped)
+            rename("Flight")
+            val second = copy(otherPhone, choice)
+            assertEquals(1L, second.added)
+            assertEquals(0L, second.updated)
+            assertEquals(1L, copy(otherPhone, DuplicateChoice.SKIP).skipped)
+            rename("Later flight")
+            assertEquals(1L, copy(otherPhone, DuplicateChoice.UPDATE).updated)
+            val actual = rows(target)
+            assertEquals(2, actual.size)
+            assertEquals(setOf("Dentist", "Later flight"), actual.map { it.title }.toSet())
+            assertEquals(2, actual.map { it.uid }.distinct().size)
+        }
+    }
+
+    @Test
+    fun uidlessEventsMatchBothPickersAndSurviveCalendarRecreation() = runBlocking {
+        val account = localCalendarAccount()
+        fun makeSource(): LocalCalendar {
+            val source = calendar(account, "same")
+            source.update(ContentValues().apply { put(Calendars._SYNC_ID, "server-calendar-id") })
+            insertEvent(source, ContentValues().apply {
+                put(Events._SYNC_ID, "server-event-id")
+                put(Events.TITLE, "No UID")
+                put(Events.DTSTART, start)
+                put(Events.DTEND, start + hour)
+                put(Events.EVENT_TIMEZONE, berlin)
+            })
+            return source
+        }
+        val first = makeSource()
+        val legacy = destinationCalendar()
+        DeviceImporter.copyCalendar(installation, first, legacy, { true }, { error("empty") })
+        val previous = DeviceImporter.copyCalendars(installation, listOf(first), legacy, { true }, { DuplicateChoice.SKIP })
+        assertEquals(1L, previous.skipped)
+        assertEquals(1, rows(legacy).size)
+
+        val target = destinationCalendar()
+        DeviceImporter.copyCalendars(installation, listOf(first), target, { true }, { error("empty") })
+        assertEquals(1L, DeviceImporter.copyCalendar(installation, first, target, { true }, { DuplicateChoice.SKIP }).skipped)
+        first.delete()
+        val second = makeSource()
+        assertTrue(second.id != first.id)
+        assertEquals(1L, DeviceImporter.copyCalendars(installation, listOf(second), target, { true }, { DuplicateChoice.SKIP }).skipped)
+        assertEquals(1L, DeviceImporter.copyCalendar(installation, second, target, { true }, { DuplicateChoice.SKIP }).skipped)
+        assertEquals(1, rows(target).size)
+    }
+
+    @Test
+    fun fileMetadataDoesNotDuplicateTheSamePhoneEventOrAuthorizeAnUpdate() = runBlocking {
+        val source = sourceCalendar("Phone")
+        val target = destinationCalendar()
+        insertEvent(source, ContentValues().apply {
+            put(Events.UID_2445, seriesUid)
+            put(Events.TITLE, "Lunch")
+            put(Events.DTSTART, start)
+            put(Events.DTEND, start + hour)
+            put(Events.EVENT_TIMEZONE, berlin)
+        })
+        val event = requireNotNull(source.importMatches(seriesUid).single().event)
+        event.sequence = 4
+        event.unknownProperties += net.fortuna.ical4j.model.property.XProperty("X-GOOGLE-EXAMPLE", "vendor")
+        event.unknownProperties += net.fortuna.ical4j.model.property.XProperty("X-SILENTSUITE-IMPORT-SOURCE", "file")
+        io.silentsuite.sync.resource.LocalEvent(target, event, seriesUid, null).addAsDirty()
+        val result = DeviceImporter.copyCalendars(installation, listOf(source), target, { true }, { DuplicateChoice.UPDATE })
+        assertEquals(1L, result.skipped)
+        assertEquals(0L, result.updated)
+        assertEquals(1, rows(target).size)
+        assertTrue(target.importMatches(seriesUid).single().content.contains("X-GOOGLE-EXAMPLE:vendor"))
+    }
+
+    @Test
+    fun sameSyncIdentityAfterAccountRecreationSupportsSkipAndUpdate() = runBlocking {
+        val account = localCalendarAccount()
+        fun makeSource(title: String): LocalCalendar {
+            val source = calendar(account, "same")
+            source.update(ContentValues().apply { put(Calendars._SYNC_ID, "server-calendar-id") })
+            insertEvent(source, ContentValues().apply {
+                put(Events.UID_2445, seriesUid)
+                put(Events.TITLE, title)
+                put(Events.DTSTART, start)
+                put(Events.DTEND, start + hour)
+                put(Events.EVENT_TIMEZONE, berlin)
+            })
+            return source
+        }
+        val first = makeSource("Original")
+        // Keep a higher row alive so CalendarProvider cannot reuse the deleted source ID.
+        val destination = destinationCalendar()
+        suspend fun copy(source: LocalCalendar, choice: DuplicateChoice) =
+            DeviceImporter.copyCalendars(installation, listOf(source), destination, { true }, { choice })
+        assertEquals(1L, copy(first, DuplicateChoice.SKIP).added)
+        assertEquals(seriesUid, rows(destination).single().uid)
+        first.delete()
+        val again = makeSource("Original")
+        assertTrue(first.id != again.id)
+        assertEquals(1L, copy(again, DuplicateChoice.SKIP).skipped)
+        val edited = rows(again).single()
+        calendarProvider.update(calendarSyncUri(ContentUris.withAppendedId(Events.CONTENT_URI, edited.id), account),
+            ContentValues().apply { put(Events.TITLE, "Edited") }, null, null)
+        assertEquals(1L, copy(again, DuplicateChoice.SKIP).skipped)
+        assertEquals("Original", rows(destination).single().title)
+        assertEquals(1L, copy(again, DuplicateChoice.UPDATE).updated)
+        assertEquals("Edited", rows(destination).single().title)
+        assertEquals(1L, copy(again, DuplicateChoice.SKIP).skipped)
+    }
+
+    @Test
+    fun legacyAndGuidedSeriesSurviveProviderVisibilityEmailAndCancelledDateChanges() = runBlocking {
+        val account = Account("calendar-${System.nanoTime()}@example.org", CalendarContract.ACCOUNT_TYPE_LOCAL)
+        localCalendarAccounts += account
+        val source = calendar(account, "Calendar")
+        seedSeries(source, seriesUid, "weekly")
+        val master = rows(source).single { it.originalId == null }
+        insertEvent(source, exception(master.id, "weekly", start + 3 * week, "Weekly", start + 3 * week, cancelled = true))
+        checkNotNull(calendarProvider.insert(calendarSyncUri(CalendarContract.Reminders.CONTENT_URI, account),
+            ContentValues().apply {
+                put(CalendarContract.Reminders.EVENT_ID, master.id)
+                put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_EMAIL)
+                put(CalendarContract.Reminders.MINUTES, 15)
+            }))
+        for (legacy in listOf(true, false)) {
+            val target = destinationCalendar()
+            if (legacy) DeviceImporter.copyCalendar(installation, source, target, { true }, { error("empty") })
+            else DeviceImporter.copyCalendars(installation, listOf(source), target, { true }, { error("empty") })
+            val second = DeviceImporter.copyCalendars(installation, listOf(source), target, { true }, { DuplicateChoice.SKIP })
+            assertEquals(0L, second.added)
+            assertEquals(1L, second.skipped)
+            val copied = rows(target).single { it.originalId == null }
+            assertEquals(seriesUid, copied.uid)
+            assertEquals(2, requireNotNull(copied.exDate).split(',').size)
+            assertEquals("Moved", rows(target).single { it.originalId == copied.id }.title)
+            checkNotNull(calendarProvider.query(calendarSyncUri(CalendarContract.Reminders.CONTENT_URI, target.account),
+                arrayOf(CalendarContract.Reminders.MINUTES, CalendarContract.Reminders.METHOD),
+                CalendarContract.Reminders.EVENT_ID + "=?", arrayOf(copied.id.toString()), null)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(15, it.getInt(0))
+                assertEquals(CalendarContract.Reminders.METHOD_ALERT, it.getInt(1))
+            }
+        }
+    }
+
+    @Test
+    fun mergeKeepsBothVariantsAndRemindersAcrossAnInterruptedRetry() = runBlocking {
+        val first = sourceCalendar("A")
+        val second = sourceCalendar("B")
+        seedSeries(first, seriesUid, "weekly")
+        val master = rows(first).single { it.originalId == null }
+        val reminders = CalendarContract.Reminders.CONTENT_URI
+        checkNotNull(calendarProvider.insert(calendarSyncUri(reminders, first.account), ContentValues().apply {
+            put(CalendarContract.Reminders.EVENT_ID, master.id)
+            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+            put(CalendarContract.Reminders.MINUTES, 25)
+        }))
+        insertEvent(second, ContentValues().apply {
+            put(Events.UID_2445, seriesUid)
+            put(Events.TITLE, "Different")
+            put(Events.DTSTART, start)
+            put(Events.DTEND, start + hour)
+            put(Events.EVENT_TIMEZONE, berlin)
+        })
+        val target = destinationCalendar()
+        var checks = 0
+        try {
+            DeviceImporter.copyCalendars(installation, listOf(second, first), target, { checks++ == 0 }, { error("unexpected duplicate") })
+            fail("stale route")
+        } catch (_: DeviceImporter.StaleRoute) {}
+        val before = rows(target)
+        assertEquals(1, before.count { it.originalId == null })
+        try {
+            DeviceImporter.copyCalendars(installation, listOf(first, second), target, { true }, { throw ImportCancelled() })
+            fail("cancelled duplicate prompt")
+        } catch (_: ImportCancelled) {}
+        assertEquals(before.size, rows(target).size)
+        val retry = DeviceImporter.copyCalendars(installation, listOf(first, second), target, { true }, { DuplicateChoice.SKIP })
+        assertEquals(1L, retry.added)
+        val repeat = DeviceImporter.copyCalendars(installation, listOf(second, first), target, { true }, { DuplicateChoice.SKIP })
+        assertEquals(2L, repeat.skipped)
+        val copied = rows(target)
+        assertEquals(2, copied.filter { it.originalId == null }.map { it.uid }.distinct().size)
+        val series = copied.single { it.title == "Weekly" && it.originalId == null }
+        assertNotNull(series.exDate)
+        assertEquals("Moved", copied.single { it.originalId == series.id }.title)
+        checkNotNull(calendarProvider.query(calendarSyncUri(reminders, target.account),
+            arrayOf(CalendarContract.Reminders.MINUTES), CalendarContract.Reminders.EVENT_ID + "=?",
+            arrayOf(series.id.toString()), null)).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(25, it.getInt(0))
+        }
+    }
+
+    @Test
+    fun alarmVariantsRemainDistinctWhenTheSelectionChanges() = runBlocking {
+        val sources = listOf(sourceCalendar("A"), sourceCalendar("B"))
+        val reminders = CalendarContract.Reminders.CONTENT_URI
+        sources.forEachIndexed { index, source ->
+            val eventId = insertEvent(source, ContentValues().apply {
+                put(Events.UID_2445, seriesUid)
+                put(Events.TITLE, "Same")
+                put(Events.DTSTART, start)
+                put(Events.DTEND, start + hour)
+                put(Events.EVENT_TIMEZONE, berlin)
+            })
+            checkNotNull(calendarProvider.insert(calendarSyncUri(reminders, source.account), ContentValues().apply {
+                put(CalendarContract.Reminders.EVENT_ID, eventId)
+                put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                put(CalendarContract.Reminders.MINUTES, 10 + index)
+            }))
+        }
+        fun alarms(target: LocalCalendar) = rows(target).map { row ->
+            checkNotNull(calendarProvider.query(calendarSyncUri(reminders, target.account),
+                arrayOf(CalendarContract.Reminders.MINUTES), CalendarContract.Reminders.EVENT_ID + "=?",
+                arrayOf(row.id.toString()), null)).use {
+                check(it.moveToFirst())
+                it.getInt(0)
+            }
+        }.sorted()
+        for (one in sources) {
+            val target = destinationCalendar()
+            DeviceImporter.copyCalendar(installation, one, target, { true }, { error("empty") })
+            val prior = rows(target).single().id
+            val merge = DeviceImporter.copyCalendars(installation, sources, target, { true }, { DuplicateChoice.UPDATE })
+            assertEquals(1L, merge.added)
+            assertEquals(0L, merge.updated)
+            assertTrue(rows(target).any { it.id == prior })
+            assertEquals(listOf(10, 11), alarms(target))
+            val interrupted = destinationCalendar()
+            var checks = 0
+            try {
+                DeviceImporter.copyCalendars(installation, sources, interrupted, { checks++ == 0 }, { error("empty") })
+                fail("stale route")
+            } catch (_: DeviceImporter.StaleRoute) {}
+            DeviceImporter.copyCalendars(installation, listOf(one), interrupted, { true }, { DuplicateChoice.UPDATE })
+            DeviceImporter.copyCalendars(installation, sources.reversed(), interrupted, { true }, { DuplicateChoice.UPDATE })
+            assertEquals(listOf(10, 11), alarms(interrupted))
+        }
+    }
+
+    @Test
+    fun matchingUidAndContentsCountAsOneCopy() = runBlocking {
+        val sources = listOf(sourceCalendar("A"), sourceCalendar("B"))
+        for (source in sources) insertEvent(source, ContentValues().apply {
+            put(Events.UID_2445, seriesUid)
+            put(Events.TITLE, "Same")
+            put(Events.DTSTART, start)
+            put(Events.DTEND, start + hour)
+            put(Events.EVENT_TIMEZONE, berlin)
+        })
+        val destination = destinationCalendar()
+        val result = DeviceImporter.copyCalendars(installation, sources, destination, { true }, { error("unexpected duplicate") })
+        val again = DeviceImporter.copyCalendars(installation, listOf(sources.last()), destination, { true }, { DuplicateChoice.UPDATE })
+        assertEquals(1L, again.skipped)
+        assertEquals(1, rows(destination).size)
+        assertEquals(1L, result.added)
+        assertEquals(1L, result.skipped)
+    }
+
+    @Test
     fun anInterruptedImportIsCompletedByTheRetryWithoutDuplicatesOrALostException() = runBlocking {
         val source = sourceCalendar("Personal")
         seedSeries(source, seriesUid, "series-sync")
@@ -213,7 +497,7 @@ class DeviceImportRuntimeTest {
 
         var checks = 0
         try {
-            DeviceImporter.copyCalendar(source, destination, stillCurrent = { checks++ == 0 }, choose = { DuplicateChoice.UPDATE })
+            DeviceImporter.copyCalendar(installation, source, destination, stillCurrent = { checks++ == 0 }, choose = { DuplicateChoice.UPDATE })
             fail("the copy continued after its route became stale")
         } catch (expected: DeviceImporter.StaleRoute) {
         }
@@ -222,7 +506,7 @@ class DeviceImportRuntimeTest {
         calendarProvider.delete(calendarSyncUri(Events.CONTENT_URI, destination.account),
             "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID} IS NOT NULL", arrayOf(destination.id.toString()))
 
-        val retry = DeviceImporter.copyCalendar(source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        val retry = DeviceImporter.copyCalendar(installation, source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals(2L, retry.total)
         assertEquals(1L, retry.added)
         assertEquals(1L, retry.updated)
@@ -258,15 +542,15 @@ class DeviceImportRuntimeTest {
             })
         val destination = destinationCalendar()
 
-        DeviceImporter.copyCalendar(first, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
-        DeviceImporter.copyCalendar(second, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        DeviceImporter.copyCalendar(installation, first, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        DeviceImporter.copyCalendar(installation, second, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals(setOf("From the first", "From the second"), rows(destination).map { it.title }.toSet())
 
         calendarProvider.update(calendarSyncUri(ContentUris.withAppendedId(Calendars.CONTENT_URI, first.id), sourceAccount),
             ContentValues().apply { put(Calendars.NAME, "renamed") }, null, null)
         val renamed = AndroidCalendar.findByID(sourceAccount, calendarProvider, LocalCalendar.Factory, first.id)
         assertEquals("renamed", renamed.name)
-        val again = DeviceImporter.copyCalendar(renamed, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        val again = DeviceImporter.copyCalendar(installation, renamed, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals(0L, again.added)
         assertEquals(1L, again.updated)
         assertEquals(2, rows(destination).size)
@@ -313,7 +597,7 @@ class DeviceImportRuntimeTest {
         val source = sourceCalendar("Personal")
         seedSeries(source, seriesUid, "series-sync")
         val destination = destinationCalendar()
-        DeviceImporter.copyCalendar(source, destination, { true }, { error("Unexpected prompt") })
+        DeviceImporter.copyCalendar(installation, source, destination, { true }, { error("Unexpected prompt") })
         val original = rows(destination)
         insertEvent(source, ContentValues().apply {
             put(Events.TITLE, "New")
@@ -322,27 +606,27 @@ class DeviceImportRuntimeTest {
             put(Events.EVENT_TIMEZONE, berlin)
         })
         try {
-            DeviceImporter.copyCalendar(source, destination, { true }, { throw ImportCancelled() })
+            DeviceImporter.copyCalendar(installation, source, destination, { true }, { throw ImportCancelled() })
             fail("cancelled import returned")
         } catch (_: ImportCancelled) {
             assertEquals(original, rows(destination))
         }
         var current = true
         try {
-            DeviceImporter.copyCalendar(source, destination, { current }, { current = false; DuplicateChoice.UPDATE })
+            DeviceImporter.copyCalendar(installation, source, destination, { current }, { current = false; DuplicateChoice.UPDATE })
             fail("stale import returned")
         } catch (_: DeviceImporter.StaleRoute) {
             assertEquals(original, rows(destination))
         }
         var prompts = 0
-        val copy = DeviceImporter.copyCalendar(source, destination, { true }, { prompts++; DuplicateChoice.COPY })
+        val copy = DeviceImporter.copyCalendar(installation, source, destination, { true }, { prompts++; DuplicateChoice.COPY })
         assertEquals(2L, copy.added)
         val after = rows(destination)
         assertTrue(after.containsAll(original))
         val fresh = after.single { it.originalId == null && it.title == "Weekly" && it.uid != seriesUid }
         assertNotNull(fresh.uid)
         assertEquals(fresh.uid, after.single { it.originalId == fresh.id }.uid)
-        val skipped = DeviceImporter.copyCalendar(source, destination, { true }, { prompts++; DuplicateChoice.SKIP })
+        val skipped = DeviceImporter.copyCalendar(installation, source, destination, { true }, { prompts++; DuplicateChoice.SKIP })
         assertEquals(2, prompts)
         assertEquals(2L, skipped.skipped)
         assertEquals(after, rows(destination))

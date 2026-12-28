@@ -55,7 +55,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotificationPermissionFlow
@@ -82,6 +82,7 @@ import java.io.SequenceInputStream
  */
 class WebAppActivity : BaseActivity() {
     private var webView: WebView? = null
+    private var lastBottomInset: Int? = null
     private var boundRow: ExactAccountIdentity? = null
     private var boundProfile: String? = null
     private var listeningForAccounts = false
@@ -226,7 +227,7 @@ class WebAppActivity : BaseActivity() {
         val row = boundRow
         if (row != null && !isSetup) {
             lifecycleScope.launch(Dispatchers.IO) {
-                SystemSyncPolicy(applicationContext).resumeCalendarActivation(Account(row.name, row.type), row.creationId)
+                SystemSyncPolicy(applicationContext).resumePendingActivations(Account(row.name, row.type), row.creationId)
             }
         }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
@@ -327,13 +328,22 @@ class WebAppActivity : BaseActivity() {
             saveFormData = false
         }
         val channel = try {
-            WebSystemBars.listen(view, bundle) { dark ->
+            WebSystemBars.listen(view, bundle, onInsets = { enabled ->
+                if (webView === view) {
+                    if (!enabled) lastBottomInset = null
+                    webHandlesBottomBar = enabled
+                }
+            }, onSearch = { open ->
+                if (webView === view) webSearchOpen = open
+            }) { dark ->
                 if (webView === view) applyPageTheme(dark)
             }
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 WebSettingsChannel(view, bundle, row, currentRow = {
                     resultIsStillBound(view, bundle, row, profile)
                 }, actions = WebSettingsActions(this, profile), setup = isSetup,
+                    guide = if (isHome) WebGuideImport(this, row, lifecycleScope) else null,
+                    offerReady = { isHome && hasWindowFocus() && permissionFlow?.runtimePermissionFlowStarted == true },
                     upgradeSession = if (upgrading) { restored ->
                         view.post { onUpgradeSession(row, restored) }
                     } else null,
@@ -405,6 +415,9 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                webSearchOpen = false
+                webHandlesBottomBar = false
+                lastBottomInset = null
                 pageFailed = false
                 channel?.navigationStarted()
             }
@@ -494,10 +507,15 @@ class WebAppActivity : BaseActivity() {
                 } else if (view.canGoBack()) {
                     view.goBack()
                 } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
-                    openNativeDashboard(row, leaveWeb = false)
+                    if (pageFailed) leaveHome(row, WebHome.RecoveryReason.START_FAILED)
+                    else {
+                        // Keep the live sign-in form underneath so Back preserves any unfinished input.
+                        startActivity(WebRecoveryActivity.newIntent(this@WebAppActivity, row, WebHome.RecoveryReason.SIGN_IN))
+                    }
+                } else if (isHome) {
+                    leaveDashboardOrHome()
                 } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    finish()
                 }
             }
         })
@@ -507,6 +525,13 @@ class WebAppActivity : BaseActivity() {
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
             else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
+    }
+
+    override fun onWebBottomInset(pixels: Int) {
+        val view = webView ?: return
+        if (lastBottomInset == pixels) return
+        lastBottomInset = pixels
+        WebSystemBars.setBottomInset(view, pixels)
     }
 
     private fun applyPageTheme(dark: Boolean) {
@@ -625,6 +650,18 @@ class WebAppActivity : BaseActivity() {
             }
             .setNegativeButton(R.string.skip, null)
             .show()
+    }
+
+    internal fun openStatusSettings(row: ExactAccountIdentity, subscription: Boolean) {
+        if (!matchesBoundRow(row)) return
+        val view = webView ?: return
+        // Login and restore have no settings router. Keep repairs reachable during either.
+        if (settingsChannel?.onAppPage() != true) return openNativeDashboard(row, leaveWeb = false)
+        val event = if (subscription) "androidaccountsettings" else "androidsyncsettings"
+        view.evaluateJavascript("window.dispatchEvent(new Event('$event', { cancelable: true }))") { unhandled ->
+            if (unhandled == "true" && view === webView && matchesBoundRow(row) && settingsChannel?.onAppPage() == true)
+                openNativeDashboard(row, leaveWeb = false)
+        }
     }
 
     internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {

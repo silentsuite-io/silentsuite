@@ -14,6 +14,14 @@ const state = vi.hoisted(() => ({
   events: [] as CalendarEvent[],
   tasks: [] as Task[],
   notificationSound: false,
+  notificationSnoozeMinutes: 5 as 5 | 10 | 60,
+}))
+
+vi.mock('next-intl', () => ({
+  useLocale: () => 'en',
+  useTranslations: () => (key: string) => ({
+    snooze5Minutes: 'Snooze 5 min', snooze10Minutes: 'Snooze 10 min', snooze1Hour: 'Snooze 1 hour', dismiss: 'Dismiss',
+  } as Record<string, string>)[key] ?? key,
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => ({
@@ -25,8 +33,8 @@ vi.mock('@/app/stores/use-task-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
-  usePreferencesStore: (selector: (s: { notificationSound: boolean }) => unknown) =>
-    selector({ notificationSound: state.notificationSound }),
+  usePreferencesStore: (selector: (s: { notificationSound: boolean; notificationSnoozeMinutes: 5 | 10 | 60 }) => unknown) =>
+    selector({ notificationSound: state.notificationSound, notificationSnoozeMinutes: state.notificationSnoozeMinutes }),
 }))
 
 const SERIES_ICS = [
@@ -50,13 +58,14 @@ const notificationConstructed = vi.fn()
 
 class FakeNotification {
   static permission: NotificationPermission = 'granted'
+  static maxActions = 2
   static requestPermission = vi.fn(async () => 'granted' as NotificationPermission)
   constructor(...args: unknown[]) {
     notificationConstructed(...args)
   }
 }
 
-type ScheduledAlarm = { id: string; triggerAt: number }
+type ScheduledAlarm = { id: string; triggerAt: number; locale?: string; snoozeMinutes?: number }
 
 function scheduleMessages(): ScheduledAlarm[][] {
   return postMessage.mock.calls
@@ -95,6 +104,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     })
     state.events = [deserializeCalendarEvent(SERIES_ICS)]
     state.notificationSound = false
+    state.notificationSnoozeMinutes = 5
     vi.useFakeTimers()
   })
 
@@ -134,6 +144,15 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     await flushAsync()
     const body = task.due_date!.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
     expect(showNotification.mock.calls.map(([title, options]) => [title, (options as { body: string }).body])).toEqual([['Call the dentist', body]])
+    // Existing flow is preserved: default 5 minute Snooze, then Dismiss.
+    expect((showNotification.mock.calls[0]?.[1] as NotificationOptions).actions).toEqual([
+      { action: 'snooze-5', title: 'Snooze 5 min' },
+      { action: 'dismiss', title: 'Dismiss' },
+    ])
+    expect(showNotification.mock.calls[0]?.[1]).toMatchObject({
+      icon: '/icon-192.png', badge: '/notification-badge.svg',
+      renotify: true, requireInteraction: true, timestamp: ms('2026-03-09T14:00:00.000Z'),
+    })
 
     // Moving the due time replaces the reminder.
     state.tasks = [{ ...task, due_date: new Date('2026-03-09T17:00:00.000Z'), due_ical: { kind: 'utc', value: '20260309T170000Z' } }]
@@ -167,7 +186,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(messages.length).toBeGreaterThan(0) // setup boundary: the real post happened
     const alarms = messages[messages.length - 1]!
 
-    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z') }])
+    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z'), locale: 'en', snoozeMinutes: 5 }])
     const id = alarms[0]!.id
 
     // Page timer: fires once at 17:45Z (5 h 45 min after the clock).
@@ -441,6 +460,54 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     await act(async () => { await vi.advanceTimersByTimeAsync(24 * hour) })
     expect(scheduleMessages()).toHaveLength(messageCount)
     expect(showNotification).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('checks missed alarms once on startup, not when a page timer is overdue', async () => {
+    vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    const checks = () => postMessage.mock.calls.filter(([data]) => data.type === 'CHECK_ALARMS')
+    expect(checks()).toHaveLength(1)
+    vi.setSystemTime(new Date('2026-03-09T17:46:00Z'))
+    visible()
+    await flushAsync()
+    expect(checks()).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('posts MARK_ALARM_FIRED when showing a notification and schedules a page timer on ALARM_SNOOZED', async () => {
+    vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
+    let swMessageHandler: ((event: MessageEvent) => void) | undefined
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: { postMessage },
+        ready: Promise.resolve({ showNotification }),
+        addEventListener: (type: string, fn: (event: MessageEvent) => void) => {
+          if (type === 'message') swMessageHandler = fn
+        },
+        removeEventListener: () => {},
+      },
+    })
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60 * 1000) })
+    await flushAsync()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'MARK_ALARM_FIRED',
+      alarmId: expect.any(String),
+    }))
+
+    postMessage.mockClear()
+    const snoozeUntil = Date.now() + 10 * 60 * 1000
+    swMessageHandler?.({ data: { type: 'ALARM_SNOOZED', alarmId: '11111111-1111-4111-8111-111111111111', snoozeUntil } } as MessageEvent)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1) })
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
     view.unmount()
   })
 })

@@ -1321,13 +1321,14 @@ def test_dashboard_external_sharing_card_renders_the_saved_setting(tmp_path, mon
         f'<input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{checked}>'
         " Keep my shares up to date from this computer</label>"
     ) in html
-    assert ">Experimental</h3>" in html
-    assert ">External sharing</h4>" in html
+    sharing, key = html.split('id="outboundSharingSettings">', 1)[1].split('<div class="status-card">', 1)
+    assert ">External sharing</h3>" in sharing
+    assert "Experimental" not in sharing
+    assert key.index(">Experimental</h3>") < key.index(">Sign-in key</h4>")
     assert (
-        "While the Bridge runs, it publishes the collections you've shared and saves changes from apps and"
-        " agents, so no browser tab needs to stay open. It only affects collections you've already shared in"
-        " the web app."
-    ) in html
+        "While the Bridge runs, it updates existing shares and saves changes from apps and agents. You can"
+        " close the browser. To connect a calendar from another provider, open Settings → Import in the web app."
+    ) in sharing
     assert '<div id="outboundSharingStatus" role="status"' in html
 
 
@@ -3040,7 +3041,6 @@ def test_dashboard_birthdays_settings_card_has_one_checkbox_per_account(tmp_path
                 f'onchange="setBirthdaysCalendar(this)" disabled> {user}</label>') in card
         assert f'<span id="birthdaysCalendarStatus{index}" role="status"' in card
     # No helper text, no Experimental label on Birthdays, no old global checkbox.
-    # (The External sharing card has its own Experimental heading.)
     assert "fingerprint-help" not in card
     assert "Experimental" not in card
     assert "experimentalBirthdays" not in html
@@ -3220,7 +3220,7 @@ def test_old_experimental_birthdays_value_is_ignored_and_preserved(tmp_path, mon
     status, _headers, response = Web.__new__(Web).get(_get_environ(), "", "/.web/api/settings", None)
     assert "experimentalBirthdays" not in json.loads(response)
     html = _render_dashboard()
-    # No global Birthdays switch; the only Experimental heading is External sharing's.
+    # No global Birthdays switch; only the sign-in key remains under Experimental.
     assert "experimentalBirthdays" not in html
     assert "updateExperimentalBirthdays" not in html
     assert html.count("Experimental") == html.count(">Experimental</h3>") == 1

@@ -77,3 +77,12 @@ it('resolves each local reminder after a calendar round trip', () => {
     '2026-03-07T14:00:00.000Z', '2026-03-08T13:00:00.000Z', '2026-03-09T13:00:00.000Z',
   ])
 })
+
+it('schedules only the first 16 alarms per series without dropping stored alarms', () => {
+  const event = fromVEvent(['BEGIN:VEVENT', 'UID:E', 'DTSTART:20260307T100000Z', 'RRULE:FREQ=DAILY',
+    ...Array.from({ length: 20 }, (_, i) => 'BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT' + i + 'M\r\nEND:VALARM'),
+    'END:VEVENT'].join('\r\n'))
+  const reminders = reminderOccurrences(event, Date.parse('2026-03-07T09:00:00Z'), Date.parse('2026-03-07T11:00:00Z'))
+  expect(reminders.map(r => r.alarmIndex)).toEqual(Array.from({ length: 16 }, (_, i) => i))
+  expect(event.alarms).toHaveLength(20)
+})

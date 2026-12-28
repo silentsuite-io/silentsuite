@@ -270,7 +270,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
       style={sheet && headingRowHeight !== undefined ? { ...keyboardInset, '--sheet-heading': `${pinned ? headingRowHeight : 0}px` } as CSSProperties : keyboardInset}
       onTouchMove={() => { draggedRef.current = true }}
       className={sheet
-        ? 'fixed inset-x-0 bottom-0 z-[60] flex max-h-[80vh] scroll-pt-[var(--sheet-heading,3.25rem)] flex-col overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]'
+        ? 'fixed inset-x-0 bottom-0 z-[60] flex max-h-[80vh] scroll-pt-[var(--sheet-heading,3.25rem)] flex-col overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[var(--android-bottom,env(safe-area-inset-bottom))] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]'
         : 'absolute right-0 top-full z-50 mt-1 flex max-h-[60vh] w-72 flex-col rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-left shadow-xl'}
     >
       {/* On a phone the sheet scrolls under the keyboard, so the heading, Show all and Done stay at its top.

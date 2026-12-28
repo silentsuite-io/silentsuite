@@ -27,7 +27,6 @@ const source = {
 const account = { serverUrl: 'https://native.fixture.invalid/', authToken: 'x'.repeat(40) }
 const root = account.serverUrl + 'api/v1/hosted-caldav/'
 const button = (name: string) => screen.getByRole('button', { name })
-const toggle = () => fireEvent.click(screen.getByRole('switch', { name: 'Connected calendars' }))
 const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const send = vi.fn<typeof fetch>()
 
@@ -40,17 +39,14 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-async function openSetup() {
+async function openSetup(address = 'https://provider.fixture.invalid/calendar/') {
   render(<ConnectedCalendarsSetting />)
-  expect(screen.getByRole('switch')).not.toBeChecked()
-  toggle()
-  expect(send).not.toHaveBeenCalled()
-  fireEvent.click(button('Manage CalDAV connections'))
+  expect(screen.queryByRole('switch')).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: 'Connect CalDAV' }))
   const notice = screen.getByText(/Sync continues after sign-out/)
   expect(notice).toHaveTextContent(/Disconnecting leaves events at your provider/)
   expect(notice.compareDocumentPosition(screen.getByLabelText('CalDAV address')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
+  input('CalDAV address', address)
   input('Username', 'test-user')
   input('App password', 'fixture-secret')
   expect(button('Find calendars')).toBeDisabled()
@@ -88,7 +84,7 @@ it('separates credential consent from per-calendar consent and retries only the 
   const first = send.mock.calls[3]![1]!.body
   expect(send.mock.calls[4]![1]!.body).toBe(first)
   expect(JSON.parse(String(first))).toEqual({ requestId: expect.any(String), discoveryId, selections: [{ candidateId, consent: 'write' }] })
-  expect(Object.values(localStorage)).toEqual(['on'])
+  expect(JSON.stringify(localStorage)).not.toContain('fixture-secret')
 })
 
 it('distinguishes calendars with the same name and submits only the selected ID', async () => {
@@ -117,8 +113,6 @@ it('requires a new discovery and one explicit selection before reauthorizing', a
     .mockResolvedValueOnce(Response.json({ state: 'initializing', epoch: 3 }))
     .mockResolvedValueOnce(Response.json({ enabled: true, sources: [source] }))
   render(<ConnectedCalendarsSetting />)
-  toggle()
-  fireEvent.click(button('Manage CalDAV connections'))
   fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize' }))
   input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
   input('Username', 'test-user')
@@ -134,12 +128,30 @@ it('requires a new discovery and one explicit selection before reauthorizing', a
   expect(JSON.parse(String(send.mock.calls[3]![1]!.body))).toEqual({ epoch: 2, candidateId, discoveryId, consent: 'read' })
 })
 
-it('preserves purge when both the server and browser opt-in are disabled', async () => {
+it('explains partial and blocked calendars without treating an incomplete copy as current', async () => {
+  const partial = { ...source, lastSuccess: null, state: 'uncertain', stale: true, overflow: {
+    listed: 2005, oversized: 1, excess: 5, fileLabel: 'large-file.ics', blocked: false,
+  } }
+  const blocked = { ...partial, rights: [], overflow: { ...partial.overflow, blocked: true, fileLabel: null } }
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [partial] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [blocked] }))
+  render(<ConnectedCalendarsSetting />)
+  await screen.findByText(/Some events are missing/)
+  expect(screen.getByText('large-file.ics')).toBeVisible()
+  expect(screen.getByText(/One file exceeds/)).toBeVisible()
+  expect(screen.getByText(/5 files are over/)).toBeVisible()
+  expect(screen.getByText(/Sharing is paused/)).toBeVisible()
+  expect(button('Pause')).toBeEnabled()
+  fireEvent.click(button('Refresh'))
+  await screen.findByText(/couldn’t update this calendar/)
+  expect(screen.queryByText('large-file.ics')).toBeNull()
+})
+
+it('preserves purge when the server has disabled the feature', async () => {
   send.mockResolvedValueOnce(Response.json({ enabled: false, sources: [{ ...source, label: null, capabilities: [], rights: [] }] }))
     .mockResolvedValueOnce(Response.json({ state: 'disconnected', unknown: true }))
     .mockResolvedValueOnce(Response.json({ enabled: false, sources: [] }))
   render(<ConnectedCalendarsSetting />)
-  fireEvent.click(button('Manage CalDAV connections'))
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
   expect(screen.queryByText('Connect CalDAV')).toBeNull()
   expect(send).toHaveBeenCalledTimes(1)
@@ -155,8 +167,6 @@ it('uses the refreshed epoch for resume and shows progress during a drain', asyn
     .mockResolvedValueOnce(status('paused', 3)).mockResolvedValueOnce(Response.json({ state: 'initializing', epoch: 4 }))
     .mockResolvedValueOnce(status('disconnecting', 5))
   render(<ConnectedCalendarsSetting />)
-  toggle()
-  fireEvent.click(button('Manage CalDAV connections'))
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
   await screen.findByText('Disconnecting. Refresh to check progress.')
@@ -173,9 +183,10 @@ it('fences discovery across account changes and ignores delayed replies', async 
   await openSetup()
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
   expect(screen.getByLabelText('App password')).toHaveValue('')
+  send.mockResolvedValue(Response.json({ enabled: true, sources: [] }))
   act(() => useEtebaseStore.setState({ accountFingerprint: 'other' }))
   expect(send.mock.calls[1]![1]!.signal?.aborted).toBe(true)
-  expect(screen.getByRole('switch')).not.toBeChecked()
+  expect(screen.queryByLabelText('App password')).toBeNull()
   await act(async () => finish(Response.json({ discoveryId }, { status: 202 })))
   expect(send.mock.calls.some(([url]) => url === root + 'discovery')).toBe(false)
 })
@@ -183,24 +194,85 @@ it('fences discovery across account changes and ignores delayed replies', async 
 it('never offers credential entry over an insecure transport', () => {
   useEtebaseStore.setState({ account: { ...account, serverUrl: 'http://fixture.invalid/' } } as never)
   render(<ConnectedCalendarsSetting />)
-  expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Connected calendars' })).toBeNull()
   expect(send).not.toHaveBeenCalled()
 })
 
 it.each([
-  [404, false, false], [404, true, true], [200, false, true], [0, false, false],
-])('on the user\u2019s own server answering %s with the switch on = %s, shows it: %s', async (status, on, shown) => {
+  [404, false], [200, true], [0, false],
+])('on the user\u2019s own server answering %s, shows the section: %s', async (status, shown) => {
   useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
-  if (on) localStorage.setItem('silentsuite-connected-caldav-v1:owner', 'on')
   // Without the feature, the hosted app sees no 404 but a failed cross-origin request (0).
   if (!status) send.mockRejectedValue(new TypeError('Failed to fetch'))
-  else send.mockResolvedValue(status === 200 ? Response.json({ enabled: true, sources: [] }) : new Response(null, { status }))
+  else send.mockImplementation(async () => status === 200 ? Response.json({ enabled: true, sources: [] }) : new Response(null, { status }))
   try {
     render(<ConnectedCalendarsSetting />)
-    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    await waitFor(() => expect(send).toHaveBeenCalled())
     await act(async () => { await new Promise((resolve) => setTimeout(resolve)) })
-    expect(!!screen.queryByRole('switch')).toBe(shown)
+    expect(!!screen.queryByRole('heading', { name: 'Connected calendars' })).toBe(shown)
   } finally {
     useAuthStore.setState({ user: { id: 'user' } } as never)
   }
+})
+
+it.each([
+  ['login', /rejected your login/], ['private', /private network/], ['address', /No CalDAV service/],
+  ['unsupported', /isn’t supported/], ['unavailable', /usable response/], ['empty', /No readable/],
+  ['constructor', /Could not find calendars/],
+] as const)('shows a safe discovery failure for %s', async (reason, message) => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'failed', reason, candidates: [] }))
+  await openSetup()
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.queryByDisplayValue('fixture-secret')).toBeNull()
+})
+
+it('rounds the remaining discovery wait up to the next minute', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ retryAfter: 122 }, { status: 429 }))
+  await openSetup()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 3 minutes.')
+})
+
+it.each(['https://calendar.google.com/', 'https://127.0.0.1/', 'https://dav.example.org:8443/'])(
+  'keeps credentials local for %s', async (address) => {
+    send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    await openSetup(address)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Google sign-in|public CalDAV hostname|port 443/)
+    expect(send).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('keeps names for disconnect after an explicit Premium denial', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [{ ...source, capabilities: [], rights: [] }] }))
+  render(<ConnectedCalendarsSetting />)
+  await screen.findByText(/You need Premium/)
+  expect(screen.getByText('Work')).toBeVisible()
+  expect(button('Disconnect')).toBeEnabled()
+  expect(screen.queryByText('Reauthorize')).toBeNull()
+})
+
+it('shows checkpoint counts and an interrupted first sync on refresh', async () => {
+  const initial = { ...source, lastSuccess: null, state: 'initializing', rights: [] }
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [{ ...initial, progress: { done: 375, total: 1000 } }] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [{ ...initial, syncIssue: 'unsupported' }] }))
+  render(<ConnectedCalendarsSetting />)
+  await screen.findByText(/375 of 1000 calendar files checked/)
+  fireEvent.click(button('Refresh'))
+  await screen.findByText(/Sync interrupted/)
+  expect(screen.getByText(/too large or contains unsupported data/)).toBeVisible()
+  expect(screen.queryByText(/375 of 1000/)).toBeNull()
+})
+
+it('does not promise disconnect when a legacy account is read-only', async () => {
+  const canWrite = useAuthStore.getState().canWrite
+  useAuthStore.setState({ canWrite: () => false })
+  try {
+    send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [{ ...source, capabilities: [], rights: [] }] }))
+    render(<ConnectedCalendarsSetting />)
+    await screen.findByText(/This account is read-only/)
+    expect(screen.queryByText(/You can still disconnect/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+  } finally { useAuthStore.setState({ canWrite }) }
 })

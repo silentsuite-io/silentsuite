@@ -1,7 +1,7 @@
 'use client'
 
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { CalendarViewsSetting } from '../experimental/calendar-views-setting'
 import { PlanningSetting } from './planning-setting'
@@ -13,7 +13,8 @@ export function SharedExtras({ children }: { children?: React.ReactNode }) {
     <div key={fingerprint ?? 'no-account'} className="space-y-4">
       {children}
       <PlanningSetting />
-      {!isAndroidBundle && <ConnectedCalendarsSetting />}
+      {/* Import opens in the browser in desktop builds. Keep local management here. */}
+      {isDesktopBundle && <ConnectedCalendarsSetting />}
       <CalendarViewsSetting />
     </div>
   )

@@ -31,7 +31,7 @@ def test_bad_target(value):
 def test_one_bad_answer_blocks_all(monkeypatch, address):
     run = Mock(return_value=Mock(stdout=f"8.8.8.8\n{address}\n".encode()))
     monkeypatch.setattr(t.subprocess, "run", run)
-    with pytest.raises(t.ProviderError):
+    with pytest.raises(t.NonPublicAddress):
         t._resolve("dav.example.org")
     assert run.call_args.args[0][-1] == "dav.example.org."
     assert run.call_args.kwargs["timeout"] == 3
@@ -147,3 +147,79 @@ def test_other_responses_still_need_explicit_framing(peer, method, status):
     response.will_close = True
     with pytest.raises(t.ProviderError):
         t.Transport(INPUT, Mock()).request(method, "/cal/e.ics")
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_only_initial_well_known_propfind_returns_redirect_hint(peer, status):
+    *_, conn, response = peer
+    response.status = status
+    response.headers["Location"] = "/cal/"
+    client = t.Transport(INPUT, Mock())
+    path = "/.well-known/caldav"
+    assert client.request("PROPFIND", path, discovery=True) == (status, response.headers, b"")
+    conn.request.assert_called_once()
+    response.read.assert_not_called()
+    for method, url, discovery in [
+        ("PROPFIND", path, False), ("PROPFIND", "/cal/", True), ("PUT", path, True), ("GET", path, True),
+    ]:
+        with pytest.raises(t.ProviderError):
+            client.request(method, url, discovery=discovery)
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_calendar_get_bound(peer, chunked):
+    response = peer[-1]
+    response.headers["Content-Type"] = "text/calendar"
+    if chunked:
+        del response.headers["Content-Length"]
+        response.headers["Transfer-Encoding"] = "chunked"
+    else:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT))
+    response.read.return_value = b"x" * t.ICS_LIMIT
+    assert len(t._receive(response, t.ICS_LIMIT, method="GET")[2]) == t.ICS_LIMIT
+    response.read.reset_mock()
+    if not chunked:
+        response.headers.replace_header("Content-Length", str(t.ICS_LIMIT + 1))
+    response.read.return_value += b"x"
+    with pytest.raises(t.EventTooLarge, match="uncertain"):
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert response.read.call_count == int(chunked)
+    response.status = 404
+    with pytest.raises(t.ReadLimit) as caught:
+        t._receive(response, t.ICS_LIMIT, method="GET")
+    assert not isinstance(caught.value, t.EventTooLarge)
+
+
+@pytest.mark.parametrize("method", ["PROPFIND", "GET", "PUT", "DELETE"])
+@pytest.mark.parametrize("path", [
+    "/cal/%C3%A9%20%21%24%26%27%28%29%2A%2B%2C%3A%3D%40.ics",
+    "/cal/M%c3%bcll.ics", "/cal/%7bguid%7d.ics", "/cal/%5b%c3%A9%5d.ics",
+    "/cal/check%2bone.ics", "/cal/%40%2a%2B%2c%3a%3d.ics",
+])
+def test_selected_member_wire_path(peer, method, path):
+    client = t.Transport(INPUT, Mock())
+    with pytest.raises(t.ProviderError):
+        client.request(method, path)
+    client.collection = INPUT["endpoint"]
+    client.request(method, client.origin + path)
+    conn = peer[4]
+    assert conn.request.call_count == 1
+    assert conn.request.call_args.args == (method, path)
+
+
+@pytest.mark.parametrize("value", [
+    "/else/a%40b", "/cal/sub/a%40b", "/cal/%40/a", "/cal/a%40b/", "/cal/%2b/a",
+    "/cal/%2e", "/cal/%7e", "/cal/%c0%ae", "/cal/%ff", "/cal/%7bparent%7d/file.ics",
+    "/cal/%2b%2f", "/cal/%3a%5c", "/cal/%2c%25", "/cal/%3d%3b", "/cal/%40%61", "/cal/%40%2E",
+    "/cal/%40%2F", "/cal/%40%5C", "/cal/%40%25", "/cal/%2540", "/cal/%40%3B",
+    "/cal/%40%3F", "/cal/%40%23", "/cal/%40%00", "/cal/%40%7F", "/cal/%40%FF",
+    "/cal/%40%a", "/cal/%40?x", "/cal/%40#x", "/cal/%40;param", "/cal/%40\\folder",
+    "/cal/%40" + "x" * 4089, "https://other.example.org/cal/%40",
+    "https://dav.example.org:8443/cal/%40", "https://user@dav.example.org/cal/%40",
+])
+def test_bad_selected_member_never_dials(peer, value):
+    client = t.Transport(INPUT, Mock())
+    client.collection = INPUT["endpoint"]
+    with pytest.raises(t.ProviderError, match="uncertain"):
+        client.request("PUT", value)
+    peer[0].assert_not_called()

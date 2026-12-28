@@ -1,6 +1,11 @@
 'use client'
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback } from 'react'
+import { NewCollectionForm } from './NewCollectionForm'
+import Link from 'next/link'
+import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/client'
+import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
@@ -14,6 +19,9 @@ import { canDeleteCollection } from '@/app/lib/collection-access'
 export function CalendarListPanel() {
   const t = useTranslations('CalendarViewsCalendarList')
   const { defaultCalendarId, toggleVisibility, setDefaultCalendar, getNextColor } = useCalendarListStore()
+  const session = useHostedSession()
+  const enabled = useHostedEnabled(session)
+  const supported = useHostedEvents((s) => s.supported)
   const calendars = useShownCalendars()
   const createCollection = useEtebaseStore((s) => s.createCollection)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
@@ -21,21 +29,6 @@ export function CalendarListPanel() {
   const managedIds = useManagedBirthdayCalendarIds()
   const [isAdding, setIsAdding] = useState(false)
   const offerPremiumIfFull = useNewCollectionOffer('calendar')
-  const [newName, setNewName] = useState('')
-  const isCreatingRef = useRef(false)
-
-  const handleAdd = useCallback(async () => {
-    if (isCreatingRef.current) return
-    const name = newName.trim()
-    if (name) {
-      isCreatingRef.current = true
-      setNewName('')
-      const uid = await createCollection('calendar', name, getNextColor())
-      if (uid) setIsAdding(false)
-      else setNewName(name)
-      isCreatingRef.current = false
-    }
-  }, [createCollection, getNextColor, newName])
 
   const handleDelete = useCallback(async (id: string, name: string) => {
     if (calendars.length <= 1) return
@@ -102,29 +95,19 @@ export function CalendarListPanel() {
           />
         ))}
 
+        {enabled && (session?.userId !== 'self-hosted' || supported) && (
+          <Link href={connectedCalendarsHref()} className="flex min-h-11 items-center px-2 text-sm underline">
+            {t('connect')}
+          </Link>
+        )}
+
         {isAdding && (
-          <div className="flex items-center gap-1 px-1">
-            <div
-              className="h-3 w-3 shrink-0 rounded-sm"
-              style={{ backgroundColor: getNextColor() }}
-            />
-            <input
-              autoFocus
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAdd()
-                if (e.key === 'Escape') setIsAdding(false)
-              }}
-              onBlur={() => {
-                if (newName.trim()) handleAdd()
-                else setIsAdding(false)
-              }}
-              placeholder={t('namePlaceholder')}
-              className="flex-1 min-w-0 bg-transparent text-xs text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] outline-none"
-            />
-          </div>
+          <NewCollectionForm
+            placeholder={t('namePlaceholder')}
+            initialColor={getNextColor()}
+            onCreate={(name, color) => createCollection('calendar', name, color)}
+            onClose={() => setIsAdding(false)}
+          />
         )}
       </div>
     </div>

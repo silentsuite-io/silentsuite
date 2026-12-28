@@ -831,6 +831,12 @@ def log_sync_event(event_type, message):
     })
 
 
+def get_sync_state():
+    """Return only the aggregate state, without account details or error text."""
+    with _bridge_status_lock:
+        return _bridge_status["state"]
+
+
 def update_status(state, error=None, collections=None, account=None, scope=None, sync_failure=None):
     """Update the bridge status."""
     with _bridge_status_lock:
@@ -1369,13 +1375,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="status-card" id="outboundSharingSettings">
-            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
-            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">External sharing</h4>
+            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">External sharing</h3>
             <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
             <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
-            <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
+            <div class="fingerprint-help">While the Bridge runs, it updates existing shares and saves changes from apps and agents. You can close the browser. To connect a calendar from another provider, open Settings → Import in the web app.</div>
             <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
-            <h4 style="font-size:13px;color:#ccc;margin:16px 0 8px;">Sign-in key</h4>
+        </div>
+
+        <div class="status-card">
+            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
+            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">Sign-in key</h4>
             <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="sessionKeyProtection" onchange="updateSessionKeyProtection(this)"{{SESSION_KEY_CHECKED}}> Keep the sign-in key in this computer's credential store</label>
             <span id="sessionKeySaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
             <div class="fingerprint-help">A copy of the Bridge folder then can't open your account. Applies at the next start.</div>{{SESSION_KEY_STATUS}}

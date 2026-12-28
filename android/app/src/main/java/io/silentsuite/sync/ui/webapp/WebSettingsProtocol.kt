@@ -29,17 +29,19 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, SETUP }
+    private enum class Shape { EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
         readReminders(Shape.STATUS), setReminders(Shape.ENABLED), openExactAlarms, revokeReminders,
         beginReminders(Shape.START), stageReminder(Shape.ENTRY), commitReminders(Shape.COMMIT),
         resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings,
+        readGuideStatus(Shape.GUIDE_STATUS), reviewGuide(Shape.GUIDE_PAGE),
+        startGuide(Shape.GUIDE_START), decideGuide(Shape.GUIDE_DECIDE),
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation(Shape.PRESENTATION), readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
-        refreshAfterInvitation, syncAll, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
+        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
@@ -60,11 +62,33 @@ internal object WebSettingsProtocol {
             else -> false
         }
 
+        val guide: Boolean get() = this == readGuideStatus || this == reviewGuide || this == startGuide || this == decideGuide
+
         val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
+            if (guide && args["type"] != "calendar" && args["type"] != "contacts") return false
             return when (shape) {
+                Shape.GUIDE_STATUS -> args.keys == setOf("type")
+                Shape.GUIDE_PAGE -> {
+                    val offset = args["offset"] as? Long ?: return false
+                    args.keys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
+                        (if (offset == 0L) args["id"] == "" else id(args["id"]) != null)
+                }
+                Shape.GUIDE_START -> {
+                    val sources = args["sources"] as? String ?: return false
+                    if (sources.length !in 1..2047) return false
+                    val indices = sources.split(',')
+                    args.keys == setOf("type", "id", "target", "sources") && id(args["id"]) != null &&
+                        (args["target"] as? Long ?: -1L) in 0L..511L && indices.size <= 512 &&
+                        indices.distinct().size == indices.size && indices.all {
+                            val index = it.toIntOrNull()
+                            index != null && index in 0..511 && index.toString() == it
+                        }
+                }
+                Shape.GUIDE_DECIDE -> args.keys == setOf("type", "id", "choice") && id(args["id"]) != null &&
+                    args["choice"] in setOf("skip", "copy", "update", "cancel")
                 Shape.STATUS -> args.keys == setOf("takeRoute") && args["takeRoute"] is Boolean
                 Shape.START -> args.keys == setOf("type", "count", "item", "limited", "revision") &&
                     (args["type"] == "calendar" || args["type"] == "tasks") && args["limited"] is Boolean &&
@@ -129,11 +153,12 @@ internal object WebSettingsProtocol {
         }
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
+            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
             Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
             Operation.saveSetupModes -> false

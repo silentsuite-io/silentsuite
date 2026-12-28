@@ -12,7 +12,7 @@ const progress: SystemLabel[] = ['SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED']
 export function systemTone(label: SystemLabel): SyncTone {
   if (label === 'SYNCED') return 'synced'
   if (progress.includes(label)) return 'busy'
-  return label === 'CHECKING' || label === 'NEVER_SYNCED' || label === 'SYNC_PAUSED' ? 'off' : 'attention'
+  return label === 'CHECKING' || label === 'MANUAL' || label === 'NEVER_SYNCED' || label === 'SYNC_PAUSED' ? 'off' : 'attention'
 }
 
 const severity: SyncTone[] = ['synced', 'busy', 'off', 'attention']

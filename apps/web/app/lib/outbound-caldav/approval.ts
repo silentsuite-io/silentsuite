@@ -133,11 +133,22 @@ export function grantApprovalState(grant: ApprovalGrant, approvals: Approvals): 
   return records.some((record) => covers(record, grant)) ? 'approved' : 'mismatch'
 }
 
-/** Read the approvals afresh and check one grant. Throws when they cannot be read completely. */
-export async function isGrantApproved(context: ApprovalContext, grant: ApprovalGrant): Promise<boolean> {
-  const approvals = await loadApprovals(context)
+// Older apps preserve unknown encrypted metadata when replacing an approval.
+// Require the original content as well, so broader permissions cannot inherit color consent.
+function colorsApproved(entries: Entry[], expected: string) {
+  return entries.length > 0 && entries.every(({ item, content }) =>
+    content === expected && item.getMeta<{ shareCalendarColors?: unknown }>().shareCalendarColors === expected)
+}
+
+export async function publicationApproval(context: ApprovalContext, grant: ApprovalGrant) {
+  if (!opaque.safeParse(grant.id).success) return false
+  const entries = await readEntries(context, await ownedCollections(context), grant.id)
   context.assertCurrent()
-  return grantApprovalState(grant, approvals) === 'approved'
+  if (!entries.some(({ content }) => {
+    const record = parseApproval(content, grant.id)
+    return record && covers(record, grant)
+  })) return false
+  return grant.mode === 'full' && colorsApproved(entries, approvalContent(grant)) ? 'colors' : 'approved'
 }
 
 function byManager(entries: readonly Entry[]) {
@@ -149,8 +160,8 @@ function byManager(entries: readonly Entry[]) {
 export class ExistingApprovalError extends Error {}
 
 /** Approve the grant's current sources, mode and access, creating the approvals collection when needed. */
-export async function writeGrantApproval(grant: ApprovalGrant, context: ApprovalContext, mode: 'create' | 'replace' = 'replace'): Promise<void> {
-  await writeApprovalRecord(grant.id, approvalContent(grant), context, mode)
+export async function writeGrantApproval(grant: ApprovalGrant, context: ApprovalContext, mode: 'create' | 'replace' = 'replace', shareCalendarColors = false): Promise<void> {
+  await writeApprovalRecord(grant.id, approvalContent(grant), context, mode, shareCalendarColors)
 }
 
 // A colon is outside the v1 grant ID alphabet, so even identical IDs cannot share an approval.
@@ -162,11 +173,12 @@ export async function verifyApprovalV2(id: string, content: string, context: App
   const entries = await readEntries(context, await ownedCollections(context), approvalNameV2(id))
   context.assertCurrent()
   if (!entries.length || entries.some((entry) => entry.content !== content)) throw new Error('Unverified sharing approval')
+  return colorsApproved(entries, content)
 }
 
-export async function saveApprovalV2(id: string, content: string, context: ApprovalContext, mode: 'create' | 'replace') {
+export async function saveApprovalV2(id: string, content: string, context: ApprovalContext, mode: 'create' | 'replace', shareCalendarColors = false) {
   if (new TextEncoder().encode(content).byteLength > MAX_APPROVAL_BYTES) throw new Error('Invalid sharing approval')
-  await writeApprovalRecord(approvalNameV2(id), content, context, mode)
+  await writeApprovalRecord(approvalNameV2(id), content, context, mode, shareCalendarColors)
   await verifyApprovalV2(id, content, context)
 }
 
@@ -174,19 +186,22 @@ export async function deleteApprovalV2(id: string, context: ApprovalContext) {
   await removeApproval(approvalNameV2(id), context)
 }
 
-async function writeApprovalRecord(name: string, content: string, context: ApprovalContext, mode: 'create' | 'replace') {
+async function writeApprovalRecord(name: string, content: string, context: ApprovalContext, mode: 'create' | 'replace', shareCalendarColors = false) {
   const { account, assertCurrent } = context
   const collections = await ownedCollections(context)
   const existing = await readEntries(context, collections, name)
   const mtime = Date.now()
   if (existing.length) {
-    // Pairing can only add a new grant. Even a malformed existing item reserves its ID.
+    // Creation can only add a new grant. Even a malformed existing item reserves its ID.
     if (mode === 'create') throw new ExistingApprovalError()
     if (existing.every((entry) => entry.content === content)) return
     // Rewrite every record for this grant so none keeps an older, wider approval.
     for (const entry of existing) {
       await entry.item.setContent(content)
-      entry.item.setMeta({ ...entry.item.getMeta(), mtime })
+      // Changed scope requires fresh color consent. Identical records returned above keep it.
+      const meta = { ...entry.item.getMeta<{ shareCalendarColors?: unknown }>(), mtime }
+      delete meta.shareCalendarColors
+      entry.item.setMeta(meta)
     }
     for (const [items, changed] of byManager(existing)) {
       assertCurrent()
@@ -198,7 +213,10 @@ async function writeApprovalRecord(name: string, content: string, context: Appro
   const collection = collections[0] ?? await createCollection(account, APPROVALS_COLLECTION_TYPE, { name: APPROVALS_NAME }, assertCurrent)
   assertCurrent()
   const items = account.getCollectionManager().getItemManager(collection)
-  const item = await items.create({ name, mtime }, content)
+  // Older clients copy metadata on replacement. Bind consent to the exact approved scope.
+  const item = await items.create({
+    name, mtime, ...(mode === 'create' && shareCalendarColors ? { shareCalendarColors: content } : {}),
+  }, content)
   assertCurrent()
   await items.batch([item])
   assertCurrent()

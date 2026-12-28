@@ -51,6 +51,7 @@
     <string name="navigation_drawer_logout">Abmelden</string>
     <string name="navigation_drawer_sync_overview">Synchronisierungsübersicht</string>
     <string name="navigation_drawer_help_about">Hilfe &amp; Info</string>
+    <string name="web_account_switch">Konto wechseln</string>
     <string name="account_switcher_description">Kontoauswahl für %1$s</string>
     <string name="account_switcher_expanded">Ausgeklappt</string>
     <string name="account_switcher_collapsed">Eingeklappt</string>
@@ -478,6 +479,7 @@
     <string name="sync_phase_apply_remote_entries">Übernehmen der Einträge vom Server</string>
     <string name="sync_phase_push_entries">Hochladen der Einträge</string>
     <string name="sync_phase_post_processing">Nachbearbeiten</string>
+    <string name="sync_changes_kept">Einige Einträge werden nicht mehr synchronisiert. Nicht gesendete Änderungen bleiben auf diesem Gerät.</string>
     <string name="sync_error_unauthorized">Authentifizierung fehlgeschlagen</string>
     <string name="sync_successfully_calendar">Kalender „%s“ geändert (%s)</string>
     <string name="sync_successfully_contacts">Kontakte geändert (%s)</string>

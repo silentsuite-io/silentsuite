@@ -80,14 +80,16 @@ def owner(monkeypatch):
         _assert_session_current=Mock(),
     )
     calls = []
+    capability = {"enabled": True, "kinds": list(outbound_sharing.COLLECTION_TYPES)}
 
     def request(endpoint, method, path, body):
         assert endpoint == ("https://sync.example.invalid/", TOKEN)
-        assert path.endswith("?kinds=1")
-        path = path.removesuffix("?kinds=1")
+        query = "?kinds=1&calendarColors=1" if path.startswith("/capability") else "?kinds=1"
+        assert path.endswith(query)
+        path = path.removesuffix(query)
         calls.append((method, path, json.loads(body) if isinstance(body, bytes) else body))
         if path == "/capability":
-            return {"enabled": True, "kinds": list(outbound_sharing.COLLECTION_TYPES)}
+            return capability
         if path == "/grants":
             return {"grants": [grant, {"mode": "scheduler", "id": "scheduler-grant"}]}
         if path == "/grants/sample-grant/state":
@@ -100,7 +102,7 @@ def owner(monkeypatch):
 
     return SimpleNamespace(
         session=session, request=request, state=state, calls=calls, managers=managers,
-        approvals=approvals, collections=collection_manager,
+        approvals=approvals, collections=collection_manager, capability=capability,
     )
 
 
@@ -128,6 +130,68 @@ def test_publisher_sends_atomic_snapshot_and_reuses_note_href(owner):
     ]
     assert "internal bytes" not in repr(owner.calls)
     assert not any("scheduler-grant" in call[1] for call in owner.calls)
+
+
+def _consent_to_colors(owner):
+    grant = owner.state["grant"]
+    record = {
+        "v": 1, "grantId": grant["id"], "mode": "full", "accessLevel": grant["accessLevel"],
+        "sources": [{"uid": row["uid"], "kind": row["kind"]} for row in grant["sources"]],
+    }
+    content = json.dumps(record, separators=(",", ":"))
+    _, approval = sharing_approvals.parse(content.encode(), share_calendar_colors=content)
+    owner.approvals[grant["id"]] = [approval]
+
+
+@pytest.mark.parametrize("color, expected", [
+    ("#aBc123", "#ABC123"), ("#abc123ff", "#ABC123"), ("#aBc12380", "#ABC123"),
+    ("#abc123fg", None), ("#123", None), ("#123456\n", None), (None, None), (123, None),
+])
+def test_publish_verified_calendar_colors_in_source_order(owner, color, expected):
+    owner.capability["calendarColors"] = True
+    _consent_to_colors(owner)
+    owner.managers["events-source"][0].meta = {"color": color}
+    owner.managers["tasks-source"][0].meta = {"color": "#ffffff"}
+    owner.state["grant"]["calendarColors"] = ["#999999"] * 4
+    outbound_sharing.Publisher().poll(owner.session, lambda: None, Mock(), request=owner.request)
+    assert owner.calls[-1][1].endswith("/publish")
+    assert owner.calls[-1][2]["calendarColors"] == [expected, None, None, None]
+
+
+@pytest.mark.parametrize("advertised, consent", [(None, True), (1, True), (True, False)])
+def test_publish_without_colors_unless_both_sides_opt_in(owner, advertised, consent):
+    if advertised is not None:
+        owner.capability["calendarColors"] = advertised
+    if consent:
+        _consent_to_colors(owner)
+    owner.managers["events-source"][0].meta = {"color": "#abcdef"}
+    outbound_sharing.Publisher().poll(owner.session, lambda: None, Mock(), request=owner.request)
+    assert owner.calls[-1][1].endswith("/publish")
+    assert "calendarColors" not in owner.calls[-1][2]
+
+
+def test_no_color_field_without_an_event_source(owner):
+    owner.capability["calendarColors"] = True
+    grant = owner.state["grant"]
+    grant["sources"] = grant["sources"][1:]
+    grant["sourceUid"] = "tasks-source"
+    _consent_to_colors(owner)
+    outbound_sharing.Publisher().poll(owner.session, lambda: None, Mock(), request=owner.request)
+    assert owner.calls[-1][1].endswith("/publish")
+    assert "calendarColors" not in owner.calls[-1][2]
+
+
+def test_optional_colors_never_displace_a_snapshot_at_capacity(owner, monkeypatch):
+    owner.capability["calendarColors"] = True
+    _consent_to_colors(owner)
+    owner.managers["events-source"][0].meta = {"color": "#abcdef"}
+    outbound_sharing.Publisher().poll(owner.session, lambda: None, Mock(), request=owner.request)
+    payload = owner.calls[-1][2].copy()
+    payload.pop("calendarColors")
+    monkeypatch.setattr(outbound_sharing, "MAX_BYTES", len(outbound_sharing._encode(payload)))
+    outbound_sharing.Publisher().poll(owner.session, lambda: None, Mock(), request=owner.request)
+    assert owner.calls[-1][1].endswith("/publish")
+    assert "calendarColors" not in owner.calls[-1][2]
 
 
 def test_invalid_item_reports_only_fixed_reason(owner):

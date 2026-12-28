@@ -82,7 +82,7 @@ pub enum Target {
 }
 
 /// Snapshot taken under the collection lease before changing any provider row.
-/// Fail the run if any of these reads fails. Tasks have no failed UID store.
+/// Fail the run if any of these reads fails.
 pub struct Plan {
     pub target: Target,
     pub writable: bool,
@@ -361,9 +361,9 @@ mod tests {
             &mut self,
             item: &Item<'_>,
             _: Action,
-        ) -> Result<Applied<Self::Error>, Self::Error> {
+        ) -> Result<Applied, Self::Error> {
             if self.malformed == Some(item.uid) {
-                return Ok(Applied::Invalid("malformed"));
+                return Ok(Applied::Invalid);
             }
             let page = self.page.as_ref().expect("a fetched page");
             let row = page

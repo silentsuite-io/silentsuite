@@ -5,6 +5,10 @@ External sharing gives another app, a service or an AI agent access to calendars
 ::: warning Shared collections are not end-to-end encrypted
 SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Availability + bookings, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
 
+For **Full access** and **Read only**, calendar names are shared only if you see a notice listing them before you confirm. The server and recipient can read the names you approve. Renaming a calendar later won’t change its name on that share. If there’s no notice, the usual labels apply. Existing shares keep their labels. Neither availability option sends calendar names to the recipient.
+
+For a new **Full access** or **Read only** share, look for the calendar color notice before confirming. If you see it, the server and recipient can read the colors of the SilentSuite calendars you select, including later changes. This also applies to paired agents. The recipient’s app decides whether to display the colors. Existing shares, calendars from other providers and both availability options keep their previous behavior.
+
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
 
@@ -24,7 +28,7 @@ If the page says External sharing is disabled on this server, the server your ac
 
 ## Share connected calendars
 
-This option requires a server that supports calendar shares after sign-out. It is off by default.
+Your server operator must enable calendar shares that work after sign-out. [Connecting a calendar](./connected-calendars.md) alone gives nobody else access.
 
 1. Under **Settings → Sharing → Apps and people**, choose **Share connected or always-on calendars**.
 2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Availability + bookings** only if you also want it to create bookings. Select one writable destination for those bookings.

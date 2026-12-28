@@ -117,6 +117,8 @@ LOGO_VECTORS = frozenset({
 })
 TRANSPARENT_ALLOWLIST = frozenset({
     ("drawable/bg_setup_step_upcoming.xml", "solid", "{http://schemas.android.com/apk/res/android}color"),
+    # The unchecked account keeps the same width as the selected check.
+    ("drawable/web_account_check.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("drawable/nav_account_row_background.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("values/styles.xml", "item", "text"),
     ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}divider"),
@@ -164,7 +166,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 229, f"expected 229 Android resource XML files, found {len(files)}"
+    assert len(files) == 232, f"expected 232 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -198,6 +200,7 @@ def xml_files() -> list[Path]:
         "layout/widget_agenda_event.xml", "layout/widget_agenda_message.xml",
         "layout/widget_agenda_preview.xml", "xml/widget_agenda_info.xml",
         "layout/widget_suite.xml", "layout/widget_suite_row.xml", "values/widget_options.xml",
+        "layout/web_account_choice.xml", "drawable/web_account_check.xml", "color/web_account_choice.xml",
         # The web home recovery screen; it sets no colors of its own.
         "layout/activity_web_recovery.xml",
         "xml/widget_compact_info.xml", "xml/widget_suite_info.xml",
@@ -714,7 +717,7 @@ def test_text_input_refresh_and_system_bar_mechanics_are_bounded():
     for qualifier in ("values", "values-night"):
         assert resource_styles(qualifier)["Widget.AppTheme.Material3.TextInputLayout"] == expected_text_input
     assert 'app:boxStrokeErrorColor="@color/semantic_error"' in source("android/app/src/main/res/layout/login_encryption_details.xml")
-    for path in ("android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt", "android/app/src/main/java/io/silentsuite/sync/ui/etebase/ListEntriesFragment.kt"):
+    for path in ("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt", "android/app/src/main/java/io/silentsuite/sync/ui/etebase/ListEntriesFragment.kt"):
         body = source(path)
         assert "setColorSchemeResources(" in body
         assert "R.color.semantic_primary" in body
@@ -924,7 +927,7 @@ def test_theme_color_resources_resolve_in_both_day_and_night_and_meet_contrast_c
         assert "android:alpha" not in source(f"android/app/src/main/res/drawable/{vector}.xml")
     # Dashboard status tone foregrounds must use accessible action/variant roles, not
     # outline/primary, because they are painted over surface by setColorFilter + setTextColor.
-    account_activity = source("android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt")
+    account_activity = source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
     assert "R.color.semantic_on_surface_variant" in account_activity
     assert "R.color.semantic_action_text" in account_activity
     assert "AccountDashboardTone.NEUTRAL -> R.color.semantic_on_surface_variant" in account_activity
@@ -981,7 +984,7 @@ def test_context_aware_vector_roles_and_tint_consumers_are_exact():
         "ic_people_light": ("res/layout/activity_account.xml", "res/menu/activity_accounts_drawer.xml"),
         "ic_task_light": ("res/layout/activity_account.xml",),
         "ic_file_white": ("java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt",),
-        "ic_more_vert_light": ("java/io/silentsuite/sync/ui/AccountActivity.kt",),
+        "ic_more_vert_light": ("java/io/silentsuite/sync/ui/account/AccountActivity.kt",),
     }
 
     for icon, consumers in system_bar_icons.items():
@@ -1299,8 +1302,8 @@ def test_dashboard_top_bar_is_navy_with_toolbar_scoped_white_foregrounds_in_both
     root = ET.parse(RES / "layout/activity_account.xml").getroot()
     toolbar = next(element for element in root.iter() if element.attrib.get(f"{ANDROID_NS}id") == "@+id/toolbar")
     assert toolbar.tag == "com.google.android.material.appbar.MaterialToolbar"
-    assert "AccountActivity" in source("android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt")
-    assert "setSupportActionBar(toolbar)" in source("android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt")
+    assert "AccountActivity" in source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
+    assert "setSupportActionBar(toolbar)" in source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
 
     for qualifier in ("values", "values-night"):
         style = app_style(qualifier, toolbar.attrib["style"]) if "style" in toolbar.attrib else {}

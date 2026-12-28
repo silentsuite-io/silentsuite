@@ -14,7 +14,8 @@ STORE = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/SyncSt
 REQUEST = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/RequestSync.kt"
 ADAPTER = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/SyncAdapterService.kt"
 ADDRESS_BOOKS = ROOT / "android/app/src/main/java/io/silentsuite/sync/syncadapter/AddressBooksSyncAdapterService.kt"
-ACTIVITY = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/AccountActivity.kt"
+ACTIVITY = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt"
+ACCOUNT_MODEL = ACTIVITY.parents[1] / "AccountInfoViewModel.kt"
 REDUCER = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/AccountDashboardState.kt"
 WINDOWS = ROOT / "android/app/src/main/java/io/silentsuite/sync/ui/account/SyncLifecycleWindows.kt"
 WORKFLOW = ROOT / ".github/workflows/build-android.yml"
@@ -253,17 +254,17 @@ def test_compile_and_contacts_evidence_failures_do_not_block_real_children():
 def test_contacts_parent_precedes_admission_and_identity_maintenance_is_snapshot_bound():
     adapter = ADAPTER.read_text(encoding="utf-8")
     address_books = ADDRESS_BOOKS.read_text(encoding="utf-8")
-    activity = ACTIVITY.read_text(encoding="utf-8")
+    model = ACCOUNT_MODEL.read_text(encoding="utf-8")
 
     assert "service == SyncStatusStore.Service.CONTACTS" in adapter
     assert "putContactsParent(extras, admittedIdentity, attemptId)" in adapter
     assert "attachContactsChildren" in address_books
-    assert activity.index("for (addrBookAccount") < activity.index("lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS")
-    assert "statusIdentity = SyncStatusStore(context).identity(account, creationId)" in activity
-    assert "store.rebaseFutureLifecycle(statusIdentity" in activity
-    assert "saturatingAdd" in activity
-    assert activity.index("maintainLifecycle()") < activity.index("accountLoaderOverride?.let")
-    assert "scheduleLifecycleDeadlineFromStore" in activity
+    assert model.index("for (addrBookAccount") < model.index("lifecycleStatus(statusStore, SyncStatusStore.Service.CONTACTS")
+    assert "statusIdentity = SyncStatusStore(context).identity(account, creationId)" in model
+    assert "store.rebaseFutureLifecycle(statusIdentity" in model
+    assert "saturatingAdd" in model
+    assert model.index("maintainLifecycle()") < model.index("accountLoaderOverride?.let")
+    assert "scheduleLifecycleDeadlineFromStore" in model
 
 
 def test_failed_contacts_admission_is_repaired_before_real_children_complete():
@@ -531,7 +532,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 508
+    assert len(canonical) == len(runtime_methods) == ledger_size == 520
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -561,8 +562,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 506, 508)
-    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 274, 150)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 518, 520)
+    assert tuple(len(api36[key]) for key in api36) == (36, 41, 7, 278, 158)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -613,7 +614,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 274, 150)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 41, 278, 158)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -941,7 +942,7 @@ def test_no_event_runtime_boundary_uses_viewmodel_maintenance_not_direct_expiry(
     assert ".refresh()" not in method
     assert "rebaseFutureLifecycle" not in method
     assert "expireStale" not in method
-    assert ACTIVITY.read_text(encoding="utf-8").index("maintainLifecycle()") < ACTIVITY.read_text(encoding="utf-8").index("accountLoaderOverride?.let")
+    assert ACCOUNT_MODEL.read_text(encoding="utf-8").index("maintainLifecycle()") < ACCOUNT_MODEL.read_text(encoding="utf-8").index("accountLoaderOverride?.let")
 
 
 def test_runtime_ledgers_cover_review3_lifecycle_and_provider_evidence():
@@ -982,7 +983,7 @@ def test_android_bundle_correlation_evidence_runs_only_on_android_runtime():
 def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     store = STORE.read_text(encoding="utf-8")
     adapter = ADAPTER.read_text(encoding="utf-8")
-    activity = ACTIVITY.read_text(encoding="utf-8")
+    model = ACCOUNT_MODEL.read_text(encoding="utf-8")
     reducer = REDUCER.read_text(encoding="utf-8")
     strings = (ROOT / "android/app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
     runtime = (ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").read_text(encoding="utf-8")
@@ -996,8 +997,8 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert request_guard
     assert "if (input.permissionReady && input.pending)" in before_request
     assert "activeRequestId != null" not in before_request
-    assert "runDueLifecycleMaintenance(deadline)" in activity
-    assert "lastImmediateLifecycleDeadline" in activity
+    assert "runDueLifecycleMaintenance(deadline)" in model
+    assert "lastImmediateLifecycleDeadline" in model
     for text in (
         "Open account settings and choose Sign in again.",
         "Android sync configuration is incomplete for this service.",

@@ -29,6 +29,7 @@ from .dav_ical import UnsupportedTimeFilter, expand_booking, ical_utc, matches_t
 from .dav_store import AccessUnavailable
 from .dav_xml import (
     ADDRESS_REPORTS,
+    ICAL,
     MAX_XML_BYTES,
     REPORTS,
     A,
@@ -387,7 +388,16 @@ def _properties(
         names.append(D + "write-content")
     for name in names:
         ET.SubElement(ET.SubElement(privileges, D + "privilege"), name)
+    color = None
     display = DISPLAY.get(target.collection, representation.display_name if representation else "SilentSuite CalDAV")
+    if target.kind == "collection" and scope.snapshot["mode"] == "full" and representation.name == "events":
+        index, _ = scope.collections[target.collection]
+        calendar_names = scope.snapshot.get("calendarNames")
+        if isinstance(calendar_names, list) and len(calendar_names) == len(scope.collections):
+            display = calendar_names[index] or display
+        colors = scope.snapshot.get("calendarColors")
+        if isinstance(colors, list) and len(colors) == len(scope.collections):
+            color = colors[index]
     values = {
         D + "resourcetype": resource_type,
         D + "current-user-principal": _element_with_href(D + "current-user-principal", scope.principal),
@@ -395,6 +405,8 @@ def _properties(
         D + "current-user-privilege-set": privileges,
         D + "displayname": property_value(D + "displayname", display),
     }
+    if isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+        values[ICAL + "calendar-color"] = property_value(ICAL + "calendar-color", color.upper() + "FF")
     if target.kind == "principal":
         values[D + "principal-URL"] = _element_with_href(D + "principal-URL", scope.principal)
         for home, tag in (("calendars", C + "calendar-home-set"), ("addressbooks", A + "addressbook-home-set")):

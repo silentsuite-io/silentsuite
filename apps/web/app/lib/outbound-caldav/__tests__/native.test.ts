@@ -442,6 +442,51 @@ function publisherContext(send: typeof fetch): PublisherContext {
     control: createOwnerControl({ account, signal: new AbortController().signal, assertCurrent: release }, send) }
 }
 
+it.each([true, false])('updates a calendar color only with encrypted consent (consent %s)', async (consent) => {
+  const { collection, context } = native
+  const state = view(collection.uid, 'full')
+  await writeGrantApproval(state.grant, context, 'create', consent)
+  listSource(native)
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+    Response.json(path(url).endsWith('/state') ? legacyState(state) : { grant: legacyGrant(state.grant) }))
+  const publisher = publisherContext(send)
+  async function publish(color: string, supported: boolean) {
+    collection.setMeta({ ...collection.getMeta(), color })
+    collection.item.encryptedItem.__markSaved()
+    await refreshSnapshot({ ...publisher, calendarColors: supported }, state)
+    const [url, init] = send.mock.calls.at(-1)!
+    expect(path(url)).toMatch(/\/publish$/)
+    send.mockClear()
+    return JSON.parse(String(init!.body))
+  }
+  expect(await publish('#123456', false)).not.toHaveProperty('calendarColors')
+  const colored = await publish('#abcdef', true)
+  const cleared = await publish('not a color', true)
+  if (consent) {
+    expect(colored.calendarColors).toEqual(['#ABCDEF'])
+    expect(cleared.calendarColors).toEqual([null])
+  } else {
+    expect(colored).not.toHaveProperty('calendarColors')
+    expect(cleared).not.toHaveProperty('calendarColors')
+  }
+})
+
+it('leaves room for an accepted snapshot when optional colors would exceed the limit', async () => {
+  const { grant } = view(native.collection.uid, 'full')
+  const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ grant: legacyGrant(grant) }))
+  const entry = { sourceUid: grant.sourceUid, nativeUid: 'event', nativeEtag: 'tag', href: 'item.ics', content: '' }
+  const snapshot = { full: [entry] }
+  entry.content = 'x'.repeat(MAX_SNAPSHOT_BYTES - byteLength(JSON.stringify(publishBody(grant, snapshot))))
+  const { control } = publisherContext(send)
+  await control.publish(grant, snapshot, ['#00FF00'])
+  const body = String(send.mock.calls[0]![1]!.body)
+  expect(byteLength(body)).toBe(MAX_SNAPSHOT_BYTES)
+  expect(JSON.parse(body)).not.toHaveProperty('calendarColors')
+  entry.content += 'x'
+  await expect(control.publish(grant, snapshot, ['#00FF00'])).rejects.toThrow()
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
 it('publishes the selected event, task, contact and note sources as one snapshot', async () => {
   const tasks = await native.addSource(COLLECTION_TYPE_TASKS, 'Tasks', 'task-token')
   const contacts = await native.addSource(COLLECTION_TYPE_CONTACTS, 'Contacts', 'contact-token')
@@ -922,6 +967,23 @@ it('rejects a recipient create once the destination listing has no row left for 
 describe('owner approvals', () => {
   const endpoints = (send: ReturnType<typeof vi.fn<typeof fetch>>) => send.mock.calls.map(([url]) => path(url).split('/').at(-1))
 
+  it('binds color consent to the original encrypted scope and clears it on a change', async () => {
+    const { grant } = kindsState([['events', native]])
+    await writeGrantApproval(grant, native.context, 'create', true)
+    const items = native.account.getCollectionManager().getItemManager(native.approvals.collections[0]!)
+    const read = async () => (await items.list()).data[0]!
+    const original = approvalContent(grant)
+    expect(await (await read()).getContent(1)).toBe(original)
+    expect((await read()).getMeta()).toMatchObject({ shareCalendarColors: original })
+    await writeGrantApproval(grant, native.context)
+    expect((await read()).getMeta()).toMatchObject({ shareCalendarColors: original })
+    const changed = { ...grant, accessLevel: 'read_only' as const }
+    await writeGrantApproval(changed, native.context, 'replace', true)
+    expect((await read()).getMeta()).not.toHaveProperty('shareCalendarColors')
+    await writeGrantApproval(grant, native.context)
+    expect((await read()).getMeta()).not.toHaveProperty('shareCalendarColors')
+  })
+
   it('creates the approvals collection on first use and round trips a canonical record', async () => {
     const notes = await native.addSource(COLLECTION_TYPE_NOTES, 'Notes', 'notes-token')
     const { grant } = kindsState([['events', native], ['notes', notes]])
@@ -1155,6 +1217,13 @@ it('separates encrypted v2 approvals and publishes only the native subset with a
   const body = JSON.parse(String(send.mock.calls[2]![1]!.body))
   expect(body.projection.full).toHaveLength(1)
   expect(body.projection.full[0].sourceUid).toBe(collection.uid)
+  expect(body).not.toHaveProperty('calendarColors')
+  await deleteApprovalV2(id, context)
+  await saveApprovalV2(id, approved, context, 'create', true)
+  collection.setMeta({ ...collection.getMeta(), color: '#025acf' })
+  collection.item.encryptedItem.__markSaved()
+  await publishCalendarGrant({ ...publisher, calendarColors: true }, g)
+  expect(JSON.parse(String(send.mock.calls.at(-1)![1]!.body)).calendarColors).toEqual([null, '#025ACF'])
   await deleteApprovalV2(id, context)
   await expect(verifyApprovalV2(id, approved, context)).rejects.toThrow()
   expect((await loadApprovals(context)).get(id)).toHaveLength(1)
@@ -1284,6 +1353,40 @@ it('handles a recipient write and republishes on worker ticks while page timers 
     expect(worker.terminate).toHaveBeenCalledOnce()
   } finally {
     vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('refreshes a newly changed source without retrying the same stale snapshot in a loop', async () => {
+  vi.useFakeTimers({ now: now() })
+  const { collection, items } = native
+  vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item], done: true, stoken: 'cursor' })
+  const state = view(collection.uid, 'full')
+  state.grant.phase = 'stale'
+  await native.approve(state.grant)
+  const published: string[] = []
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    const endpoint = path(url)
+    if (endpoint === '/capability') return Response.json({ enabled: true })
+    if (endpoint === '/grants') return Response.json({ grants: [legacyGrant(state.grant)] })
+    if (endpoint.endsWith('/state')) return Response.json(legacyState(state))
+    if (endpoint.endsWith('/publish')) published.push(state.grant.sourceToken!)
+    return Response.json({ grant: legacyGrant(state.grant) })
+  })
+  const poller = startPolling(publisherContext(send), new AbortController().signal, release, { viewed: () => false, approved: () => false })
+  try {
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(published).toEqual([sourceToken])
+    // A write via another share invalidates this publication before its retry timer expires.
+    const token = 'changed-through-another-share'
+    Object.assign(collection.encryptedCollection, { stoken: token })
+    state.grant = { ...state.grant, sourceToken: token, sources: [{ uid: collection.uid, token, kind: 'events' }] }
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(published).toEqual([sourceToken, token])
+    await vi.advanceTimersByTimeAsync(7_000)
+    expect(published).toHaveLength(2)
+  } finally {
+    poller.stop()
     vi.useRealTimers()
   }
 })

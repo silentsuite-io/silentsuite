@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { BILLING_API_URL } from '@/app/lib/config'
@@ -90,6 +91,7 @@ function readPaymentSessionRecoveryContext(pending: {
 }
 
 export default function PendingPaymentRecovery({ onReleased }: { onReleased?: () => void } = {}) {
+  const router = useRouter()
   const completeSignup = useAuthStore((s) => s.completeSignup)
   const createEtebaseAccount = useAuthStore((s) => s.createEtebaseAccount)
   const finalizePaidSignup = useAuthStore((s) => s.finalizePaidSignup)
@@ -336,7 +338,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
   function handleVaultComplete() {
     recordSignupStep('completed')
     recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
-    completeSignup()
+    completeSignup(!returnTo)
     if (returnTo) {
       setShowReturnFallback(false)
       window.location.href = returnTo
@@ -345,7 +347,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
       }, 2000)
       return
     }
-    window.location.href = '/'
+    router.push('/')
   }
 
   async function handlePaidAccountComplete(data: PaidAccountFormData) {

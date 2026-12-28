@@ -1,9 +1,10 @@
 package io.silentsuite.sync.ui.account
 
+import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 
 enum class AccountDashboardState {
-    LOADING, RUNNING, SETTLING, QUEUED, REQUESTED, NEVER_SYNCED, SUCCESS, FAILURE,
+    LOADING, RUNNING, SETTLING, QUEUED, REQUESTED, NEVER_SYNCED, SUCCESS, FAILURE, MANUAL, APP_ONLY, UNSCHEDULED,
     TRANSIENT, INTERRUPTED, ACTION_REQUIRED, BLOCKED, SETUP_REQUIRED,
 }
 enum class AccountDashboardBlock { MASTER_SYNC, PERMISSION, PROVIDER }
@@ -34,10 +35,11 @@ data class AccountDashboardInput(
     val pending: Boolean = false,
     val now: Long = 0,
     val windows: SyncLifecycleWindows = SyncLifecycleWindows(),
+    val schedule: SyncSchedule = SyncSchedule.AUTOMATIC,
 )
 
 enum class AccountDashboardLabel {
-    CHECKING, SYNCING, SETTLING, QUEUED, REQUESTED, NEVER_SYNCED, SYNCED, INTERRUPTED,
+    CHECKING, SYNCING, SETTLING, QUEUED, REQUESTED, NEVER_SYNCED, SYNCED, MANUAL, INTERRUPTED,
     NETWORK, AUTHENTICATION, CONFIGURATION, PROVIDER, STORAGE, PARENT_REFRESH, CHILD_REMOVED, UNKNOWN,
     SYNC_PAUSED, PERMISSION_NEEDED, TASK_APP_NEEDED, SETUP_NEEDED, MIXED_FAILURE,
     /** Retained only for source compatibility; presentation never selects it. */ NEEDS_ATTENTION,
@@ -68,6 +70,7 @@ fun reduceAccountDashboardState(input: AccountDashboardInput): AccountDashboardM
     val status = input.status
     if (input.loadFailed) return AccountDashboardModel(AccountDashboardState.TRANSIENT, failure = SyncStatusStore.FailureCategory.STORAGE)
     if (!input.loaded) return AccountDashboardModel(AccountDashboardState.LOADING)
+    if (input.schedule == SyncSchedule.APP_ONLY) return AccountDashboardModel(AccountDashboardState.APP_ONLY)
     // No compatible provider means no work of this service can run: lifecycle and setup flags never hide it.
     if (!input.providerReady) return AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.PROVIDER)
     if (status?.structuralStorageFailure == true)
@@ -97,6 +100,8 @@ fun reduceAccountDashboardState(input: AccountDashboardInput): AccountDashboardM
         failure = SyncStatusStore.FailureCategory.INTERRUPTED)
     if (status == null || (status.lastSuccessAt == null && status.lastFailureAt == null)) return AccountDashboardModel(AccountDashboardState.NEVER_SYNCED)
     if (latestIsFailure(status)) return failureModel(status.lastFailureCategory ?: SyncStatusStore.FailureCategory.UNKNOWN)
+    if (input.schedule == SyncSchedule.MISSING) return AccountDashboardModel(AccountDashboardState.UNSCHEDULED)
+    if (input.schedule == SyncSchedule.MANUAL) return AccountDashboardModel(AccountDashboardState.MANUAL)
     return AccountDashboardModel(AccountDashboardState.SUCCESS)
 }
 
@@ -141,6 +146,9 @@ fun aggregateAccountDashboard(services: List<AccountDashboardModel>): AccountDas
             secondaryIssues = terminalIssues.sortedBy(::issueRank))
     }
     if (terminalIssues.size == 1) return services[terminalIssues.single().serviceIndex]
+    services.firstOrNull { it.state == AccountDashboardState.UNSCHEDULED }?.let { return it }
+    if (services.all { it.state == AccountDashboardState.SUCCESS || it.state == AccountDashboardState.MANUAL })
+        services.firstOrNull { it.state == AccountDashboardState.MANUAL }?.let { return it }
     if (services.all { it.state == AccountDashboardState.SUCCESS }) return AccountDashboardModel(AccountDashboardState.SUCCESS)
     return AccountDashboardModel(AccountDashboardState.NEVER_SYNCED)
 }
@@ -192,6 +200,9 @@ fun presentAccountDashboard(model: AccountDashboardModel, lastMeaningfulAt: Long
         AccountDashboardState.QUEUED -> Semantics(AccountDashboardLabel.QUEUED, AccountDashboardIcon.PROGRESS, AccountDashboardTone.PRIMARY, AccountDashboardAction.NONE)
         AccountDashboardState.REQUESTED -> Semantics(AccountDashboardLabel.REQUESTED, AccountDashboardIcon.PROGRESS, AccountDashboardTone.PRIMARY, AccountDashboardAction.NONE)
         AccountDashboardState.NEVER_SYNCED -> Semantics(AccountDashboardLabel.NEVER_SYNCED, AccountDashboardIcon.HISTORY, AccountDashboardTone.NEUTRAL, AccountDashboardAction.SYNC_NOW)
+        AccountDashboardState.MANUAL -> Semantics(AccountDashboardLabel.MANUAL, AccountDashboardIcon.HISTORY, AccountDashboardTone.NEUTRAL, AccountDashboardAction.SYNC_NOW)
+        AccountDashboardState.APP_ONLY -> Semantics(AccountDashboardLabel.SYNC_PAUSED, AccountDashboardIcon.PAUSED, AccountDashboardTone.NEUTRAL, AccountDashboardAction.OPEN_SYNC_SETTINGS)
+        AccountDashboardState.UNSCHEDULED -> Semantics(AccountDashboardLabel.CONFIGURATION, AccountDashboardIcon.WARNING, AccountDashboardTone.WARNING, AccountDashboardAction.OPEN_SYNC_SETTINGS)
         AccountDashboardState.SUCCESS -> Semantics(AccountDashboardLabel.SYNCED, AccountDashboardIcon.SUCCESS, AccountDashboardTone.SUCCESS, AccountDashboardAction.SYNC_NOW)
         AccountDashboardState.SETUP_REQUIRED -> Semantics(AccountDashboardLabel.SETUP_NEEDED, AccountDashboardIcon.WARNING, AccountDashboardTone.WARNING, AccountDashboardAction.REVIEW_SETUP)
         AccountDashboardState.BLOCKED -> when (model.blockedBy) {
@@ -208,7 +219,7 @@ fun presentAccountDashboard(model: AccountDashboardModel, lastMeaningfulAt: Long
 
 /** The first service whose network rule an all-current headline would contradict, or null. */
 fun heldServiceIndex(overall: AccountDashboardPresentation, held: List<Boolean>): Int? =
-    held.indexOf(true).takeIf { it >= 0 && overall.label == AccountDashboardLabel.SYNCED }
+    held.indexOf(true).takeIf { it >= 0 && (overall.label == AccountDashboardLabel.SYNCED || overall.label == AccountDashboardLabel.MANUAL) }
 
 /** A service held back by a network rule is waiting, neither current nor failed. */
 fun AccountDashboardPresentation.heldByNetwork() = copy(icon = AccountDashboardIcon.PAUSED,

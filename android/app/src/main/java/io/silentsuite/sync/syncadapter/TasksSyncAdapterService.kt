@@ -65,7 +65,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
                 extras.getBoolean(EXTRA_FORCE_COLLECTION_REFRESH, false),
             ).run()
 
-            updateLocalTaskLists(taskProvider, account, accountSettings)
+            val synced = updateLocalTaskLists(taskProvider, account, accountSettings)
 
             val principal = accountSettings.uri?.toHttpUrlOrNull() ?: run {
                 Logger.log.warning("Task sync skipped: no valid URI")
@@ -74,6 +74,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
 
             var providerOutcome = DirectProviderAggregate.NONE
             for (taskList in AndroidTaskList.find(account, taskProvider, LocalTaskList.Factory, "${TaskContract.TaskLists.SYNC_ENABLED}!=0", null)) {
+                if (taskList.syncId !in synced) continue
                 Logger.log.info("Synchronizing task list #${taskList.id}")
                 val outcome = cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) {
                     TasksSyncManager(context, account, accountSettings, extras, authority, syncResult, taskList, principal).use { it.performSync() }
@@ -91,7 +92,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
             }
         }
 
-        private fun updateLocalTaskLists(provider: TaskProvider, account: Account, settings: AccountSettings) {
+        private fun updateLocalTaskLists(provider: TaskProvider, account: Account, settings: AccountSettings): Set<String> {
             val remote = HashMap<String, CachedCollection>()
             val etebaseLocalCache = EtebaseLocalCache.getInstance(context, account.name)
             val collections: List<CachedCollection>
@@ -118,6 +119,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
                 val url = taskList.syncId
                 val collection = remote[url]
                 if (collection == null) {
+                    if (taskList.keepUnsentChanges(context)) continue
                     Logger.log.fine("Deleting obsolete local task list")
                     taskList.delete()
                 } else {
@@ -136,6 +138,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
                 Logger.log.info("Adding local task list")
                 LocalTaskList.create(account, provider, cachedCollection)
             }
+            return collections.mapTo(mutableSetOf()) { it.col.uid }
         }
 
     }

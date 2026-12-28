@@ -263,12 +263,14 @@
   background: rgb(var(--muted) / max(0.3, var(--line-alpha-floor)));
 }
 
-/* Schedule-X calendar theme overrides */
-.sx-silentsuite-calendar {
-  --sx-color-primary: rgb(var(--primary-strong));
-  --sx-color-on-primary: #fff;
-  --sx-color-primary-container: rgb(var(--primary) / 0.15);
-  --sx-color-on-primary-container: rgb(var(--primary-text));
+/* Schedule-X calendar theme overrides (including Schedule-X's inner .is-dark scope) */
+.sx-silentsuite-calendar,
+.sx-silentsuite-calendar .is-dark,
+.sx-silentsuite-calendar.is-dark {
+  --sx-color-primary: rgb(var(--primary-strong)) !important;
+  --sx-color-on-primary: #fff !important;
+  --sx-color-primary-container: rgb(var(--primary) / 0.15) !important;
+  --sx-color-on-primary-container: rgb(var(--primary-text)) !important;
   --sx-color-background: rgb(var(--background));
   --sx-color-on-background: rgb(var(--foreground));
   --sx-color-surface: rgb(var(--background));
@@ -342,7 +344,7 @@
 }
 
 .sx-silentsuite-calendar .sx__week-header-day .sx__week-header-day-name {
-  font-size: 0.65rem;
+  font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -367,16 +369,16 @@
    --------------------------------------------------------------------------- */
 .sx-silentsuite-calendar .sx__week-header-day.sx__week-header-day--today .sx__week-header-day-date,
 .sx-silentsuite-calendar .sx__week-header-day[data-is-today="true"] .sx__week-header-day-date {
-  background: rgb(var(--primary-strong));
-  color: #fff;
+  background: rgb(var(--primary-strong)) !important;
+  color: #fff !important;
   font-weight: 700;
   border-radius: 50%;
 }
 
 .sx-silentsuite-calendar .sx__is-today .sx__week-header-day-date,
 .sx-silentsuite-calendar [class*="is-today"] .sx__week-header-day-date {
-  background: rgb(var(--primary-strong));
-  color: #fff;
+  background: rgb(var(--primary-strong)) !important;
+  color: #fff !important;
   font-weight: 700;
   border-radius: 50%;
 }
@@ -488,9 +490,9 @@
 }
 
 .sx-silentsuite-calendar .sx__time-axis-hour {
-  font-size: 0.65rem;
-  font-weight: 400;
-  color: rgb(var(--muted) / 0.7);
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: rgb(var(--muted));
   letter-spacing: 0.02em;
   text-align: right;
   padding-right: 10px;
@@ -502,26 +504,33 @@
 .sx-silentsuite-calendar .sx__time-grid-event {
   border-radius: 6px !important;
   border: none !important;
-  margin: 1px 3px !important;
+  margin: 1px 2px !important;
   padding: 0 !important;
   overflow: hidden;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
-  transition: box-shadow 0.15s ease, transform 0.1s ease;
+  transition: box-shadow 0.15s ease, transform 0.1s ease, filter 0.15s ease;
+}
+
+.sx-silentsuite-calendar .sx__time-grid-event:focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 1px;
 }
 
 .sx-silentsuite-calendar .sx__time-grid-event:hover {
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
-  transform: translateY(-0.5px);
+  filter: brightness(0.97);
   cursor: pointer;
+}
+
+.dark .sx-silentsuite-calendar .sx__time-grid-event:hover {
+  filter: brightness(1.08);
 }
 
 .sx-silentsuite-calendar .sx__time-grid-event-inner {
   height: 100%;
   min-height: 0;
-  padding: 3px 8px !important;
-  font-size: 0.72rem;
+  padding: 4px 8px 4px 9px !important;
+  font-size: 0.73rem;
   font-weight: 500;
-  line-height: 1.15;
+  line-height: 1.25;
   border-radius: 6px !important;
   border: none !important;
   border-left: none !important;
@@ -610,13 +619,17 @@
    8. ALL-DAY EVENTS – compact pills
    --------------------------------------------------------------------------- */
 .sx-silentsuite-calendar .sx__day-grid-event {
-  border-radius: 4px !important;
+  border-radius: 6px !important;
   border: none !important;
-  padding: 1px 8px !important;
-  font-size: 0.7rem;
-  font-weight: 500;
-  margin: 1px 2px !important;
-  line-height: 1.5;
+  min-height: 22px;
+  padding: 2px 8px 2px 9px !important;
+  font-size: 0.73rem;
+  font-weight: 600;
+  margin: 2px 0 !important;
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------------------------------------------------------------------------
@@ -627,11 +640,11 @@
 }
 
 .sx-silentsuite-calendar .sx__month-grid-day {
-  border: 1px solid rgb(var(--border) / max(0.15, var(--line-alpha-floor)));
-  padding: 4px;
-  min-height: 90px;
+  border: 1px solid rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
+  padding: 6px;
+  min-height: 104px;
   background: rgb(var(--background));
-  transition: background 0.1s ease;
+  transition: background 0.12s ease;
 }
 
 .sx-silentsuite-calendar .sx__month-grid-day:hover {
@@ -649,27 +662,29 @@
 
 .sx-silentsuite-calendar .sx__month-grid-day.sx__is-today .sx__month-grid-day__header,
 .sx-silentsuite-calendar .sx__month-grid-day[data-is-today="true"] .sx__month-grid-day__header {
-  color: #fff;
-  background: rgb(var(--primary-strong));
+  color: #fff !important;
+  background: rgb(var(--primary-strong)) !important;
   border-radius: 50%;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  margin: 0 auto;
+  margin: 0 auto 2px;
+  box-shadow: 0 0 0 2px rgb(var(--primary) / 0.22);
 }
 
 .sx-silentsuite-calendar .sx__month-grid-event {
-  border-radius: 4px !important;
+  border-radius: 6px !important;
   border: none !important;
-  min-height: 19px;
+  border-inline-start: none !important;
+  min-height: 22px;
   max-width: 100%;
-  padding: 2px 6px !important;
-  font-size: 0.68rem;
+  padding: 2px 8px 2px 9px !important;
+  font-size: 0.73rem;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.3;
   margin: 2px 0 !important;
   overflow: hidden;
   display: flex;
@@ -678,16 +693,44 @@
   text-overflow: ellipsis;
 }
 
+.sx-silentsuite-calendar .sx__month-grid-event:focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 1px;
+}
+
+.sx-silentsuite-calendar .sx__month-grid-day__events-more {
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgb(var(--primary-text));
+  transition: background 0.12s ease;
+}
+
+.sx-silentsuite-calendar .sx__month-grid-day__events-more:hover {
+  background: rgb(var(--surface));
+}
+
+.sx-silentsuite-calendar .sx__month-grid-day__events-more:focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sx-silentsuite-calendar .sx__time-grid-event,
+  .sx-silentsuite-calendar .sx__month-grid-day,
+  .sx-silentsuite-calendar .sx__month-grid-day__events-more,
+  .sx-silentsuite-calendar .sx__week-header-day .sx__week-header-day-date {
+    transition: none;
+  }
+}
+
 .sx-silentsuite-calendar .sx__month-grid-event.ss-month-multiday {
-  min-height: 21px;
+  min-height: 22px;
   max-width: none;
   border-radius: 6px !important;
   margin-block: 2px !important;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-}
-
-.sx-silentsuite-calendar .sx__month-grid-event.ss-month-multiday:hover {
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
+  margin-inline: 0 !important;
 }
 
 .sx-silentsuite-calendar .sx__month-grid-event * {
@@ -713,7 +756,7 @@
 .sx-silentsuite-calendar .sx__month-grid-day.sx__month-grid-day--outside,
 .sx-silentsuite-calendar .sx__month-grid-day.is-not-current-month,
 .sx-silentsuite-calendar .sx__month-grid-day[class*="outside"] {
-  opacity: 0.35;
+  opacity: 0.42;
 }
 
 .sx-silentsuite-calendar .sx__month-grid-wrapper .sx__month-grid-week-day-name,
@@ -820,31 +863,72 @@
 }
 
 .dark .sx-silentsuite-calendar .sx__week-grid *:not(.sx__time-grid-event):not(.sx__time-grid-event-inner):not(.sx__current-time-indicator) {
-  border-color: rgb(var(--border) / max(0.25, var(--line-alpha-floor)));
+  border-color: rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
 }
 
 .dark .sx-silentsuite-calendar .sx__week-grid td,
 .dark .sx-silentsuite-calendar .sx__week-grid th,
 .dark .sx-silentsuite-calendar .sx__month-grid-wrapper td,
 .dark .sx-silentsuite-calendar .sx__month-grid-wrapper th {
-  border-color: rgb(var(--border) / max(0.25, var(--line-alpha-floor)));
+  border-color: rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
 }
 
 .dark .sx-silentsuite-calendar .sx__month-grid-day {
-  border: 1px solid rgb(var(--border) / max(0.25, var(--line-alpha-floor)));
+  border: 1px solid rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
 }
 
 /* ---------------------------------------------------------------------------
    17. MOBILE MULTI-DAY GRID – readable swipeable columns
    --------------------------------------------------------------------------- */
+/* Schedule-X resolves --sx-border at the root before it inherits our theme. */
+.sx-silentsuite-calendar .sx__calendar {
+  --sx-border: 1px solid rgb(var(--border) / max(0.4, var(--line-alpha-floor)));
+}
+
+/* Schedule-X draws a second frame inside the wrapper, plus a rule on every week. */
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__calendar {
+  border: 0;
+  border-radius: 0;
+  --sx-color-outline: rgb(var(--border) / max(0.35, var(--line-alpha-floor)));
+}
+
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__month-grid-week {
+  border-top: 0;
+}
+
+:root :is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx-silentsuite-calendar .sx__month-grid-day {
+  border-width: 0;
+}
+
+:root :is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx-silentsuite-calendar .sx__month-grid-day + .sx__month-grid-day {
+  border-inline-start-width: 1px;
+}
+
+:is(.mobile-calendar-grid-scroll, [data-android-shell]) .sx__month-grid-week + .sx__month-grid-week {
+  border-top: 1px solid var(--sx-color-outline);
+}
+
 @media (max-width: 767px) {
   /* A phone month cell has room for a title or a time. Tapping the event shows both. */
   .mobile-calendar-grid-scroll .sx__month-grid-event-time {
     display: none;
   }
 
+  .mobile-calendar-grid-scroll .sx__month-grid-day {
+    padding: 2px;
+  }
+
+  /* Preserve Schedule-X’s inline widths for bars spanning multiple days. */
+  .mobile-calendar-grid-scroll .sx__month-grid-event:not(.ss-month-multiday) {
+    width: 100% !important;
+  }
+
   .mobile-calendar-grid-scroll .sx__month-grid-event {
-    padding-inline: 2px !important;
+    min-height: 20px;
+    border-radius: 5px !important;
+    border-inline-start: none !important;
+    padding: 2px 3px 2px 7px !important;
+    font-size: 0.65rem;
   }
 
   .mobile-calendar-grid-scroll {
@@ -1017,14 +1101,38 @@ body.is-drag-moving * {
   }
 }
 
-/* Below md the calendar's add button (h-14, FloatingAddButton.tsx) sits just above
+html[data-android-insets] {
+  --bottom-nav-height: var(--android-bottom, 0px);
+}
+
+@media (min-width: 768px) {
+  main[data-android-shell] {
+    padding-bottom: max(1rem, var(--android-bottom, 0px));
+  }
+}
+
+/* Let rows scroll under the system controls, with space after the last row.
+   Detail panes and editors still use the shell's own bottom padding. */
+@media (max-width: 767px) {
+  main[data-android-shell]:has(.android-scroll-tail:not(.hidden, .hidden *)),
+  main[data-android-shell]:has(.mobile-calendar-grid-scroll .sx__week-wrapper) {
+    padding-bottom: 0;
+  }
+
+  [data-android-shell] .mobile-calendar-grid-scroll .sx__view-container:has(.sx__week-wrapper),
+  [data-android-shell] .android-scroll-tail {
+    padding-bottom: max(0.5rem, var(--android-bottom, env(safe-area-inset-bottom)));
+  }
+}
+
+/* Below md the add button (h-14, MobileAddButton.tsx) sits just above
    the nav, so the toast stack goes above the button instead of over it. */
 @media not all and (min-width: 768px) {
   body:has([data-floating-add]) [data-toast-stack] {
     bottom: max(9rem, calc(var(--bottom-nav-height, 0px) + 5rem));
   }
   body:has([data-android-shell] [data-floating-add]) [data-toast-stack] {
-    bottom: calc(5rem + env(safe-area-inset-bottom));
+    bottom: calc(5rem + var(--android-bottom, env(safe-area-inset-bottom)));
   }
 }
 
@@ -1096,5 +1204,49 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
   [data-android-settings] input[role="switch"],
   [data-android-settings] input[role="switch"]::before {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .android-drawer {
+    transform: translateX(-110%);
+    transition: transform 200ms ease-out;
+  }
+
+  .android-drawer.drawer-visible {
+    transform: translateX(0);
+  }
+
+  .android-drawer::backdrop {
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+  }
+
+  .android-drawer.drawer-visible::backdrop {
+    opacity: 1;
+  }
+}
+
+/* WebView otherwise paints a persistent thumb over narrow calendar and list rows. */
+[data-android-shell] :is(.android-scroll-tail, .sx__week-grid, .sx__view-container, .mobile-calendar-grid-scroll) {
+  scrollbar-width: none;
+}
+
+[data-android-shell] :is(.android-scroll-tail, .sx__week-grid, .sx__view-container, .mobile-calendar-grid-scroll)::-webkit-scrollbar {
+  display: none;
+}
+
+/* A touch picker can leave the select matching :focus-visible after it closes. */
+[data-android-shell] select[data-touch="true"]:focus {
+  outline: none;
+}
+
+@keyframes android-sync-turn {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .android-sync-turn {
+    animation: android-sync-turn 800ms ease-in-out infinite;
   }
 }

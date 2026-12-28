@@ -19,7 +19,7 @@ interface MobileCollectionSheetProps {
 }
 
 /**
- * Mobile-only slide-up sheet that exposes the existing collection management
+ * Mobile-only left drawer that exposes the existing collection management
  * panels (calendars / task lists / address books / notebooks) which are
  * otherwise only reachable via the desktop sidebar (`hidden md:flex`). The
  * panels are reused as-is so all CRUD logic stays in one place.
@@ -130,14 +130,14 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         aria-hidden="true"
       />
 
-      {/* Slide-up sheet; dvh tracks the mobile browser chrome. The list below the header scrolls and
+      {/* Left drawer; dvh tracks the mobile browser chrome. The list below the header scrolls and
           carries the safe-area padding that keeps the last row above the home indicator. */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="fixed inset-x-0 bottom-0 z-[60] has-[[role=dialog]]:z-[70] flex max-h-[80vh] flex-col overflow-hidden rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
+        className="fixed inset-y-0 left-0 w-[min(22rem,94vw)] z-[60] has-[[role=dialog]]:z-[70] flex max-h-[100vh] flex-col overflow-hidden border-r border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[100dvh]"
       >
         {/* Header. Outside the scrolling body, so no row can be drawn over the title and Close or
             scrolled under them, whatever the engine does when it scrolls a focused row into view. */}
@@ -157,7 +157,7 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         {/* Context-aware collection panel (reused from the desktop sidebar). This is the part that scrolls;
             the safe-area padding keeps the last row above the home indicator. */}
         <div
-          className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+          className="min-h-0 flex-1 overflow-y-auto pb-[var(--android-bottom,env(safe-area-inset-bottom))]"
           onFocus={(event) => {
             // Tab and Shift+Tab can stop on a control that is only partly inside this scroller: Firefox
             // and WebKit leave a row already partly in view where it is. Bring a keyboard-focused control

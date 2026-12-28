@@ -23,7 +23,8 @@ import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.NotePushPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.Constants
@@ -284,7 +285,7 @@ class NotebookListFragment : Fragment(), NotesSyncCoordinator.Listener {
             setNotifyOnChange(false)
             clear()
             addAll(rows.map {
-                AccountActivity.CollectionListItemInfo(it.uid, CollectionInfo.Type.NOTES, it.name, describe(it),
+                CollectionListItemInfo(it.uid, CollectionInfo.Type.NOTES, it.name, describe(it),
                     it.color, it.readOnly, isAdmin = !it.shared)
             })
             notifyDataSetChanged()

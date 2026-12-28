@@ -72,11 +72,12 @@ internal object DeviceSignOut {
      * Only the tap on that native question can remove anything.
      */
     fun open(context: android.content.Context, review: Review): Boolean {
+        val profile = WebCalendar.get().enabledProfile(review.row)?.takeIf { it.name == review.profile } ?: return false
+        val target = Marker(review.row, profile.name, profile.generation)
         putReview(review)
         return runCatching {
-            context.startActivity(io.silentsuite.sync.ui.AccountActivity.webSettingsIntent(context, review.row,
-                io.silentsuite.sync.ui.AccountActivity.WebSettingsDestination.DEVICE_SIGN_OUT))
-        }.isSuccess
+            context.startActivity(DeviceSignOutActivity.newIntent(context, target))
+        }.onFailure { dropReview(review.row) }.isSuccess
     }
     fun review(row: ExactAccountIdentity): Review? = reviews[row]
     fun dropReview(row: ExactAccountIdentity) { reviews.remove(row) }
@@ -377,7 +378,10 @@ internal object DeviceSignOut {
         override fun nativeKeys(main: ExactAccountIdentity) = DeviceSignOut.nativeKeys(context, main)
         override fun endSessions(main: ExactAccountIdentity): Boolean {
             cookies = DeviceSignOut.onMain { DeviceSignOut.billingCookies(profile) }
-            return DeviceSignOut.endSessions(context, main, DeviceSignOut.onMain { DeviceSignOut.review(main) }, server, cookies)
+            val review = DeviceSignOut.onMain { DeviceSignOut.review(main)?.takeIf { it.profile == profile } }
+            // Recovery and process death can leave us unable to verify a separate web session.
+            val ended = DeviceSignOut.endSessions(context, main, review, server, cookies)
+            return ended && review != null
         }
         override fun departProfile(main: ExactAccountIdentity) = DeviceSignOut.departProfile(context, marker)
         override fun disableReminders(main: ExactAccountIdentity) =

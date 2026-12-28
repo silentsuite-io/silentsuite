@@ -1,4 +1,7 @@
+import { deserializeCalendarEvent } from '@silentsuite/core'
+import { buildCalendarIcs, serializeEvents } from '@/app/lib/export-files'
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -51,6 +54,7 @@ function installCalendarAccount(options: {
   uploads?: ('ok' | 'fail')[]
   batches?: ('ok' | 'offline-before-apply')[]
   holdBatches?: Promise<void>
+  onBatch?: (attempt: number) => void
 }) {
   const uploads = [...(options.uploads ?? [])]
   const batchPlan = [...(options.batches ?? [])]
@@ -60,7 +64,7 @@ function installCalendarAccount(options: {
   const batchCalls: { collectionUid: string; summaries: string[]; outcome: string }[] = []
   let collectionSequence = 0
   let itemSequence = 0
-  const collection = (uid: string, meta: { name: string; color?: string }) => ({ uid, getMeta: () => meta })
+  const collection = (uid: string, meta: { name: string; color?: string }) => ({ uid, accessLevel: 1, getMeta: () => meta })
   const account = {
     getCollectionManager: () => ({
       fetch: async (uid: string) => ({ uid }),
@@ -82,6 +86,7 @@ function installCalendarAccount(options: {
             summaries: items.map(({ content }) => /SUMMARY:(.*)/.exec(content)?.[1]?.trim() ?? ''),
             outcome,
           })
+          options.onBatch?.(batchCalls.length)
           await options.holdBatches
           if (outcome === 'offline-before-apply') throw new TypeError('Failed to fetch')
           stored.set(target.uid, [...(stored.get(target.uid) ?? []), ...items])
@@ -102,29 +107,376 @@ function installCalendarAccount(options: {
   if (useBirthdayMarkerStore.getState().snapshot === null) {
     useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: [] } })
   }
-  return { created, batchCalls, server }
+  return { created, batchCalls, server, stored }
 }
 
-async function dropFiles(files: File[]) {
-  const view = renderWithIntl(<CalendarImport onImportComplete={onImportComplete} />)
+async function dropFiles(files: File[], guided = false) {
+  const view = renderWithIntl(<CalendarImport guided={guided} onImportComplete={onImportComplete} />)
   fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files } })
   return view
 }
 
-const importButton = () => screen.getByRole('button', { name: /^Import (into \d+ calendars|\d+ events)$/ })
+const importButton = () => screen.getByRole('button', { name: /^Import (into \d+ calendars|\d+ events?)$/ })
 
 describe('C3a CalendarImport reports only acknowledged events and retries only the rest', () => {
   beforeEach(() => {
     // Production queue configuration: plaintext create content is refused.
     _setEncryptedQueuePersistenceAvailableForTests(false)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
-    useAuthStore.setState({ canWrite: () => true } as any)
+    useAuthStore.setState({ hostedPlan: null, canWrite: () => true } as any)
     useCalendarStore.setState({ events: [] })
     useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true }], defaultCalendarId: 'cal-work' })
     toastMock.showErrorToast.mockReset()
     onImportComplete.mockReset()
     importReports.mockClear()
     useBirthdayMarkerStore.setState({ snapshot: null })
+  })
+
+  function setupFree(editableCollections = ['home']) {
+    useAuthStore.setState({ hostedPlan: 'free', user: { id: 'owner', email: 'owner@example.test', planId: 'free', isAdmin: false, onboardedAt: null } })
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+      revision: 1, storagePercent: 0, ownedCollections: ['home'], editableCollections, incomingCollections: ['cal-work'],
+    } })
+    onTestFinished(() => { useAuthStore.setState({ user: null }) })
+    onTestFinished(() => { useFreeSelection.setState({ epoch: -1, usage: null }) })
+    useCalendarListStore.setState({ calendars: [
+      { id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 2 },
+      { id: 'home', name: 'Home', color: '#123456', visible: true, accessLevel: 1 },
+    ] })
+    return installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }, { uid: 'home', name: 'Home' }] })
+  }
+
+  it.each(['unknown', 'paused', 'degraded'])('guided blocks imports when the destination is %s', async (reason) => {
+    setupFree(['cal-work'])
+    if (reason === 'degraded') {
+      setupFree()
+      useAuthStore.setState({ subscriptionStatus: 'billing_unavailable' })
+      onTestFinished(() => { useAuthStore.setState({ subscriptionStatus: null }) })
+    }
+    if (reason === 'unknown') useAuthStore.setState({ hostedPlan: null })
+    renderWithIntl(<CalendarImport guided onImportComplete={onImportComplete} />)
+    expect(await screen.findByText(/Sync your account/)).toBeInTheDocument()
+    expect(screen.queryByText('Create new')).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+  })
+
+  it('guided Free merges files into the existing writable calendar by default', async () => {
+    const account = setupFree(['home', 'cal-work'])
+    await dropFiles([ics('A', ['First']), ics('B', ['Second'])], true)
+    await screen.findByText(/2 events found/)
+    expect(screen.getByRole('radio', { name: 'All into one calendar' })).toBeChecked()
+    expect(screen.queryByText('Create new')).toBeNull()
+    fireEvent.click(importButton())
+    await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(2))
+    expect(account.created).toEqual([])
+    expect(account.batchCalls).toEqual([{ collectionUid: 'home', summaries: ['First', 'Second'], outcome: 'ok' }])
+  })
+
+  it('guided rechecks a single destination after a duplicate decision', async () => {
+    const account = setupFree()
+    const files = [ics('A', ['First'])]
+    const view = await dropFiles(files, true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText('Add copies')
+    act(() => useFreeSelection.setState({ usage: null }))
+    expect(screen.queryByText('Add copies')).toBeNull()
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided discards the preview if the plan changes in either direction', async () => {
+    setupFree()
+    const files = [ics('A', ['First']), ics('B', ['Second'])]
+    const view = await dropFiles(files, true)
+    await screen.findByText('Only one')
+    act(() => useAuthStore.setState({ hostedPlan: 'premium' }))
+    expect(screen.queryByText(/events found/)).toBeNull()
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files } })
+    await screen.findByText('Create a calendar for each source')
+    act(() => useAuthStore.setState({ hostedPlan: 'free', user: { id: 'owner', email: 'owner@example.test', planId: 'free', isAdmin: false, onboardedAt: null } }))
+    expect(screen.queryByText(/events found/)).toBeNull()
+  })
+
+  it.each(['pause', 'owner', 'retry', 'admin'])('guided rechecks before every batch and retry on %s change', async (reason) => {
+    setupFree()
+    if (reason === 'admin') useAuthStore.setState({ hostedPlan: 'premium' })
+    const account = installCalendarAccount({
+      existing: [{ uid: 'home', name: 'Home' }],
+      onBatch: attempt => {
+        if (attempt !== 1) return
+        if (reason === 'owner') {
+          useAuthStore.setState({ user: null })
+        } else if (reason === 'admin') {
+          useCalendarListStore.setState({ calendars: [{ id: 'home', name: 'Home', color: '#123456', visible: true, accessLevel: 2 }] })
+        } else {
+          useFreeSelection.setState({ usage: null })
+          if (reason === 'retry') throw new Error('Try again')
+        }
+      },
+    })
+    await dropFiles([ics('A', Array.from({ length: 21 }, (_, i) => String(i)))], true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 21 events' }))
+    await waitFor(() => expect(importReports).toHaveBeenCalled(), { timeout: 3500 })
+    expect(account.batchCalls).toHaveLength(1)
+    expect(useCalendarStore.getState().events).toHaveLength(reason === 'retry' ? 0 : 20)
+    expect(onImportComplete).not.toHaveBeenCalled()
+  })
+
+  it('guided does not advance the guide after dismissal during a save', async () => {
+    setupFree()
+    let finish!: () => void
+    const holdBatches = new Promise<void>(resolve => { finish = resolve })
+    const account = installCalendarAccount({ existing: [{ uid: 'home', name: 'Home' }], holdBatches })
+    const view = await dropFiles([ics('A', ['First'])], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await waitFor(() => expect(account.batchCalls).toHaveLength(1))
+    view.unmount()
+    await act(async () => { finish() })
+    expect(useCalendarStore.getState().events).toHaveLength(1)
+    expect(onImportComplete).not.toHaveBeenCalled()
+  })
+
+  it.each(['Premium', 'legacy', 'self-hosted'])('guided %s keeps separate creation and never defaults to a shared calendar', async (plan) => {
+    const account = setupFree()
+    if (plan === 'Premium') useAuthStore.setState({ hostedPlan: 'premium' })
+    else if (plan === 'legacy') {
+      useAuthStore.setState({ hostedPlan: null, legacyPlanConfirmed: true })
+      onTestFinished(() => { useAuthStore.setState({ legacyPlanConfirmed: false }) })
+    }
+    else {
+      useAuthStore.setState({ hostedPlan: null, user: { id: 'self-hosted', email: 'owner@example.test', planId: 'self-hosted', isAdmin: true, onboardedAt: null } })
+      onTestFinished(() => { useAuthStore.setState({ user: null }) })
+    }
+    await dropFiles([ics('A', ['First']), ics('B', ['Second'])], true)
+    await screen.findByText(/2 events found/)
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(importButton()).toHaveTextContent('Import into 2 calendars')
+    fireEvent.click(screen.getByText('Import all into one calendar'))
+    expect(screen.queryByText('Work')).toBeNull()
+    expect(screen.getByText('Home')).toBeInTheDocument()
+    fireEvent.click(importButton())
+    await screen.findByText('2 events imported')
+    expect(account.batchCalls.map(batch => batch.collectionUid)).toEqual(['home'])
+  })
+
+  const seriesFile = (name: string, minutes: number, extra: string[] = []) => new File([[
+    'BEGIN:VCALENDAR', 'VERSION:2.0',
+    'BEGIN:VEVENT', 'UID:same', ...extra, 'SUMMARY:Meeting', 'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z',
+    'RRULE:FREQ=DAILY;COUNT=3', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Meeting',
+    'TRIGGER:-PT' + minutes + 'M', 'END:VALARM', 'END:VEVENT',
+    'BEGIN:VEVENT', 'UID:same', 'RECURRENCE-ID:20260602T090000Z', 'SUMMARY:Moved', 'DTSTART:20260602T120000Z', 'DTEND:20260602T130000Z', 'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n')], name + '.ics', { type: 'text/calendar' })
+
+  it('guided treats two same-named exports in a new selection as separate sources', async () => {
+    const account = setupFree()
+    const files = [seriesFile('calendar', 15), seriesFile('calendar', 30)]
+    const { container } = await dropFiles(files, true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+    await screen.findByText('2 events imported')
+    expect(new Set(useCalendarStore.getState().events.map(event => event.uid)).size).toBe(2)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [files[1]!] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await screen.findByText(/Each event needs one matching original/)
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided keeps different alerts in equally named files, even when one was imported before', async () => {
+    const account = setupFree()
+    const files = [seriesFile('calendar', 15), seriesFile('calendar', 30)]
+    const { container } = await dropFiles([files[0]!], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    const again = async () => {
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      fireEvent.click(await screen.findByText('Continue'))
+    }
+    await again()
+    await screen.findByText(/^1 events? imported$/)
+    expect(new Set(useCalendarStore.getState().events.map(event => JSON.stringify(event.alarms))).size).toBe(2)
+    files.reverse()
+    await again()
+    await screen.findByText('2 already imported events were skipped.')
+    expect(account.batchCalls).toHaveLength(2)
+  })
+
+  it('guided compares the phone-visible series without export metadata in either direction', async () => {
+    setupFree()
+    const phone = seriesFile('Phone', 15)
+    const web = seriesFile('Export', 15, ['SEQUENCE:2', 'X-GOOGLE-EXAMPLE:value', 'ATTENDEE:mailto:owner@example.test'])
+    for (const [first, next] of [[phone, web], [web, phone]] as const) {
+      const current = installCalendarAccount({ existing: [{ uid: 'home', name: 'Home' }] })
+      useCalendarStore.setState({ events: [] })
+      const view = await dropFiles([first], true)
+      fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+      await screen.findByText(/^1 events? imported$/)
+      fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [next] } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+      fireEvent.click(await screen.findByText('Continue'))
+      await screen.findByText(/already imported event was skipped/)
+      expect(current.batchCalls).toHaveLength(1)
+      view.unmount()
+    }
+  })
+
+  it('guided keeps an available UID for the ordinary picker and only stores a hashed source', async () => {
+    const account = setupFree()
+    const file = seriesFile('Private name', 15)
+    const view = await dropFiles([file], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    const event = useCalendarStore.getState().events[0]!
+    expect(event.uid).toBe('same')
+    expect(event.unknownProperties?.[0]).toMatch(/^X-SILENTSUITE-IMPORT-FILE:[a-f0-9]{64}$/)
+    expect(event.unknownProperties?.join('')).not.toContain('Private name')
+    view.unmount()
+    useCalendarListStore.setState({ defaultCalendarId: 'home' })
+    await dropFiles([file])
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    fireEvent.click(await screen.findByText('Continue'))
+    await screen.findByText(/already imported event was skipped/)
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided skips and updates a changed alarm from the same file', async () => {
+    const account = setupFree()
+    const { container } = await dropFiles([seriesFile('A', 15)], true)
+    const start = async () => {
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [seriesFile('A', 30)] } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    }
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    const updateItem = vi.fn().mockResolvedValue('remote')
+    useEtebaseStore.setState({ updateItem })
+    await start()
+    await screen.findByText(/1 matching event has different details/)
+    fireEvent.click(await screen.findByText('Continue'))
+    await screen.findByText(/already imported event was skipped/)
+    expect(updateItem).not.toHaveBeenCalled()
+    await start()
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await screen.findByText(/^1 events? imported$/)
+    expect(updateItem.mock.calls[0]![2]).toContain('TRIGGER:-PT30M')
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided recognises a renamed identical export without authorising Update', async () => {
+    const account = setupFree()
+    const { container } = await dropFiles([seriesFile('A', 15)], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [seriesFile('New', 15)] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await screen.findByText(/Each event needs one matching original/)
+    expect(account.batchCalls).toHaveLength(1)
+  })
+
+  it.each(['A', 'B', 'legacy'])('guided imports %s alone before both, without losing either alarm', async (first) => {
+    const account = setupFree()
+    const a = seriesFile('A', 15)
+    const b = seriesFile('B', 30)
+    const legacy = first === 'legacy'
+    if (legacy) useCalendarListStore.setState({ defaultCalendarId: 'home' })
+    const view = await dropFiles([first === 'A' ? a : b], !legacy)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    await screen.findByText(/^1 events? imported$/)
+    view.unmount()
+    const original = useCalendarStore.getState().events[0]!
+    const updateItem = vi.fn().mockResolvedValue('remote')
+    useEtebaseStore.setState({ updateItem })
+    await dropFiles(first === 'A' ? [b, a] : [a, b], true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    if (legacy) {
+      await screen.findByText(/Each event needs one matching original/)
+      expect(updateItem).not.toHaveBeenCalled()
+      fireEvent.click(importButton())
+      fireEvent.click(await screen.findByText('Continue'))
+    } else {
+      await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+      expect(updateItem.mock.calls[0]![1]).toBe(original.id)
+      expect(updateItem.mock.calls[0]![2]).toContain(first === 'A' ? 'TRIGGER:-PT15M' : 'TRIGGER:-PT30M')
+    }
+    await waitFor(() => expect(account.batchCalls).toHaveLength(2))
+    expect(account.batchCalls.map(batch => batch.summaries.length)).toEqual([1, 1])
+    expect(new Set(useCalendarStore.getState().events.map(event => JSON.stringify(event.alarms))).size).toBe(2)
+  })
+
+  it('guided assigns the plain UID independently of file order and updates only the qualified source', async () => {
+    const run = async (files: File[]) => {
+      const account = setupFree()
+      useCalendarStore.setState({ events: [] })
+      const view = await dropFiles(files, true)
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      const events = useCalendarStore.getState().events
+      return { account, view, plain: events.find(event => event.uid === 'same')!, qualified: events.find(event => event.uid !== 'same')! }
+    }
+    const a = seriesFile('A', 15)
+    const b = seriesFile('B', 30)
+    const first = await run([b, a])
+    first.view.unmount()
+    const second = await run([a, b])
+    expect(first.plain.alarms).toEqual(second.plain.alarms)
+    expect(first.qualified.uid).toBe(second.qualified.uid)
+    const updateItem = vi.fn().mockResolvedValue('remote')
+    useEtebaseStore.setState({ updateItem })
+    const changed = seriesFile(second.qualified === useCalendarStore.getState().events[0] ? 'A' : 'B', 45)
+    fireEvent.change(second.view.container.querySelector('input[type="file"]')!, { target: { files: [changed] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    fireEvent.click(await screen.findByText('Update'))
+    fireEvent.click(screen.getByText('Update and import'))
+    await screen.findByText(/^1 events? imported$/)
+    expect(updateItem.mock.calls[0]![1]).toBe(second.qualified.id)
+    expect(updateItem.mock.calls[0]![2]).toContain('TRIGGER:-PT45M')
+    expect(second.account.batchCalls).toHaveLength(1)
+  })
+
+  it('guided retries a subset after the first batch was saved, even with no local cache', async () => {
+    setupFree()
+    const account = installCalendarAccount({ existing: [{ uid: 'home', name: 'Home' }], batches: ['ok', 'offline-before-apply'] })
+    const b = seriesFile('B', 30)
+    const first = await dropFiles([b, ics('Other', Array.from({ length: 19 }, (_, i) => String(i))), seriesFile('A', 15)], true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 21 events' }))
+    await screen.findByText(/Imported 20 of 21 events/)
+    first.unmount()
+    useCalendarStore.setState({ events: [] })
+    await dropFiles([b], true)
+    fireEvent.click(await screen.findByRole('button', { name: /^Import 1 events?$/ }))
+    fireEvent.click(await screen.findByText('Continue'))
+    await screen.findByText(/already imported event was skipped/)
+    expect(account.batchCalls).toHaveLength(2)
+  })
+
+  it('guided Free preserves conflicting series, deduplicates identical ones and survives reversed file order', async () => {
+    const account = setupFree()
+    const files = [seriesFile('Z', 15), seriesFile('A', 30), seriesFile('B', 30)]
+    const { container } = await dropFiles(files, true)
+    await screen.findByText(/events found/)
+    fireEvent.click(importButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('2 events imported')
+    const events = useCalendarStore.getState().events
+    expect(new Set(events.map(event => event.uid)).size).toBe(2)
+    expect(new Set(events.map(event => JSON.stringify(event.alarms))).size).toBe(2)
+    for (const event of events) expect(event.overrides?.[0]).toContain('UID:' + event.uid)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: files.reverse() } })
+    await screen.findByText(/events found/)
+    fireEvent.click(importButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('3 already imported events were skipped.')
+    expect(account.batchCalls).toHaveLength(1)
   })
 
   describe('#738 never imports into a managed Birthdays calendar', () => {
@@ -250,6 +602,81 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       'BEGIN:VEVENT', 'SUMMARY:No UID', 'DTSTART:20260801T090000Z', 'DTEND:20260801T100000Z', 'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n')], 'same.ics', { type: 'text/calendar' })
+
+    function exportCopies(stamp: string, extraCopy = false) {
+      const series = (label: string, hour: string, edit = label) => deserializeCalendarEvent(buildCalendarIcs([
+        'BEGIN:VEVENT', 'UID:series', 'DTSTAMP:' + stamp, 'SUMMARY:' + label, 'DTSTART:20260601T' + hour + '0000Z',
+        'CREATED:20260401T000000Z', 'LAST-MODIFIED:20260401T000000Z', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:series', 'DTSTAMP:' + stamp, 'RECURRENCE-ID:20260602T' + hour + '0000Z',
+        'SUMMARY:Moved ' + edit, 'DTSTART:20260602T120000Z',
+        'BEGIN:VALARM', 'UID:alarm-' + label, 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
+      ]))
+      const events = [series('A', '09'), series('B', '14')]
+      // The third copy differs from the second only in the changed occurrence.
+      if (extraCopy) events.push(series('B', '14', 'C'))
+      const { vcomponents, skipped } = serializeEvents(events)
+      expect(skipped).toBe(0)
+      return buildCalendarIcs(vcomponents)
+    }
+
+    it('reports both copies in preview when a writer puts their changes together at the end', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const blocks = exportCopies('20260501T000000Z').match(/BEGIN:VEVENT[^]*?END:VEVENT/g)!
+      const text = buildCalendarIcs([blocks[0]!, blocks[2]!, blocks[1]!, blocks[3]!])
+      await dropFiles([new File([text], 'copies.ics')])
+      expect(await screen.findAllByText(/invalid calendar data/)).toHaveLength(2)
+      expect(account.batchCalls).toHaveLength(0)
+    })
+
+    it.each([false, true])('reloads each moved date with its own series and alarm (guided %s)', async guided => {
+      const account = guided ? setupFree() : installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const three = exportCopies('20260501T000000Z', true)
+      await dropFiles([new File([three], 'copies.ics')], guided)
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 3 events' }))
+      await screen.findByText('3 events imported')
+      const copies = account.stored.get(guided ? 'home' : 'cal-work')!.map(item => deserializeCalendarEvent(item.content))
+      expect(copies.map(copy => copy.uid)).toEqual(['series', expect.stringMatching(/^import-/), expect.stringMatching(/^import-/)])
+      expect(copies[1]!.uid).not.toBe(copies[2]!.uid)
+      for (const [index, label] of ['A', 'B', 'C'].entries()) {
+        const copy = copies[index]!
+        expect(copy.overrides).toHaveLength(1)
+        expect(copy.overrides![0]).toEqual(expect.arrayContaining([
+          'UID:' + copy.uid, 'SUMMARY:Moved ' + label, 'UID:alarm-' + (index ? 'B' : 'A'), 'DTSTAMP:20260501T000000Z',
+        ]))
+      }
+    })
+
+    it.each(['RDATE:20260605T090000Z', 'SUMMARY:Single'])('skips timestamp-only changes for repeated UIDs with %s', async property => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const file = (stamp: string) => new File([buildCalendarIcs(['09', '14'].flatMap(hour => [
+        'BEGIN:VEVENT', 'UID:same', 'DTSTAMP:' + stamp, 'DTSTART:20260601T' + hour + '0000Z', property, 'END:VEVENT',
+      ]))], 'copies.ics')
+      const { container } = await dropFiles([file('20260501T000000Z')])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file('20260502T000000Z')] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      fireEvent.click(await screen.findByText('Continue'))
+      await screen.findByText('2 already imported events were skipped.')
+      expect(account.batchCalls).toHaveLength(1)
+    })
+
+    it.each([false, true])('skips repeated copies when only export timestamps change (guided %s)', async guided => {
+      const account = guided ? setupFree() : installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const first = exportCopies('20260501T000000Z')
+      expect(exportCopies('20260501T000000Z')).toBe(first)
+      const next = exportCopies('20260502T000000Z')
+      expect(first.match(/^DTSTAMP:/gm)).toHaveLength(4)
+      expect(next).toBe(first.replaceAll('20260501T000000Z', '20260502T000000Z'))
+      const { container } = await dropFiles([new File([first], 'copies.ics')], guided)
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([next], 'copies.ics')] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      fireEvent.click(await screen.findByText('Continue'))
+      await screen.findByText('2 already imported events were skipped.')
+      expect(account.batchCalls).toHaveLength(1)
+    })
 
     it('skips the events the calendar already has, a series counting once', async () => {
       const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })

@@ -443,3 +443,11 @@ describe('what a saved change sends', () => {
     expect(isGuestVisiblePatch({ alarms: [], categories: [] })).toBe(false);
   });
 });
+
+it('bounds generated zone transitions around the start even with distant exceptions', () => {
+  const series = event({ timezone: 'Europe/Berlin', recurrenceRule: 'FREQ=WEEKLY',
+    exceptions: [new Date('2000-01-01T09:00:00Z'), new Date('2060-01-01T09:00:00Z')] });
+  const ics = buildInvitationIcs({ method: 'REQUEST', event: series, organizer: ORGANIZER, guest: 'a@example.com', sequence: 1, stamp: STAMP, includeDescription: false });
+  expect(ics).toContain('DTSTART:20270328T020000');
+  expect(ics.match(/BEGIN:DAYLIGHT/g)!.length).toBeLessThanOrEqual(21);
+});

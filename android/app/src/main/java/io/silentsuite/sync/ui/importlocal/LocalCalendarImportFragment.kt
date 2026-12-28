@@ -271,7 +271,7 @@ class LocalCalendarImportFragment : ListFragment() {
                 }
                 // Read the source again through this client; the picker's client is already released.
                 val source = AndroidCalendar.findByID(fromCalendar.account, provider, LocalCalendar.Factory, fromCalendar.id)
-                return DeviceImporter.copyCalendar(source, localCalendar,
+                return DeviceImporter.copyCalendar(GuideEvent.installation(applicationContext), source, localCalendar,
                     stillCurrent = current,
                     choose = {
                         val choice = chooseDuplicates()

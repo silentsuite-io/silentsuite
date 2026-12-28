@@ -1,12 +1,45 @@
-import { itemKey } from '@silentsuite/core/utils/ical-parser'
+import { itemKey, type VEvent } from '@silentsuite/core/utils/ical-parser'
 
-type Identified = Parameters<typeof itemKey>[0]
+type Identified = Parameters<typeof itemKey>[0] & { overrides?: string[][] }
 
 const UNSAFE_UID = /[\u0000-\u001f\u007f]/
 
-async function sha256Hex(text: string): Promise<string> {
+export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// Overrides retain nested components such as alarms with their own UIDs.
+function mapOverride(block: string[], property: RegExp, replacement: string | null): string[] {
+  let depth = 0
+  return block.flatMap(line => {
+    if (/^BEGIN:/i.test(line)) depth++
+    else if (/^END:/i.test(line)) depth--
+    else if (depth === 1 && property.test(line)) return replacement === null ? [] : [replacement]
+    return [line]
+  })
+}
+
+// A writer can refresh DTSTAMP on every export. Ignore it only for identifying
+// repeated UIDs, keeping the original timestamps on the saved event.
+export function calendarImportIdentity(event: VEvent): string {
+  if (event.detachedSource) return event.detachedSource
+  if (!event.uid || UNSAFE_UID.test(event.uid)) return JSON.stringify(event)
+  const stamp = /^DTSTAMP[;:]/i
+  const properties = event.unknownProperties?.filter(line => !stamp.test(line))
+  return JSON.stringify({
+    ...event,
+    unknownProperties: properties?.length ? properties : undefined,
+    overrides: event.overrides?.map(block => mapOverride(block, stamp, null)),
+  })
+}
+
+// Provider reads assign fresh UIDs. The serializer drops changed dates whose
+// UID no longer matches the master, so always change them together.
+export function withSeriesUid<T extends Identified>(event: T, uid: string): T {
+  if (event.uid === uid) return { ...event }
+  return { ...event, uid, overrides: event.overrides?.map(block =>
+    mapOverride(block, /^UID[;:]/i, 'UID:' + uid)) }
 }
 
 /**
@@ -30,7 +63,7 @@ export async function assignImportUids<T extends Identified>(items: { item: T; t
       assigned.add(uid)
     }
     assigned.add(itemKey({ ...item, uid }))
-    result.push({ ...item, uid })
+    result.push(withSeriesUid(item, uid))
   }
   return result
 }

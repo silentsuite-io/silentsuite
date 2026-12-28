@@ -19,6 +19,7 @@ from etebase_server.outbound_caldav.models import DavReceipt, Reservation
 
 from . import access, config, control, keys, provider
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
+from .transport import NonPublicAddress
 
 LEASE = timedelta(seconds=60)
 DRAIN = timedelta(seconds=60)
@@ -168,6 +169,7 @@ def _save(row, data):
 def _discover(ticket):
     with locked(ticket) as row:
         data = keys.unseal(row)
+    reason = "empty"
     try:
         candidates = provider.discover(data["input"], guard=lambda: guard(ticket))
         if (not 0 < len(candidates) <= 64
@@ -175,11 +177,16 @@ def _discover(ticket):
                 or len({c["candidateId"] for c in candidates}) != len(candidates)
                 or any("read" not in c["rights"] for c in candidates)):
             candidates = []
-    except provider.ProviderError:
+    except provider.ProviderError as error:
+        # Keep a closed set of reasons, never provider text or the failed login.
+        reason = {"unauthorized": "login", "unsupported": "unsupported",
+                  "not_found": "address"}.get(error.code, "unavailable")
+        if isinstance(error, NonPublicAddress):
+            reason = "private"
         candidates = []
     with locked(ticket) as row:
         row.state = "ready" if candidates else "failed"
-        _save(row, {**data, "candidates": candidates} if candidates else {"candidates": []})
+        _save(row, {**data, "candidates": candidates} if candidates else {"candidates": [], "reason": reason})
         _lease(ticket).delete()
 
 
@@ -194,11 +201,24 @@ def _live(source):
     return members
 
 
+def _pending_targets(source):
+    # An unresolved write can outlive the live row for its exact target.
+    for op in Operation.objects.filter(source=source, phase__in=("dispatched", "unknown")).iterator(chunk_size=32):
+        op.source = source
+        yield keys.unseal(op)["intent"]["href"], op
+
+
 def _put(source, row, data, now):
     row.version = uuid4()
     row.revision = source.revision
     row.removed_at = now if data is None else None
     _save(row, data or {})
+
+
+def _suspend(source, profile, now):
+    source.state = "uncertain"
+    source.state_changed_at = now
+    profile.pop("token", None)
 
 
 def _publish(source, profile, snapshot, now):
@@ -211,12 +231,21 @@ def _publish(source, profile, snapshot, now):
             or any("read" not in item["rights"] for item in entries)):
         raise provider.ProviderError("uncertain")
     old = _live(source)
+    partial = "overflow" in snapshot
+    if partial and old.keys() - {item["href"] for item in entries} != set(snapshot.get("removed", ())):
+        raise provider.ProviderError("uncertain")
     # A full poll may see an uncertain create before the dedicated read-back succeeds.
     # Bind that href once so subsequent edits and retries refer to the same target.
     pending_creates = {}
-    for operation in Operation.objects.filter(source=source, phase="unknown", resource_id=None):
-        operation.source = source
-        pending_creates[keys.unseal(operation)["intent"]["href"]] = operation
+    spellings = {}
+    for href in old:
+        provider.check_spelling(spellings, href)
+    for href, operation in _pending_targets(source):
+        provider.check_spelling(spellings, href)
+        if operation.phase == "unknown" and operation.resource_id is None:
+            pending_creates[href] = operation
+    for data in entries:
+        provider.check_spelling(spellings, data["href"])
     changed_rights = candidate["rights"] != profile["candidate"]["rights"]
     source.revision += 1
     for data in entries:
@@ -224,11 +253,19 @@ def _publish(source, profile, snapshot, now):
         row = previous[0] if previous else Resource(source=source)
         if previous is None or changed_rights or previous[1] != data:
             _put(source, row, data, now)
+        # Bind the row even on a partial poll. After reauthorization the
+        # read-back may run before another poll and must reuse this row.
         if operation := pending_creates.get(data["href"]):
             operation.resource_id = row.pk
             operation.save(update_fields=["resource_id"])
     for row, _ in old.values():
         _put(source, row, None, now)
+    if partial:
+        _suspend(source, profile, now)
+        profile.update(candidate=candidate, partialEpoch=source.epoch, overflow=snapshot["overflow"], pollFirst=True)
+        return
+    profile.pop("partialEpoch", None)
+    profile.pop("overflow", None)
     profile.update(candidate=candidate, token=snapshot["token"], tokenEpoch=source.epoch)
     source.last_success = now
     if source.state != "active":
@@ -245,13 +282,19 @@ def _next(source, profile, delay):
 def _retry(source, profile, error):
     failures = min(profile.get("failures", 0) + 1, 8)
     profile["failures"] = failures
+    if source.state == "initializing":
+        profile["syncFailure"] = {
+            "epoch": source.epoch,
+            "reason": "unsupported" if error.code == "unsupported" else "retry",
+        }
     if error.code != "transient":
         profile.pop("stage", None)
+        profile.pop("partialStage", None)
     if error.code == "uncertain":
         # Provider membership is in doubt. Never infer removals from a partial response.
-        source.state = "uncertain"
-        source.state_changed_at = timezone.now()
-        profile.pop("token", None)
+        _suspend(source, profile, timezone.now())
+        if isinstance(error, provider.ReadLimit):
+            profile.update(overflow=error.overflow, pollFirst=True)
     delay = max(error.retry_after or 0, min(3600, 30 * 2 ** (failures - 1)))
     # An owner operation can wake the job early. It cannot bypass provider backoff.
     if error.retry_after:
@@ -264,8 +307,16 @@ def _continuing(stage, ticket):
             and bool(stage.get("startedAt")))
 
 
-def _poll(ticket, profile, previous):
+def _checkpoint(profile, ticket, started_at, stage):
+    # Older workers must never resume a partial import as a complete poll.
+    key = "partialStage" if "overflow" in stage else "stage"
+    profile[key] = {"epoch": ticket.epoch, "revision": ticket.revision,
+                    "startedAt": started_at.isoformat(), "data": stage}
+
+
+def _poll(ticket, profile, previous, intent_hrefs):
     progress = profile.pop("stage", None)
+    progress = profile.pop("partialStage", progress)
     stage = None
     # A paginated poll must predate a write if its first page predates the write.
     # Older checkpoints have no timestamp and cannot prove that ordering.
@@ -283,20 +334,28 @@ def _poll(ticket, profile, previous):
         # sharing only immutable member records with the last completed step.
         cursor = {k: v.copy() if isinstance(v, (list, dict)) else v for k, v in stage.items()} if stage else None
         try:
-            result = provider.snapshot(profile, previous, cursor, guard=lambda: guard(ticket))
+            result = provider.snapshot(
+                dict(profile, intentHrefs=intent_hrefs), previous, cursor, guard=lambda: guard(ticket),
+            )
         except provider.ProviderError as error:
             if error.code != "transient" or not stage:
                 raise
             with locked(ticket) as source:
-                profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": stage}
+                _checkpoint(profile, ticket, started_at, stage)
                 return _retry(source, profile, error)
+        if "overflow" in result and (not stage or "overflow" not in stage):
+            # Fence sharing before the next provider exchange.
+            break
         if result["done"] or not result.get("pending") or time.monotonic() >= until:
             break
         stage, previous = result, []
     with locked(ticket) as source:
+        profile.pop("syncFailure", None)
         if result["done"]:
             now = timezone.now()
             _publish(source, profile, result, now)
+            if "overflow" in result:
+                return _next(source, profile, 270 + secrets.randbelow(61))
             profile.pop("failures", None)
             profile.pop("pollFirst", None)
             due = _next(source, profile, 270 + secrets.randbelow(61))
@@ -305,9 +364,10 @@ def _poll(ticket, profile, previous):
             if Operation.objects.filter(source=source, phase="queued").exists():
                 due = timezone.now()
         else:
-            profile["stage"] = {
-                "epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": result,
-            }
+            if "overflow" in result:
+                _suspend(source, profile, timezone.now())
+                profile.update(overflow=result["overflow"], pollFirst=True)
+            _checkpoint(profile, ticket, started_at, result)
             due = _next(source, profile, 0)
     return due
 
@@ -372,8 +432,14 @@ def _dispatch(ticket, profile, operation, data, base):
         _check(op.phase == "queued" and _base(source, profile, op, proposal) == base)
         _authorize(source, op, data)
         _check(intent["action"] == proposal["action"])
+        current = _live(source)
+        spellings = {}
+        for href in current:
+            provider.check_spelling(spellings, href)
+        for href, _ in _pending_targets(source):
+            provider.check_spelling(spellings, href)
+        provider.check_spelling(spellings, intent["href"])
         if intent["ics"] is not None:
-            current = _live(source)
             size = sum(len(item["ics"].encode()) for _, item in current.values())
             replaced = len(base["ics"].encode()) if base else 0
             if size - replaced + len(intent["ics"].encode()) > 32 << 20:
@@ -422,6 +488,11 @@ def _reconcile(ticket, profile, operation, data):
         else:
             row = Resource(source=source)
             op.resource_id = row.pk
+        # A partial poll can fill every slot while a write is unresolved.
+        # Let the next listing free space before adding a new or restored row.
+        if (result is not None and (not operation.resource_id or row.removed_at)
+                and Resource.objects.filter(source=source, removed_at=None).count() >= provider._MAX_MEMBERS):
+            raise provider.ReadLimit()
         source.revision += 1
         if not operation.resource_id or row.removed_at or keys.unseal(row) != result:
             _put(source, row, result, now)
@@ -470,11 +541,12 @@ def _step(ticket):
                     return timezone.now()
         else:
             # Once the provider has built its pending list it no longer reads previous members.
-            stage = profile.get("stage", {})
+            stage = profile.get("partialStage") or profile.get("stage", {})
             continuing = _continuing(stage, ticket) and "pending" in stage["data"]
             previous = [] if continuing else [entry for _, entry in _live(source).values()]
+            intent_hrefs = [] if continuing else [href for href, _ in _pending_targets(source)]
     if not op:
-        return _poll(ticket, profile, previous)
+        return _poll(ticket, profile, previous, intent_hrefs)
     if op.phase == "queued":
         try:
             _dispatch(ticket, profile, op, data, base)

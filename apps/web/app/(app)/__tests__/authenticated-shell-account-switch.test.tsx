@@ -6,6 +6,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 
 const fixture = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/calendar/' }))
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')

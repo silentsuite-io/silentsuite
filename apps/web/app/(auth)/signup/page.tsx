@@ -2952,7 +2952,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     }
     // Finalize authentication — only NOW does the user become authenticated.
     try {
-      completeSignup()
+      completeSignup(!returnTo)
     } catch (error) {
       if (!freeSignup) throw error
       setProvisionError('We couldn’t finish signing you in. Retry with the same account.')

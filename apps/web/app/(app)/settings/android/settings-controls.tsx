@@ -1,21 +1,23 @@
 'use client'
 
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
-import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
+import { AndroidImportGuide } from './android-import-guide'
+import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
   AndroidSettingsError,
@@ -60,6 +62,10 @@ async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnap
 export function AndroidSettingsControls({ topic, plan }: {
   topic: Exclude<AndroidSettingsTopic, 'calendar' | 'date-time'> | 'account' | 'experimental'; plan?: string
 }) {
+  const system = useTranslations('SystemSync')
+  const shared = useTranslations('SharedSync')
+  const locale = useLocale()
+  const syncStatus = useSyncStore(state => state.syncStatus)
   const experimental = topic === 'experimental'
   const appearance = topic === 'appearance'
   const extras = topic === 'extras'
@@ -80,6 +86,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const tBirthdays = useTranslations('SettingsExperimental.BirthdaysContacts')
+  const [guide, setGuide] = useState<{ client: AndroidSettingsClient; autoStart: boolean } | null>(null)
   const clientRef = useRef<AndroidSettingsClient | null>(null)
   const changing = useRef(false)
   const readSequence = useRef(0)
@@ -146,6 +153,10 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (currentRead() && !changing.current) {
           setLoading(false)
           if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
+          if (topic === 'transfers' && next.account.useWebHome) {
+            const autoStart = takeGuideOffer(epoch)
+            setGuide(previous => previous?.client === client && !autoStart ? previous : { client, autoStart })
+          }
           setSnapshot(next)
         }
       } catch {
@@ -156,20 +167,21 @@ export function AndroidSettingsControls({ topic, plan }: {
       }
     }
     void refresh()
+    if (topic === 'sync') window.addEventListener('systemsyncchange', refresh)
     window.addEventListener('focus', refresh)
     return () => {
       clientRef.current = null
       pendingRefresh.current = null
+      window.removeEventListener('systemsyncchange', refresh)
       window.removeEventListener('focus', refresh)
       client.close()
     }
-  }, [appearance, extras])
+  }, [appearance, extras, topic])
 
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
     if (!client || !snapshot || changing.current) return
     if (command.operation === 'setBirthdaysEnabled' && (free || birthdays?.enabled == null || birthdays.blockedBy !== null)) return
-    if (command.operation === 'setConnectedCalendarsEnabled' && !command.args.enabled) publishAndroidCalendars()
     changing.current = true
     readSequence.current++
     setBusy(true)
@@ -186,6 +198,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
+      if (command.operation === 'syncAll') useSyncStore.getState().simulateSyncCycle()
       if (command.operation === 'readTransfers') {
         const page = await client.request(command)
         if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
@@ -236,7 +249,6 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
-        if (command.operation === 'setConnectedCalendarsEnabled' && stillCurrent()) window.dispatchEvent(new Event('focus'))
       }
     } catch (failure) {
       if (!stillCurrent()) return
@@ -315,9 +327,16 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   function syncRows() {
     const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
+    const calendar = account?.integrations.calendar
+    const connectedCopies = <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
+      checked={account?.connectedCalendarsEnabled}
+      disabled={account?.connectedCalendarsEnabled === undefined || (!account.connectedCalendarsEnabled &&
+        (repairs?.unreadable || calendar?.mode === 'webOnly' || calendar?.availability !== 'ready'))}
+      onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
     if (repairs?.unreadable) return (
       <Group>
         <NoticeRow action={<TextButton onClick={open({ operation: 'resetSyncModes', args: {} })}>{t('resetModes')}</TextButton>}>{t('unreadable')}</NoticeRow>
+        {account?.connectedCalendarsEnabled && connectedCopies}
       </Group>
     )
     const modeLabels = { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
@@ -340,14 +359,28 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           {integrationTypes.map(type => {
             const current = account?.integrations[type]
+            const status = current?.status
             const onAndroid = !!current && current.mode !== 'webOnly'
             return (
               <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined}>
-                <ChoiceRow label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
+                <ChoiceRow title={t('useWhere', { type: integrationLabels[type] })} label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
                   value={current?.mode} placeholder={placeholder}
                   // Existing dual-mode selections must always show their real saved value.
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                {type === 'calendar' && connectedCopies}
+                {onAndroid && status && current.availability === 'ready' && (
+                  <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
+                    {system(`status.${status.label}`)}
+                    {status.lastSuccessAt && <span className="block">{system('lastSuccess', {
+                      time: new Date(status.lastSuccessAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+                    })}</span>}
+                  </p>
+                )}
+                {/* Native collection reads and creation are scoped to each type's own route. */}
+                {current?.mode === 'androidOnly' && (
+                  <Row label={system(`collections.${type}`)} href={`/${type}/`} />
+                )}
                 {type === 'tasks' && missingTaskApp ? (
                   <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
                     {repairs?.taskReminder ? t('taskAppNeeded') : t('unavailable')}
@@ -367,7 +400,8 @@ export function AndroidSettingsControls({ topic, plan }: {
             onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
           <SwitchRow label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
-          <Row label={t('syncOverview')} onClick={open({ operation: 'openSyncOverview', args: {} })} />
+          <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
+            onClick={open({ operation: 'syncAll', args: {} })} />
         </Group>
         <Group>
           <SwitchRow label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
@@ -579,12 +613,6 @@ export function AndroidSettingsControls({ topic, plan }: {
           <SwitchRow label={t('widgets')} note={account && !account.calendarWidgetsAvailable ? t('widgetsUnavailable') : undefined}
             checked={account?.widgetsEnabled} onChange={enabled => void run({ operation: 'setWidgetsEnabled', args: { enabled } })} />
         </Group>
-        <Group id="connected-calendars">
-          <SwitchRow label="Connected calendars" note="Turning this off clears local copies. Server sync continues until you pause or disconnect."
-            checked={account?.connectedCalendarsEnabled} disabled={account?.connectedCalendarsEnabled === undefined}
-            onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
-        </Group>
-        <ConnectedCalendarsSetting />
       </>
     )
   }
@@ -607,6 +635,9 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   return (
     <div className="space-y-4">
+      {topic === 'transfers' && account?.useWebHome && guide && (
+        <AndroidImportGuide key={String(guide.autoStart)} client={guide.client} autoStart={guide.autoStart} />
+      )}
       {!snapshot && !loading && (
         <div role="status" className="flex items-center justify-between gap-2 px-4 text-sm text-[rgb(var(--muted))]">
           {t('controlsUnavailable')}<TextButton onClick={retry}>{t('retryRead')}</TextButton>
@@ -620,6 +651,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Row label={t('source')} href="https://github.com/silentsuite-io/silentsuite" />
         </Group>
       )}
+      {topic === 'transfers' && <ConnectedCalendarsSetting />}
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {rows()}
       </fieldset>

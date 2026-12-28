@@ -11,6 +11,9 @@ vi.hoisted(() => {
   process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = 'pk_test_recovery'
 })
 
+const push = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
+
 const paymentSessionToken = 'A'.repeat(43)
 const paymentSessionRequestKey = '5fd4d86d-34de-4b82-9a66-9598ddf6e02f'
 const authState = {
@@ -583,6 +586,8 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
     fireEvent.click(screen.getByTestId('step-create-vault'))
     expect(recordSignupStep.mock.calls.slice(-2)).toEqual([['completed'], ['completed_premium']])
     expect(authState.completeSignup).toHaveBeenCalledTimes(1)
+    expect(authState.completeSignup).toHaveBeenCalledWith(true)
+    expect(push).toHaveBeenCalledWith('/')
   })
 
   it('retains restored v2 authority and invoice on closed or unknown recovery', async () => {

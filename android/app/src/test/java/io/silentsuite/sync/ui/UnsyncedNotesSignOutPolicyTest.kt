@@ -124,7 +124,7 @@ class UnsyncedNotesSignOutPolicyTest {
                 "                    send(UnsyncedNotesSignOutPolicy.Answer.DISCARD)\n                }"))
         assertTrue("whose words are those of a discard only for a store that lists", fragment.contains(
             "val confirm = if (unlisted) R.string.notes_acknowledge_continue else R.string.notes_discard_and_sign_out"))
-        val activity = source("AccountActivity.kt")
+        val activity = source("account/AccountActivity.kt")
         assertEquals("the screen gives the confirmation in one place", 1,
             Regex("confirmNotesDiscard\\(").findAll(activity).count())
         val branch = activity.substringAfter("is UnsyncedNotesSignOutPolicy.Next.ConfirmAndSignOut -> {", "")
@@ -132,13 +132,18 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("the accepted discard confirms what its dialog showed, then asks for the sign-out",
             branch.contains("signOutModel.confirmNotesDiscard(next.shown)") &&
                 branch.indexOf("confirmNotesDiscard") < branch.indexOf("signOutModel.begin()"))
-        assertEquals("a sign-out is asked for in four places: the plain question, the accepted discard, Retry, and the " +
-            "web home's device sign-out", 4,
+        assertEquals("the plain question, the accepted discard and Retry", 3,
             Regex("signOutModel\\.begin\\(\\)").findAll(activity).count())
+        val device = source("webapp/DeviceSignOutActivity.kt")
+        assertEquals("one device confirmation", 1, Regex("model\\.confirmDevice\\(").findAll(device).count())
+        assertTrue(device.contains("model.confirmDevice(notes, if (unknown) null else keys)\n                model.begin()"))
+        assertTrue(device.contains("if (state is CurrentAccountSignOutState.CleanupFailed) model.begin() else ask()"))
+        assertEquals("only confirmation and cleanup retry can start removal or cleanup", 2,
+            Regex("model\\.begin\\(\\)").findAll(device).count())
     }
 
     @Test fun `a refused sign-out asks again, and a sign-out stopped after a clear says what may be gone`() {
-        val activity = source("AccountActivity.kt")
+        val activity = source("account/AccountActivity.kt")
         val render = body(activity, "private fun renderSignOutState(state: CurrentAccountSignOutState) {")
         val refusal = body(render, "if (state is CurrentAccountSignOutState.Refused) {", "        ")
         assertTrue("a refusal is acknowledged, then the question is asked again, and nothing more is rendered",
@@ -294,7 +299,7 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("Back and a tap outside",
             body(fragment, "override fun onCancel(dialog: DialogInterface) {").contains(hook))
 
-        val activity = source("AccountActivity.kt")
+        val activity = source("account/AccountActivity.kt")
         assertFalse("the plain question reports its Cancel too",
             body(activity, "private fun confirmPlainLogout() {").contains("setNegativeButton(android.R.string.cancel, null)"))
         assertTrue(activity.contains(".setNegativeButton(android.R.string.cancel) { _, _ -> $hook }"))
@@ -377,7 +382,7 @@ class UnsyncedNotesSignOutPolicyTest {
             body(fragment, "fun send(answer: UnsyncedNotesSignOutPolicy.Answer) {", "        ")
                 .contains("onUnsyncedNotesAnswer(identity, answer, shown, shownIn)"))
 
-        val answer = body(source("AccountActivity.kt"), "internal fun onUnsyncedNotesAnswer(")
+        val answer = body(source("account/AccountActivity.kt"), "internal fun onUnsyncedNotesAnswer(")
         assertTrue("the screen takes the token with no default", answer.contains("        shownIn: String?,\n    ) {"))
         val account = answer.indexOf("if (signOutModel.identity() != identity) {")
         val compared = answer.indexOf("val fromThisProcess = ProcessIncarnation.isCurrent(shownIn)\n")
@@ -434,7 +439,7 @@ class UnsyncedNotesSignOutPolicyTest {
             assertTrue("$end ends the dialog before the screen is told",
                 text.indexOf("ended = true") in 0 until text.indexOf("(activity as? AccountActivity)?."))
         }
-        val show = body(source("AccountActivity.kt"), "private fun showUnsyncedNotes(")
+        val show = body(source("account/AccountActivity.kt"), "private fun showUnsyncedNotes(")
         assertTrue("the screen counts a dialog of the step as open only while it has not ended", show.contains(
             "val open = supportFragmentManager.findFragmentByTag(tag) as? UnsyncedNotesDialogFragment\n" +
                 "        if (open != null && !open.ended) return"))
