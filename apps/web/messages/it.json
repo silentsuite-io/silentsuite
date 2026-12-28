@@ -1224,6 +1224,7 @@
     "cancel": "Annulla",
     "subscriptionRequired": "Abbonamento richiesto",
     "calendarReadOnly": "Questo calendario è di sola lettura",
+    "calendarPaused": "Free · Sola lettura. Scegli il calendario che usi nelle <settings>Impostazioni</settings>.",
     "saving": "Salvataggio in corso…",
     "done": "Fine",
     "confirmedByProvider": "Confermato dal provider",
@@ -1601,6 +1602,9 @@
   "SharedChrome": {
     "cancel": "Annulla",
     "delete": "Elimina",
+    "discardTitle": "Scartare le modifiche?",
+    "discardMessage": "I dati inseriti andranno persi.",
+    "discard": "Scarta",
     "e2eEncrypted": "Crittografia end-to-end",
     "userMenu": "Menu utente",
     "themeLight": "Chiaro",

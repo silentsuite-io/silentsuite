@@ -1224,6 +1224,7 @@
     "cancel": "Cancel",
     "subscriptionRequired": "Subscription required",
     "calendarReadOnly": "This calendar is read-only",
+    "calendarPaused": "Free · Read-only. Choose the calendar you use in <settings>Settings</settings>.",
     "saving": "Saving…",
     "done": "Done",
     "confirmedByProvider": "Confirmed by provider",
@@ -1601,6 +1602,9 @@
   "SharedChrome": {
     "cancel": "Cancel",
     "delete": "Delete",
+    "discardTitle": "Discard changes?",
+    "discardMessage": "What you typed will be lost.",
+    "discard": "Discard",
     "e2eEncrypted": "End-to-end encrypted",
     "userMenu": "User menu",
     "themeLight": "Light",

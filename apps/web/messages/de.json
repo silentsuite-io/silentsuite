@@ -1224,6 +1224,7 @@
     "cancel": "Abbrechen",
     "subscriptionRequired": "Abonnement erforderlich",
     "calendarReadOnly": "Dieser Kalender ist schreibgeschützt",
+    "calendarPaused": "Free · Nur lesen. Wähle deinen Kalender in den <settings>Einstellungen</settings>.",
     "saving": "Wird gespeichert…",
     "done": "Fertig",
     "confirmedByProvider": "Vom Anbieter bestätigt",
@@ -1601,6 +1602,9 @@
   "SharedChrome": {
     "cancel": "Abbrechen",
     "delete": "Löschen",
+    "discardTitle": "Änderungen verwerfen?",
+    "discardMessage": "Deine Eingaben gehen verloren.",
+    "discard": "Verwerfen",
     "e2eEncrypted": "Ende-zu-Ende-verschlüsselt",
     "userMenu": "Benutzermenü",
     "themeLight": "Hell",

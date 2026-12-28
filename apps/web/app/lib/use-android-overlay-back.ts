@@ -58,8 +58,11 @@ function scheduleHistoryUpdate() {
   })
 }
 
-/** Give each Android overlay a same-page entry for Back. A busy overlay keeps its entry. */
-export function useAndroidOverlayBack(open: boolean, onClose: () => void, canClose = true) {
+/**
+ * Give each Android overlay a same-page entry for Back. A busy overlay keeps its entry, and so does
+ * one whose `onClose` returns false because it asks something first.
+ */
+export function useAndroidOverlayBack(open: boolean, onClose: () => unknown, canClose = true) {
   const closeRef = useRef({ onClose, canClose })
   useLayoutEffect(() => { closeRef.current = { onClose, canClose } }, [onClose, canClose])
   useLayoutEffect(() => {
@@ -70,8 +73,7 @@ export function useAndroidOverlayBack(open: boolean, onClose: () => void, canClo
     const id = crypto.randomUUID()
     openOverlays.set(id, () => {
       if (!closeRef.current.canClose) return false
-      closeRef.current.onClose()
-      return true
+      return closeRef.current.onClose() !== false
     })
     scheduleHistoryUpdate()
     return () => {

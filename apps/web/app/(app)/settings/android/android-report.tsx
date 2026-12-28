@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { X } from 'lucide-react'
 import { AndroidSettingsError, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { DiscardDialog } from '@/app/components/confirm-dialog'
 import { SwitchRow } from './rows'
 
 export type ReportScreen = 'problem' | 'feature' | 'debug' | 'scheduling'
@@ -50,6 +51,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
   const [status, setStatus] = useState<'sent' | 'unconfirmed' | 'sending' | undefined>(draft?.locked ? 'unconfirmed' : undefined)
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
+  const finished = status === 'sent' || status === 'unconfirmed'
   const locked = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
   // Mirror edits only to Android's activity state. Restoring a draft never dispatches an action.
@@ -65,7 +67,15 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
       void client.request({ operation: 'saveReportDraft', args: { owner, text: '' } }).catch(() => {})
     close()
   }
-  useAndroidOverlayBack(true, dismiss, !busy)
+  const typed = scope === 'report' && !finished && !!(description || email || summary !== (initialSummary ?? ''))
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  function leave() {
+    if (!typed) return dismiss()
+    setConfirmDiscard(true)
+    return false
+  }
+  useAndroidOverlayBack(true, leave, !busy)
+  useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
@@ -157,14 +167,17 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
 
   const title = scope === 'debug' ? android('debugInfo') : scope === 'scheduling' ? android('schedulingDiagnostics')
     : kind === 'feature' ? t('kindFeature') : t('title')
-  const finished = status === 'sent' || status === 'unconfirmed'
   const text = <pre className="select-text whitespace-pre-wrap rounded-xl bg-[rgb(var(--surface))] p-3 text-xs [overflow-wrap:anywhere]">{preview?.text}</pre>
   return (
-    <dialog ref={dialog} aria-label={title} onCancel={event => busy ? event.preventDefault() : dismiss()}
+    <dialog ref={dialog} aria-label={title} onCancel={event => {
+      event.preventDefault()
+      if (confirmDiscard) setConfirmDiscard(false)
+      else if (!busy) leave()
+    }}
       className="bottom-[var(--android-bottom,0px)] m-auto max-h-[90dvh] w-[min(34rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-sm text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
       <div className="sticky top-0 z-10 flex items-center justify-between bg-[rgb(var(--background))] px-4 py-1">
         <h2 className="text-lg font-semibold">{title}</h2>
-        <button type="button" className={button} disabled={busy} onClick={dismiss} aria-label={android('closeReport')}><X size={20} /></button>
+        <button type="button" className={button} disabled={busy} onClick={leave} aria-label={android('closeReport')}><X size={20} /></button>
       </div>
       <div className="space-y-3 px-4 pb-4">
         {scope === 'report' ? <>
@@ -214,6 +227,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
           </> : <button type="button" className={button} onClick={() => void act('share')}>{android('shareReport')}</button>}
         </fieldset>}
       </div>
+      {confirmDiscard && <DiscardDialog onConfirm={dismiss} onCancel={() => setConfirmDiscard(false)} />}
     </dialog>
   )
 }

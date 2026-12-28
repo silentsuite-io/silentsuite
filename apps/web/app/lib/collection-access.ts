@@ -26,13 +26,15 @@ export function findItemCollection<T extends { id: string }>(lists: T[], id: str
 /**
  * Where a new item goes when none is chosen: the default list if writable, else
  * the only visible writable list, else the first writable one. Undefined when no
- * list accepts writes, so a read-only list is never the target.
+ * list accepts writes, so a read-only list is never the target. `takes` also leaves
+ * out lists paused on Free (useTakesWrites).
  */
 export function defaultWritableListId(
   lists: Array<{ id: string; visible: boolean; accessLevel?: number }>,
   activeListId: string | null | undefined,
+  takes: (list: { id: string; accessLevel?: number }) => boolean = canWriteCollection,
 ): string | undefined {
-  const writable = lists.filter(canWriteCollection)
+  const writable = lists.filter((list) => takes(list))
   if (activeListId && writable.some((list) => list.id === activeListId)) return activeListId
   const visible = writable.filter((list) => list.visible)
   return (visible.length === 1 ? visible[0] : writable[0])?.id
