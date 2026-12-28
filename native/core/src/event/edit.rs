@@ -414,6 +414,20 @@ pub(crate) fn create_with_reminder(
     checked_series(Document::new(event), stamp.host)
 }
 
+fn has_unknown_zone(event: &Event) -> bool {
+    let unknown = |when: &When| {
+        when.zone
+            .as_deref()
+            .is_some_and(|name| resolve_time_zone(name).is_none())
+    };
+    std::iter::once(event).chain(&event.overrides).any(|part| {
+        unknown(&part.start)
+            || part.end.as_ref().is_some_and(unknown)
+            || part.replaces.as_ref().is_some_and(unknown)
+            || part.excluded.iter().any(unknown)
+    })
+}
+
 /// `key` names the occurrence that was opened.
 pub(crate) fn update(
     content: &str,
@@ -429,17 +443,7 @@ pub(crate) fn update(
     let before = shown.draft(&draft.calendar_id, stamp.host);
     // A custom TZID can have its own VTIMEZONE. Only allow edits that
     // leave the original clock fields, recurrence and alarms intact.
-    let unknown = |when: &When| {
-        when.zone
-            .as_deref()
-            .is_some_and(|name| resolve_time_zone(name).is_none())
-    };
-    if std::iter::once(&event).chain(&event.overrides).any(|part| {
-        unknown(&part.start)
-            || part.end.as_ref().is_some_and(unknown)
-            || part.replaces.as_ref().is_some_and(unknown)
-            || part.excluded.iter().any(unknown)
-    }) {
+    if has_unknown_zone(&event) {
         if scope != EditScope::AllOccurrences
             || draft.span != before.span
             || draft.repeat != before.repeat
@@ -501,6 +505,10 @@ pub(crate) fn truncate(content: &str, key: i64, stamp: &Stamp) -> Result<String>
 /// The content of a series without one occurrence.
 pub(crate) fn exclude(content: &str, key: i64, stamp: &Stamp) -> Result<String> {
     let (event, mut document) = open(content)?;
+    // A UTC EXDATE cannot identify a local slot in an unknown zone.
+    if has_unknown_zone(&event) {
+        return Err(invalid("unknown time zone"));
+    }
     event
         .occurrence(Some(key), stamp.host)
         .ok_or(CoreError::NotFound)?;
@@ -1276,6 +1284,9 @@ mod tests {
         ));
         assert!(crate::days::check(&draft).is_err());
         assert!(stamped(|stamp| create(&draft, stamp)).is_err());
+        let second = shown(&original)[1].1.unwrap();
+        assert!(stamped(|stamp| exclude(&original, second, stamp)).is_err());
+        assert!(stamped(|stamp| truncate(&original, second, stamp)).is_err());
         let renamed = change_all(&original, 1, |d| d.title = "Renamed".to_owned());
         assert!(renamed.contains(definition));
         assert!(renamed.contains("SUMMARY:Renamed"));
