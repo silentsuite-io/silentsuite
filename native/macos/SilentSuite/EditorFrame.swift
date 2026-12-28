@@ -95,7 +95,9 @@ final class EditorState {
                 switch try await change() {
                 case .saved, .waiting: close()
                 case .conflict:
-                    outdated = revision
+                    // A destination collision leaves the source revision unchanged.
+                    // Discard can reload it immediately. Any later save still checks its revision.
+                    outdated = moving ? nil : revision
                     problem = .conflict
                 case .refused(let reason, _): problem = .refused(reason)
                 }

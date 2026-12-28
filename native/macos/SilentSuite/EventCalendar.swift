@@ -17,8 +17,6 @@ struct EventCalendar: View {
                 Text("Calendar").line(.sm, .medium)
                 if !choosing {
                     if let original { pill(original, chosen: true) }
-                    Text("To move an event, use two calendars you own on your own server. Stay signed in and sync all pending changes first.")
-                        .paragraph(.xs).foregroundStyle(Look.muted)
                 } else if calendars.count > 4 {
                     picker
                 } else {

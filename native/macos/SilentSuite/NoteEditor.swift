@@ -89,8 +89,9 @@ struct NoteEditor: View {
             }
         }
         .onChange(of: note.draft) { note.edited() }
-        .task(id: note.changed ? note.draft : nil) {
-            guard note.changed, !note.conflict else { return }
+        // Resume the debounce if a move stopped before it could flush the original.
+        .task(id: note.changed && !note.moving ? note.draft : nil) {
+            guard note.changed, !note.moving, !note.conflict else { return }
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             if !covered && note.problem == nil { await note.flush() }
         }
@@ -274,7 +275,7 @@ struct NoteEditor: View {
             }
             return items
         } label: {
-            Icon(.ellipsis, 16).frame(width: 40, height: 40)
+            Icon(.ellipsis, 16, label: "Note actions").frame(width: 40, height: 40)
                 .panel(Look.background, radius: 8).contentShape(.rect).focusMark()
         }
         .buttonStyle(Bare())
@@ -290,7 +291,7 @@ struct NoteEditor: View {
                     .disabled(!note.canWrite || note.busy)
             }
             if !inline { Spacer() }
-            if !inline && canDiscard {
+            if (!inline || note.model.isLocked) && canDiscard {
                 Button("Discard…") { discard = true }.disabled(note.busy)
             }
             if !inline || note.changed || !note.canWrite || note.conflict {

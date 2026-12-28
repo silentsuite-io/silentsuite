@@ -5,6 +5,30 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
+    func testNoteActionsByKeyboard() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = noteRow("Planning", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(app.buttons["Note actions"].waitForExistence(timeout: 5))
+        for _ in 0..<32 {
+            app.typeKey(.tab, modifierFlags: [])
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("Note actions") }) {
+                app.typeKey(.return, modifierFlags: [])
+                XCTAssertTrue(app.buttons["Delete note…"].waitForExistence(timeout: 5))
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(app.buttons["Delete note…"].waitForNonExistence(timeout: 5))
+                XCTAssertTrue(titleField(app).exists)
+                return
+            }
+        }
+        XCTFail("Could not reach Note actions with Tab")
+    }
+
     func testCalendarModes() {
         let app = launchDemo()
         XCTAssertFalse(app.buttons["Agenda"].exists)

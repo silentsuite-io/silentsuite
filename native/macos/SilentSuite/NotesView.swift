@@ -196,12 +196,13 @@ private struct NoteBrowser: View {
                             let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
                             let current = (state.activeNote?.id ?? opened) == note.id
                             let highlighted = listFocused && selection == note.id
+                            let row = NoteRow(note: note, book: book, display: state.display, selected: current)
                             Button {
                                 listFocused = true
                                 selection = note.id
                                 opened = note.id
                             } label: {
-                                NoteRow(note: note, book: book, display: state.display, selected: current)
+                                row
                                     .contentShape(.rect)
                                     .focusMark(focused: highlighted, gap: -2)
                             }
@@ -209,10 +210,14 @@ private struct NoteBrowser: View {
                             // One tab stop for the list. VoiceOver follows the keyboard row.
                             .focusable(false)
                             .accessibilityLabel(Text(verbatim: note.title))
-                            .accessibilityValue(Text(verbatim: [book?.name, note.excerpt].compactMap { $0 }.joined(separator: ", ")))
+                            .accessibilityValue(Text(verbatim: [book?.name, row.date, note.excerpt].compactMap { $0 }.joined(separator: ", ")))
                             .accessibilityIdentifier("note-row")
                             .accessibilityAddTraits((listFocused ? highlighted : current) ? .isSelected : [])
                             .accessibilityFocused($spokenRow, equals: note.id)
+                            // End can scroll to a row the lazy stack has not mounted yet.
+                            .onAppear {
+                                if listFocused && selection == note.id { spokenRow = note.id }
+                            }
                         }
                     }
                 }
@@ -262,7 +267,7 @@ private struct NoteRow: View {
         return line.isEmpty ? String(localized: "Empty note") : line
     }
 
-    private var date: String {
+    var date: String {
         let edited = Date(timeIntervalSince1970: Double(note.editedMs) / 1000)
         let calendar = display.clock
         let wall = edited.addingTimeInterval(Double(calendar.timeZone.secondsFromGMT(for: edited)))
