@@ -112,9 +112,11 @@ private struct NoteBlockView: View {
     @ViewBuilder private func label(_ marker: NoteDocument.Marker) -> some View {
         switch marker {
         case .task(let checked):
-            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(.system(size: 15))
-                .foregroundStyle(checked ? Look.primaryText : Look.muted)
+            Image(systemName: "checkmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(checked ? Color.white : Color.clear)
+                .frame(width: 14, height: 14)
+                .panel(checked ? Look.accentLine600 : .clear, line: checked ? .clear : Look.muted, radius: 2)
                 .frame(width: 14, height: 24)
                 .padding(.leading, 20).padding(.trailing, 10)
                 .accessibilityHidden(false)

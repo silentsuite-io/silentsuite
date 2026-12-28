@@ -176,9 +176,7 @@ struct NoteEditor: View {
         Group {
             TextField("Note title", text: $session.draft.title)
                 .textFieldStyle(.plain)
-                .font(inline ? Inter.font(18, .semibold) : .title3.weight(.semibold))
-                .padding(.bottom, inline ? 12 : 0)
-                .overlay(alignment: .bottom) { if inline { Look.border.frame(height: 1) } }
+                .modifier(NoteTitleRow(inline: inline))
                 .accessibilityIdentifier("title")
                 .focused($focus, equals: .title)
                 .onSubmit { preview = false; focus = .body }
@@ -213,7 +211,7 @@ struct NoteEditor: View {
 
     private var movePicker: some View {
         let source = note.draft.notebookId
-        let book = note.moveBooks.first { $0.id == source }
+        let book = note.moveTarget ?? note.moveBooks.first { $0.id == source }
         let selection = Binding(get: { note.moveTarget?.id ?? source }, set: { note.chooseNotebook($0) })
         return HStack(spacing: 6) {
             if let book { Circle().fill(Color(hex: book.color)).frame(width: 10, height: 10) }
@@ -222,10 +220,22 @@ struct NoteEditor: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .controlSize(.large)
             .focused($focus, equals: .notebook)
+            .frame(width: 141, height: 40)
+            .clipShape(.rect(cornerRadius: 6))
+            .overlay {
+                // Keep the native popup and its keyboard and VoiceOver behavior.
+                if let book {
+                    NotebookFace(name: book.name, selectable: true)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .focusMark(focused: focus == .notebook)
+            .help(book?.name ?? "Notebook")
             .accessibilityIdentifier("move-notebook")
             .accessibilityHint("Choose a notebook, then press Move to confirm.")
-            .frame(maxWidth: 141, minHeight: 40)
             .disabled(covered)
         }
     }

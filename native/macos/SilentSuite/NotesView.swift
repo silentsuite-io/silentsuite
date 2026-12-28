@@ -367,10 +367,8 @@ private struct NotePreview: View {
                 }
             }
             .frame(height: 40)
-            Text(verbatim: note.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 12)
-                .overlay(alignment: .bottom) { Look.border.frame(height: 1) }
+            Text(verbatim: note.title).lineLimit(1)
+                .modifier(NoteTitleRow(inline: true))
                 .help(note.title)
             if let text = details?.draft.text {
                 NoteReading(model: model, noteID: note.id, text: text, source: source).padding(.top, 4)

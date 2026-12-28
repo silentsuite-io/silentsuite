@@ -1,16 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
+struct NoteTitleRow: ViewModifier {
+    let inline: Bool
+
+    func body(content: Content) -> some View {
+        if inline {
+            content.font(Inter.font(18, .semibold))
+                .foregroundStyle(Look.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 22)
+                .padding(.bottom, 11)
+                .overlay(alignment: .bottom) { Look.border.frame(height: 1) }
+        } else {
+            content.font(.title3.weight(.semibold))
+        }
+    }
+}
+
+struct NotebookFace: View {
+    let name: String
+    let selectable: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: name).line(.xs)
+            Spacer(minLength: 0)
+            if selectable { Icon(.chevronDown, 14) }
+        }
+        .foregroundStyle(Look.foreground)
+        .padding(.leading, 13)
+        .padding(.trailing, 6)
+        .frame(width: 141, height: 40)
+        .panel(Look.surface, radius: 6)
+    }
+}
+
 struct NoteBookLabel: View {
     let book: ItemList
 
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(Color(hex: book.color)).frame(width: 10, height: 10)
-            Text(verbatim: book.name).line(.xs)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: 141, minHeight: 40, alignment: .leading)
-                .panel(Look.surface, radius: 6)
+            NotebookFace(name: book.name, selectable: false)
                 .help(book.name)
         }
     }
@@ -26,7 +58,8 @@ struct NotePreviewButton: View {
                 Icon(.eye, 16)
                 Text("Preview").line(.sm)
             }
-            .padding(.horizontal, 12).frame(height: 40)
+            .foregroundStyle(Look.foreground)
+            .frame(width: 100, height: 40)
             .panel(active ? Look.accentLine500.opacity(0.1) : .clear,
                    line: active ? Look.accentLine500.opacity(0.4) : Look.border, radius: 8)
             .contentShape(.rect).focusMark()

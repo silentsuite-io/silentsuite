@@ -338,6 +338,26 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(focused("Contacts"), app.debugDescription)
         take("shell-focus-navigation")
 
+        func takeNotePreview(width: Int) {
+            noteRow("Lisbon in December", in: app).click()
+            XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
+            take("notes-preview", width: width)
+            app.buttons["Edit"].firstMatch.click()
+            XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+            let notebook = app.popUpButtons["move-notebook"]
+            XCTAssertTrue(notebook.waitForExistence(timeout: 5))
+            XCTAssertEqual(notebook.value as? String, "Personal Notes")
+            XCTAssertTrue(window.frame.contains(notebook.frame))
+            take("notes-editor", width: width)
+            app.buttons["Preview"].click()
+            XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
+            take("notes-editor-preview", width: width)
+            app.buttons["Show source"].click()
+            XCTAssertTrue(app.textViews["note-body"].waitForExistence(timeout: 5))
+            app.buttons["Done"].firstMatch.click()
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        }
+
         let pages = [("tasks", "Tasks"), ("notes", "Notes"), ("contacts", "Contacts"), ("calendar", "Calendar")]
         for (name, page) in pages.dropLast() {
             app.buttons[page].click()
@@ -377,18 +397,7 @@ final class PictureTests: AppTestCase {
                 take("tasks-quick-add-due")
             }
             if name == "notes" {
-                noteRow("Lisbon in December", in: app).click()
-                XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
-                take("notes-preview")
-                app.buttons["Edit"].firstMatch.click()
-                XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
-                take("notes-editor")
-                app.buttons["Preview"].click()
-                XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
-                app.buttons["Show source"].click()
-                XCTAssertTrue(app.textViews["note-body"].waitForExistence(timeout: 5))
-                app.buttons["Done"].firstMatch.click()
-                XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+                takeNotePreview(width: 1280)
                 noteRow("Planning", in: app).click()
                 XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
                 app.buttons["Edit"].firstMatch.click()
@@ -542,6 +551,9 @@ final class PictureTests: AppTestCase {
         takeLabelColor(width: 768)
         text("Tax return", in: app).click()
         XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 5))
+        app.buttons["Notes"].click()
+        XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
+        takeNotePreview(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
         for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {
