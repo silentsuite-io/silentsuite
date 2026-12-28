@@ -349,7 +349,8 @@ internal class WebSettingsChannel(
                     // A shipped URL alone does not establish that the account restored.
                     if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true) {
                         upgradeSession?.invoke(true)
-                        if (guide != null && result != null && offerReady() && ImportGuide.takeOffer(row.creationId))
+                        // Called for every restored session: Android's permission questions wait for it.
+                        if (offerReady() && guide != null && result != null && ImportGuide.takeOffer(row.creationId))
                             result.put("guideOffer", true)
                     }
                     send(reply, id, result, error)

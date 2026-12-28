@@ -156,10 +156,13 @@ class PermissionsActivity : BaseActivity() {
                 field = value
             }
 
-        /** [asked] is kept by a caller whose button must still lead somewhere once Android no longer asks. */
-        internal fun requestForAccount(activity: Activity, account: Account, creationId: String, asked: MutableSet<String>? = null) {
+        /**
+         * [asked] is kept by a caller whose button must still lead somewhere once Android no longer asks.
+         * True when Android now shows a question or its settings.
+         */
+        internal fun requestForAccount(activity: Activity, account: Account, creationId: String, asked: MutableSet<String>? = null): Boolean {
             val policy = SystemSyncPolicy(activity)
-            val types = policy.read(account, creationId)?.types ?: return
+            val types = policy.read(account, creationId)?.types ?: return false
             val missing = types.filterValues { it.mode.allowsAndroid && it.providerAvailable }.keys.flatMap { type ->
                 when (type) {
                     SystemSyncPolicy.Type.CALENDAR -> ContextualPermissionPlan.CALENDAR
@@ -172,13 +175,14 @@ class PermissionsActivity : BaseActivity() {
                     it in asked && !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
                 }) {
                 activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
-                return
+                return true
             }
             asked?.addAll(missing)
             if (missing.isNotEmpty()) {
                 accountPermissionRequestForTesting?.invoke(activity, missing)
                     ?: ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS)
             }
+            return missing.isNotEmpty()
         }
     }
 }

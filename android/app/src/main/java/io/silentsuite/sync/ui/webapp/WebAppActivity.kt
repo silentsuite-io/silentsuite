@@ -241,9 +241,7 @@ class WebAppActivity : BaseActivity() {
             permissionFlow = NotificationPermissionFlow(
                 savedInstanceState?.getBoolean(STATE_NOTIFICATION_PENDING) == true,
                 savedInstanceState?.getBoolean(STATE_RUNTIME_STARTED) == true,
-            ).also {
-                dispatchPermission(it.start(notificationDueForTesting ?: NotificationUtils.shouldRequestPermission(this)))
-            }
+            )
         }
     }
 
@@ -386,7 +384,8 @@ class WebAppActivity : BaseActivity() {
                     resultIsStillBound(view, bundle, row, profile)
                 }, actions = WebSettingsActions(this, profile), setup = isSetup,
                     guide = if (!isSetup) WebGuideImport(this, row, lifecycleScope, profile) else null,
-                    offerReady = { isHome && hasWindowFocus() && permissionFlow?.runtimePermissionFlowStarted == true },
+                    offerReady = { isHome && !startPermissionQuestions() && hasWindowFocus() &&
+                        permissionFlow?.runtimePermissionFlowStarted == true },
                     upgradeSession = if (upgrading) { restored ->
                         view.post { onUpgradeSession(row, restored) }
                     } else null,
@@ -847,19 +846,29 @@ class WebAppActivity : BaseActivity() {
         }
     }
 
-    private fun dispatchPermission(action: NotificationPermissionFlow.Action) {
-        val row = boundRow ?: return
+    /**
+     * A question from Android pauses the page. One during the page's own sign-in would leave the login form
+     * standing behind it, so they start when the page is signed in. True while one is on screen.
+     */
+    private fun startPermissionQuestions(): Boolean = permissionFlow?.let {
+        dispatchPermission(it.start(notificationDueForTesting ?: NotificationUtils.shouldRequestPermission(this)))
+    } == true
+
+    private fun dispatchPermission(action: NotificationPermissionFlow.Action): Boolean {
+        val row = boundRow ?: return false
         val account = Account(row.name, row.type)
-        if (!WebHome.canOpen(this, row)) return
-        when (action) {
+        if (!WebHome.canOpen(this, row)) return false
+        return when (action) {
             NotificationPermissionFlow.Action.LAUNCH_NOTIFICATION_REQUEST -> {
                 NotificationUtils.markPermissionRequested(this)
                 if (WebHome.canOpen(this, row)) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                true
             }
             NotificationPermissionFlow.Action.CONTINUE_RUNTIME_PERMISSIONS ->
-                if (!AccountSettings.limitedIntegrations(AccountManager.get(this), account))
+                !AccountSettings.limitedIntegrations(AccountManager.get(this), account) &&
                     PermissionsActivity.requestForAccount(this, account, row.creationId)
-            NotificationPermissionFlow.Action.NONE, NotificationPermissionFlow.Action.WAIT_FOR_NOTIFICATION_RESULT -> Unit
+            NotificationPermissionFlow.Action.WAIT_FOR_NOTIFICATION_RESULT -> true
+            NotificationPermissionFlow.Action.NONE -> false
         }
     }
 

@@ -592,6 +592,10 @@ class WebAppActivityRuntimeTest {
             val notifications = HomeNotificationRegistry()
             withHomePermissionFixture(notifications) { requests ->
                 launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    // The page is still at its own sign-in; a question now would leave the form behind it.
+                    assertTrue(notifications.inputs.isEmpty())
+                    reportRestoredSession(scenario)
                     scenario.onActivity {
                         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
                         assertTrue(requests.isEmpty())
@@ -607,6 +611,9 @@ class WebAppActivityRuntimeTest {
                         assertEquals(listOf(recreated to ContextualPermissionPlan.CALENDAR), requests.toList())
                     }
                     scenario.recreate()
+                    awaitPage(scenario, SETTINGS_TITLE)
+                    awaitSettings(scenario)
+                    reportRestoredSession(scenario)
                     scenario.onActivity {
                         assertEquals(1, notifications.inputs.size)
                         assertEquals("a completed handoff must not repeat after recreation", 1, requests.size)
@@ -634,6 +641,8 @@ class WebAppActivityRuntimeTest {
                     val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
             check(AccountSettings.writeVerified(manager, account, key, value))
                     launchWebHome(account).use { scenario ->
+                        awaitPage(scenario, START_TITLE)
+                        reportRestoredSession(scenario)
                         scenario.onActivity {
                             assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
                             assertTrue(requests.isEmpty())
@@ -5322,6 +5331,12 @@ class WebAppActivityRuntimeTest {
     }
 
     // --- the page ---
+
+    /** As the app's authenticated pages do once their own session is back. */
+    private fun reportRestoredSession(scenario: ActivityScenario<WebAppActivity>) {
+        if (url(scenario)?.contains("/settings/") != true) loadSettings(scenario)
+        assertTrue(settingsCommand(scenario, "readPresentation", """{"restored":true}""").getBoolean("ok"))
+    }
 
     private fun navigateToSettings(scenario: ActivityScenario<WebAppActivity>) {
         scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/settings/android/") }
