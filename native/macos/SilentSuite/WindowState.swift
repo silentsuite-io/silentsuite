@@ -64,7 +64,7 @@ enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
     case reschedule(id: String, revision: String, start: Date, end: Date, display: CalendarDisplay)
-    case newNote
+    case newNote(notebookID: String?)
     case note(NoteDetails)
     case newTask
     case taskInRow(UUID)
@@ -260,7 +260,7 @@ final class WindowState {
         case .contacts: editor = .newContact
         case .notes:
             guard editor == nil else { return }
-            editor = .newNote
+            editor = .newNote(notebookID: nil)
         case .admin, .settings: break
         }
     }

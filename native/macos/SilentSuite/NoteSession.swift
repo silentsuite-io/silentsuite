@@ -8,6 +8,7 @@ final class NoteSession {
     let model: AppModel
     let account: AppModel.Account?
     let books: [ItemList]
+    var expanded = false
     var draft: NoteDraft
     private var saved: NoteDraft
     private(set) var id: String?
@@ -28,6 +29,13 @@ final class NoteSession {
         books = lists
         let initial: NoteDraft
         switch target {
+        case .newNote(let requested?):
+            // A disappearing destination must not redirect a new draft to the default notebook.
+            initial = NoteDraft(notebookId: requested, title: "", text: "")
+            if !lists.contains(where: { $0.id == requested }) {
+                blocked = true
+                problem = String(localized: "This notebook is no longer available.")
+            }
         case .note(let note):
             initial = note.draft
             id = note.noteId

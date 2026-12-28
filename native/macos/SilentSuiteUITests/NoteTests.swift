@@ -2,6 +2,87 @@
 import XCTest
 
 final class NoteTests: AppTestCase {
+    func testNewNoteInNotebookByKeyboard() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        let picker = app.buttons["new-note-in"]
+        let search = app.textFields["new-note-search"]
+        picker.click()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(titleField(app).exists)
+        picker.click()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        type("Work", into: search)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["note-notebook"].value as? String, "Work")
+        replaceTitle("Office plan", in: app)
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 6))
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        app.buttons["Work"].firstMatch.click()
+        XCTAssertTrue(text("Office plan", in: app).waitForExistence(timeout: 5))
+    }
+
+    func testExpandedEditorAndPreviewKeepUnsentDraft() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = text("Lisbon in December", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let title = titleField(app)
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let initial = title.frame.minX
+        replaceTitle("refused", in: app)
+        type("## Agenda draft", into: app.textViews["note-body"])
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
+        let actions = app.buttons["Note actions"]
+        actions.click()
+        let expand = app.buttons["Expand note"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(expand.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(title.exists)
+        actions.click()
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        app.typeKey(.home, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertLessThan(title.frame.minX, initial)
+        app.buttons["Preview"].click()
+        let reading = app.staticTexts["note-text"]
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertEqual((reading.value as? String ?? reading.label).trimmingCharacters(in: .newlines), "Agenda draft")
+        XCTAssertTrue(problem(app).exists)
+        app.buttons["Show source"].click()
+        XCTAssertEqual(app.textViews["note-body"].value as? String, "## Agenda draft")
+        actions.click()
+        XCTAssertTrue(app.buttons["Show note list"].waitForExistence(timeout: 5))
+        app.buttons["Show note list"].click()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "refused")
+        actions.click()
+        let save = app.buttons["Save note"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isEnabled)
+        save.click()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews["note-body"].value as? String, "## Agenda draft")
+        replaceTitle("Trip agenda", in: app)
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 6))
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(text("Trip agenda", in: app).waitForExistence(timeout: 5))
+    }
+
     func testVisibleNotebooksAndSearch() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -158,7 +239,10 @@ final class NoteTests: AppTestCase {
         app.buttons["Edit"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         XCTAssertEqual(app.textViews["note-body"].value as? String, "## Keep this text")
-        app.buttons["Delete"].firstMatch.click()
+        app.buttons["Note actions"].click()
+        let delete = app.buttons["Delete note…"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.click()
         choose("Delete Note", in: app)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }

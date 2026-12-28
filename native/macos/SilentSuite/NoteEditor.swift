@@ -4,7 +4,10 @@ import SwiftUI
 struct NoteEditor: View {
     let state: WindowState
     let inline: Bool
+    let canExpand: Bool
     @State private var note: NoteSession
+    @State private var preview = false
+    @State private var layers = Layers()
     @State private var signingIn = false
     @State private var discard = false
     @State private var deleting = false
@@ -13,7 +16,8 @@ struct NoteEditor: View {
     @Environment(\.dismiss) private var dismiss
     private enum Field { case title, body }
 
-    init(model: AppModel, state: WindowState, target: EditorTarget, inline: Bool = false) {
+    init(model: AppModel, state: WindowState, target: EditorTarget, inline: Bool = false, canExpand: Bool = false) {
+        self.canExpand = canExpand
         self.inline = inline
         self.state = state
         _note = State(initialValue: NoteSession(model: model, state: state, target: target))
@@ -56,6 +60,7 @@ struct NoteEditor: View {
         .frame(width: inline ? nil : 580, height: inline ? nil : 440)
         .frame(maxWidth: inline ? .infinity : nil, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
         .background(Look.background)
+        .layered(layers)
         .interactiveDismissDisabled(!inline)
         .onAppear {
             state.activeNote = note
@@ -67,6 +72,8 @@ struct NoteEditor: View {
                 state.activeNote = nil
             }
         }
+        .onChange(of: note.model.isLocked) { if note.model.isLocked { layers = Layers() } }
+        .onChange(of: canExpand) { layers = Layers() }
         .onChange(of: note.draft) { note.edited() }
         .task(id: note.changed ? note.draft : nil) {
             guard note.changed, !note.conflict else { return }
@@ -89,6 +96,7 @@ struct NoteEditor: View {
         .confirmationDialog("Delete this note and its edits?", isPresented: $deleting) {
             Button("Delete Note", role: .destructive) {
                 Task {
+                    guard state.activeNote === note, !state.isAskingToQuit else { return }
                     await note.delete()
                     if note.deleted { closeEditor() }
                 }
@@ -103,35 +111,39 @@ struct NoteEditor: View {
 
     @ViewBuilder private var fields: some View {
         @Bindable var session = note
-        HStack {
+        HStack(spacing: 4) {
             if note.id == nil && !note.conflict && note.books.count > 1 {
                 Picker("Notebook", selection: $session.draft.notebookId) {
                     ForEach(note.books, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                .disabled(note.busy)
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("note-notebook")
+                .disabled(note.busy || !note.canWrite)
                 .frame(maxWidth: 250)
             } else if let book = note.books.first(where: { $0.id == note.draft.notebookId }) {
-                if inline {
-                    Circle().fill(Color(hex: book.color)).frame(width: 10, height: 10)
-                    Text(book.name).line(.xs, .medium).padding(10).panel(Look.surface, radius: 6)
-                } else {
-                    Text(book.name).line(.sm, .medium)
-                }
+                NoteBookLabel(book: book)
             }
-            Spacer()
-            status.line(.xs).foregroundStyle(Look.muted)
+            Spacer(minLength: 4)
+            if !note.queued { status.line(.xs).foregroundStyle(Look.muted) }
             if inline { buttons }
+            NotePreviewButton(active: preview) {
+                preview.toggle()
+                focus = preview ? nil : .body
+            }
+            .disabled(covered || note.deleting)
+            if inline { actions }
         }
-        .frame(height: inline ? 40 : nil)
+        .frame(height: 40)
+        if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
         Group {
             TextField("Note title", text: $session.draft.title)
                 .textFieldStyle(.plain)
                 .font(inline ? Inter.font(18, .semibold) : .title3.weight(.semibold))
-                .padding(.bottom, inline ? 10 : 0)
+                .padding(.bottom, inline ? 12 : 0)
                 .overlay(alignment: .bottom) { if inline { Look.border.frame(height: 1) } }
                 .accessibilityIdentifier("title")
                 .focused($focus, equals: .title)
-                .onSubmit { focus = .body }
+                .onSubmit { preview = false; focus = .body }
             TextEditor(text: $session.draft.text)
                 .focused($focus, equals: .body)
                 .accessibilityLabel("Note text")
@@ -139,8 +151,16 @@ struct NoteEditor: View {
                 .scrollContentBackground(.hidden)
                 .inter(inline ? .px15 : .sm)
                 .lineSpacing(inline ? 5 : 0)
-                .padding(inline ? 8 : 12)
+                .padding(.horizontal, inline ? 8 : 12)
+                .padding(.vertical, inline ? 13 : 12)
                 .panel(Look.surface, radius: 6)
+                // Keep the text view mounted so toggling Preview preserves its undo stack.
+                .opacity(preview ? 0 : 1)
+                .disabled(preview)
+                .accessibilityHidden(preview)
+                .overlay {
+                    if preview { NoteReading(text: note.draft.text, source: false) }
+                }
                 .padding(.top, inline ? 4 : 0)
         }
         .disabled(note.deleting || leaving)
@@ -154,25 +174,62 @@ struct NoteEditor: View {
         else if note.id != nil { Text("Saved") }
     }
 
+    private var canSave: Bool {
+        note.canWrite && !note.busy && note.changed && !note.conflict && !covered
+    }
+
+    private func save() {
+        Task {
+            guard state.activeNote === note, canSave else { return }
+            await note.flush()
+        }
+    }
+
+    private var actions: some View {
+        MenuButton(name: "Note actions", width: 240) {
+            var items: [WebMenu.Item] = []
+            if canExpand {
+                items.append(.init(icon: note.expanded ? .panelRightClose : .panelRightOpen,
+                                   title: note.expanded ? "Show note list" : "Expand note") {
+                    guard state.activeNote === note, !covered else { return }
+                    note.expanded.toggle()
+                })
+            }
+            items.append(.init(icon: .check, title: "Save note", isOn: canSave, action: save))
+            if note.id != nil && !note.conflict {
+                items.append(.init(icon: .trash2, title: "Delete note…", kind: .danger,
+                                   isOn: note.canWrite && !note.busy) {
+                    guard state.activeNote === note, !covered, note.canWrite,
+                          !note.busy, !note.conflict else { return }
+                    deleting = true
+                })
+            }
+            return items
+        } label: {
+            Icon(.ellipsis, 16).frame(width: 40, height: 40)
+                .panel(Look.background, radius: 8).contentShape(.rect).focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel("Note actions")
+        .disabled(covered || note.deleting)
+    }
+
     private var buttons: some View {
         HStack {
-            if note.id != nil && !note.conflict {
-                if inline {
-                    IconButton(icon: .trash2, name: "Delete", kind: .quiet) { deleting = true }
-                        .disabled(!note.canWrite || note.busy)
-                } else {
-                    Button("Delete", role: .destructive) { deleting = true }
-                        .buttonStyle(WebButton(kind: .danger))
-                        .disabled(!note.canWrite || note.busy)
-                }
+            if !inline && note.id != nil && !note.conflict {
+                Button("Delete", role: .destructive) { deleting = true }
+                    .buttonStyle(WebButton(kind: .danger))
+                    .disabled(!note.canWrite || note.busy)
             }
             if !inline { Spacer() }
             if note.changed && (note.problem != nil || note.conflict || !note.canWrite) {
                 Button("Discard…") { discard = true }.disabled(note.busy)
             }
-            Button("Save") { Task { await note.flush() } }
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!note.canWrite || note.busy || !note.changed || note.conflict)
+            if !inline || note.changed || !note.canWrite || note.conflict {
+                Button("Save", action: save)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!canSave)
+            }
             Button("Done") {
                 guard !covered, !note.deleting else { return }
                 leaving = true

@@ -12,9 +12,7 @@ struct NotesView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.allowsNoteWrites {
-                    Button("New note") { state.createNew() }
-                        .buttonStyle(WebButton(kind: .main, isSmall: true))
-                        .disabled(state.editor != nil || !state.canCreateNew(model))
+                    NewNoteButton(model: model, state: state)
                 } else {
                     Text("Read-only").line(.xs).foregroundStyle(Look.muted)
                 }
@@ -25,7 +23,7 @@ struct NotesView: View {
                 let editing = state.noteInPane != nil
                 HStack(spacing: 16) {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
-                    if !model.isLocked && (!editing || proxy.size.width >= 820) {
+                    if !model.isLocked && (!editing || (proxy.size.width >= 820 && state.activeNote?.expanded != true)) {
                         // Only the list and preview are rebuilt by sync, including our own saves.
                         NotesContent(model: model, state: state)
                             .id(model.notesGeneration)
@@ -34,7 +32,7 @@ struct NotesView: View {
                             .allowsHitTesting(!editing)
                     }
                     if let target = state.noteInPane {
-                        NoteEditor(model: model, state: state, target: target, inline: true)
+                        NoteEditor(model: model, state: state, target: target, inline: true, canExpand: proxy.size.width >= 820)
                     }
                 }
             }
@@ -88,6 +86,7 @@ private struct NoteBrowser: View {
     @State private var shown: [NoteEntry] = []
     @State private var selection: String?
     @State private var opened: String?
+    @State private var expanded = false
     @State private var loaded: Query?
     @State private var failed = false
     @State private var retry = 0
@@ -110,7 +109,7 @@ private struct NoteBrowser: View {
             let wide = editing || proxy.size.width >= 680
             let current = loaded == request ? shown.first { $0.id == opened } : nil
             HStack(spacing: 16) {
-                if wide || current == nil {
+                if editing || (wide && !expanded) || current == nil {
                     VStack(alignment: .leading, spacing: 8) {
                         if let book = books.first, state.notebook != nil {
                             HStack {
@@ -127,15 +126,16 @@ private struct NoteBrowser: View {
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search notes")
                         results
                     }
-                    .padding(.trailing, wide ? 16 : 0)
+                    .padding(.trailing, wide ? 17 : 0)
                     .frame(width: wide ? 320 : nil)
                     .overlay(alignment: .trailing) { if wide { Look.border.frame(width: 1) } }
                     .focusSection()
                 }
                 if !editing, let current {
-                    NotePreview(model: model, note: current, wide: wide, edit: { details in
+                    NotePreview(model: model, note: current, wide: wide, expanded: $expanded, edit: { details in
                         guard state.editor == nil, !model.preferences.signingOut, !state.isAskingToQuit,
                               !state.isSigningInAgain, !state.isChecking, model.allowsNoteWrites else { return }
+                        expanded = false
                         state.editor = .note(details)
                     }) {
                         opened = nil
@@ -144,7 +144,8 @@ private struct NoteBrowser: View {
                     .id(current.id)
                     .focusSection()
                 } else if wide && !editing {
-                    Text("Select a note to read.").line(.sm).foregroundStyle(Look.muted)
+                    Text(model.allowsNoteWrites ? "Select a note to edit, or create a new one." : "Select a note to read.")
+                        .line(.sm).foregroundStyle(Look.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
                             RoundedRectangle(cornerRadius: 8)
@@ -152,10 +153,14 @@ private struct NoteBrowser: View {
                         }
                 }
             }
-            .onChange(of: state.searchRequests) { if !wide { opened = nil } }
+            .onChange(of: state.searchRequests) {
+                expanded = false
+                if !wide { opened = nil }
+            }
         }
         .task(id: request) {
             opened = nil
+            expanded = false
             selection = nil
             loaded = nil
             shown = []
@@ -188,29 +193,47 @@ private struct NoteBrowser: View {
             }
         } else {
             ScrollViewReader { proxy in
-                List(shown, id: \.id, selection: $selection) { note in
-                    let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
-                    NoteRow(note: note, book: book, display: state.display, selected: (state.activeNote?.id ?? opened) == note.id)
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            selection = note.id
-                            opened = note.id
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(shown, id: \.id) { note in
+                            let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
+                            NoteRow(note: note, book: book, display: state.display,
+                                    selected: (state.activeNote?.id ?? opened) == note.id)
+                                .contentShape(.rect)
+                                .focusMark(focused: listFocused && selection == note.id, gap: -2)
+                                .onTapGesture {
+                                    listFocused = true
+                                    selection = note.id
+                                    opened = note.id
+                                }
+                                .accessibilityAction(named: Text("Open note")) {
+                                    selection = note.id
+                                    opened = note.id
+                                }
                         }
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .accessibilityLabel("Notes")
-                .focused($listFocused)
-                .onKeyPress(keys: [.home, .end, .return, .space], phases: .down) { key in
-                    if key.key == .home || key.key == .end {
-                        selection = key.key == .home ? shown.first?.id : shown.last?.id
-                        if let selection { proxy.scrollTo(selection) }
-                    } else {
-                        opened = selection
                     }
+                }
+                .accessibilityLabel("Notes")
+                .focusable()
+                .focused($listFocused)
+                .onChange(of: listFocused) {
+                    if listFocused && selection == nil { selection = shown.first?.id }
+                }
+                .onKeyPress(keys: [.home, .end, .upArrow, .downArrow, .return, .space],
+                            phases: [.down, .repeat]) { key in
+                    guard key.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
+                          !shown.isEmpty else { return .ignored }
+                    let index = shown.firstIndex { $0.id == selection } ?? 0
+                    switch key.key {
+                    case .home: selection = shown.first?.id
+                    case .end: selection = shown.last?.id
+                    case .upArrow: selection = shown[max(0, index - 1)].id
+                    case .downArrow: selection = shown[min(shown.count - 1, index + 1)].id
+                    default:
+                        if key.phase == .down { opened = selection }
+                        return .handled
+                    }
+                    if let selection { proxy.scrollTo(selection) }
                     return .handled
                 }
             }
@@ -276,44 +299,39 @@ private struct NotePreview: View {
     let model: AppModel
     let note: NoteEntry
     let wide: Bool
+    @Binding var expanded: Bool
     let edit: (NoteDetails) -> Void
     let back: () -> Void
     @State private var details: NoteDetails?
-    @State private var preview: AttributedString?
     @State private var source = false
     @State private var failed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if !wide { IconButton(icon: .arrowLeft, name: "Back to notes", kind: .quiet, size: 20, action: back) }
-                Text(verbatim: note.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
-                Spacer()
-                if preview != nil {
-                    Button(source ? "Preview" : "Show source") { source.toggle() }.buttonStyle(WebButton())
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                if !wide {
+                    IconButton(icon: .arrowLeft, name: "Back to notes", kind: .quiet, size: 20, action: back)
                 }
-                if let details, details.canWrite, model.allowsNoteWrites {
-                    Button("Edit") { edit(details) }.buttonStyle(WebButton())
+                if let book = model.notebooks.first(where: { $0.id == note.notebookId }) {
+                    NoteBookLabel(book: book)
+                }
+                Spacer(minLength: 4)
+                if let details {
+                    NotePreviewButton(active: !source) { source.toggle() }
+                    if details.canWrite, model.allowsNoteWrites {
+                        Button("Edit") { edit(details) }.buttonStyle(WebButton())
+                    }
+                    if wide { ExpandNoteButton(expanded: $expanded) }
                 }
             }
+            .frame(height: 40)
+            Text(verbatim: note.title).line(.lg, .semibold).foregroundStyle(Look.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 12)
+                .overlay(alignment: .bottom) { Look.border.frame(height: 1) }
+                .help(note.title)
             if let text = details?.draft.text {
-                if preview == nil && !text.isEmpty {
-                    Text("Shown as plain text: this note is too complex to format.").line(.xs).foregroundStyle(Look.muted)
-                }
-                ScrollView {
-                    let literal = AttributedString(text.isEmpty ? String(localized: "Empty note") : text)
-                    Text(source ? literal : (preview ?? literal))
-                        .font(Inter.font(15, .normal)).foregroundStyle(Look.foreground)
-                        .tint(Look.primaryText)
-                        .environment(\.openURL, OpenURLAction { url in
-                            NotePreviewText.allowed(url) ? .systemAction : .discarded
-                        })
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("note-text")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                }
-                .panel(Look.surface, radius: 8)
+                NoteReading(text: text, source: source).padding(.top, 4)
             } else if failed {
                 Text("Couldn’t open this note.").foregroundStyle(Look.dangerText)
             } else {
@@ -330,11 +348,143 @@ private struct NotePreview: View {
                     failed = true
                     return
                 }
-                preview = details.draft.text.isEmpty ? nil : NotePreviewText.format(details.draft.text)
                 self.details = details
             } catch {
                 if !Task.isCancelled { failed = true }
             }
         }
+    }
+}
+
+private struct NewNoteButton: View {
+    let model: AppModel
+    let state: WindowState
+    @State private var choosing = false
+    @FocusState private var pickerFocused: Bool
+
+    private var books: [ItemList] { state.writableNotebooks(model) }
+    private var enabled: Bool {
+        state.area == .notes && state.editor == nil && !state.isAskingToQuit && !state.isSigningInAgain &&
+            !model.preferences.signingOut && !model.hasEnded && !books.isEmpty
+    }
+
+    var body: some View {
+        let target = books.first { $0.id == state.activeNote?.draft.notebookId }
+            ?? books.first { $0.id == model.listChoices.defaults[.notes] } ?? books.first
+        HStack(spacing: 0) {
+            Button {
+                guard enabled else { return }
+                state.createNew()
+            } label: {
+                HStack(spacing: 6) {
+                    Icon(.plus, 16)
+                    Text("New note").line(.sm, .semibold)
+                }
+                .padding(.horizontal, 12).frame(height: 40).contentShape(.rect).focusMark()
+            }
+            .accessibilityLabel("New note")
+            .onKeyPress(.return) {
+                guard enabled else { return .ignored }
+                state.createNew()
+                return .handled
+            }
+            if let target {
+                Color.white.opacity(0.25).frame(width: 1, height: 40)
+                Button { choosing = true } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color(hex: target.color)).frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                        Text(verbatim: target.name).line(.sm, .semibold)
+                        Icon(.chevronDown, 16)
+                    }
+                    .padding(.horizontal, 8).frame(maxWidth: 198).fixedSize(horizontal: true, vertical: false)
+                    .frame(height: 40).contentShape(.rect).focusMark()
+                }
+                .focused($pickerFocused)
+                .accessibilityLabel("New note in \(target.name)")
+                .accessibilityIdentifier("new-note-in")
+                .onKeyPress(keys: [.upArrow, .downArrow, .return], phases: .down) { _ in
+                    choosing = true
+                    return .handled
+                }
+                .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                    NewNotePicker(books: books, current: target.id) { id in
+                        guard enabled, choosing, books.contains(where: { $0.id == id }) else { return }
+                        choosing = false
+                        state.editor = .newNote(notebookID: id)
+                    }
+                    .onDisappear { if state.editor == nil { pickerFocused = true } }
+                }
+            }
+        }
+        .buttonStyle(Bare())
+        .foregroundStyle(.white)
+        .background(Look.primaryStrong, in: .rect(cornerRadius: 8))
+        .disabled(!enabled)
+        .onChange(of: enabled) { if !enabled { choosing = false } }
+        .onChange(of: model.account) { choosing = false }
+    }
+}
+
+private struct NewNotePicker: View {
+    let books: [ItemList]
+    let current: String
+    let choose: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var searching: Bool
+    @State private var search = ""
+    @State private var highlighted: String?
+
+    var body: some View {
+        let results = books.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("New note in").line(.sm, .semibold)
+            TextField("Find a notebook", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .focused($searching)
+                .accessibilityIdentifier("new-note-search")
+                .accessibilityHint("Use arrow keys to select a notebook, Return to create a note or Escape to cancel.")
+                .onSubmit {
+                    if let id = highlighted, results.contains(where: { $0.id == id }) { choose(id) }
+                }
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
+                    guard !results.isEmpty else { return .ignored }
+                    let index = results.firstIndex { $0.id == highlighted } ?? 0
+                    highlighted = results[min(results.count - 1, max(0, index + (key.key == .downArrow ? 1 : -1)))].id
+                    return .handled
+                }
+            if results.isEmpty { Text("No matching notebooks").line(.sm).foregroundStyle(Look.muted) }
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(results, id: \.id) { book in
+                            Button { choose(book.id) } label: {
+                                HStack(spacing: 8) {
+                                    Icon(.check, 16).opacity(current == book.id ? 1 : 0)
+                                    Circle().fill(Color(hex: book.color)).frame(width: 10, height: 10)
+                                    Text(verbatim: book.name).line(.sm)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6).frame(height: 32)
+                                .background(highlighted == book.id ? Look.primary.opacity(0.12) : .clear,
+                                            in: .rect(cornerRadius: 6))
+                                .contentShape(.rect).focusMark()
+                            }
+                            .buttonStyle(Bare())
+                            .accessibilityLabel(Text(verbatim: book.name))
+                            .accessibilityAddTraits(current == book.id ? .isSelected : [])
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(results.count, 8)) * 32)
+                .onChange(of: highlighted) { if let highlighted { reader.scrollTo(highlighted) } }
+            }
+        }
+        .padding(12).frame(width: 288)
+        .foregroundStyle(Look.foreground)
+        .background(Look.surface)
+        .onAppear { highlighted = current; searching = true }
+        .onChange(of: search) { highlighted = results.first?.id }
+        .onExitCommand { dismiss() }
     }
 }
