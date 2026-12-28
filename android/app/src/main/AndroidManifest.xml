@@ -360,10 +360,6 @@
             android:theme="@style/AppTheme.Material3"
             />
         <activity
-            android:name=".ui.AccountSettingsActivity"
-            android:exported="false"
-            />
-        <activity
             android:name=".ui.ChangeEncryptionPasswordActivity"
             android:exported="false"
             android:theme="@style/AppTheme.Material3"

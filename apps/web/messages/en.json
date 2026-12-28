@@ -945,7 +945,6 @@
     "controlUnavailable": "This control is unavailable in this Android build.",
     "changeFailed": "Android could not complete that change.",
     "unavailable": "Unavailable",
-    "useWebHome": "Use web app as Android home",
     "currentCopy": "Current web app data on this device",
     "earlierCopy": "Earlier sign-in {number}",
     "webDataWarning": "Deleting this copy loses any unsynced changes to Calendar, Tasks and Contacts.",
@@ -1990,42 +1989,17 @@
     "customDetail": "Decide for each one.",
     "contacts": "Contacts",
     "contactsApp": "Your contacts app",
-    "contactsAppDetail": "Also shows names when someone calls.",
     "calendar": "Calendar",
     "calendarApp": "Your calendar app",
-    "calendarAppDetail": "See your events next to other calendars.",
     "tasks": "Tasks",
     "tasksApp": "A tasks app",
     "tasksAppDetail": "Needs Tasks.org or OpenTasks.",
     "webOnly": "SilentSuite",
-    "webOnlyDetail": "Hidden from other apps.",
     "footer": "You can change this later in Settings.",
     "failed": "Could not save. Try again.",
-    "back": "Back",
     "access": "Android asks for access next. Other apps with that access can read these entries.",
     "how": "How it works",
-    "progress": "Setup progress",
     "continue": "Continue",
-    "info": {
-      "calendar": {
-        "lead": "Synced with your phone’s calendar",
-        "detail": "Your SilentSuite events appear in the calendar app you already use. View, add, change and delete them there. Other apps with calendar access can read them too."
-      },
-      "contacts": {
-        "lead": "Synced with your phone’s contacts",
-        "detail": "Your SilentSuite contacts appear in the contacts app you already use, and their names show when they call. View, add, change and delete them there. Other apps with contacts access can read them too."
-      },
-      "tasks": {
-        "lead": "Synced with your tasks app",
-        "detail": "View, add, change and delete them in Tasks.org or OpenTasks. Without one of these apps, your tasks stay in SilentSuite. Other apps with tasks access can read them too."
-      },
-      "notes": {
-        "lead": "Stay in SilentSuite",
-        "detail": "Read and write your notes here in this app."
-      }
-    },
-    "infoSync": "Every change syncs through SilentSuite, end-to-end encrypted.",
-    "usingTitle": "How your phone’s apps work with SilentSuite",
     "using": {
       "apps": {
         "title": "Keep using your usual apps",
@@ -2043,8 +2017,7 @@
         "title": "Need another calendar or address book?",
         "detail": "Open its page in SilentSuite and add it there."
       }
-    },
-    "notes": "Notes"
+    }
   },
   "EventInvitations": {
     "sharedCalendar": "Events with guests can’t move to a shared calendar.",

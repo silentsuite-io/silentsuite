@@ -1182,7 +1182,7 @@ APP_NS = "{http://schemas.android.com/apk/res-auto}"
 TOP_BAR = "@color/semantic_system_bar"
 ON_TOP_BAR = "@color/semantic_on_system_bar"
 LEGACY_WINDOW_BAR_ACTIVITIES = (
-    ".ui.AppSettingsActivity", ".ui.AccountSettingsActivity",
+    ".ui.AppSettingsActivity",
     ".ui.WebViewActivity",
 )
 # Attributes that would make the light overflow popup (which inherits the toolbar context

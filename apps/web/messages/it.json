@@ -945,7 +945,6 @@
     "controlUnavailable": "Questo controllo non è disponibile in questa versione per Android.",
     "changeFailed": "Android non ha potuto completare la modifica.",
     "unavailable": "Non disponibile",
-    "useWebHome": "Usa l’app web come schermata iniziale su Android",
     "currentCopy": "Dati attuali dell’app web su questo dispositivo",
     "earlierCopy": "Accesso precedente {number}",
     "webDataWarning": "Se elimini questa copia, perderai le modifiche non sincronizzate a calendario, attività e contatti.",
@@ -1990,42 +1989,17 @@
     "customDetail": "Decidi per ogni voce.",
     "contacts": "Contatti",
     "contactsApp": "La tua app Contatti",
-    "contactsAppDetail": "Mostra anche i nomi quando ti chiamano.",
     "calendar": "Calendario",
     "calendarApp": "La tua app Calendario",
-    "calendarAppDetail": "Vedi gli eventi accanto agli altri calendari.",
     "tasks": "Attività",
     "tasksApp": "Un’app per le attività",
     "tasksAppDetail": "Richiede Tasks.org o OpenTasks.",
     "webOnly": "SilentSuite",
-    "webOnlyDetail": "Non visibili alle altre app.",
     "footer": "Puoi cambiare la scelta più tardi nelle Impostazioni.",
     "failed": "Impossibile salvare. Riprova.",
-    "back": "Indietro",
     "access": "Android chiederà ora l’accesso. Le altre app con questo accesso possono leggere questi dati.",
     "how": "Come funziona",
-    "progress": "Avanzamento della configurazione",
     "continue": "Continua",
-    "info": {
-      "calendar": {
-        "lead": "Sincronizzato con il calendario del telefono",
-        "detail": "I tuoi eventi SilentSuite compaiono nell’app calendario che usi già. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso al calendario possono leggerli."
-      },
-      "contacts": {
-        "lead": "Sincronizzati con i contatti del telefono",
-        "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso ai contatti possono leggerli."
-      },
-      "tasks": {
-        "lead": "Sincronizzate con la tua app per le attività",
-        "detail": "In Tasks.org o OpenTasks puoi vederle, aggiungerle, modificarle ed eliminarle. Senza una di queste app, le attività restano in SilentSuite. Anche altre app con accesso alle attività possono leggerle."
-      },
-      "notes": {
-        "lead": "Restano in SilentSuite",
-        "detail": "Leggi e scrivi le note qui in questa app."
-      }
-    },
-    "infoSync": "Ogni modifica si sincronizza tramite SilentSuite con crittografia end-to-end.",
-    "usingTitle": "Come funzionano le tue app con SilentSuite",
     "using": {
       "apps": {
         "title": "Continua a usare le tue solite app",
@@ -2043,8 +2017,7 @@
         "title": "Ti serve un altro calendario o rubrica?",
         "detail": "Apri la sua pagina in SilentSuite e aggiungilo lì."
       }
-    },
-    "notes": "Note"
+    }
   },
   "EventInvitations": {
     "sharedCalendar": "Gli eventi con invitati non possono essere spostati in un calendario condiviso.",

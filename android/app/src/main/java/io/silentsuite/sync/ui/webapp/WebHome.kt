@@ -48,11 +48,10 @@ internal object WebHome {
      * Why we opened [WebRecoveryActivity]. SIGN_IN also offers account actions while offline.
      * WEB_SIGN_IN_UNSUPPORTED: the page cannot derive a password on this 32-bit device.
      * CHOICE: the account never chose this home, turned it off, or its session could not move over.
-     * SYNC: Android sync repair over an open page, which stays as it is underneath.
      */
     enum class RecoveryReason {
         BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN, WEB_SIGN_IN_UNSUPPORTED,
-        CHOICE, SYNC,
+        CHOICE,
     }
 
     fun choice(context: Context, row: ExactAccountIdentity): Boolean? =

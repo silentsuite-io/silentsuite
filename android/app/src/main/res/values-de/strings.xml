@@ -26,16 +26,6 @@
     <string name="notification_channel_sync_warnings_desc">Nicht kritische Synchronisierungsprobleme, etwa verworfene Änderungen an schreibgeschützten Sammlungen</string>
     <string name="notification_channel_sync_status">Statusmeldungen</string>
     <string name="notification_channel_sync_status_desc">Informative Statusmeldungen, etwa die Zusammenfassung der synchronisierten Änderungen</string>
-    <string name="startup_battery_optimization">Akkuoptimierung</string>
-    <string name="startup_battery_optimization_message">Android kann die Synchronisierung von SilentSuite nach einigen Tagen abschalten oder einschränken. Um das zu verhindern, schalte die Akkuoptimierung aus.</string>
-    <string name="startup_battery_optimization_disable">Für SilentSuite ausschalten</string>
-    <string name="startup_dont_show_again">Nicht mehr anzeigen</string>
-    <string name="startup_development_version">SilentSuite-Vorabversion</string>
-    <string name="startup_development_version_message">Dies ist eine Entwicklungsversion von SilentSuite. Manches funktioniert möglicherweise nicht wie erwartet. Gib uns bitte konstruktives Feedback, damit wir SilentSuite verbessern können.</string>
-    <string name="startup_development_version_give_feedback">Feedback geben</string>
-    <string name="startup_vendor_specific_bugs">Mögliche Herstellerfehler</string>
-    <string name="startup_vendor_specific_bugs_message">SilentSuite hat erkannt, dass du eine Android-Version verwendest, die herstellerspezifische Fehler enthalten kann.\nWeitere Informationen findest du in den FAQ.</string>
-    <string name="startup_vendor_specific_bugs_open_faq">FAQ öffnen</string>
     <string name="about_user_guide">Benutzerhandbuch</string>
     <string name="about_license_terms">Lizenzbedingungen</string>
     <string name="about_license_info_no_warranty">Dieses Programm wird OHNE JEGLICHE GEWÄHRLEISTUNG bereitgestellt. Es ist freie Software, und du darfst sie unter bestimmten Bedingungen weitergeben.</string>
@@ -452,9 +442,6 @@
     <string name="journal_item_action_deleted">Eintrag gelöscht</string>
     <string name="journal_item_sync_issue">Synchronisierungsproblem</string>
     <string name="exception">Ein Fehler ist aufgetreten.</string>
-    <string name="exception_httpexception">Ein HTTP-Fehler ist aufgetreten.</string>
-    <string name="exception_ioexception">Ein E/A-Fehler ist aufgetreten.</string>
-    <string name="exception_show_details">Details anzeigen</string>
     <string name="debug_info_title">Debug-Informationen</string>
     <string name="debug_info_more_data_shared">Die Teilen-Schaltfläche sendet den Text unten an die App, die du auswählst. Sonst wird nichts angehängt. Der Text kann private Informationen enthalten, lies ihn also, bevor du ihn teilst.</string>
     <string name="sync_error_permissions">SilentSuite-Berechtigungen</string>
@@ -651,7 +638,6 @@
     <string name="web_home_enter_kept">Handy-Sync und nicht gesendete Änderungen bleiben unverändert.</string>
     <string name="web_home_enter">Öffnen</string>
     <string name="app_route_account_gone">Dieses Konto ist nicht mehr auf diesem Handy.</string>
-    <string name="web_home_preference">Web-Startansicht verwenden (experimentell)</string>
     <string name="web_home_preference_summary">Beim Start von SilentSuite öffnet sich die Web-Startansicht dieses Kontos. Die Android-Synchronisierung und die Synchronisierungsübersicht bleiben verfügbar.</string>
     <string name="web_home_reset_sync_modes">Nicht lesbare Synchronisierungsauswahl zurücksetzen</string>
     <string name="web_home_reset_sync_modes_message">Die nicht lesbare Synchronisierungsauswahl dieses Kontos löschen? Die aktuellen Android-Synchronisierungseinstellungen und vorhandene Kopien auf diesem Gerät bleiben erhalten.</string>

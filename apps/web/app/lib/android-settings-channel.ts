@@ -60,7 +60,6 @@ export interface AndroidSettingsArgs {
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
   openSystemApp: { type: Integration }
-  createCollection: { type: Integration }
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
@@ -70,7 +69,6 @@ export interface AndroidSettingsArgs {
   addAccount: NoArgs
   openSubscription: NoArgs
   openSignInAgain: NoArgs
-  setUseWebHome: { enabled: boolean }
   // Only the bundled /setup/ page of a new account in setup may send this.
   saveSetupModes: Record<Integration, SetupMode>
   reviewWebAppData: { offset: number }
@@ -299,7 +297,6 @@ export const androidSettingsReadResults = {
     syncInterval: z.union([z.literal(-1), z.literal(900), z.literal(1800), z.literal(3600), z.literal(7200), z.literal(14400), z.literal(86400)]),
     syncWifiOnly: z.boolean(),
     hasLegacyWifiNetwork: z.boolean(),
-    canRecoverDeletedContacts: z.boolean(),
     hasUnsyncedNotes: z.boolean(),
     canRemoveAccount: z.boolean(),
     hosted: z.boolean().optional(),

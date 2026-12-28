@@ -11,7 +11,7 @@ import org.w3c.dom.Element
 class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
-        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
+        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
         val androidOnly = setOf("setAppLanguage", "readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
             "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
             "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")

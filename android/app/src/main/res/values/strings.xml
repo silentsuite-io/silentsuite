@@ -35,16 +35,6 @@
     <string name="notification_channel_sync_status_desc">Informational status messages like the sync change summary</string>
 
     <!-- startup dialogs -->
-    <string name="startup_battery_optimization">Battery optimization</string>
-    <string name="startup_battery_optimization_message">Android may disable/reduce SilentSuite synchronization after a few days. To prevent this, turn off battery optimization.</string>
-    <string name="startup_battery_optimization_disable">Turn off for SilentSuite</string>
-    <string name="startup_dont_show_again">Don\'t show again</string>
-    <string name="startup_development_version">SilentSuite preview release</string>
-    <string name="startup_development_version_message">This is a development version of SilentSuite. Be aware that things may not work as expected. Please give us constructive feedback to improve SilentSuite.</string>
-    <string name="startup_development_version_give_feedback">Give feedback</string>
-    <string name="startup_vendor_specific_bugs">Potential vendor bugs</string>
-    <string name="startup_vendor_specific_bugs_message">SilentSuite has detected you are using an Android version that may contain vendor specific bugs.\nPlease take a look at the FAQ for more information.</string>
-    <string name="startup_vendor_specific_bugs_open_faq">Open FAQ</string>
 
     <!-- AboutActivity -->
     <string name="about_user_guide">User guide</string>
@@ -518,9 +508,6 @@
 
     <!-- ExceptionInfoFragment -->
     <string name="exception">An error has occurred.</string>
-    <string name="exception_httpexception">An HTTP error has occurred.</string>
-    <string name="exception_ioexception">An I/O error has occurred.</string>
-    <string name="exception_show_details">Show details</string>
 
     <!-- sync errors and DebugInfoActivity -->
     <string name="authority_log_provider" translatable="false">io.silentsuite.android.log</string>
@@ -759,7 +746,6 @@
     <string name="web_home_enter_kept">Phone sync and unsent changes stay as they are.</string>
     <string name="web_home_enter">Open</string>
     <string name="app_route_account_gone">This account is no longer on this phone.</string>
-    <string name="web_home_preference">Use web home (experimental)</string>
     <string name="web_home_preference_summary">Open this account’s web home from the launcher. Android sync and the sync overview remain available.</string>
     <string name="web_home_reset_sync_modes">Reset unreadable sync choices</string>
     <string name="web_home_reset_sync_modes_message">Clear this account’s unreadable sync choices? This keeps the current Android sync settings and any copies already on this device.</string>
