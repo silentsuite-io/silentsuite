@@ -605,6 +605,91 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
+function Expand-TaskRow([string] $Title) {
+    $line = Wait-Line $Title
+    $line.SetFocus()
+    $box = $line.Current.BoundingRectangle
+    [Native]::Click($box.X + 100, $box.Y + 16)
+    Wait-Id 'RowDescription' | Out-Null
+    Assert ((Find-Id 'QuickTitle') -and -not (Find-Id 'TitleBox')) 'details appear inside Tasks'
+}
+
+function Wait-TaskFolded {
+    Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
+}
+
+Check 'edit an expanded task and keep the other fields' {
+    Open-Section 'Tasks'
+    Set-Text 'SearchBox' 'Tax return'
+    Wait-NoLine 'Send the offer'
+    Expand-TaskRow 'Tax return'
+    Assert ((Get-Text 'RowDescription') -eq 'The papers are in the blue folder.') 'the description'
+    Assert ((Wait-Id 'RowPriority').Current.Name -eq 'Priority: High') 'the priority'
+    Invoke-Element (Wait-Id 'ClearDue')
+    Invoke-Element (Wait-Id 'RowPriority')
+    Invoke-Element (Wait-Name 'Medium' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Remove label: Money' $types::Button)
+    Set-Text 'RowDescription' 'In the green folder.'
+    Set-Text 'NewLabel' 'Receipts'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-TaskFolded
+    Wait-For 'no due date, changed priority and labels' {
+        (Get-Lines 'Tax return').Current.Name -match '^Tax return, Medium, Zuhause, Receipts, Personal$'
+    } | Out-Null
+    Open-Line 'Tax return' 'TitleBox'
+    Assert ((Get-Text 'NotesBox') -eq 'In the green folder.') 'saved description'
+    Assert ((Get-Number 'PercentBox') -eq 40) 'original progress'
+    Wait-Name 'Remove start' $types::Button | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+}
+
+Check 'expanded task drafts survive navigation and require explicit discard' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    Set-Text 'RowDescription' 'Not saved'
+    Choose-Page 'Contacts'
+    Wait-Name 'Save or discard your task changes first.' | Out-Null
+    Assert ((Get-Text 'RowDescription') -eq 'Not saved') 'navigation keeps the draft'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Keep editing' $types::Button)
+    Wait-For 'discard dialog dismissed' { -not (Find-Name 'Keep editing') } | Out-Null
+    Assert ((Get-Text 'RowDescription') -eq 'Not saved') 'cancel discard'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-TaskFolded
+    Expand-TaskRow 'Tax return'
+    Assert ((Get-Text 'RowDescription') -eq 'The papers are in the blue folder.') 'discard restores the original'
+    Set-Text 'NewLabel' 'Unsaved label'
+    Choose-Account 'Log out'
+    Wait-Name 'Save or discard your task changes first.' | Out-Null
+    Assert ((Get-Text 'NewLabel') -eq 'Unsaved label') 'sign-out keeps the pending label'
+    Close-Losing 'The open task is not saved.'
+}
+
+Check 'expanded tasks preserve times, recurrence and read-only access' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Order coffee'
+    Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'no read-only writes'
+    Assert ((Get-Pattern (Wait-Id 'RowDescription') ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) 'read-only description'
+    Assert (-not (Wait-Id 'RowPriority').Current.IsEnabled) 'read-only priority'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-TaskFolded
+    foreach ($title in 'Send the offer', 'Water the plants') {
+        $before = (Wait-Line $title).Current.Name
+        Expand-TaskRow $title
+        Assert (-not (Wait-Id 'RowDue').Current.IsEnabled -and -not (Find-Id 'ClearDue')) 'no date-only replacement'
+        Set-Text 'RowDescription' 'Keep the schedule'
+        Invoke-Element (Wait-Id 'SaveButton')
+        Wait-TaskFolded
+        Open-Line $title 'TitleBox'
+        Assert ((Get-Text 'NotesBox') -eq 'Keep the schedule') 'saved the description'
+        Send '{ESC}'
+        Wait-Closed
+        Assert ((Wait-Line $title).Current.Name -eq $before) 'same time or recurrence'
+    }
+}
+
 Check 'quick task entry, row actions and unconfirmed changes' {
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
@@ -648,6 +733,10 @@ Check 'quick task entry, row actions and unconfirmed changes' {
     } | Out-Null
     Assert (-not (Find-Name 'Delete task: unconfirmed')) 'no direct deletion of a pending task'
     Assert ((Get-Text 'QuickTitle') -eq '') 'queued creation cannot be submitted again'
+    Expand-TaskRow 'unconfirmed'
+    Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'pending details are read-only'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-TaskFolded
 }
 
 Check 'searching tasks' {

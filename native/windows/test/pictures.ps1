@@ -154,6 +154,16 @@ foreach ($theme in 'light', 'dark') {
                 $task = (Wait-Line 'Tax return').Current.BoundingRectangle
                 [Native]::Point($task.X + 80, $task.Y + 12)
                 Take 'tasks-hover' -KeepsPointer
+                [Native]::Click($task.X + 80, $task.Y + 16)
+                Wait-Id 'RowDescription' | Out-Null
+                Take 'tasks-open'
+                Invoke-Element (Wait-Id 'RowPriority')
+                Wait-Name 'High' $types::MenuItem | Out-Null
+                Take 'tasks-priority'
+                Invoke-Element (Wait-Name 'High' $types::MenuItem)
+                Wait-For 'priority menu dismissed' { -not (Find-Name 'High' $types::MenuItem) } | Out-Null
+                Invoke-Element (Wait-Id 'CloseButton')
+                Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
                 Set-Text 'QuickTitle' 'Buy flowers'
                 Click-On 'Due'
                 Wait-Name 'Tomorrow' $types::MenuItem | Out-Null

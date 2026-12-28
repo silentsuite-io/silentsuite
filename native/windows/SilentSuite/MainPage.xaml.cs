@@ -67,7 +67,11 @@ public sealed partial class MainPage : UserControl
     private void ShowSidebar(CalendarSection calendar)
     {
         Side.PlaceChosen += Navigate;
-        Side.ListToggled += list => Current?.Toggle(list);
+        Side.ListToggled += list =>
+        {
+            if (Tasks.LeaveRow()) Current?.Toggle(list);
+            else ShowLists();
+        };
         Side.ActionsRequested += row => Try(() => ListMenu(row));
         Side.AddRequested += AddList;
         Side.AllRequested += Notes.ShowAll;
@@ -126,7 +130,9 @@ public sealed partial class MainPage : UserControl
     internal bool IsLocked => copyState == OfflineCopy.Locked;
 
     private NoteSection Notes => (NoteSection)sections[Place.Notes];
-    private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor;
+    private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
+    internal SessionState.SignedIn? TaskAccount => session as SessionState.SignedIn;
+    private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
     internal bool IsEditing => Editor is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
@@ -250,8 +256,18 @@ public sealed partial class MainPage : UserControl
         var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
-        editor.Reopened += stored => Unless(Editor != editor, () => Edit(stored));
+        editor.Reopened += stored =>
+        {
+            if (Editor != editor) return;
+            if (Tasks.InlineEditor == editor) CloseEditor();
+            Edit(stored);
+        };
         editor.SignInRequested += signInAgain;
+        if (form is TaskExpansion row)
+        {
+            Tasks.Host(row.Line, editor);
+            return;
+        }
         if (form is NoteForm && Current == Notes)
         {
             Notes.Host(editor);
@@ -265,6 +281,11 @@ public sealed partial class MainPage : UserControl
     {
         if (!IsEditing) return;
         EditorArea.Content = null;
+        if (Tasks.InlineEditor is not null)
+        {
+            Tasks.CloseRow();
+            if (Problem.Message == TaskSection.DraftWarning) Problem.IsOpen = false;
+        }
         if (Notes.InlineEditor is not null)
         {
             Notes.Host(null);
@@ -283,7 +304,7 @@ public sealed partial class MainPage : UserControl
     {
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
         if (savingSettings) { Tell("Wait for settings to finish saving before logging out."); return; }
-        if (!await LeaveNote()) return;
+        if (!Tasks.LeaveRow() || !await LeaveNote()) return;
         var warning = Dates.Settings switch
         {
             { Unsent: true } => "Logging out discards unsent settings and removes your data from this device.",
@@ -445,6 +466,15 @@ public sealed partial class MainPage : UserControl
 
     private async void Navigate(Place chosen)
     {
+        if (Tasks.InlineEditor is not null)
+        {
+            if (chosen == place) return;
+            if (!Tasks.LeaveRow())
+            {
+                Side.Choose(place);
+                return;
+            }
+        }
         if (chosen == place && Notes.InlineEditor is not null) return;
         if (Notes.InlineEditor is not null)
         {

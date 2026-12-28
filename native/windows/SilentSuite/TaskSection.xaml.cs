@@ -12,11 +12,15 @@ namespace SilentSuite;
 
 public sealed partial class TaskSection : Section
 {
+    internal const string DraftWarning = "Save or discard your task changes first.";
     private readonly ObservableCollection<TaskHeading> headings = [];
     private TaskEntry[]? tasks;
     private string search = ""; // What `tasks` was found with.
     private string? lastOpened;
     private int latestRequest;
+    private int latestOpen;
+    private Border? rowHost;
+    internal ItemEditor? InlineEditor { get; private set; }
     private bool adding;
     private DateOnly? quickDue;
 
@@ -25,6 +29,7 @@ public sealed partial class TaskSection : Section
         InitializeComponent();
         Grouped.Source = headings;
         List.ItemsSource = Grouped.View;
+        Unloaded += (_, _) => latestOpen++;
         MenuItem.EnableNavigation(DueMenu, DueButton);
         ActualThemeChanged += (_, _) => ShowItems();
     }
@@ -43,6 +48,7 @@ public sealed partial class TaskSection : Section
         (tasks, search) = (answer, typed);
         OnRead(saved);
         ShowItems();
+        if (InlineEditor is not null) return;
         var takenBack = answer.Select(task => (task.Id, task.Revision)).Intersect(saved).ToHashSet();
         if (takenBack.Count > 0) Lines.KeepFocus(List, () => Renew(takenBack));
     }
@@ -62,7 +68,8 @@ public sealed partial class TaskSection : Section
     internal override void ShowItems()
     {
         UpdateQuickAdd();
-        if (tasks is null) return;
+        // Keep the row attached even if a sync moves or removes it. CloseRow renders the latest snapshot.
+        if (tasks is null || InlineEditor is not null) return;
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
         var showsCompleted = CompletedButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
@@ -115,13 +122,99 @@ public sealed partial class TaskSection : Section
 
     private void OnOpen(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is TaskLine line) Page.Try(() => Open(line.Id));
+        if (e.ClickedItem is not TaskLine line) return;
+        if (line.Expanded && FocusManager.GetFocusedElement(XamlRoot) is not ListViewItem) return;
+        if (!LeaveRow() || line.Expanded) return;
+        Page.Try(() => Expand(line));
+    }
+
+    internal bool CurrentVersion(TaskLine line, string listId) =>
+        IsLoaded && lastOpened == line.Id && InlineEditor is not null && !IsChanging(line.Id, line.Revision)
+        && Collections.Any(list => list.Id == listId && list.CanWrite && list.IsShown)
+        && tasks?.Any(task => task.Id == line.Id && task.Revision == line.Revision && task.ListId == listId
+            && task.CanWrite && !task.Waiting) == true;
+
+    // A refused or conflicting draft can still be in the queue after its optimistic row is gone.
+    internal async Task<bool> HasPendingChange(string id) => (await Core.WaitingChanges()).Any(change =>
+        change.Content is WaitingContent.ForTask task && task.TaskId == id);
+
+    private async Task Expand(TaskLine line)
+    {
+        if (Page.IsEditing || Page.IsLocked || IsChanging(line.Id, line.Revision)) return;
+        var request = ++latestOpen;
+        var owner = Page.TaskAccount;
+        var details = await Core.TaskDetails(line.Id);
+        if (details.CanWrite && !line.Waiting && await HasPendingChange(line.Id))
+            details = details with { CanWrite = false };
+        if (!IsLoaded || Page.IsEditing || Page.IsLocked || request != latestOpen || owner != Page.TaskAccount
+            || IsChanging(line.Id, line.Revision) || !List.Items.Contains(line)) return;
+        if (details.TaskId != line.Id || details.Revision != line.Revision)
+        {
+            Page.Tell("This task changed. Open it again.");
+            await LoadItems();
+            return;
+        }
+        Page.Edit(new TaskExpansion(Core, this, Page, owner, line, details));
+    }
+
+    internal void Host(TaskLine line, ItemEditor editor)
+    {
+        lastOpened = line.Id;
+        InlineEditor = editor;
+        SearchBox.IsReadOnly = true;
+        UpdateQuickAdd();
+        var group = headings.First(h => h.Group == line.Group);
+        var expanded = line with { Expanded = true };
+        group[group.IndexOf(line)] = expanded;
+        List.ScrollIntoView(expanded);
+    }
+
+    // Virtualized rows can be recycled. The editor belongs to this task, never to its container.
+    private void OnHostLoaded(object sender, RoutedEventArgs e) => Attach((Border)sender);
+    private void OnHostChanged(FrameworkElement sender, DataContextChangedEventArgs args) => Attach((Border)sender);
+
+    private void Attach(Border host)
+    {
+        if (host == rowHost && host.DataContext is not TaskLine { Expanded: true })
+        {
+            host.Child = null;
+            rowHost = null;
+        }
+        if (InlineEditor is null || host.DataContext is not TaskLine { Expanded: true } line || line.Id != lastOpened
+            || host == rowHost) return;
+        if (rowHost is not null) rowHost.Child = null;
+        rowHost = host;
+        host.Child = InlineEditor;
+    }
+
+    internal bool LeaveRow()
+    {
+        if (InlineEditor is null) return true;
+        if (InlineEditor.IsSaving || InlineEditor.HasUnsavedText)
+        {
+            Page.Tell(DraftWarning);
+            List.ScrollIntoView(List.Items.OfType<TaskLine>().First(line => line.Expanded));
+            return false;
+        }
+        Page.CloseEditor();
+        return true;
+    }
+
+    internal void CloseRow()
+    {
+        if (rowHost is not null) rowHost.Child = null;
+        rowHost = null;
+        InlineEditor = null;
+        SearchBox.IsReadOnly = false;
+        ShowItems();
     }
 
     internal override async Task Open(string id)
     {
+        if (!LeaveRow()) return;
+        var request = ++latestOpen;
         var details = await Core.TaskDetails(id);
-        if (Page.IsEditing) return;
+        if (Page.IsEditing || request != latestOpen || Page.IsLocked || !Page.IsLoaded) return;
         lastOpened = id;
         Page.Edit(new TaskForm(Core, Collections, details, details.Draft));
     }
@@ -133,7 +226,7 @@ public sealed partial class TaskSection : Section
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (DefaultCollection is not { } list || Page.IsEditing) return;
+        if (!LeaveRow() || DefaultCollection is not { } list || Page.IsEditing) return;
         Page.Edit(new TaskForm(Core, Collections, null, NewDraft(list, "", null)));
     }
 
@@ -141,9 +234,9 @@ public sealed partial class TaskSection : Section
     {
         var writable = DefaultCollection is not null && !Page.IsLocked;
         QuickTitle.IsEnabled = writable;
-        QuickTitle.IsReadOnly = adding;
-        DueButton.IsEnabled = QuickDate.IsEnabled = RemoveDue.IsEnabled = writable && !adding;
-        AddButton.IsEnabled = writable && !adding && !string.IsNullOrWhiteSpace(QuickTitle.Text);
+        QuickTitle.IsReadOnly = adding || InlineEditor is not null;
+        DueButton.IsEnabled = QuickDate.IsEnabled = RemoveDue.IsEnabled = writable && !QuickTitle.IsReadOnly;
+        AddButton.IsEnabled = writable && !QuickTitle.IsReadOnly && !string.IsNullOrWhiteSpace(QuickTitle.Text);
     }
 
     private void OnQuickText(object sender, TextChangedEventArgs e) => UpdateQuickAdd();
@@ -257,16 +350,18 @@ public sealed partial class TaskSection : Section
     // Tab goes past the boxes, because the list is one stop.
     private async void OnListKey(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key is not (VirtualKey.Space or VirtualKey.Delete)
+        if (e.Key is not (VirtualKey.Space or VirtualKey.Delete or VirtualKey.Enter)
             || FocusManager.GetFocusedElement(XamlRoot) is not ListViewItem container) return;
         e.Handled = true;
-        if (List.ItemFromContainer(container) is not TaskLine { CanWrite: true } line) return;
-        if (e.Key == VirtualKey.Delete) Delete(line);
+        if (List.ItemFromContainer(container) is not TaskLine line) return;
+        if (e.Key == VirtualKey.Enter) Page.Try(() => Open(line.Id));
+        else if (e.Key == VirtualKey.Delete) Delete(line);
         else await SetDone(line, !line.IsDone);
     }
 
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
-        SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
+        !line.CanToggle || Page.IsEditing || Page.IsLocked ? Task.FromResult(false)
+            : SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
 
     private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(LoadItems);
 
@@ -293,6 +388,11 @@ public sealed partial class TaskSection : Section
     {
         var completed = ReferenceEquals(sender, CompletedButton);
         var button = completed ? CompletedButton : CancelledButton;
+        if (!LeaveRow())
+        {
+            button.IsChecked = button.IsChecked != true;
+            return;
+        }
         Page.ChangeSetting(completed ? "tasksCompletedExpanded" : "tasksCancelledExpanded",
             button.IsChecked == true ? "true" : "false");
         ShowItems();
@@ -316,9 +416,13 @@ internal sealed partial record TaskLine(
     string Id, string Revision, string Title, string Labels, string Due, string Priority, string List,
     TaskGroup Group, bool Dark, bool IsDone, bool Repeats, bool CanWrite, bool Waiting) : ILine
 {
-    public bool HasLabels => Labels.Length > 0;
-    public bool HasPriority => Priority.Length > 0;
-    public bool CanDelete => CanWrite && !Waiting;
+    public bool Expanded { get; init; }
+    public bool HasLabels => !Expanded && Labels.Length > 0;
+    public bool HasPriority => !Expanded && Priority.Length > 0;
+    public bool ShowDue => !Expanded && Due.Length > 0;
+    // Completion can be toggled repeatedly offline. The core coalesces these changes.
+    public bool CanToggle => CanWrite && !Expanded;
+    public bool CanDelete => CanToggle && !Waiting;
     public string EditName => CanWrite ? $"Edit task: {Title}" : $"View task: {Title}";
     public string DeleteName => $"Delete task: {Title}";
     public Windows.UI.Text.TextDecorations Decoration => IsDone
@@ -338,7 +442,8 @@ internal sealed partial record TaskLine(
         "Urgent" => Dark ? ("#50252A", "#FCA5A5") : ("#FEE2E2", "#991B1B"),
         "High" => Dark ? ("#52311D", "#FDBA74") : ("#FFEDD5", "#9A3412"),
         "Medium" => Dark ? ("#503B19", "#FCD34D") : ("#FEF3C7", "#92400E"),
-        _ => Dark ? ("#103F36", "#6EE7B7") : ("#D1FAE5", "#065F46"),
+        "Low" => Dark ? ("#103F36", "#6EE7B7") : ("#D1FAE5", "#065F46"),
+        _ => Dark ? ("#1E293B", "#CBD5E1") : ("#E2E8F0", "#475569"),
     };
 
     public SolidColorBrush PriorityFill => Collection.BrushFor(Colors.Background);

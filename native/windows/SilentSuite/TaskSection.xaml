@@ -124,6 +124,10 @@
           <Grid MinHeight="46" ColumnSpacing="12" Padding="12,10" BorderThickness="1" CornerRadius="8"
               BorderBrush="{ThemeResource border}" Background="{ThemeResource surface}"
               PointerEntered="OnRowEntered" PointerExited="OnRowExited">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="20" />
               <ColumnDefinition Width="*" />
@@ -131,7 +135,7 @@
             </Grid.ColumnDefinitions>
             <CheckBox MinWidth="0" MinHeight="20" CornerRadius="10" VerticalAlignment="Center"
                 AutomationProperties.Name="{x:Bind Title}" Click="OnDone" IsChecked="{x:Bind IsDone}"
-                IsEnabled="{x:Bind CanWrite}" Tag="{x:Bind}" />
+                IsEnabled="{x:Bind CanToggle}" Tag="{x:Bind}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
               <TextBlock Text="{x:Bind Title}" FontSize="15" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                   TextDecorations="{x:Bind Decoration}" />
@@ -156,7 +160,7 @@
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
               <FontIcon FontSize="12" Glyph="&#xE823;" Visibility="{x:Bind Waiting}" />
               <FontIcon FontSize="12" Glyph="&#xE8EE;" Visibility="{x:Bind Repeats}" />
-              <TextBlock Foreground="{x:Bind DueInk}" Text="{x:Bind Due}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Foreground="{x:Bind DueInk}" Text="{x:Bind Due}" Visibility="{x:Bind ShowDue}" FontSize="12" VerticalAlignment="Center" />
               <Border Background="{x:Bind PriorityFill}" Padding="6,2" CornerRadius="6" Visibility="{x:Bind HasPriority}">
                 <TextBlock Foreground="{x:Bind PriorityInk}" Text="{x:Bind Priority}" FontSize="12" FontWeight="Medium" />
               </Border>
@@ -167,6 +171,9 @@
                     AutomationProperties.Name="{x:Bind DeleteName}" ToolTipService.ToolTip="{x:Bind DeleteName}" />
               </StackPanel>
             </StackPanel>
+            <Border Grid.Row="1" Grid.ColumnSpan="3" Margin="-12,10,-12,-10" Padding="12"
+                BorderThickness="0,1,0,0" BorderBrush="{ThemeResource border}"
+                Visibility="{x:Bind Expanded}" Loaded="OnHostLoaded" DataContextChanged="OnHostChanged" />
           </Grid>
         </DataTemplate>
       </ListView.ItemTemplate>
