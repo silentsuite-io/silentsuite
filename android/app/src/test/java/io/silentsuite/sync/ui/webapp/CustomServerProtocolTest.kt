@@ -160,6 +160,19 @@ class CustomServerProtocolTest {
         assertEquals("Some One", SessionBlob.identity(seed)?.username)
     }
 
+    @Test fun theSeedNamesTheServerWithTheSlashThePageNeeds() {
+        val token = "a".repeat(40)
+        val saved = requireNotNull(SessionBlob.withServer(save(token), "https://sync.example.test:8443/work/one"))
+        val stored = requireNotNull(CustomSyncServer.fromAccount("https://sync.example.test:8443/work/one", emptySet()))
+        val identity = requireNotNull(SessionBlob.identity(saved))
+        assertTrue(stored.matches(identity.server))
+        val seed = requireNotNull(CustomServerHome.seed(
+            CustomServerHome.Admission(stored, identity.username, identity.pubkey, SessionPair(saved, token, null))))
+        assertEquals("https://sync.example.test:8443/work/", SessionBlob.identity(seed)?.server)
+        assertEquals(CustomServerHome.PAGE_TOKEN, SessionBlob.token(seed))
+        assertArrayEquals(identity.pubkey, SessionBlob.identity(seed)?.pubkey)
+    }
+
     private class Store(var session: String, var grant: String?) : SessionStore {
         override val lockKey = "custom-" + java.util.UUID.randomUUID()
         override fun read() = SessionBlob.token(session)?.let { SessionPair(session, it, grant) }

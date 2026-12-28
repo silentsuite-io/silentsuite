@@ -20,7 +20,7 @@ class CustomSyncServerTest {
     private fun server(text: String) = CustomSyncServer.fromAccount(text, hosted)
 
     @Test fun keepsTheConfiguredPortAndPrefix() {
-        val selected = requireNotNull(server("https://SYNC.example.test:8443/work/one"))
+        val selected = requireNotNull(server("https://SYNC.example.test:8443/work/one/"))
         assertEquals("https://sync.example.test:8443/work/one/api/v1/", selected.api.toString())
         assertTrue(selected.matches("https://sync.example.test:8443/work/one/"))
         assertFalse(selected.matches("https://sync.example.test/work/one/"))
@@ -28,6 +28,23 @@ class CustomSyncServerTest {
         assertTrue(selected.destination.allows(selected.api.newBuilder().addPathSegment("collection").build()))
         assertFalse(selected.destination.allows("https://sync.example.test:8443/work/one/api/v2/".toHttpUrl()))
         assertEquals("https://sync.example.test/api/v1/", server("https://sync.example.test:443")?.api.toString())
+    }
+
+    @Test fun anAccountStoredWithoutTheLastSlashKeepsTheAddressItsSyncUses() {
+        for ((stored, base) in listOf(
+            "https://sync.example.test/work/one" to "https://sync.example.test/work/",
+            "https://sync.example.test/work" to "https://sync.example.test/",
+            "https://sync.example.test:8443/work/one/" to "https://sync.example.test:8443/work/one/",
+            "https://sync.example.test" to "https://sync.example.test/",
+        )) {
+            val selected = requireNotNull(server(stored))
+            assertEquals(base, selected.base.toString())
+            // The same join as the SDK's own.
+            assertEquals(io.silentsuite.sync.SessionRenewal.apiBase(stored), selected.api)
+            assertTrue(selected.matches(stored))
+            assertTrue(selected.matches(base))
+        }
+        assertFalse(requireNotNull(server("https://sync.example.test/work/one")).matches("https://sync.example.test/work/one/"))
     }
 
     @Test fun onlyAcceptsDistinctUnambiguousHttpsBases() {
