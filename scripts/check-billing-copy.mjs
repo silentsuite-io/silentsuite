@@ -235,7 +235,7 @@ export function collectBillingCopyViolations(overrides = {}) {
   }
 
   const manager = contentFor(androidManager)
-  if (!manager.includes('https://app.silentsuite.io/settings/subscription')) {
+  if (!manager.includes('"https://app.silentsuite.io/settings/subscription"')) {
     violations.push({ file: 'android', rule: 'subscription-management-route' })
   }
 
