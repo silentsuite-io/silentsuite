@@ -148,7 +148,22 @@ foreach ($theme in 'light', 'dark') {
         foreach ($page in $pages[0..2]) {
             Click-On $page $types::RadioButton
             if ($page -eq 'Notes') { Wait-Line 'Lisbon in December' | Out-Null }
+            if ($page -eq 'Tasks') { Wait-Line 'Tax return' | Out-Null }
             Take "$($page.ToLower())-list"
+            if ($page -eq 'Tasks') {
+                $task = (Wait-Line 'Tax return').Current.BoundingRectangle
+                [Native]::Point($task.X + 80, $task.Y + 12)
+                Take 'tasks-hover' -KeepsPointer
+                Set-Text 'QuickTitle' 'Buy flowers'
+                Click-On 'Due'
+                Wait-Name 'Tomorrow' $types::MenuItem | Out-Null
+                Take 'tasks-quick-add'
+                Invoke-Element (Wait-Name 'Tomorrow' $types::MenuItem)
+                Wait-Id 'RemoveDue' | Out-Null
+                Take 'tasks-quick-add-due'
+                Invoke-Element (Wait-Id 'RemoveDue')
+                Set-Text 'QuickTitle' ''
+            }
             if ($page -eq 'Notes') {
                 Open-Line 'Lisbon in December' 'NoteBody'
                 Invoke-Element (Wait-Name 'Edit note' $types::Button)

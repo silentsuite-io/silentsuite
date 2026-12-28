@@ -605,6 +605,51 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
+Check 'quick task entry, row actions and unconfirmed changes' {
+    Open-Section 'Tasks'
+    Wait-Line 'Tax return' | Out-Null
+    Assert (-not (Wait-Id 'AddButton').Current.IsEnabled) 'no blank quick task'
+    Assert (-not (Find-Name 'Delete task: Order coffee')) 'no read-only deletion'
+    Invoke-Element (Wait-Name 'Edit task: Tax return' $types::Button)
+    Wait-Id 'TitleBox' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Tax return') 'the pencil opens the full editor'
+    Send '{ESC}'
+    Wait-Closed
+
+    Set-Text 'QuickTitle' 'refused'
+    Invoke-Element (Wait-Id 'DueButton')
+    Invoke-Element (Wait-Name 'Tomorrow' $types::MenuItem)
+    Wait-Id 'RemoveDue' | Out-Null
+    Invoke-Element (Wait-Id 'AddButton')
+    Wait-Name "$(Quoted 'refused') was not saved." | Out-Null
+    Assert ((Get-Text 'QuickTitle') -eq 'refused' -and (Find-Id 'RemoveDue')) 'keep both fields on refusal'
+
+    Set-Text 'QuickTitle' 'Collect flowers'
+    (Wait-Id 'QuickTitle').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'a date-only task due tomorrow' { (Get-Lines 'Collect flowers').Current.Name -match '^Collect flowers, Tomorrow, ' } | Out-Null
+    Wait-For 'quick fields cleared' { (Get-Text 'QuickTitle') -eq '' -and -not (Find-Id 'RemoveDue') } | Out-Null
+    Invoke-Element (Wait-Name 'Delete task: Collect flowers' $types::Button)
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'delete question closed' { -not (Find-Name 'Delete task?') } | Out-Null
+    (Wait-Line 'Collect flowers').SetFocus()
+    Send '{DELETE}'
+    Invoke-Element (Wait-Name 'Delete task' $types::Button)
+    Wait-NoLine 'Collect flowers'
+
+    Set-Text 'QuickTitle' 'unconfirmed'
+    Invoke-Element (Wait-Id 'DueButton')
+    Invoke-Element (Wait-Name 'Today' $types::MenuItem)
+    Wait-Id 'RemoveDue' | Out-Null
+    Invoke-Element (Wait-Id 'AddButton')
+    Wait-For 'one queued creation' {
+        $items = @(Get-Lines 'unconfirmed')
+        $items.Count -eq 1 -and $items[0].Current.Name.EndsWith(', not confirmed')
+    } | Out-Null
+    Assert (-not (Find-Name 'Delete task: unconfirmed')) 'no direct deletion of a pending task'
+    Assert ((Get-Text 'QuickTitle') -eq '') 'queued creation cannot be submitted again'
+}
+
 Check 'searching tasks' {
     Open-Section 'Tasks'
     Send '^f'
@@ -1205,6 +1250,13 @@ Check 'hosted accounts that may not do everything' {
     Wait-Name 'This account is read-only.' | Out-Null
     Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events in a read-only account'
     Save-Screenshot 'account-read-only'
+    Open-Section 'Tasks'
+    Wait-Line 'Tax return' | Out-Null
+    foreach ($id in 'QuickTitle', 'DueButton', 'AddButton') {
+        Assert (-not (Wait-Id $id).Current.IsEnabled) "read-only tasks disable $id"
+    }
+    Choose-Page 'Calendar'
+    Wait-Event 'Stand-up' | Out-Null
 
     Switch-Account 'unconfirmed'
     Wait-Event 'Stand-up' | Out-Null

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -16,12 +17,16 @@ public sealed partial class TaskSection : Section
     private string search = ""; // What `tasks` was found with.
     private string? lastOpened;
     private int latestRequest;
+    private bool adding;
+    private DateOnly? quickDue;
 
     internal TaskSection(CoreClient core, MainPage page) : base(core, page)
     {
         InitializeComponent();
         Grouped.Source = headings;
         List.ItemsSource = Grouped.View;
+        MenuItem.EnableNavigation(DueMenu, DueButton);
+        ActualThemeChanged += (_, _) => ShowItems();
     }
 
     private protected override Button New => NewButton;
@@ -56,27 +61,28 @@ public sealed partial class TaskSection : Section
 
     internal override void ShowItems()
     {
+        UpdateQuickAdd();
         if (tasks is null) return;
         var shown = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         // The core has them in the order of the headings.
         var showsCompleted = CompletedButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
         var showsCancelled = CancelledButton.IsChecked == true || !string.IsNullOrWhiteSpace(search);
-        var now = tasks
-            .Where(task => shown.ContainsKey(task.ListId))
-            .Where(task => (showsCompleted || task.Group != TaskGroup.Completed)
-                && (showsCancelled || task.Group != TaskGroup.Cancelled))
-            .ToLookup(task => task.Group);
+        var visible = tasks.Where(task => shown.ContainsKey(task.ListId)).ToLookup(task => task.Group);
+        CompletedButton.Content = $"Completed · {visible[TaskGroup.Completed].Count()}";
+        CancelledButton.Content = $"Cancelled · {visible[TaskGroup.Cancelled].Count()}";
+        var now = visible.Where(group => (showsCompleted || group.Key != TaskGroup.Completed)
+            && (showsCancelled || group.Key != TaskGroup.Cancelled)).ToArray();
         Lines.KeepFocus(List, () =>
         {
             for (var i = headings.Count - 1; i >= 0; i--)
             {
-                if (!now.Contains(headings[i].Group)) headings.RemoveAt(i);
+                if (!now.Any(group => group.Key == headings[i].Group)) headings.RemoveAt(i);
             }
             var at = 0;
             foreach (var group in now)
             {
                 if (at == headings.Count || headings[at].Group != group.Key) headings.Insert(at, new TaskHeading(group.Key));
-                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId]))]);
+                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark))]);
             }
         });
         EmptyText.Visibility = VisibleIf(headings.Count == 0);
@@ -119,12 +125,124 @@ public sealed partial class TaskSection : Section
         Page.Edit(new TaskForm(Core, Collections, details, details.Draft));
     }
 
+    private static TaskDraft NewDraft(string list, string title, DateOnly? due) => new(
+        ListId: list, Title: title, Notes: "", Place: "", Link: "", Start: null,
+        Due: due is { } day ? new TaskDate.Day(day.ToCivil()) : null, Priority: null,
+        Progress: TaskProgress.NeedsAction, Percent: 0, Labels: []);
+
     private void OnNew(object sender, RoutedEventArgs e)
     {
         if (DefaultCollection is not { } list || Page.IsEditing) return;
-        Page.Edit(new TaskForm(Core, Collections, null, new TaskDraft(
-            ListId: list, Title: "", Notes: "", Place: "", Link: "", Start: null, Due: null, Priority: null,
-            Progress: TaskProgress.NeedsAction, Percent: 0, Labels: [])));
+        Page.Edit(new TaskForm(Core, Collections, null, NewDraft(list, "", null)));
+    }
+
+    private void UpdateQuickAdd()
+    {
+        var writable = DefaultCollection is not null && !Page.IsLocked;
+        QuickTitle.IsEnabled = writable;
+        QuickTitle.IsReadOnly = adding;
+        DueButton.IsEnabled = QuickDate.IsEnabled = RemoveDue.IsEnabled = writable && !adding;
+        AddButton.IsEnabled = writable && !adding && !string.IsNullOrWhiteSpace(QuickTitle.Text);
+    }
+
+    private void OnQuickText(object sender, TextChangedEventArgs e) => UpdateQuickAdd();
+
+    private void OnQuickKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter || e.Handled) return;
+        e.Handled = true;
+        AddQuickTask();
+    }
+
+    private void OnAdd(object sender, RoutedEventArgs e) => AddQuickTask();
+
+    private async void AddQuickTask()
+    {
+        if (adding || !AddButton.IsEnabled || Page.IsEditing || Page.IsLocked || DefaultCollection is not { } list) return;
+        var title = QuickTitle.Text.Trim();
+        if (title.Length == 0) return;
+        var draft = NewDraft(list, title, quickDue);
+        QuickTitle.Focus(FocusState.Programmatic);
+        adding = true;
+        UpdateQuickAdd();
+        try
+        {
+            // A queued creation already has an identity. Submitting it again would make a second task.
+            if (!await Page.Save(title, () => Core.CreateTask(draft, null))) return;
+            QuickTitle.Text = "";
+            SetDue(null);
+        }
+        finally
+        {
+            adding = false;
+            UpdateQuickAdd();
+        }
+    }
+
+    private void SetDue(DateOnly? day)
+    {
+        quickDue = day;
+        DueText.Text = day is { } date ? $"Due {date:ddd, MMM d}" : "Due";
+        AutomationProperties.SetName(DueButton, DueText.Text);
+        DueButton.Visibility = Visibility.Visible;
+        QuickDate.Visibility = Visibility.Collapsed;
+        RemoveDue.Visibility = VisibleIf(day is not null);
+        if (day is null) QuickDate.Date = null;
+    }
+
+    private void OnToday(object sender, RoutedEventArgs e) => SetDue(Dates.Today);
+    private void OnTomorrow(object sender, RoutedEventArgs e) => SetDue(Dates.Today.AddDays(1));
+
+    private void OnChooseDate(object sender, RoutedEventArgs e)
+    {
+        QuickDate.Date = quickDue is { } day ? MomentField.ToPicker(day) : null;
+        DueButton.Visibility = Visibility.Collapsed;
+        RemoveDue.Visibility = QuickDate.Visibility = Visibility.Visible;
+        // Open the calendar after the menu has released focus.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || !QuickDate.IsEnabled || QuickDate.Visibility != Visibility.Visible) return;
+            QuickDate.Focus(FocusState.Keyboard);
+            QuickDate.IsCalendarOpen = true;
+        });
+    }
+
+    private void OnDateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args)
+    {
+        if (sender.Visibility == Visibility.Visible && !adding)
+            quickDue = args.NewDate is { } picked ? MomentField.FromPicker(picked) : null;
+    }
+
+    private void OnRemoveDue(object sender, RoutedEventArgs e)
+    {
+        SetDue(null);
+        DueButton.Focus(FocusState.Keyboard);
+    }
+
+    private void OnRowEntered(object sender, PointerRoutedEventArgs e) => ShowActions(sender, 1);
+    private void OnRowExited(object sender, PointerRoutedEventArgs e) => ShowActions(sender, 0);
+
+    private static void ShowActions(object sender, double opacity)
+    {
+        if (((Grid)sender).FindName("Actions") is StackPanel actions) actions.Opacity = opacity;
+    }
+
+    private void OnEdit(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).DataContext is TaskLine line) Page.Try(() => Open(line.Id));
+    }
+
+    private void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).DataContext is TaskLine line) Delete(line);
+    }
+
+    private async void Delete(TaskLine line)
+    {
+        if (!line.CanDelete || Page.IsEditing || IsChanging(line.Id, line.Revision)) return;
+        if (!await Messages.Confirm(XamlRoot, "Delete task?", line.Title, "Delete task")) return;
+        if (!IsLoaded || Page.IsEditing || Page.IsLocked || !List.Items.Contains(line)) return;
+        await SaveOnce(line.Id, line.Revision, line.Title, () => Core.DeleteTask(line.Id, line.Revision, null));
     }
 
     private async void OnDone(object sender, RoutedEventArgs e)
@@ -138,9 +256,12 @@ public sealed partial class TaskSection : Section
     // Tab goes past the boxes, because the list is one stop.
     private async void OnListKey(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Space || FocusManager.GetFocusedElement(XamlRoot) is not ListViewItem container) return;
+        if (e.Key is not (VirtualKey.Space or VirtualKey.Delete)
+            || FocusManager.GetFocusedElement(XamlRoot) is not ListViewItem container) return;
         e.Handled = true;
-        if (List.ItemFromContainer(container) is TaskLine { CanWrite: true } line) await SetDone(line, !line.IsDone);
+        if (List.ItemFromContainer(container) is not TaskLine { CanWrite: true } line) return;
+        if (e.Key == VirtualKey.Delete) Delete(line);
+        else await SetDone(line, !line.IsDone);
     }
 
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
@@ -192,26 +313,92 @@ internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollectio
 
 internal sealed partial record TaskLine(
     string Id, string Revision, string Title, string Labels, string Due, string Priority, string List,
-    SolidColorBrush Brush, bool IsDone, bool Repeats, bool CanWrite, bool Waiting) : ILine
+    TaskGroup Group, bool Dark, bool IsDone, bool Repeats, bool CanWrite, bool Waiting) : ILine
 {
     public bool HasLabels => Labels.Length > 0;
+    public bool HasPriority => Priority.Length > 0;
+    public bool CanDelete => CanWrite && !Waiting;
+    public string EditName => CanWrite ? $"Edit task: {Title}" : $"View task: {Title}";
+    public string DeleteName => $"Delete task: {Title}";
+    public Windows.UI.Text.TextDecorations Decoration => IsDone
+        ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
 
-    public static TaskLine For(TaskEntry task, Collection list) => new(
+    public TaskChip[] Chips => [.. Labels.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(label => new TaskChip(label))];
+
+    public SolidColorBrush DueInk => Collection.BrushFor(Group switch
+    {
+        TaskGroup.Overdue => Dark ? "#F87171" : "#B91C1C",
+        TaskGroup.Today => Dark ? "#FBBF24" : "#92400E",
+        _ => Dark ? "#94A3B8" : "#475569",
+    });
+
+    private (string Background, string Text) Colors => Priority switch
+    {
+        "Urgent" => Dark ? ("#50252A", "#FCA5A5") : ("#FEE2E2", "#991B1B"),
+        "High" => Dark ? ("#52311D", "#FDBA74") : ("#FFEDD5", "#9A3412"),
+        "Medium" => Dark ? ("#503B19", "#FCD34D") : ("#FEF3C7", "#92400E"),
+        _ => Dark ? ("#103F36", "#6EE7B7") : ("#D1FAE5", "#065F46"),
+    };
+
+    public SolidColorBrush PriorityFill => Collection.BrushFor(Colors.Background);
+    public SolidColorBrush PriorityInk => Collection.BrushFor(Colors.Text);
+
+    private static string DueLabel(TaskEntry task)
+    {
+        var date = task.Due switch
+        {
+            TaskDate.Day day => day.On.ToDate(),
+            TaskDate.Timed timed => timed.At.Date.ToDate(),
+            _ => (DateOnly?)null,
+        };
+        if (date is not { } on) return "";
+        var days = on.DayNumber - Dates.Today.DayNumber;
+        if (days < -1 && task.Group == TaskGroup.Overdue) return $"{-days}d overdue";
+        var label = days switch
+        {
+            >= -1 and <= 1 => Dates.Name(on),
+            >= 2 and <= 6 => $"In {days}d",
+            _ => Dates.Date(on, "MMM d"),
+        };
+        return task.Due is TaskDate.Timed time ? $"{label} {Dates.Time(time.At)}" : label;
+    }
+
+    public static TaskLine For(TaskEntry task, Collection list, bool dark) => new(
         task.Id,
         task.Revision,
         string.IsNullOrWhiteSpace(task.Title) ? "Untitled task" : task.Title,
-        string.Join(", ", task.Labels),
-        Dates.Text(task.Due),
+        string.Join("\n", task.Labels),
+        DueLabel(task),
         task.Priority?.ToString() ?? "",
         list.Name,
-        list.Brush,
+        task.Group,
+        dark,
         task.Progress == TaskProgress.Completed,
         task.Repeats,
-        task.CanWrite,
+        task.CanWrite && list.CanWrite,
         task.Waiting);
 
     public override string ToString() => string.Join(", ", new[]
     {
-        Title, Due, Priority, Repeats ? "repeats" : "", Labels, List, Waiting ? "not confirmed" : "",
+        Title, Due, Priority, Repeats ? "repeats" : "", Labels.Replace("\n", ", "), List, Waiting ? "not confirmed" : "",
     }.Where(text => text.Length > 0));
+}
+
+internal sealed partial class TaskChip(string text)
+{
+    // Use the web default for labels without a stored color.
+    private static readonly string[] palette =
+        ["#10B981", "#3B82F6", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4", "#F97316"];
+
+    public string Text { get; } = text;
+    public SolidColorBrush Fill { get; } = ColorFor(text);
+    public SolidColorBrush Ink => Collection.BrushFor(
+        0.299 * Fill.Color.R + 0.587 * Fill.Color.G + 0.114 * Fill.Color.B > 0.62 * 255 ? "#0F172A" : "#FFFFFF");
+
+    private static SolidColorBrush ColorFor(string label)
+    {
+        var hash = 0;
+        foreach (var ch in label.Trim().ToLowerInvariant()) hash = unchecked(hash * 31 + ch);
+        return Collection.BrushFor(palette[Math.Abs(hash % palette.Length)]);
+    }
 }

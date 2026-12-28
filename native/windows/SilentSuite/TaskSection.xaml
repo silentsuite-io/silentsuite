@@ -6,118 +6,161 @@
     KeyboardAcceleratorPlacementMode="Hidden">
   <local:Section.Resources>
     <CollectionViewSource x:Name="Grouped" IsSourceGrouped="True" />
+    <Style x:Key="TaskInput" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+      <Setter Property="Height" Value="38" />
+      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{ThemeResource surface}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style x:Key="TaskAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Foreground" Value="{ThemeResource muted}" />
+      <Setter Property="IsTabStop" Value="False" />
+    </Style>
   </local:Section.Resources>
-  <Grid RowSpacing="12">
+  <Grid Margin="0,4,0,0" RowSpacing="12">
     <Grid.RowDefinitions>
+      <RowDefinition Height="32" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="38" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <Grid ColumnSpacing="16">
+    <Grid>
+      <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
+          Style="{ThemeResource SubtitleTextBlockStyle}" Text="Tasks" />
+      <Button x:Name="NewButton" Click="OnNew" AutomationProperties.Name="New task" IsEnabled="False"
+          HorizontalAlignment="Right" Style="{StaticResource MainButton}" MinHeight="32" Padding="12,0">
+        <Button.KeyboardAccelerators>
+          <KeyboardAccelerator Key="N" Modifiers="Control" />
+        </Button.KeyboardAccelerators>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <local:Icon Symbol="plus" FontSize="16" Foreground="White" />
+          <TextBlock Text="New task" />
+        </StackPanel>
+      </Button>
+    </Grid>
+    <Grid Grid.Row="1" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <TextBlock
-          VerticalAlignment="Center"
-          AutomationProperties.HeadingLevel="Level1"
-          Style="{ThemeResource SubtitleTextBlockStyle}"
-          Text="Tasks" />
-      <TextBox
-          x:Name="SearchBox"
-          Grid.Column="1"
-          MaxWidth="360"
-          AutomationProperties.Name="Search tasks"
-          PlaceholderText="Search tasks"
-          Style="{StaticResource SearchField}"
-          TextChanged="OnSearch">
-        <TextBox.KeyboardAccelerators>
-          <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
-        </TextBox.KeyboardAccelerators>
-      </TextBox>
-      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-        <!-- What is completed or cancelled stays out of the way until it is asked for. -->
-        <ToggleButton x:Name="CompletedButton" Click="OnCompleted" Content="Completed" />
-        <ToggleButton x:Name="CancelledButton" Click="OnCompleted" Content="Cancelled" />
-        <Button
-            x:Name="NewButton"
-            Click="OnNew"
-            Content="New task"
-            Style="{StaticResource MainButton}">
-          <Button.KeyboardAccelerators>
-            <KeyboardAccelerator Key="N" Modifiers="Control" />
-          </Button.KeyboardAccelerators>
+      <TextBox x:Name="QuickTitle" AutomationProperties.Name="Add a task" PlaceholderText="Add a task..."
+          Style="{StaticResource TaskInput}" IsEnabled="False" TextChanged="OnQuickText" KeyDown="OnQuickKey" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+        <Button x:Name="DueButton" Height="38" Padding="12,0" Background="{ThemeResource surface}"
+            BorderBrush="{ThemeResource border}" AutomationProperties.Name="Due" IsEnabled="False">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="calendar" FontSize="16" Foreground="{ThemeResource muted}" />
+            <TextBlock x:Name="DueText" Text="Due" />
+          </StackPanel>
+          <Button.Flyout>
+            <MenuFlyout x:Name="DueMenu" Placement="Bottom">
+              <local:MenuItem Text="Today" Symbol="calendar" Click="OnToday" />
+              <local:MenuItem Text="Tomorrow" Symbol="calendar" Click="OnTomorrow" />
+              <local:MenuItem Text="Choose date" Symbol="calendar-days" Click="OnChooseDate" />
+            </MenuFlyout>
+          </Button.Flyout>
         </Button>
+        <CalendarDatePicker x:Name="QuickDate" Visibility="Collapsed" PlaceholderText="Choose date"
+            AutomationProperties.Name="Due date" Width="156" Height="38" DateChanged="OnDateChanged" />
+        <Button x:Name="RemoveDue" Style="{StaticResource TaskAction}" IsTabStop="True"
+            Visibility="Collapsed" AutomationProperties.Name="Remove due date" Tag="x" Click="OnRemoveDue" />
       </StackPanel>
+      <Button x:Name="AddButton" Grid.Column="2" Content="Add" IsEnabled="False"
+          Style="{StaticResource MainButton}" Click="OnAdd" />
     </Grid>
+    <TextBox x:Name="SearchBox" Grid.Row="2" AutomationProperties.Name="Search tasks"
+        PlaceholderText="Search tasks" Style="{StaticResource TaskInput}" TextChanged="OnSearch">
+      <TextBox.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
+      </TextBox.KeyboardAccelerators>
+    </TextBox>
 
-    <ListView
-        x:Name="List"
-        Grid.Row="1"
-        AutomationProperties.Name="Tasks"
-        IsItemClickEnabled="True"
-        ItemClick="OnOpen"
-        PreviewKeyDown="OnListKey"
-        SelectionMode="None">
+    <ListView x:Name="List" Grid.Row="3" AutomationProperties.Name="Tasks" IsItemClickEnabled="True"
+        ItemClick="OnOpen" PreviewKeyDown="OnListKey" SelectionMode="None">
       <ListView.ItemContainerStyle>
         <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
           <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+          <Setter Property="Padding" Value="0" />
+          <Setter Property="Margin" Value="0,0,10,6" />
         </Style>
       </ListView.ItemContainerStyle>
       <ListView.GroupStyle>
         <GroupStyle>
           <GroupStyle.HeaderTemplate>
             <DataTemplate x:DataType="local:TaskHeading">
-              <TextBlock
-                  AutomationProperties.HeadingLevel="Level2"
-                  Style="{ThemeResource BodyStrongTextBlockStyle}"
-                  Text="{x:Bind Name}" />
+              <StackPanel Orientation="Horizontal" Margin="4,0,0,6" Spacing="4">
+                <TextBlock AutomationProperties.HeadingLevel="Level2" FontSize="12" FontWeight="Medium"
+                    Foreground="{ThemeResource muted}" Text="{x:Bind Name}" />
+                <TextBlock FontSize="12" Foreground="{ThemeResource muted}" Text="·" />
+                <TextBlock FontSize="12" Foreground="{ThemeResource muted}" Text="{Binding Count}" />
+              </StackPanel>
             </DataTemplate>
           </GroupStyle.HeaderTemplate>
         </GroupStyle>
       </ListView.GroupStyle>
       <ListView.ItemTemplate>
         <DataTemplate x:DataType="local:TaskLine">
-          <Grid MinHeight="44" ColumnSpacing="12">
+          <Grid MinHeight="42" ColumnSpacing="12" Padding="12,8" BorderThickness="1" CornerRadius="8"
+              BorderBrush="{ThemeResource border}" Background="{ThemeResource surface}"
+              PointerEntered="OnRowEntered" PointerExited="OnRowExited">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="20" />
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <CheckBox
-                MinWidth="0"
-                AutomationProperties.Name="{x:Bind Title}"
-                Click="OnDone"
-                IsChecked="{x:Bind IsDone}"
-                IsEnabled="{x:Bind CanWrite}"
-                Tag="{x:Bind}" />
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-              <TextBlock
-                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                  Style="{ThemeResource CaptionTextBlockStyle}"
-                  Text="{x:Bind Labels}"
-                  TextTrimming="CharacterEllipsis"
-                  TextWrapping="NoWrap"
-                  Visibility="{x:Bind HasLabels}" />
+            <CheckBox MinWidth="0" MinHeight="20" CornerRadius="10" VerticalAlignment="Center"
+                AutomationProperties.Name="{x:Bind Title}" Click="OnDone" IsChecked="{x:Bind IsDone}"
+                IsEnabled="{x:Bind CanWrite}" Tag="{x:Bind}" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+              <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                  TextDecorations="{x:Bind Decoration}" />
+              <ItemsControl ItemsSource="{x:Bind Chips}" Visibility="{x:Bind HasLabels}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="local:TaskChip">
+                    <Border Background="{x:Bind Fill}" CornerRadius="10" Height="20" Padding="8,0">
+                      <StackPanel Orientation="Horizontal" Spacing="4">
+                        <local:Icon Symbol="tag" FontSize="12" Foreground="{x:Bind Ink}" />
+                        <TextBlock Text="{x:Bind Text}" Foreground="{x:Bind Ink}" FontSize="12"
+                            FontWeight="Medium" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </StackPanel>
-            <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="12">
+            <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
               <FontIcon FontSize="12" Glyph="&#xE823;" Visibility="{x:Bind Waiting}" />
               <FontIcon FontSize="12" Glyph="&#xE8EE;" Visibility="{x:Bind Repeats}" />
-              <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Priority}" />
-              <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Due}" />
-              <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
+              <TextBlock Foreground="{x:Bind DueInk}" Text="{x:Bind Due}" FontSize="12" VerticalAlignment="Center" />
+              <Border Background="{x:Bind PriorityFill}" Padding="6,2" CornerRadius="6" Visibility="{x:Bind HasPriority}">
+                <TextBlock Foreground="{x:Bind PriorityInk}" Text="{x:Bind Priority}" FontSize="12" FontWeight="Medium" />
+              </Border>
+              <StackPanel x:Name="Actions" Orientation="Horizontal" Opacity="0" Spacing="4">
+                <Button Style="{StaticResource TaskAction}" Tag="pencil" Click="OnEdit"
+                    AutomationProperties.Name="{x:Bind EditName}" ToolTipService.ToolTip="{x:Bind EditName}" />
+                <Button Style="{StaticResource TaskAction}" Tag="x" Click="OnDelete" Visibility="{x:Bind CanDelete}"
+                    AutomationProperties.Name="{x:Bind DeleteName}" ToolTipService.ToolTip="{x:Bind DeleteName}" />
+              </StackPanel>
             </StackPanel>
           </Grid>
         </DataTemplate>
       </ListView.ItemTemplate>
     </ListView>
-    <TextBlock
-        x:Name="EmptyText"
-        Grid.Row="1"
-        HorizontalAlignment="Center"
-        VerticalAlignment="Center"
-        Text="No tasks"
-        Visibility="Collapsed" />
+    <TextBlock x:Name="EmptyText" Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+        Text="No tasks" Visibility="Collapsed" />
+    <!-- Keep both preferences in the Tab order, even while their groups have no rows. -->
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8">
+      <ToggleButton x:Name="CompletedButton" Click="OnCompleted" Content="Completed" />
+      <ToggleButton x:Name="CancelledButton" Click="OnCompleted" Content="Cancelled" />
+    </StackPanel>
   </Grid>
 </local:Section>
