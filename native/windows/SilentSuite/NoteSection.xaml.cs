@@ -32,6 +32,18 @@ public sealed partial class NoteSection : Section
     private protected override CoreChange ItemsChange => CoreChange.Notes;
     private protected override Task<ItemList[]> ReadCollections() => Core.Notebooks();
 
+    internal void ShowSetup(string? message, bool retry, bool ready)
+    {
+        SetupMessage.Text = message ?? "";
+        SetupPanel.Visibility = VisibleIf(message is not null);
+        EmptyText.Visibility = VisibleIf(message is null);
+        RetryNotebook.Content = Page.Translate("Retry");
+        RetryNotebook.Visibility = VisibleIf(retry);
+        RetryNotebook.IsEnabled = ready;
+    }
+
+    private void OnRetryNotebook(object sender, RoutedEventArgs args) => Page.CheckFirstNotebook(retry: true);
+
     internal void ShowAccess()
     {
         PromptText.Text = Page.CanManageLists ? "Select a note to edit, or create a new one." : "Select a note to preview.";

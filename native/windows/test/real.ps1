@@ -807,9 +807,37 @@ Check 'the color applied before closing the editor survives restart' {
     Wait-TaskFolded
 }
 
+Check 'first notebook setup waits for explicit retry after a failed server listing' {
+    Wait-Synced
+    Set-Content $lose 'everything'
+    try {
+        Open-Section 'Notes'
+        Wait-For 'failed first notebook listing' { Find-Id 'RetryNotebook' } 70 | Out-Null
+        Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no notebook inferred from an incomplete listing'
+        Assert (-not (Find-Name 'Hide Personal Notes')) 'no speculative creation'
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Open-Section 'Notes'
+    Wait-For 'Retry still required after sync and re-entry' { (Find-Id 'RetryNotebook').Current.IsEnabled } | Out-Null
+}
+
+Check 'retry checks the server for a peer notebook after restart' {
+    Wait-Synced
+    Open-Section 'Notes'
+    Wait-For 'restart did not replay setup' { (Find-Id 'RetryNotebook').Current.IsEnabled } | Out-Null
+    node $otherClient notes make
+    (Wait-Id 'RetryNotebook').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Hide Fixture notes' $types::Button | Out-Null
+    Wait-Synced
+    Assert (-not (Find-Name 'Hide Personal Notes')) 'peer notebook prevented duplicate setup'
+    Assert (-not (Find-Id 'RetryNotebook')) 'setup completed'
+}
+
 Check 'a second client reads the Markdown and title written on Windows' {
     Open-Section 'Notes'
-    node $otherClient notes make
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Name 'Hide Fixture notes' $types::Button | Out-Null
     Invoke-Element (Wait-Id 'NewButton')
@@ -1296,6 +1324,9 @@ Check 'a stale note stays in its original notebook on the isolated server' {
     Send '{ESC}'
     Wait-Name 'Save as a copy' $types::Button | Out-Null
     Assert ((Get-Text 'BodyBox') -eq 'Keep my local edit') 'move warning did not block the conflict check'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
 }
 
 Check 'move a note with pending text on the isolated server' {

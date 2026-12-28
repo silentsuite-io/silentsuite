@@ -125,6 +125,12 @@
             </DataTemplate>
           </ListView.ItemTemplate>
         </ListView>
+        <StackPanel x:Name="SetupPanel" Grid.Row="1" Visibility="Collapsed" Spacing="8"
+            VerticalAlignment="Center" Margin="12,0">
+          <TextBlock x:Name="SetupMessage" TextWrapping="Wrap" Foreground="{ThemeResource muted}"
+              AutomationProperties.LiveSetting="Polite" />
+          <Button x:Name="RetryNotebook" Click="OnRetryNotebook" />
+        </StackPanel>
         <TextBlock Grid.Row="1" x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
             Foreground="{ThemeResource muted}" />
       </Grid>

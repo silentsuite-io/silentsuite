@@ -15,6 +15,7 @@ public sealed partial class MainPage
     private void AddList()
     {
         if (!CanManageLists || writingList || Current is not { } section) return;
+        if (SetupPending) return;
         if (unconfirmedLists.TryGetValue(section, out var pending) && pending.Creation)
         {
             Tell("A previous change is still unconfirmed. Check the list after sync.");

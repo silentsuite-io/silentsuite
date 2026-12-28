@@ -2185,6 +2185,18 @@ Check 'empty account offers import without taking over and Settings can reopen i
     Choose-Page 'Calendar'
     Wait-Id 'NewButton' | Out-Null
     Assert (-not (Find-Id 'BringData')) 'calendar stays clear after Not now'
+    Open-Section 'Notes'
+    Wait-Name 'Hide Personal Notes' $types::Button | Out-Null
+    Wait-Name 'No notes yet' | Out-Null
+    Assert ((Wait-Id 'NewButton').Current.IsEnabled) 'first notebook is writable'
+    Assert (-not (Find-Id 'RetryNotebook')) 'first notebook appeared without a retry'
+    Choose-Page 'Calendar'
+    Open-Section 'Notes'
+    Wait-Name 'Hide Personal Notes' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Assert ((Get-Choice 'Notebook') -eq 'Personal Notes') 'new note uses the first notebook'
+    Send '{ESC}'
+    Wait-Closed
     Switch-Account 'another'
     Wait-Event 'Stand-up' | Out-Null
     Assert (-not (Find-Id 'BringData') -and -not (Find-Id 'WelcomeFiles')) 'no first account offer in the next account'

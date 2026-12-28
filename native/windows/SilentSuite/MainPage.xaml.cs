@@ -82,6 +82,7 @@ public sealed partial class MainPage : UserControl
         Side.ActionsRequested += row => Try(() => ListMenu(row));
         Side.AddRequested += AddList;
         Side.AllRequested += Notes.ShowAll;
+        Notes.Loaded += (_, _) => CheckFirstNotebook();
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
         // The web app starts without it in a window that is not wide.
         Loaded += (_, _) =>
@@ -145,7 +146,7 @@ public sealed partial class MainPage : UserControl
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
     internal bool WritingExport { get; set; }
-    internal bool IsSaving => WritingExport || HoldingSettings || savingSettings || Editor?.IsSaving == true;
+    internal bool IsSaving => settingUpNotebook || WritingExport || HoldingSettings || savingSettings || Editor?.IsSaving == true;
     internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
 
     internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
@@ -178,7 +179,7 @@ public sealed partial class MainPage : UserControl
         LoadSync();
         if (place == Place.Admin && wasSignedIn != (session is SessionState.SignedIn)) Show(place);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
-        Side.AllowListCreation(CanManageLists);
+        Side.AllowListCreation(CanManageLists && !SetupPending);
         if (SectionArea.Content is SettingsPage settings) settings.SetSession(session);
         ShowAccount();
         if (session is SessionState.SignedIn)
@@ -322,6 +323,7 @@ public sealed partial class MainPage : UserControl
         Waiting.Show(copyState == OfflineCopy.Locked ? []
             : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting)]);
         Editor?.OnWaiting(waiting);
+        CheckFirstNotebook();
         CheckWelcome();
     }
 
@@ -425,6 +427,7 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (settingUpNotebook) { Tell(Translate("Wait for notebook setup to finish before logging out.")); return; }
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
         if (savingSettings || SavingLabel || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
@@ -626,6 +629,11 @@ public sealed partial class MainPage : UserControl
 
     private void Show(Place chosen)
     {
+        if (chosen != place)
+        {
+            notesVisit++;
+            sawNotebook = false;
+        }
         place = chosen;
         Problem.IsOpen = false;
         SectionArea.Content = Current is { } section ? section
@@ -636,19 +644,23 @@ public sealed partial class MainPage : UserControl
         ShowLists();
         ShowAccount();
         Current?.Start();
+        CheckFirstNotebook();
         Renamed?.Invoke();
     }
 
     // The lists of this section, or how much is in them, may be others than before.
     internal void ShowCollections(Section section)
     {
+        if (section == Notes) readNotebooks = true;
         if (section != Current) return;
         ShowSectionAvailability();
         ShowLists();
+        CheckFirstNotebook();
     }
 
     private void ShowLists()
     {
+        Side.AllowListCreation(CanManageLists && !SetupPending);
         Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId));
         if (Current is { } section && unconfirmedLists.TryGetValue(section, out var pending)
             && section.Collections.Any(list => list.Id == pending.Id)) unconfirmedLists.Remove(section);

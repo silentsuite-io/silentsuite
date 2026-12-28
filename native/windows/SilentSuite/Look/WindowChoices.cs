@@ -70,6 +70,13 @@ internal sealed class WindowChoices
         var german = language == "de";
         return text switch
         {
+            "Wait for notebook setup to finish before logging out." => german ? "Warte mit dem Abmelden, bis dein Notizbuch eingerichtet ist." : "Prima di uscire, attendi che la configurazione del blocco appunti sia completata.",
+            "Personal Notes" => german ? "Persönliche Notizen" : "Note personali",
+            "Connect to create your first notebook." => german ? "Stelle eine Verbindung her, um dein erstes Notizbuch zu erstellen." : "Connettiti per creare il tuo primo taccuino.",
+            "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." => german ? "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist." : "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.",
+            "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." => german ? "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast." : "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.",
+            "The server did not confirm your first notebook. Notes checks the server for it before it creates another one." => german ? "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert." : "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.",
+            "Retry" => german ? "Erneut versuchen" : "Riprova",
             "Bring your data" => german ? "Daten mitnehmen" : "Porta i tuoi dati",
             "From a file" => german ? "Aus einer Datei" : "Da un file",
             "Not now" => german ? "Jetzt nicht" : "Non ora",
