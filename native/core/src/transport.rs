@@ -22,6 +22,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// For the short requests of the core itself.
 const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Match the web client's limit for calendar connection responses.
+pub(crate) const CALENDAR_LIMIT: u64 = 2 * 1024 * 1024;
 /// More than a page of items can be; it only keeps a broken server from filling the memory.
 const MAX_ANSWER: u64 = 256 * 1024 * 1024;
 
@@ -127,9 +129,14 @@ impl Http for HttpClient {
             .get("Retry-After")
             .and_then(|value| value.to_str().ok()?.trim().parse().ok());
         let mut body = Vec::new();
-        let read = answer.take(MAX_ANSWER + 1).read_to_end(&mut body);
+        let limit = if request.json && request.url.path().starts_with("/api/v1/hosted-caldav/") {
+            CALENDAR_LIMIT
+        } else {
+            MAX_ANSWER
+        };
+        let read = answer.take(limit + 1).read_to_end(&mut body);
         match read {
-            Ok(length) if length as u64 <= MAX_ANSWER => Ok(Answer {
+            Ok(length) if length as u64 <= limit => Ok(Answer {
                 status,
                 body,
                 retry_after,
@@ -359,12 +366,21 @@ impl Session {
 
     /// A request of the core itself, answered in JSON. It has no body.
     pub(crate) fn ask(&self, method: Method, path: &str) -> Result<Answer, NoAnswer> {
+        self.ask_json(method, path, &[])
+    }
+
+    pub(crate) fn ask_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Answer, NoAnswer> {
         let send = || {
             self.send_to_server(&Request {
                 method,
                 url: self.api.join(path).expect("a relative path"),
                 authorization: Some(format!("Token {}", self.tokens.borrow().access)),
-                body: &[],
+                body,
                 json: true,
                 timeout: SHORT_TIMEOUT,
             })

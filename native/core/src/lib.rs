@@ -380,6 +380,25 @@ impl CoreClient {
         .await
     }
 
+    /// None means this server does not offer calendar connections.
+    pub async fn calendar_connections(&self) -> Result<Option<CalendarConnections>> {
+        self.save(|account| match account {
+            Account::Real(account) => account.calendar_connections(),
+            Account::Fake(account) => {
+                match account.require_access() {
+                    Ok(()) | Err(CoreError::ReadOnly) => {}
+                    Err(error) => return Err(error),
+                }
+                Ok(Some(CalendarConnections {
+                    enabled: true,
+                    premium_required: false,
+                    sources: Vec::new(),
+                }))
+            }
+        })
+        .await
+    }
+
     pub async fn check_server(&self) -> Result<bool> {
         self.save(|account| match account {
             Account::Real(account) => account.check_server(),
