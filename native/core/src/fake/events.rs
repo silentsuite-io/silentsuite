@@ -486,12 +486,20 @@ impl FakeEvent {
     /// the series moves by the difference. `None` if the rule names the days.
     fn with(&self, opened: &EventDraft, draft: EventDraft) -> Result<Option<Self>> {
         let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
-        let Some((repeat, shift)) =
-            move_rule(&opened.repeat, &draft.repeat, moved, start_day(&opened.span)?)?
+        let anchor = self.first_day()?;
+        let Some((repeat, shift)) = move_rule(
+            &opened.repeat,
+            &draft.repeat,
+            moved,
+            start_day(&opened.span)?,
+            anchor,
+        )?
         else {
             return Ok(None);
         };
-        let anchor = self.first_day()?;
+        if self.changed.keys().any(|day| shift.collides(*day)) {
+            return Ok(None);
+        }
         let first = add_days(anchor, shift.at(anchor))?;
         let offset = days_between(start_day(&draft.span)?, first);
         let changed = self.changed.iter();

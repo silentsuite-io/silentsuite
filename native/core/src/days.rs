@@ -162,6 +162,13 @@ impl DayShift {
         }
     }
 
+    // A leftover exception can otherwise hide an occurrence newly
+    // scheduled on this weekday, even if the old rule did not use it.
+    pub(crate) fn collides(self, day: Date) -> bool {
+        let weekday = i64::from(day.weekday().to_monday_zero_offset());
+        self.only.is_some_and(|from| from + self.days == weekday)
+    }
+
     pub(crate) fn selective(self) -> bool {
         self.only.is_some()
     }
@@ -172,6 +179,7 @@ pub(crate) fn move_rule(
     after: &RepeatRule,
     days: i64,
     opened: Date,
+    first: Date,
 ) -> Result<Option<(RepeatRule, DayShift)>> {
     let mut shift = DayShift { days, only: None };
     let mut rule = after.clone();
@@ -193,7 +201,13 @@ pub(crate) fn move_rule(
             _ => {
                 let from = i64::from(opened.weekday().to_monday_zero_offset());
                 let to = from + days;
-                if before != after || !(0..7).contains(&to) {
+                // DTSTART counts even if BYDAY omits it. Moving a weekday
+                // past such a start can add or remove a slot under COUNT.
+                let anchor = i64::from(first.weekday().to_monday_zero_offset());
+                if before != after
+                    || !(0..7).contains(&to)
+                    || !old_weekdays.iter().any(|day| *day as i64 == anchor)
+                {
                     return Ok(None);
                 }
                 let mut changed = false;

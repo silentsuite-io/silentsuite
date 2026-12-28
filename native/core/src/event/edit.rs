@@ -458,7 +458,14 @@ pub(crate) fn update(
         (_, EditScope::ThisAndFuture) => {
             Err(unsupported("choose an unchanged occurrence in the series"))
         }
-        _ => update_all(&event, document, &before, draft, stamp, shown.event.replaces.is_some()),
+        _ => update_all(
+            &event,
+            document,
+            &before,
+            draft,
+            stamp,
+            shown.event.replaces.is_some(),
+        ),
     }
 }
 
@@ -691,11 +698,25 @@ fn update_all(
         let moved_by = moved_first - first;
         let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
         let opened_day = date(super::day_of(opened))?;
-        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, days, opened_day)? else {
+        let first_day = date(super::day_of(first))?;
+        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, days, opened_day, first_day)?
+        else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
-        if shift.selective() && (changed_slot || form != old_form) {
-            return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+        if shift.selective() {
+            if changed_slot || form != old_form {
+                return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+            }
+            let changed = event.overrides.iter().filter_map(|one| one.replaces.as_ref());
+            for slot in event.excluded.iter().chain(changed) {
+                let Some(at) = slot.instant(event.zone(), host) else {
+                    return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+                };
+                let civil = old_form.civil(event.key(at, host));
+                if shift.collides(date(super::day_of(civil))?) {
+                    return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+                }
+            }
         }
         let target = |civil: i64| -> Result<i64> {
             let day = date(super::day_of(civil))?;
@@ -703,7 +724,12 @@ fn update_all(
         };
         repeat = rule;
         let anchor = target(first)?;
-        set_times(document.main_mut(), &form, anchor, anchor + moved_end - moved_first);
+        set_times(
+            document.main_mut(),
+            &form,
+            anchor,
+            anchor + moved_end - moved_first,
+        );
 
         // A new clock applies to every slot, a weekday change only to that weekday.
         let excluded = event
@@ -1337,6 +1363,31 @@ mod tests {
     }
 
     #[test]
+    fn moves_do_not_cross_an_unnamed_start_or_reuse_an_old_exception() {
+        let all = EditScope::AllOccurrences;
+        let refused = Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+        for (start, days, opened, destination) in [(2, "WE,FR", 3, 1), (4, "MO,WE", 10, 12)] {
+            let rule = format!("FREQ=WEEKLY;BYDAY={days};COUNT=5");
+            let content = weekly(&rule).replace("0601T", &format!("060{start}T"));
+            assert_eq!(
+                change(&content, opened, all, |draft| {
+                    draft.span = timed(destination, 10);
+                }),
+                refused
+            );
+        }
+        let series = DAILY.replace("FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6");
+        let exclusion = "EXDATE;TZID=Europe/Berlin:20260611T100000";
+        for changes in [exclusion, CHANGED] {
+            let content = item(&format!("{series}\n{changes}"));
+            assert_eq!(
+                change(&content, 3, all, |draft| draft.span = timed(4, 10)),
+                refused
+            );
+        }
+    }
+
+    #[test]
     fn only_the_moved_weekday_takes_its_exceptions_and_cutoff_along() {
         let end = "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260610T080000Z";
         let content = weekly(end);
@@ -1351,7 +1402,10 @@ mod tests {
         let edited = change_all(&content, 3, |draft| draft.span = timed(4, 10));
         assert!(edited.contains("EXDATE;TZID=Europe/Berlin:20260611T100000"));
         assert!(edited.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260608T100000"));
-        assert_eq!(times_of(&edited), [(1, 10), (4, 10), (8, 15), (15, 10), (18, 10)]);
+        assert_eq!(
+            times_of(&edited),
+            [(1, 10), (4, 10), (8, 15), (15, 10), (18, 10)]
+        );
     }
 
     #[test]

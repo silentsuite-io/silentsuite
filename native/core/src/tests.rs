@@ -199,7 +199,10 @@ fn one_weekday_moves_without_colliding_with_its_neighbours() {
         None,
     ));
     assert_eq!(saved, Ok(SaveResult::Saved));
-    assert_eq!(&days_of(&client, "Stand-up")[..4], &[(6, 1), (6, 4), (6, 5), (6, 8)]);
+    assert_eq!(
+        &days_of(&client, "Stand-up")[..4],
+        &[(6, 1), (6, 4), (6, 5), (6, 8)]
+    );
 }
 
 #[test]
