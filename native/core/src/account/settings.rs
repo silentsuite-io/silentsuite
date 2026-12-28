@@ -369,7 +369,8 @@ impl Open {
             .map_err(|e| self.failure(&e))?;
         let (root, existing, document) = if let Some((index, root, item)) = remote.target {
             let document = if kind == LABELS {
-                merged.clone()
+                crate::labels::index::overlay(&remote.records[index], merged)
+                    .ok_or(Failure::Other)?
             } else {
                 preferences::overlay(&remote.records[index], merged)
             };

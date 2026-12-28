@@ -37,6 +37,33 @@ fn count(value: &Value) -> u64 {
     value.as_f64().unwrap_or_default() as u64
 }
 
+/// Keep extensions on the destination document, entries and source counts.
+/// Decline a malformed destination rather than replace any of its content.
+pub(crate) fn overlay(old: &Value, merged: &Value) -> Option<Value> {
+    let mut document = old.clone();
+    document["updatedAt"] = merged["updatedAt"].clone();
+    let labels = document.get_mut("labels")?.as_object_mut()?;
+    for (key, entry) in merged.get("labels")?.as_object()? {
+        let Some(stored) = labels.get_mut(key) else {
+            labels.insert(key.clone(), entry.clone());
+            continue;
+        };
+        let row = stored.as_object_mut()?;
+        let name = row.get("label").map_or(Some(key.as_str()), Value::as_str)?;
+        if trim(name).to_lowercase() != *key {
+            return None;
+        }
+        for field in ["label", "count", "lastUsedAt"] {
+            row.insert(field.into(), entry[field].clone());
+        }
+        if let Some(sources) = entry["sources"].as_object() {
+            let counts = row.entry("sources").or_insert_with(|| json!({}));
+            counts.as_object_mut()?.extend(sources.clone());
+        }
+    }
+    Some(document)
+}
+
 impl Index {
     pub(crate) fn merge(&mut self, document: &Value) {
         let Some(labels) = document["labels"].as_object() else {
@@ -153,6 +180,22 @@ mod tests {
             "label":"work","count":5,"sources":{"calendar":2,"tasks":2},
             "lastUsedAt":"2026-07-09T11:00:00.000Z"
         }));
+    }
+
+    #[test]
+    fn updating_usage_preserves_unknown_fields() {
+        let old = json!({"version":1,"extra":42,"labels":{"work":{
+            "label":"Work","color":"green","sources":{"other":3}
+        }}});
+        let mut index = Index::default();
+        index.merge(&old);
+        index.record(Kind::Task, &["Work".into()], 100);
+        let doc = overlay(&old, &index.document()).unwrap();
+        assert_eq!(doc["extra"], 42);
+        assert_eq!(doc["labels"]["work"]["color"], "green");
+        assert_eq!(doc["labels"]["work"]["sources"], json!({"other":3,"tasks":1}));
+        let broken = json!({"labels":{"work":false}});
+        assert!(overlay(&broken, &index.document()).is_none());
     }
 
     #[test]
