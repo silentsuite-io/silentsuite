@@ -8,16 +8,20 @@
 # certificate installation and selection to the app, so the test can put its synthetic keys
 # into Android's KeyChain without the system dialogs. Screenshots go to OUT_DIR.
 #
-# OwnServerWebAppTest then drives the packaged web app on an account at https://localhost:8444/sync/, one
-# process per step. Before its second step the port is closed: the server is out of reach until the third.
+# With "web", OwnServerWebAppTest then drives the packaged web app on an account at https://localhost:8444/sync/,
+# one process per step. Before its second step the port is closed: the server is out of reach until the third.
+# This runs apart from the required test: hosted emulators often die while they draw the whole web app.
+# Then OUT_DIR/emulator-died exists, and the run says nothing about the app.
 #
-# Usage: run-mtls-runtime.sh CERT_DIR OUT_DIR   (CERT_DIR from tests/mtls/certs.sh)
+# Usage: run-mtls-runtime.sh CERT_DIR OUT_DIR [web]   (CERT_DIR from tests/mtls/certs.sh)
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 certs="$(cd -- "$1" && pwd)"
 mkdir -p "$2"
 out="$(cd -- "$2" && pwd)"
+web="${3:-}"
+rm -f "${out}/emulator-died"
 cd "${script_dir}/.."
 
 package=io.silentsuite.android
@@ -76,7 +80,7 @@ web_step() {
   run_test "own-server-$1" io.silentsuite.sync.mtls.OwnServerWebAppTest \
     -e ownServerWeb "$1" -e ownServerUser "${web_user}" -e ownServerPassword "${web_password}"
 }
-if [[ "${failed}" -eq 0 ]]; then
+if [[ "${failed}" -eq 0 && "${web}" == web ]]; then
   adb reverse tcp:8444 tcp:8444
   web_step signIn \
     && adb reverse --remove tcp:8444 && web_step offline \
@@ -89,7 +93,7 @@ for shot in $(timeout 60s adb shell run-as "${package}" ls files/mtls-screenshot
   timeout 60s adb exec-out run-as "${package}" cat "files/mtls-screenshots/${shot}" > "${out}/${shot}" || true
 done
 if [[ "${failed}" -ne 0 ]]; then
-  adb devices || true
+  [[ "$(timeout 20s adb get-state 2>/dev/null)" == device ]] || touch "${out}/emulator-died"
   exit 1
 fi
 rm -f "${out}/logcat.txt"

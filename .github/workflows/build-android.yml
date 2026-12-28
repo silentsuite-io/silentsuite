@@ -1787,8 +1787,48 @@ jobs:
           disable-animations: true
           script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-runtime
 
+      # Reported, not required: see run-mtls-runtime.sh. Own servers stay off in release builds until this passes.
+      - name: Drive the packaged web app on an own server (not required)
+        id: ownserverweb
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect
+          disable-animations: true
+          script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-web web
+
+      - name: End the dead emulator
+        if: steps.ownserverweb.outcome == 'failure' && hashFiles('android/app/build/outputs/mtls-web/emulator-died') != ''
+        run: pkill -9 -f qemu-system || true
+
+      - name: Drive it once more after a dead emulator (not required)
+        id: ownserverwebagain
+        if: steps.ownserverweb.outcome == 'failure' && hashFiles('android/app/build/outputs/mtls-web/emulator-died') != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect -feature -Vulkan
+          disable-animations: true
+          script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-web-again web
+
+      - name: Say whether the packaged web app passed
+        if: steps.ownserverweb.outcome == 'failure' && steps.ownserverwebagain.outcome != 'success'
+        working-directory: ${{ github.workspace }}
+        run: |
+          echo "::warning::The packaged web app on an own server is not proven by this run."
+          free -m || true
+          sudo dmesg | grep -iE 'out of memory|oom-kill|killed process|segfault' | tail -n 10 || true
+
       - name: Proxy and server logs on failure
-        if: failure()
+        if: failure() || steps.ownserverweb.outcome == 'failure'
         working-directory: ${{ github.workspace }}
         run: |
           docker logs ss-mtls-caddy 2>&1 | tail -n 80 || true
@@ -1799,6 +1839,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: mtls-runtime-${{ github.sha }}
-          path: android/app/build/outputs/mtls-runtime/
+          path: |
+            android/app/build/outputs/mtls-runtime/
+            android/app/build/outputs/mtls-web/
+            android/app/build/outputs/mtls-web-again/
           if-no-files-found: warn
           retention-days: 14
