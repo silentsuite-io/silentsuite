@@ -1080,7 +1080,10 @@ mod tests {
             .map(|one| (date_text(wall_time_in_zone(&host, one.start)), one.key))
             .collect();
         dates.sort();
-        assert_eq!(moved_key(&before, &after, july.key, &draft, &host), dates[1].1);
+        assert_eq!(
+            moved_key(&before, &after, july.key, &draft, &host),
+            dates[1].1
+        );
         let days: Vec<_> = dates.iter().map(|one| one.0.as_str()).collect();
         assert_eq!(days, ["20260610", "20260708", "20260805", "20260909"]);
     }
@@ -1304,7 +1307,9 @@ mod tests {
 
     #[test]
     fn known_series_with_an_unknown_exception_zone_cannot_be_cut() {
-        let series = item(&format!("{DAILY}\nEXDATE;TZID=Local/Studio:20260605T100000"));
+        let series = item(&format!(
+            "{DAILY}\nEXDATE;TZID=Local/Studio:20260605T100000"
+        ));
         let second = shown(&series)[1].1.unwrap();
         assert!(stamped(|stamp| truncate(&series, second, stamp)).is_err());
         assert!(stamped(|stamp| exclude(&series, second, stamp)).is_err());
