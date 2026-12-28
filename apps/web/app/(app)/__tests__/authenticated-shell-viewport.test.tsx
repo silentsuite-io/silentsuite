@@ -43,5 +43,5 @@ it('gives way to an open note that is fitted above an iPhone keyboard (notes/vis
   // Without the variable there is no limit, so no other page and no other browser changes.
   expect(shell).toHaveClass('max-h-[var(--note-fit-height,none)]')
   // The room kept for the bottom nav goes while the nav is behind the keyboard.
-  expect(container.querySelector('#main-content')).toHaveClass('pb-20', '[[data-note-fit=on]_&]:pb-2')
+  expect(container.querySelector('#main-content')).toHaveClass('pb-[max(5rem,var(--bottom-nav-height,0px))]', '[[data-note-fit=on]_&]:pb-2')
 })
