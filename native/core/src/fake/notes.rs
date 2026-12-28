@@ -81,6 +81,41 @@ impl FakeAccount {
         self.save_note(item, None, draft, replaces)
     }
 
+    pub(crate) fn move_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        target: &str,
+    ) -> Result<MoveResult> {
+        let current = self.note_details(id)?;
+        self.require_writable(&current.draft.notebook_id)?;
+        if !self.notebooks.iter().any(|book| book.id == target) {
+            return Err(CoreError::NotFound);
+        }
+        self.require_writable(target)?;
+        if current.draft.notebook_id == target {
+            return Err(crate::days::invalid("choose another notebook"));
+        }
+        let item = id.parse().map_err(|_| CoreError::NotFound)?;
+        if !self.is_online || self.last_waiting(item).is_some() {
+            return Err(crate::days::invalid("sync before moving"));
+        }
+        if current.revision != revision {
+            return Ok(MoveResult::Conflict);
+        }
+        let next = self.number();
+        let stored = self.items.get_mut(&item).ok_or(CoreError::NotFound)?;
+        let Content::Note(draft, _) = &mut stored.content else {
+            return Err(CoreError::NotFound);
+        };
+        draft.notebook_id = target.to_owned();
+        stored.revision = next;
+        self.changed = crate::kind::Kind::Note.changes();
+        Ok(MoveResult::Saved {
+            item_id: id.to_owned(),
+        })
+    }
+
     pub(crate) fn update_note(
         &mut self,
         id: &str,

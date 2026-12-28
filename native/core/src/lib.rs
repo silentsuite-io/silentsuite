@@ -330,11 +330,28 @@ impl CoreClient {
         .await
     }
 
+    /// Move the entire event or series to another calendar on this server.
+    /// This needs a connection, no pending edits and the revision originally opened.
+    pub async fn move_event(
+        &self,
+        occurrence_id: String,
+        revision: String,
+        draft: EventDraft,
+    ) -> Result<MoveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.move_event(&occurrence_id, &revision, draft),
+            Account::Real(account) => account.move_event(&occurrence_id, &revision, draft),
+        })
+        .await
+    }
+
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
     /// is stored.
     ///
     /// With `AllOccurrences`, a move within the week can change one named weekday without
-    /// shifting its neighbours. A collision, a change in order or an unsupported pattern
+    /// shifting its neighbours. Moving a single monthly date or numbered weekday within
+    /// its month follows that position in later months, including excluded dates.
+    /// A collision, a change in order or an unsupported pattern
     /// returns `RepeatDaysFixed`. A whole-week move shifts every slot. Individual overrides
     /// keep their own time and text.
     ///
@@ -649,6 +666,20 @@ impl CoreClient {
             move |fake| fake.note_details(&id),
             move |view| view.note_details(&note_id),
         )
+        .await
+    }
+
+    /// Finish saving the editor first. Move only the exact saved revision.
+    pub async fn move_note(
+        &self,
+        note_id: String,
+        revision: String,
+        notebook_id: String,
+    ) -> Result<MoveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.move_note(&note_id, &revision, &notebook_id),
+            Account::Real(account) => account.move_note(&note_id, &revision, &notebook_id),
+        })
         .await
     }
 

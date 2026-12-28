@@ -72,6 +72,14 @@ impl ItemChange {
     }
 }
 
+/// A source deletion is conditional on this exact copy still being visible.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MovedCopy {
+    pub(crate) list: String,
+    pub(crate) uid: String,
+    pub(crate) revision: String,
+}
+
 /// One thing the user did. It is stored like this, sealed with the account's key, so a later version
 /// must be able to read it. See the test with the stored text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +95,8 @@ pub(crate) struct Change {
     pub(crate) opened: Option<String>,
     /// Where that occurrence is after a change of all of them.
     pub(crate) moved_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) moved_copy: Option<MovedCopy>,
     pub(crate) scope: EditScope,
     /// What the user typed. `None` for a deletion, and for tasks and contacts, where the text has
     /// all of it.
@@ -121,6 +131,7 @@ impl Change {
             title: String::new(),
             opened: None,
             moved_to: None,
+            moved_copy: None,
             scope: EditScope::AllOccurrences,
             draft: None,
             origins: Origins::default(),
@@ -194,6 +205,9 @@ enum Folded {
 /// `None` if they stay two. `newer` is about an item in `older`, and nothing of `older` is on the
 /// server.
 fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
+    if older.moved_copy.is_some() || newer.moved_copy.is_some() {
+        return None;
+    }
     // A split has two independent masters. Folding a later deletion into
     // either one would make it look like a detached single occurrence.
     if older.scope == EditScope::ThisAndFuture {
