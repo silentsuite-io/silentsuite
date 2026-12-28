@@ -129,6 +129,26 @@ export const signedIn = [
       await form.getByLabel('Event description').fill('Tickets are at the box office.')
       await form.getByLabel('Event title').focus()
     } },
+  ...[false, true].map(allDay => ({
+    name: allDay ? 'calendar-reminders-all-day' : 'calendar-reminders',
+    path: '/calendar', what: allDay ? 'All-day reminder clock' : 'Custom reminder interval',
+    open: async page => {
+      await button(page, 'New event').locator('visible=true').click()
+      const form = dialog(page)
+      await form.getByLabel('Event title').fill('Concert')
+      if (allDay) await form.getByText('All day').click()
+      await button(form, '+ Add').click()
+      const row = form.getByLabel(/^Reminder \d+$/).last()
+      if (allDay) {
+        await row.selectOption('1')
+        await form.getByLabel(/^Reminder \d+ time$/).last().waitFor()
+      } else {
+        await row.selectOption('custom')
+        await form.getByLabel(/^Custom reminder \d+ minutes before$/).last().fill('45')
+      }
+      await row.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    },
+  })),
   { name: 'calendar-new-all-day', path: '/calendar', what: 'New event for a whole day', whole: true,
     open: async page => {
       await button(page, 'New event').locator('visible=true').click()
