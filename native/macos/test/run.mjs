@@ -150,8 +150,8 @@ try {
     assert.deepEqual(JSON.parse(management('tasks show')), [], 'the task list must survive empty')
     assert.deepEqual(JSON.parse(management('show')).map(item => item.content), [kept])
     const brought = JSON.parse(welcome('tasks show'))
-    assert.equal(brought.length, 1)
-    assert.match(brought[0].content, /^SUMMARY:Family picnic$/m)
+    const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
+    assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
     const series = JSON.parse(patterns('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(series.length, 5)
     function checkRule(title, rule) {

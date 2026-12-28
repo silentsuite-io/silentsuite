@@ -191,12 +191,11 @@ struct ImportReview: View {
     private func verify() async throws {
         guard allowed, let session = model.session, try await model.client.sessionState() == session,
               model.session == session, allowed else { throw CoreError.NotFound }
-        if selection.first != nil && model.sync?.phase == .idle {
+        // A live sync can make importDestinations return [] before our status updates.
+        // After approval, importStep advances sync and rechecks access before each batch.
+        if selection.first != nil && !writing {
             let ids = try await model.client.importDestinations()
-            // During routine sync the core advances one step and checks admission again
-            // before a write. An empty response while idle cannot authorize a destination.
-            guard allowed, model.session == session,
-                  ids.contains(selection.destination.id) || (writing && model.sync?.phase == .syncing)
+            guard allowed, model.session == session, ids.contains(selection.destination.id)
             else { throw CoreError.NotFound }
         }
     }
@@ -206,11 +205,7 @@ struct ImportReview: View {
         stopping = false
         progress = nil
         do {
-            if current && canContinue && model.sync?.phase == .syncing {
-                outcome = state.language.string("Sync in progress. Review again when it finishes.")
-                retry = true
-                return
-            }
+            guard current, canStart else { throw CoreError.NotFound }
             let picked = try await PickedFile.read(selection.urls, extensions: selection.extensions)
             try Task.checkCancellation()
             try await verify()
@@ -230,9 +225,18 @@ struct ImportReview: View {
         } catch CoreError.WaitingChanges {
             outcome = state.language.string("Sync the waiting changes in this list before importing.")
         } catch is CoreError {
-            outcome = state.language.string("Couldn’t compare the files. Check the files and destination, then sync and review again.")
+            guard current, !Task.isCancelled else { return }
+            // The sync can start while reading files, or before the UI receives its status.
+            let wasSyncing = model.sync?.phase == .syncing
+            let status = try? await model.client.syncStatus()
+            guard current, !Task.isCancelled else { return }
             retry = true
-            if current { try? await model.client.syncNow() }
+            if wasSyncing || status?.phase == .syncing || model.sync?.phase == .syncing {
+                outcome = state.language.string("Sync in progress. Review again when it finishes.")
+            } else {
+                outcome = state.language.string("Couldn’t compare the files. Check the files and destination, then sync and review again.")
+                try? await model.client.syncNow()
+            }
         } catch {
             outcome = state.language.string("Couldn’t read these files. Choose local files of the indicated type and try again.")
         }

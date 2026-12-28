@@ -162,7 +162,7 @@ struct SettingsDetail: View {
                     .id(ObjectIdentifier(model.preferences))
             }
             if model.isHosted {
-                heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                heading("Import Data", state.language.text("For more import options, open the web app."))
             } else {
                 heading("Import Data", "Choose files on this Mac to review before importing into one list.")
             }

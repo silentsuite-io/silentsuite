@@ -84,6 +84,7 @@
 "Import requires confirmed write access." = "Zum Importieren brauchst du bestätigten Schreibzugriff.";
 "Sign in again to import files." = "Melde dich zum Importieren erneut an.";
 "Check encrypted storage on this Mac before importing files." = "Prüfe vor dem Import den verschlüsselten Speicher auf diesem Mac.";
+"For more import options, open the web app." = "Weitere Importmöglichkeiten findest du in der Web-App.";
 "Import Data" = "Daten importieren";
 "Destination: %@" = "Ziel: %@";
 "Stopping after this batch…" = "Import endet nach dieser Gruppe…";

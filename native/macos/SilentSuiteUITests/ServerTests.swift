@@ -47,7 +47,15 @@ final class ServerTests: AppTestCase {
         let choose = app.buttons["import-files-tasks"]
         XCTAssertTrue(choose.waitForExistence(timeout: 60))
         wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: choose)], timeout: 10)
-        if !choose.isHittable { showImportFiles(app) }
+        if !choose.isHittable {
+            if app.buttons["first-import-back"].exists {
+                // The welcome screen has no Manage imported data section to scroll from.
+                app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -1200)
+                XCTAssertTrue(choose.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            } else {
+                showImportFiles(app)
+            }
+        }
         choose.click()
         let open = app.sheets.buttons["Open"].firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 10))
@@ -127,7 +135,7 @@ final class ServerTests: AppTestCase {
 
     func testVerifyWelcomeFileReviewAndWrite() throws {
         _ = try setting("WELCOME_USER")
-        let app = launch()
+        let app = launch(arguments: ["--slow-import-batches"])
         try signIn(app, user: "WELCOME_USER")
         XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 30))
         app.typeKey("1", modifierFlags: [.command, .option])
@@ -139,14 +147,24 @@ final class ServerTests: AppTestCase {
         source.click()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
         defer { try? FileManager.default.removeItem(at: file) }
-        let lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", "UID:mac-welcome",
-                     "DTSTAMP:20261201T080000Z", "SUMMARY:Family picnic", "END:VTODO", "END:VCALENDAR", ""]
+        // Three pauses between four batches span the routine 30-second sync interval.
+        var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", "UID:mac-welcome",
+                     "DTSTAMP:20261201T080000Z", "SUMMARY:Family picnic", "END:VTODO"]
+        for index in 1...60 {
+            lines += ["BEGIN:VTODO", "UID:mac-welcome-\(index)", "DTSTAMP:20261201T080000Z",
+                      "SUMMARY:Welcome task \(index)", "STATUS:COMPLETED", "END:VTODO"]
+        }
+        lines += ["END:VCALENDAR", ""]
         try Data(lines.joined(separator: "\r\n").utf8).write(to: file)
         chooseTaskFile(file, in: app)
-        XCTAssertTrue(text("Family picnic", in: app).waitForExistence(timeout: 30))
+        XCTAssertTrue(text("61 found · 0 matching · 0 skipped", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Family picnic", in: app).exists)
         XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
         app.buttons["import-confirm"].click()
-        XCTAssertTrue(text("Saved 1 · Skipped 0 · Pending 0 · Refused 0", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Saved 20 · Skipped 0 · Pending 0 · Refused 0", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["import-stop"].exists)
+        XCTAssertTrue(text("Import complete.", in: app).waitForExistence(timeout: 120))
+        XCTAssertTrue(text("Saved 61 · Skipped 0 · Pending 0 · Refused 0", in: app).exists)
         app.buttons["import-done"].click()
         XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
         app.buttons["first-import-close"].click()

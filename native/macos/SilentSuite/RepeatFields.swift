@@ -90,17 +90,21 @@ struct RepeatFields: View {
             }
             Text("Ends").foregroundStyle(Look.muted)
             HStack(spacing: 8) {
-                Picker("Ends", selection: $form.ending) {
-                    Text("Never").tag(EventForm.Ending.never)
-                    Text("After").tag(EventForm.Ending.afterCount)
-                    Text("On").tag(EventForm.Ending.onDate)
-                }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("ending")
+                // A radio group lays out its options in the enclosing stack.
+                // Keep them in a column beside their corresponding fields.
                 VStack(alignment: .leading, spacing: 4) {
-                    Color.clear.frame(height: 22)
+                    Picker("Ends", selection: $form.ending) {
+                        Text("Never").tag(EventForm.Ending.never)
+                        Text("After").tag(EventForm.Ending.afterCount)
+                        Text("On").tag(EventForm.Ending.onDate)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .accessibilityIdentifier("ending")
+                }
+                .frame(width: 92, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    Color.clear.frame(width: 1, height: 22)
                     HStack(spacing: 8) {
                         TextField("Number of occurrences", text: $form.count)
                             .labelsHidden()

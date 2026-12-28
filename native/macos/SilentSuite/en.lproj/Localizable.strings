@@ -84,6 +84,7 @@
 "Import requires confirmed write access." = "Import requires confirmed write access.";
 "Sign in again to import files." = "Sign in again to import files.";
 "Check encrypted storage on this Mac before importing files." = "Check encrypted storage on this Mac before importing files.";
+"For more import options, open the web app." = "For more import options, open the web app.";
 "Import Data" = "Import Data";
 "Destination: %@" = "Destination: %@";
 "Stopping after this batch…" = "Stopping after this batch…";

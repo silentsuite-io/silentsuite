@@ -236,8 +236,8 @@ final class AppModel {
         return false
     }
 
-    // Only the file-only flow can use this gate for hosted accounts. It also checks
-    // the destination IDs from the core before preview and before writing.
+    // Hosted accounts use this gate only for files. The app checks destination IDs
+    // before preview and the core checks access again before each write batch.
     var canContinueFileImport: Bool {
         guard isSignedInForImport, canChangeOfflineCopy, offlineCopyTarget == nil, listChoices.ready,
               sync?.lastSynced != nil || (!isHosted && CommandLine.arguments.contains("--demo")) else { return false }

@@ -414,6 +414,7 @@ final class SettingsPageTests: AppTestCase {
         openImport(app)
         let studio = text("Studio", in: app)
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("For more import options, open the web app.", in: app).exists)
         XCTAssertFalse(app.buttons["manage-clear-calendar"].exists)
         XCTAssertFalse(app.buttons["import-files-calendar"].exists)
         for part in ["Out of date", "Last synced", "2 pending"] {

@@ -224,12 +224,22 @@ class AppTestCase: XCTestCase {
     func expandRepeat(in app: XCUIApplication) {
         let custom = app.buttons["repeat-custom"]
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        revealEditorControl(custom, in: app)
         custom.click()
         let count = app.textFields["repeat-count"]
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         let sheet = app.sheets.firstMatch
-        sheet.scroll(byDeltaX: 0, deltaY: sheet.frame.midY - count.frame.midY)
-        XCTAssertTrue(app.radioButtons["After"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let viewport = sheet.scrollViews.firstMatch.frame
+        sheet.scroll(byDeltaX: 0, deltaY: viewport.midY - count.frame.midY)
+        let after = app.radioButtons["After"]
+        XCTAssertTrue(after.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let never = app.radioButtons["Never"]
+        let onDate = app.radioButtons["On"]
+        for control in [never, after, onDate, count, app.datePickers["last-day"]] {
+            XCTAssertTrue(viewport.contains(control.frame), "\(control.frame) outside \(viewport)")
+        }
+        XCTAssertLessThan(never.frame.midY, after.frame.midY)
+        XCTAssertLessThan(after.frame.midY, onDate.frame.midY)
     }
 
     func addCustomReminder(in app: XCUIApplication) {
