@@ -22,6 +22,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// For the short requests of the core itself.
 const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Match the web client's limit for calendar connection responses.
+pub(crate) const CALENDAR_LIMIT: u64 = 2 * 1024 * 1024;
 /// More than a page of items can be; it only keeps a broken server from filling the memory.
 const MAX_ANSWER: u64 = 256 * 1024 * 1024;
 
@@ -42,6 +44,15 @@ pub(crate) struct Request<'a> {
     /// Else MessagePack, which the SDK uses.
     pub(crate) json: bool,
     pub(crate) timeout: Duration,
+}
+
+impl Request<'_> {
+    fn calendar_header(&self) -> Option<(&'static str, &'static str)> {
+        (self.json
+            && self.method == Method::Post
+            && self.url.path() == "/api/v1/hosted-caldav/sources")
+            .then_some(("X-SilentSuite-Native", "1"))
+    }
 }
 
 /// Not `Debug`: the body can hold a session.
@@ -104,6 +115,9 @@ impl Http for HttpClient {
             .timeout(request.timeout)
             .header("Accept", format)
             .header("Content-Type", format);
+        if let Some((name, value)) = request.calendar_header() {
+            builder = builder.header(name, value);
+        }
         if let Some(authorization) = &request.authorization {
             builder = builder.header("Authorization", authorization);
         }
@@ -127,9 +141,14 @@ impl Http for HttpClient {
             .get("Retry-After")
             .and_then(|value| value.to_str().ok()?.trim().parse().ok());
         let mut body = Vec::new();
-        let read = answer.take(MAX_ANSWER + 1).read_to_end(&mut body);
+        let limit = if request.json && request.url.path().starts_with("/api/v1/hosted-caldav/") {
+            CALENDAR_LIMIT
+        } else {
+            MAX_ANSWER
+        };
+        let read = answer.take(limit + 1).read_to_end(&mut body);
         match read {
-            Ok(length) if length as u64 <= MAX_ANSWER => Ok(Answer {
+            Ok(length) if length as u64 <= limit => Ok(Answer {
                 status,
                 body,
                 retry_after,
@@ -294,7 +313,18 @@ impl Session {
     fn send_to_server(&self, request: &Request) -> Result<Answer, NoAnswer> {
         let mut answer = self.http.send(request)?;
         if matches!(answer.status, 401 | 404 | 409) && code_of(&answer).is_none() {
-            answer.status = 500;
+            // The calendar service returns JSON, while sync errors use MessagePack.
+            let expected = match answer.status {
+                401 => "unauthorized",
+                404 => "not_found",
+                _ => "conflict",
+            };
+            let known = request.calendar_header().is_some()
+                && serde_json::from_slice::<serde_json::Value>(&answer.body)
+                    .is_ok_and(|value| value["code"] == expected);
+            if !known {
+                answer.status = 500;
+            }
         }
         Ok(answer)
     }
@@ -359,12 +389,21 @@ impl Session {
 
     /// A request of the core itself, answered in JSON. It has no body.
     pub(crate) fn ask(&self, method: Method, path: &str) -> Result<Answer, NoAnswer> {
+        self.ask_json(method, path, &[])
+    }
+
+    pub(crate) fn ask_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Answer, NoAnswer> {
         let send = || {
             self.send_to_server(&Request {
                 method,
                 url: self.api.join(path).expect("a relative path"),
                 authorization: Some(format!("Token {}", self.tokens.borrow().access)),
-                body: &[],
+                body,
                 json: true,
                 timeout: SHORT_TIMEOUT,
             })
@@ -495,6 +534,11 @@ pub(crate) mod script {
 
     impl Http for Script {
         fn send(&self, request: &Request) -> Reply {
+            if request.url.path() == "/api/v1/hosted-caldav/sources" {
+                assert_eq!(request.calendar_header(), Some(("X-SilentSuite-Native", "1")));
+            } else {
+                assert_eq!(request.calendar_header(), None);
+            }
             let path = &request.url[url::Position::BeforePath..];
             self.asked.borrow_mut().push((
                 request.method,
@@ -529,6 +573,26 @@ mod tests {
     const NEXT: &str = "grant-bbbbbbbbbbbbbbbbbbbb";
 
     type Stored = Rc<RefCell<Vec<(String, Option<String>)>>>;
+
+    #[test]
+    fn calendar_json_errors_are_distinct_from_proxy_errors() {
+        use crate::admission::tests::json;
+        let unavailable = json(404, r#"{"code":"not_found"}"#);
+        let expired = json(401, r#"{"code":"unauthorized"}"#);
+        let http = Script::new([expired, renewed(), unavailable, json(404, "<html/>")]);
+        let session = Session::new(
+            http,
+            &Url::parse("https://sync.example.com/").unwrap(),
+            Tokens {
+                access: "first".to_owned(),
+                grant: Some(GRANT.to_owned()),
+            },
+            Box::new(|_| {}),
+        );
+        let ask = || session.ask_json(Method::Post, "hosted-caldav/sources", b"{}");
+        assert_eq!(ask().unwrap().status, 404);
+        assert_eq!(ask().unwrap().status, 500);
+    }
 
     fn session(http: &Rc<Script>, grant: Option<&str>) -> (Rc<Session>, Stored) {
         let stored = Stored::default();
