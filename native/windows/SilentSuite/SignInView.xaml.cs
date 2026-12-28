@@ -3,7 +3,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
+using Windows.Foundation;
 using Windows.System;
 
 namespace SilentSuite;
@@ -26,9 +28,29 @@ public sealed partial class SignInView : UserControl
         editorSession = editorOpen ? ended : null;
         this.cancel = cancel;
         InitializeComponent();
+        if (ended is null && !choices.IncreaseContrast && !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+        {
+            Backdrop.Visibility = Visibility.Visible;
+            Tagline.Margin = new Thickness(0, 12, 0, 32);
+            SignInTheme.RenderTransform = new TranslateTransform { X = 16, Y = 8 };
+            var shadow = new ThemeShadow();
+            shadow.Receivers.Add(Backdrop);
+            Card.Shadow = shadow;
+            Card.Translation = new System.Numerics.Vector3(0, 0, 48);
+            foreach (var mark in decorations)
+            {
+                Marks.Children.Add(new Icon
+                {
+                    Symbol = mark.Symbol, FontSize = mark.Size,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = new RotateTransform { Angle = mark.Angle },
+                });
+            }
+        }
         void ShowTheme()
         {
             var dark = ActualTheme == ElementTheme.Dark;
+            if (Backdrop.Visibility == Visibility.Visible) ColorBackdrop(dark);
             SignInTheme.Tag = dark ? "sun" : "moon";
             var label = dark ? "Switch to light mode" : "Switch to dark mode";
             AutomationProperties.SetName(SignInTheme, label);
@@ -52,6 +74,57 @@ public sealed partial class SignInView : UserControl
         else AutomationProperties.SetName(ServerField, "Own server URL");
         Control first = ended is null ? NameField : PasswordField;
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
+    }
+
+    // The auth layout anchors each mark to the nearest edge. Negative fractions measure from the right or bottom.
+    private static readonly (string Symbol, int Size, double X, double Y, int Angle, string Light, string Dark)[] decorations =
+    [
+        ("calendar", 32, .08, .12, -15, "#059669", "#10B981"),
+        ("square-check-big", 28, -.12, .18, 10, "#3B82F6", "#60A5FA"),
+        ("users", 28, .10, -.20, 8, "#A855F7", "#C084FC"),
+        ("calendar", 24, -.08, -.15, -8, "#10B981", "#34D399"),
+        ("shield-check", 24, .05, .40, 12, "#10B981", "#34D399"),
+        ("square-check-big", 20, -.06, .55, -12, "#8B5CF6", "#A78BFA"),
+        ("users", 20, .45, .08, 20, "#3B82F6", "#60A5FA"),
+        ("shield", 24, -.40, -.08, -5, "#10B981", "#34D399"),
+    ];
+
+    private void ColorBackdrop(bool dark)
+    {
+        var middle = Collection.BrushFor(dark ? "#111B27" : "#FFFFFF").Color;
+        var wash = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        wash.GradientStops.Add(new GradientStop { Color = Collection.BrushFor(dark ? "#0A1018" : "#F9FAFB").Color });
+        wash.GradientStops.Add(new GradientStop { Color = middle, Offset = .5 });
+        wash.GradientStops.Add(new GradientStop { Color = Collection.BrushFor(dark ? "#0B191B" : "#FAFFFD").Color, Offset = 1 });
+        Backdrop.Background = wash;
+        Card.Background = new SolidColorBrush(middle) { Opacity = .8 };
+        Card.BorderBrush = Collection.BrushFor(dark ? "#1B2838" : "#E5E7EB");
+        GridLines.Stroke = Collection.BrushFor(dark ? "#34D399" : "#10B981");
+        GridLines.Opacity = dark ? .009 : .0045;
+        Marks.Opacity = dark ? .08 : .12;
+        for (var i = 0; i < decorations.Length; i++)
+        {
+            var mark = decorations[i];
+            ((Icon)Marks.Children[i]).Foreground = Collection.BrushFor(dark ? mark.Dark : mark.Light);
+        }
+    }
+
+    private void OnBackdropSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var (width, height) = (e.NewSize.Width, e.NewSize.Height);
+        Backdrop.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+        var grid = new GeometryGroup();
+        for (double x = .5; x < width; x += 40)
+            grid.Children.Add(new LineGeometry { StartPoint = new Point(x, 0), EndPoint = new Point(x, height) });
+        for (double y = .5; y < height; y += 40)
+            grid.Children.Add(new LineGeometry { StartPoint = new Point(0, y), EndPoint = new Point(width, y) });
+        GridLines.Data = grid;
+        for (var i = 0; i < Marks.Children.Count; i++)
+        {
+            var mark = decorations[i];
+            Canvas.SetLeft(Marks.Children[i], mark.X < 0 ? width * (1 + mark.X) - mark.Size : width * mark.X);
+            Canvas.SetTop(Marks.Children[i], mark.Y < 0 ? height * (1 + mark.Y) - mark.Size : height * mark.Y);
+        }
     }
 
     private void OnRevealChanged(object sender, RoutedEventArgs e)

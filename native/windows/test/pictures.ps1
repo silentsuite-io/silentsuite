@@ -78,6 +78,26 @@ function Close-Menu([string] $Item) {
     Wait-For 'the menu to close' { -not (Find-Name $Item) } | Out-Null
 }
 
+function Take-SignIn {
+    Log-Out
+    Wait-Id 'PasswordField' | Out-Null
+    Take 'signin-form'
+    if ($width -eq 1280) {
+        Click-On 'Advanced Settings'
+        Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
+        Take 'signin-server'
+        Click-On 'Use SilentSuite instead'
+        Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
+    }
+    (Wait-Id 'PasswordField').SetFocus()
+    Send 'Sample only'
+    Toggle-Element (Wait-Id 'RevealPassword')
+    Wait-Name 'Hide password' | Out-Null
+    Take 'signin-reveal'
+    Toggle-Element (Wait-Id 'RevealPassword')
+    Wait-Name 'Show password' | Out-Null
+}
+
 ($width, $height, $scale) = (1280, 800, 1)
 foreach ($theme in 'light', 'dark') {
     Set-Theme $theme
@@ -97,6 +117,8 @@ foreach ($theme in 'light', 'dark') {
         Assert ($stand.Height -ge 11 -and $stand.Height -le 14) 'fifteen minutes at 48 pixels per hour'
         $trip = (Wait-Event 'Lisbon').Current.BoundingRectangle
         Assert ($trip.Width -gt 1.9 * $stand.Width) 'one bar for both visible days'
+        Point-At 'Today' $types::Button -Hover
+        Take 'calendar-hover-button' -KeepsPointer
         Invoke-Element (Wait-Id 'PreviousButton')
         Wait-Name 'December 14–20, 2026' | Out-Null
         Wait-Event 'Late train' | Out-Null
@@ -277,21 +299,7 @@ foreach ($theme in 'light', 'dark') {
             Take "shell-collapsed-$($page.ToLower())"
         }
         Click-On 'Expand sidebar'
-        Log-Out
-        Wait-Id 'PasswordField' | Out-Null
-        Take 'signin-form'
-        Click-On 'Advanced Settings'
-        Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
-        Take 'signin-server'
-        Click-On 'Use SilentSuite instead'
-        Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
-        (Wait-Id 'PasswordField').SetFocus()
-        Send 'Sample only'
-        Toggle-Element (Wait-Id 'RevealPassword')
-        Wait-Name 'Hide password' | Out-Null
-        Take 'signin-reveal'
-        Toggle-Element (Wait-Id 'RevealPassword')
-        Wait-Name 'Show password' | Out-Null
+        Take-SignIn
     }
 
     Check "calendar pointer interaction, $theme" {
@@ -314,7 +322,7 @@ foreach ($theme in 'light', 'dark') {
     }
 
     $width = 768
-    Check "narrow calendar and tasks, $theme" {
+    Check "narrow calendar, tasks and sign-in, $theme" {
         # The harness maximizes before resizing. Match a fresh narrow web window.
         if (Find-Name 'Collapse sidebar') { Click-On 'Collapse sidebar' }
         Wait-Name 'Expand sidebar' | Out-Null
@@ -337,6 +345,7 @@ foreach ($theme in 'light', 'dark') {
         $add = (Wait-Id 'AddButton').Current.BoundingRectangle
         Assert ($add.Width -gt 0 -and $add.Right -le $corner.Left + $width) 'quick add fits'
         Click-On 'Expand sidebar'
+        Take-SignIn
     }
     $width = 1280
 }
