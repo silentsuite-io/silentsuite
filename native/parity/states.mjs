@@ -327,6 +327,20 @@ export const signedIn = [
 
   // Settings
   ...settings,
+  ...[false, true].map(calendar => ({
+    name: calendar ? 'settings-import-guide-calendar' : 'settings-import-guide',
+    path: '/settings/import', what: calendar ? 'Import a Google calendar from a file' : 'Choose an import source',
+    open: async page => {
+      await button(page, 'Guide me through importing my data').click()
+      await page.getByRole('heading', { name: 'Where is your calendar now?' }).waitFor()
+      if (calendar) {
+        await button(page, 'Google').click()
+        await page.getByRole('heading', { name: 'Import your calendar', exact: true }).waitFor()
+        await button(page, 'Skip to contacts').waitFor()
+      }
+    },
+    after: page => button(page, 'Not now').click(),
+  })),
   { name: 'settings-sharing-all', path: '/settings/sharing', what: 'Sharing with the ones that are not shared', whole: true,
     open: page => button(main(page), /^Not shared/).click() },
   { name: 'settings-sharing-new', path: '/settings/sharing', what: 'Share something', open: page => button(main(page), 'Share').click() },
