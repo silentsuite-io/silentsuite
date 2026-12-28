@@ -727,23 +727,21 @@ function Choose-ImportFile([string] $Kind, [string] $File) {
     Wait-For 'the native open dialog' {
         -not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and (Find-Id '2')
     } | Out-Null
-    # The dialog can be visible before the file name edit has keyboard focus.
-    # Limit the lookup to the file name control, never the address bar.
-    $field = Wait-For 'the file name edit' {
-        $box = Find-Id '1148'
-        if ($box -and $box.Current.IsEnabled) {
-            if ($box.Current.ControlType -eq $types::Edit) { $box }
-            else {
-                $box.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new(
-                    $auto::ControlTypeProperty, $types::Edit))
-            }
-        }
+    # The multi-file dialog can expose the edit as 1001 without a 1148
+    # parent. The address bar also uses 1001. Focus File name by its access
+    # key on the English runner, then check the focused edit in this dialog.
+    Send '%n'
+    $field = Wait-For 'the focused file name edit' {
+        $focus = $auto::FocusedElement
+        if (-not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and
+            $focus.Current.ProcessId -eq $script:process.Id -and $focus.Current.ControlType -eq $types::Edit -and
+            $focus.Current.HasKeyboardFocus -and ($focus.Current.AutomationId -in '1001', '1148' -or
+                $focus.Current.Name -like 'File name*')) { $focus }
     }
-    $field.SetFocus()
     $edit = Get-Pattern $field ([Windows.Automation.ValuePattern]::Pattern)
     $edit.SetValue($File)
     Wait-For 'the selected file name' {
-        $field.Current.HasKeyboardFocus -and $edit.Current.Value -eq $File
+        $field.Current.HasKeyboardFocus -and $edit.Current.Value -ceq $File
     } | Out-Null
     Send '{ENTER}'
 }

@@ -244,7 +244,7 @@ Check 'a new event with the keyboard only, shown through the change listener' {
     Send '^n'
     Wait-For 'the title to have the focus' { $auto::FocusedElement.Current.AutomationId -eq 'TitleBox' } | Out-Null
     Send 'Keyboard event'
-    Assert ((Get-Text 'TitleBox') -eq 'Keyboard event') 'the typed title'
+    Wait-For 'the typed title' { (Get-Text 'TitleBox') -ceq 'Keyboard event' } | Out-Null
     Save-Screenshot 'editor-new'
     Send '^s'
     Wait-Closed
