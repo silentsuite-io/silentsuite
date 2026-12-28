@@ -182,10 +182,15 @@ fn task(
     }
     // Todoist also exports phrases like "every day". Like the web client,
     // keep the task without inventing a deadline for a recurring phrase.
-    let line = if date.is_empty() || date.to_ascii_lowercase().starts_with("every ") {
-        None
-    } else {
+    let looks_dated = date.starts_with(|c: char| c.is_ascii_digit())
+        || date
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| MONTHS.contains(&word));
+    let line = if looks_dated {
         Some(due(date, zone)?)
+    } else {
+        None
     };
     let identity = Identity {
         uid: "",
@@ -219,12 +224,13 @@ fn number(value: &str, width: usize) -> Option<i32> {
     value.parse().ok()
 }
 
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 // Use the two shapes Todoist exports. A host-dependent date parser can turn
 // February 30 into a day in March or interpret a date in the device's zone.
 fn due(value: &str, zone: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let iso = value.as_bytes().first()?.is_ascii_digit();
     let (year, month, day, time) = if iso {
         let (date, time) = match value.split_once(['T', ' ']) {
@@ -370,6 +376,17 @@ mod tests {
         assert!(items[0].content.contains("PRIORITY:9"));
         assert!(!items[1].content.contains("PRIORITY"));
         assert!(!items[5].content.contains("DUE"));
+    }
+
+    #[test]
+    fn recurring_phrases_keep_the_task_without_a_guessed_due_date() {
+        for phrase in ["every! 3 days", "daily", "after 3 days", "jeden Tag"] {
+            let csv = format!("CONTENT,DATE\nMilk,{phrase}");
+            let (items, skipped) = tasks(csv.as_bytes());
+            assert_eq!((items.len(), skipped), (1, 0));
+            assert!(!items[0].content.contains("DUE"));
+            assert_eq!(items[0].csv_hash, tasks(b"CONTENT\nMilk").0[0].csv_hash);
+        }
     }
 
     #[test]

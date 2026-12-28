@@ -17,6 +17,16 @@ impl RealAccount {
             return Ok(stopped(ListStatus::Conflict));
         }
         let open = self.opened()?;
+        // A scheduled sync may be reading our last batch. Let it advance
+        // without changing what the user confirmed, then recheck the revision.
+        if lock(&self.view).sync.phase == SyncPhase::Syncing && open.due.is_some() {
+            self.step();
+            return Ok(ClearBatch {
+                status: ListStatus::Done,
+                deleted: 0,
+                next_revision: Some(revision.to_owned()),
+            });
+        }
         let known = open.collections.get(id).ok_or(CoreError::NotFound)?;
         let kind = kind_of(&known.collection).ok_or(CoreError::ReadOnly)?;
         {
@@ -45,6 +55,9 @@ impl RealAccount {
             Ok(answer) => answer,
             Err(error) => {
                 if let Some(open) = &mut self.open {
+                    if matches!(error, Failure::Offline) {
+                        open.is_connected = false;
+                    }
                     open.hurry();
                 }
                 return Err(self.report(&error));
@@ -119,5 +132,35 @@ impl Open {
         let result = items.transaction(batch.iter(), Some(&options));
         let status = self.outcome(&root, result)?.status;
         Ok((status, gone))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::offline_tests::{event, Device};
+    use crate::account::queue_tests::{on_server, started};
+
+    #[test]
+    fn clearing_yields_to_sync_without_broadening_the_confirmation() {
+        let device = Device::new(false);
+        let id = &device.calendar;
+        device.other.add(id, &event("Original"));
+        let mut account = started(&device);
+        let before = account.list_controls(id).unwrap();
+        device.other.add(id, &event("New"));
+        account.sync_now().unwrap();
+        for _ in 0..10 {
+            let result = account.clear_list(id, &before.revision).unwrap();
+            assert_eq!(result.deleted, 0);
+            if result.status == ListStatus::Conflict {
+                assert!(result.next_revision.is_none());
+                assert_eq!(on_server(&device), ["New", "Original"]);
+                return;
+            }
+            assert_eq!(result.status, ListStatus::Done);
+            assert_eq!(result.next_revision.as_ref(), Some(&before.revision));
+        }
+        panic!("sync did not return to the confirmed clear");
     }
 }
