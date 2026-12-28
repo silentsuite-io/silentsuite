@@ -1120,13 +1120,7 @@ internal class WebSettingsActions(
     }
 
     companion object {
-        internal var notesClockForTesting: (() -> Long)? = null
-            set(value) {
-                check(BuildConfig.DEBUG)
-                field = value
-            }
-
-        private fun clock() = notesClockForTesting?.invoke() ?: SystemClock.elapsedRealtime()
+        private fun clock() = SystemClock.elapsedRealtime()
 
         private const val PERMISSIONS_REQUEST = 4740
 

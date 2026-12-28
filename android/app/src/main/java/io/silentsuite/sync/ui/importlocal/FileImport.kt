@@ -17,7 +17,6 @@ import java.io.IOException
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_ADDRESS_BOOK
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_CALENDAR
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
-import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import java.io.FileNotFoundException
@@ -238,26 +237,18 @@ internal suspend fun importFileEntries(
     } catch (e: DeviceImporter.StaleRoute) {
         result.e = e
         return result
-    } catch (e: FileNotFoundException) {
-        result.e = e
-        result.failureMessage = context.getString(R.string.import_dialog_failed_generic)
-        return result
     } catch (e: CannotParseException) {
         Logger.log.warning("Contact import parse failed: ${e.javaClass.name}")
         result.e = e
-        result.failureMessage = context.getString(R.string.import_dialog_contacts_parse_failed)
         return result
     } catch (e: InvalidCalendarException) {
         result.e = e
-        result.failureMessage = context.getString(R.string.import_dialog_failed_generic)
         return result
     } catch (e: IOException) {
         result.e = e
-        result.failureMessage = context.getString(R.string.import_dialog_failed_generic)
         return result
     } catch (e: ContactsStorageException) {
         result.e = e
-        result.failureMessage = context.getString(R.string.import_dialog_failed_generic)
         return result
     }
 }

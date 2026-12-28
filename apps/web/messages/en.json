@@ -1061,7 +1061,7 @@
     "signOutLocalCopies": "Signing out removes local copies. Your server data is kept.",
     "continueSignOut": "Continue to confirmation",
     "loadingSettings": "Loading Android settings…",
-    "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",
+    "settingsLoadFailed": "Android settings are unavailable. Try again.",
     "retry": "Retry",
     "offline": "Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open.",
     "subscription": "Subscription",

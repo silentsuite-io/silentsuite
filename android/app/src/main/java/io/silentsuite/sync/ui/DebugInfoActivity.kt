@@ -98,12 +98,8 @@ class DebugInfoActivity : BaseActivity() {
                     if (!verified(app, extras)) return@runCatching null
                     // A legacy error can carry a name without a generation. Keep the redacted
                     // cause and platform information without sampling a possible replacement.
-                    val globalSettings = extras != null &&
-                        extras.getBoolean(KEY_SCHEDULING_ONLY) &&
-                        !extras.containsKey(KEY_ACCOUNT) && !extras.containsKey(HomeActivity.EXTRA_CREATION_ID) &&
-                        !extras.containsKey(KEY_THROWABLE)
-                    val deviceOnly = !globalSettings && extras?.getString(HomeActivity.EXTRA_CREATION_ID) == null
-                    ReportBuilder(app).buildReport(extras, deviceOnly)
+                    ReportBuilder(app).buildReport(extras,
+                        deviceOnly = extras?.getString(HomeActivity.EXTRA_CREATION_ID) == null)
                 }.getOrNull()
             }.also { snapshot = it }
             return task.await()

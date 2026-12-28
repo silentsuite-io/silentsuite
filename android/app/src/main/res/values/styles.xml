@@ -66,14 +66,6 @@
 
     <!-- Filled primary login button (backgroundTint + textColor set on the element
          to avoid attr-namespace ambiguity in the style). -->
-    <style name="login_button" parent="Widget.MaterialComponents.Button">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">48dp</item>
-        <item name="android:layout_marginStart">8dp</item>
-        <item name="android:layout_marginEnd">8dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:fontFamily">sans-serif-medium</item>
-    </style>
 
     <!-- NotificationHandlerActivity -->
 
@@ -166,10 +158,6 @@
         <item name="boxStrokeWidthFocused">2dp</item>
     </style>
 
-    <style name="toolbar_theme">
-        <item name="android:textColorSecondary">@color/semantic_on_system_bar</item>
-    </style>
-
     <!-- Legacy AppTheme window action bar: navy in both themes. Foreground stays white through
          actionBarTheme (ThemeOverlay.AppCompat.Dark.ActionBar). -->
     <style name="Widget.AppTheme.WindowActionBar" parent="Widget.MaterialComponents.Light.ActionBar.Solid">
@@ -202,14 +190,6 @@
         <item name="colorControlNormal">@color/semantic_on_surface</item>
     </style>
 
-    <!-- Dashboard top bar overlay, scoped to that toolbar: white action/overflow icons and drawer
-         toggle. Text colours are deliberately not set, so the overflow popup keeps its light-surface text. -->
-
-
     <!-- text content -->
 
-    <style name="TextView.Heading" parent="AppTheme">
-        <item name="android:textSize">22sp</item>
-        <item name="android:textColor">@color/semantic_secondary_action</item>
-    </style>
 </resources>

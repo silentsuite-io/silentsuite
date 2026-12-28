@@ -13,8 +13,6 @@
     <string name="help">Hilfe</string>
     <string name="manage_accounts">Konten verwalten</string>
     <string name="please_wait">Bitte warten…</string>
-    <string name="send">Senden</string>
-    <string name="create">Erstellen</string>
     <string name="skip">Überspringen</string>
     <string name="retry">Erneut versuchen</string>
     <string name="notification_channel_debugging">Fehlersuche</string>
@@ -68,7 +66,6 @@
     <string name="server_sign_out_retries">Die Abmeldung am Server wird erneut versucht.</string>
     <string name="account_sign_out_failed">Abmelden fehlgeschlagen. Dein Konto und deine lokalen Daten wurden beibehalten.</string>
     <string name="account_sign_out_cleanup_failed">Das Konto wurde abgemeldet, aber die lokale Bereinigung wurde nicht abgeschlossen.</string>
-    <string name="account_tasks_not_showing">Aufgaben-App erforderlich. Android hat keinen eingebauten Aufgabenanbieter. Installiere Tasks.org oder OpenTasks, um Aufgaben zu erstellen und zu synchronisieren.</string>
     <string name="dashboard_status_checking">Synchronisierungsstatus wird geprüft…</string>
     <string name="dashboard_status_syncing">Wird synchronisiert…</string>
     <string name="dashboard_status_never_synced">Erste Synchronisierung ausstehend</string>
@@ -109,9 +106,7 @@
     <string name="dashboard_retry_sync">Erneut versuchen</string>
     <string name="export_data_success">Export gespeichert</string>
     <string name="export_data_failed">Export fehlgeschlagen</string>
-    <string name="collection_members_add">Person einladen</string>
     <string name="journal_item_reminders">Erinnerungen</string>
-    <string name="journal_item_restore_action">Stand wiederherstellen</string>
     <string name="permissions_title">SilentSuite-Berechtigungen</string>
     <string name="permissions_intro">Erteile nur die Android-Zugriffe, die nötig sind, um verschlüsselt synchronisierte Daten in deine Kalender-, Kontakte- und Aufgaben-Apps zu übertragen. Du kannst später hierher zurückkehren.</string>
     <string name="permissions_action_needed">Berechtigung erforderlich</string>
@@ -205,9 +200,7 @@
     <string name="import_skip">Überspringen</string>
     <string name="import_copies">Kopien hinzufügen</string>
     <string name="import_update">Nur eindeutige Treffer aktualisieren</string>
-    <string name="import_dialog_failed_generic">Der Import konnte nicht abgeschlossen werden. Versuche es erneut oder melde das Problem.</string>
     <string name="import_unnamed_collection">Unbenannte Sammlung</string>
-    <string name="import_dialog_contacts_parse_failed">Die ausgewählte Kontaktdatei konnte nicht gelesen werden. Exportiere sie erneut oder versuche, sie in der Web-App zu importieren.</string>
     <string name="import_device_permission_settings">Android fragt nicht noch einmal. Erlaube die Berechtigung in den App-Einstellungen von SilentSuite und kehre dann zurück.</string>
     <string name="import_device_permission_open_settings">Einstellungen öffnen</string>
     <string name="settings_sync_interval">Synchronisierungsintervall</string>
@@ -231,13 +224,6 @@
     <string name="settings_carddav">Kontakte</string>
     <string name="settings_caldav">Kalender</string>
     <string name="settings_taskdav">Aufgaben</string>
-    <string name="create_calendar_display_name_hint">Mein Kalender</string>
-    <string name="view_collection_edit">Bearbeiten</string>
-    <string name="view_collection_import">Importieren</string>
-    <string name="view_collection_members">Mitglieder verwalten</string>
-    <string name="create_collection_create">Speichern</string>
-    <string name="create_collection_submit">Erstellen</string>
-    <string name="delete_collection">Löschen</string>
     <string name="delete_collection_confirm_title">Bist du sicher?</string>
     <string name="debug_info_title">Debug-Informationen</string>
     <string name="debug_info_more_data_shared">Die Teilen-Schaltfläche sendet den Text unten an die App, die du auswählst. Sonst wird nichts angehängt. Der Text kann private Informationen enthalten, lies ihn also, bevor du ihn teilst.</string>
@@ -274,7 +260,6 @@
     <string name="sync_journal_readonly_message">Die Sammlung ist schreibgeschützt, daher wurden alle deine Änderungen (%d) rückgängig gemacht.</string>
     <string name="sync_calendar_attendees_notification_title">%s</string>
     <string name="sync_calendar_attendees_notification_content">Einladungen an Gäste senden?</string>
-    <string name="calendar_attendees_send_email_action">Einladungen senden</string>
     <string name="sync_calendar_attendees_email_subject">Einladung: %s @ %s</string>
     <string name="sync_calendar_attendees_email_content">Du wurdest zu folgendem Termin eingeladen:\n\n%s\nWann: %s\nWo: %s\nTeilnehmer: %s\n\n--\nGesendet von SilentSuite – sichere, Ende-zu-Ende-verschlüsselte und private Datensynchronisierung.\nErhältlich unter https://silentsuite.io</string>
     <string name="certificate_notification_connection_security">SilentSuite: Verbindungssicherheit</string>
@@ -355,8 +340,7 @@
     <string name="post_login_ready_title">SilentSuite ist bereit</string>
     <string name="post_login_ready_body">Deine erste Synchronisierung wurde angefordert und kann im Hintergrund weiterlaufen.</string>
     <string name="post_login_ready_notifications">Erlaube Benachrichtigungen, damit SilentSuite dich informieren kann, wenn die Synchronisierung Aufmerksamkeit braucht.</string>
-    <string name="post_login_open_sync_overview">Synchronisierungsübersicht öffnen</string>
-    <string name="post_login_complete_title">Synchronisierungsübersicht wird geöffnet…</string>
+    <string name="post_login_complete_title">SilentSuite wird geöffnet…</string>
     <string name="post_login_complete_body">Genau das Konto, dessen Einrichtung gerade abgeschlossen wurde, wird geöffnet.</string>
     <string name="post_login_recovery_body">Dieses unvollständige Konto muss entfernt werden, bevor du dich erneut anmelden kannst.</string>
     <string name="post_login_removal_pending_body">Lass SilentSuite geöffnet, bis Android fertig ist.</string>
@@ -367,7 +351,7 @@
     <string name="post_login_setup_continue">Einrichtung fortsetzen</string>
     <string name="post_login_skip_for_now">Vorerst überspringen</string>
     <string name="post_login_setup_remove_incomplete">Entfernen und erneut anmelden</string>
-    <string name="post_login_setup_done">Synchronisierungsübersicht öffnen</string>
+    <string name="post_login_setup_done">SilentSuite öffnen</string>
     <string name="post_login_open_home">SilentSuite öffnen</string>
     <string name="post_login_setup_limit_master_sync">Die globale Android-Synchronisierung ist ausgeschaltet.</string>
     <string name="post_login_setup_limit_calendar">Die Kalenderberechtigung wurde nicht erteilt.</string>

@@ -40,8 +40,4 @@
     </style>
 
     <!-- Dark mode heading uses brighter teal -->
-    <style name="TextView.Heading" parent="AppTheme">
-        <item name="android:textSize">22sp</item>
-        <item name="android:textColor">@color/semantic_primary</item>
-    </style>
 </resources>
