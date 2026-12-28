@@ -157,7 +157,8 @@ export function Header() {
         </span>
       </div>
 
-      <div className="ml-auto flex items-center gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-0">
+      {/* Only collection pages let the header grow to fit a second row. */}
+      <div className={`ml-auto flex items-center gap-1 max-md:gap-0 ${collection ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
