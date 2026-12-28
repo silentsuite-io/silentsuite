@@ -106,6 +106,13 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_password"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/change_encryption_password_title" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_modes"
             style="@style/Widget.AppTheme.Material3.Button.Text"
             android:layout_width="wrap_content"

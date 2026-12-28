@@ -31,9 +31,11 @@ import {
   integrationTypes,
   notesNetworkPolicies,
   syncIntervals,
+  androidAppLanguages,
   themeModes,
   type AndroidAccountSettings,
   type AndroidDeviceSettings,
+  type AndroidServiceStatus,
   type AndroidSettingsClient,
   type AndroidSettingsCommand,
   type AndroidSettingsResult,
@@ -78,6 +80,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   const report = useTranslations('SettingsReport')
   const integrationLabels = { calendar: navigation('calendar'), contacts: navigation('contacts'), tasks: navigation('tasks') }
   const networkLabels = { wifiOnly: t('wifiOnly'), any: t('anyNetwork') }
+  const languageLabel = useTranslations('SettingsAccount.Preferences.Language')('title')
   const themeLabels = { system: t('followSystem'), light: t('light'), dark: t('dark') }
   const intervalLabels = {
     [-1]: t('manual'),
@@ -117,6 +120,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   const transfer = useTranslations('AndroidTransfers')
   const importHelp = useTranslations('AndroidImportGuide')
   const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
+  const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
   const [busy, setBusy] = useState(false)
@@ -174,6 +178,13 @@ export function AndroidSettingsControls({ topic, plan }: {
           if (currentRead()) setBirthdays(null)
         })
       }
+      if (experimental) {
+        void client.request({ operation: 'readCalendarWake', args: {} }).then(state => {
+          if (currentRead()) setWake(state)
+        }, () => {
+          if (currentRead()) setWake(null)
+        })
+      }
       try {
         const next = await readSettings(client)
         if (currentRead() && !restored && owner && (topic === 'help' || (topic === 'sync' && next.account.repairs?.failureDraft))) {
@@ -211,7 +222,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       window.removeEventListener('focus', refresh)
       client.close()
     }
-  }, [appearance, extras, topic, owner])
+  }, [appearance, experimental, extras, topic, owner])
 
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
@@ -236,6 +247,11 @@ export function AndroidSettingsControls({ topic, plan }: {
       if (command.operation === 'reviewWebAppData') {
         const page = await client.request(command)
         if (stillCurrent()) setWebData({ ...page, offset: command.args.offset })
+        return
+      }
+      if (command.operation === 'setCalendarWake') {
+        const state = await client.request(command)
+        if (stillCurrent()) setWake(state)
         return
       }
       if (command.operation === 'syncAll') useSyncStore.getState().simulateSyncCycle()
@@ -287,7 +303,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         // Launch acknowledgements precede Android's onResume snapshot.
         if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
           command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions' ||
-          command.operation === 'openExactAlarms' || command.operation === 'openNotificationSettings') return
+          command.operation === 'openSystemApp' || command.operation === 'openClientCertificate' || command.operation === 'openExactAlarms' || command.operation === 'openNotificationSettings') return
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
@@ -313,6 +329,10 @@ export function AndroidSettingsControls({ topic, plan }: {
         setBirthdays(previous => previous && { ...previous, blockedBy: code })
         return
       }
+      if (command.operation === 'openSystemApp') {
+        setError(system('noApp'))
+        return
+      }
       if (code !== 'cancelled') setError(code === 'unavailable' ? t('controlUnavailable') : t('changeFailed'))
       if (command.operation === 'setBirthdaysEnabled' && code !== 'stale') {
         setBirthdays(null)
@@ -330,6 +350,21 @@ export function AndroidSettingsControls({ topic, plan }: {
       }
     }
   }
+
+  // ntfy answers within seconds. The switch itself reports when it did not.
+  const settingUp = wake?.visible && wake.status === 'settingUp'
+  useEffect(() => {
+    if (!settingUp) return
+    const timer = setInterval(() => {
+      const client = clientRef.current
+      if (!client || changing.current) return
+      const request = readSequence.current
+      void client.request({ operation: 'readCalendarWake', args: {} }).then(state => {
+        if (clientRef.current === client && request === readSequence.current) setWake(state)
+      }, () => {})
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [settingUp])
 
   const open = (command: AndroidSettingsCommand) => () => void run(command)
   const retry = () => window.dispatchEvent(new Event('focus'))
@@ -355,7 +390,8 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          <Row label={t('subscription')} value={plan} onClick={open({ operation: 'openSubscription', args: {} })} />
+          {account?.hosted !== false &&
+            <Row label={t('subscription')} value={plan} onClick={open({ operation: 'openSubscription', args: {} })} />}
           {account?.activeConsent && account.canSignInAgain && (
             <Row label={t('signInAgain')} onClick={open({ operation: 'openSignInAgain', args: {} })} />
           )}
@@ -370,6 +406,21 @@ export function AndroidSettingsControls({ topic, plan }: {
     )
   }
 
+  function serviceDetails(status: AndroidServiceStatus, headline: string | null = system(`status.${status.label}`)) {
+    if (!headline && !status.lastIssue && !status.lastSuccessAt) return null
+    const time = (at: number) => new Date(at).toLocaleString(locale, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    })
+    const issue = status.lastIssue
+    return <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
+      {headline}
+      {issue && <span className="block">{system(issue.recovered ? 'previousIssue' : 'lastIssue', {
+        reason: system(`reason.${issue.reason}`), time: time(issue.at),
+      })}</span>}
+      {status.lastSuccessAt && <span className="block">{system('lastSuccess', { time: time(status.lastSuccessAt) })}</span>}
+    </p>
+  }
+
   function syncRows() {
     const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
     const reports = !!repairs?.failures?.length && <Group>
@@ -379,6 +430,18 @@ export function AndroidSettingsControls({ topic, plan }: {
           onClick={showReport('problem', ticket, t('reportSyncSummary', { service: name }))} />
       })}
     </Group>
+    const nativeNotes = account?.notesEnabled && account.notesEditor === 'native' ? repairs?.notesStatus : undefined
+    const pending = repairs?.pendingNotes
+    const pendingText = !account?.hasUnsyncedNotes ? undefined : pending === undefined
+      ? notes('unsyncedNotes') : pending === null ? notes('checkFailed') : system('pendingNotes', { count: pending })
+    const pendingHeadline = nativeNotes?.label === 'SYNCED' && !nativeNotes.held
+    const notesSummary = (nativeNotes || pendingText) && <Group>
+      <Row label={navigation('notes')} href={androidNotesSettingsHref} />
+      {nativeNotes && serviceDetails(nativeNotes, nativeNotes.held ? system(nativeNotes.held)
+        : pendingHeadline ? pendingText : undefined)}
+      {pendingText && !pendingHeadline &&
+        <p className="px-4 py-3 text-sm">{pendingText}</p>}
+    </Group>
     const calendar = account?.integrations.calendar
     const connectedCopies = <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
       checked={account?.connectedCalendarsEnabled}
@@ -386,7 +449,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         (repairs?.unreadable || calendar?.mode === 'webOnly' || calendar?.availability !== 'ready'))}
       onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
     if (repairs?.unreadable) return (
-      <>{reports}<Group>
+      <>{reports}{notesSummary}<Group>
         <NoticeRow action={<TextButton onClick={open({ operation: 'resetSyncModes', args: {} })}>{t('resetModes')}</TextButton>}>{t('unreadable')}</NoticeRow>
         {account?.connectedCalendarsEnabled && connectedCopies}
       </Group></>
@@ -422,17 +485,13 @@ export function AndroidSettingsControls({ topic, plan }: {
                   options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
                   labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
                 {type === 'calendar' && connectedCopies}
-                {onAndroid && status && current.availability === 'ready' && (
-                  <p className="px-4 pb-3 text-xs text-[rgb(var(--muted))]">
-                    {system(`status.${status.label}`)}
-                    {status.lastSuccessAt && <span className="block">{system('lastSuccess', {
-                      time: new Date(status.lastSuccessAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
-                    })}</span>}
-                  </p>
-                )}
+                {onAndroid && status && serviceDetails(status, current.availability === 'ready' ? undefined : null)}
                 {/* Native collection reads and creation are scoped to each type's own route. */}
                 {current?.mode === 'androidOnly' && (
                   <Row label={system(`collections.${type}`)} href={`/${type}/`} />
+                )}
+                {current?.mode === 'both' && current.availability === 'ready' && (
+                  <Row label={system(`open.${type}`)} onClick={open({ operation: 'openSystemApp', args: { type } })} />
                 )}
                 {type === 'tasks' && missingTaskApp ? (
                   <NoticeRow action={repairs?.taskReminder && <TextButton onClick={open({ operation: 'hideTaskReminder', args: {} })}>{t('hideReminder')}</TextButton>}>
@@ -448,6 +507,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           })}
           {missingTaskApp && installTaskApps}
         </Group>
+        {notesSummary}
         <Group>
           <ChoiceRow label={t('syncInterval')} value={account?.syncInterval} placeholder={placeholder} options={syncIntervals} labels={intervalLabels}
             onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
@@ -620,6 +680,7 @@ export function AndroidSettingsControls({ topic, plan }: {
             </div>
           </div>
         )}
+        {account?.clientCertificate && <Row label={t('clientCertificate')} onClick={open({ operation: 'openClientCertificate', args: {} })} />}
         <SwitchRow label={t('distrustSystemCertificates')} checked={device?.distrustSystemCertificates} onChange={enabled => void run({ operation: 'setDistrustSystemCertificates', args: { enabled } })} />
       </Group>
     )
@@ -695,6 +756,9 @@ export function AndroidSettingsControls({ topic, plan }: {
       <Group>
         <SwitchRow label={t('newSync')} note={account?.newSync === 'paused' ? t('newSyncPaused') : undefined}
           checked={!!account && account.newSync !== 'off'} onChange={enabled => void run({ operation: 'setNewSync', args: { enabled } })} />
+        {wake?.visible && <SwitchRow label={t('calendarWake.title')} checked={wake.on} disabled={!wake.enabled}
+          note={t(`calendarWake.${wake.status}`, { server: wake.server ?? '' })}
+          onChange={enabled => void run({ operation: 'setCalendarWake', args: { enabled } })} />}
       </Group>
     )
   }
@@ -734,6 +798,10 @@ export function AndroidSettingsControls({ topic, plan }: {
       </fieldset>
       {topic === 'appearance' && (
         <Group>
+          <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}
+            disabled={busy || device?.appLanguage === undefined} options={androidAppLanguages}
+            labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch' }}
+            onChange={language => void run({ operation: 'setAppLanguage', args: { language } })} />
           <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
         </Group>
       )}

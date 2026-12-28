@@ -167,6 +167,49 @@ describe('Android Settings', () => {
     expect(screen.queryByRole('link', { name: 'Calendars' })).toBeNull()
   })
 
+  it('shows pending local edits separately from queued Notes work and the automatic network rule', async () => {
+    let details: NonNullable<AndroidAccountSettings['repairs']> = {
+      ...repairs, pendingNotes: 2,
+      notesStatus: { label: 'SYNCED', held: 'savedWifi', lastSuccessAt: 1740000000000 },
+    }
+    repairBridge(() => ({ ...healthy, repairs: details, notesEnabled: true, hasUnsyncedNotes: true }))
+    await screen.findByText('A saved Wi-Fi name is blocking automatic sync.')
+    expect(screen.getByText('2 notes have unsynced changes on this device.')).toBeVisible()
+    expect(screen.queryByText('Synced')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Sync interval' })).toHaveLength(1)
+    details = { ...repairs, pendingNotes: null, notesStatus: { label: 'QUEUED', lastSuccessAt: null } }
+    window.dispatchEvent(new Event('systemsyncchange'))
+    await screen.findByText('Sync queued')
+    expect(screen.getByText(/Couldn’t check for unsynced Notes/)).toBeVisible()
+    expect(screen.queryByText(/saved Wi-Fi name/)).toBeNull()
+    expect(screen.queryByText(/2 notes have/)).toBeNull()
+  })
+
+  it('keeps recovery reachable without claiming a native sync result for the web editor', async () => {
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+    repairBridge(() => ({ ...healthy, notesEditor: 'web', notesEnabled: false, hasUnsyncedNotes: true,
+      repairs: { ...repairs, pendingNotes: 1, notesStatus: { label: 'SYNCED', lastSuccessAt: null } } }))
+    await screen.findByText('1 note has unsynced changes on this device.')
+    expect(screen.getByRole('link', { name: 'Notes' })).toHaveAttribute('href', '/settings/android/#notes')
+    expect(screen.queryByText('Synced')).toBeNull()
+  })
+
+  it('distinguishes the last failed run from a recovered issue even after a clock change', async () => {
+    let recovered = false
+    repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations, calendar: {
+      ...integration, availability: recovered ? 'permissionRequired' : 'ready',
+      status: { label: recovered ? 'SYNCED' : 'NETWORK', lastSuccessAt: 1740000000000,
+        lastIssue: { at: 1740001000000, reason: 'NETWORK', recovered } },
+    } } }))
+    await screen.findByText(/Last sync issue · Connection/)
+    expect(screen.getByText(/Last synced ·/)).toBeVisible()
+    recovered = true
+    window.dispatchEvent(new Event('systemsyncchange'))
+    await screen.findByText(/Resolved sync issue · Connection/)
+    expect(screen.queryByText('Synced')).toBeNull()
+    expect(screen.queryByText(/Last sync issue ·/)).toBeNull()
+  })
+
   it('requests one device sync alongside the app refresh', async () => {
     const refresh = vi.spyOn(useSyncStore.getState(), 'simulateSyncCycle').mockReturnValue(true)
     try {
@@ -897,8 +940,46 @@ describe('Android Settings', () => {
     expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
   })
 
+  it('reads the Android language independently of the web locale and writes only from Appearance', async () => {
+    let language: AndroidDeviceSettings['appLanguage'] = 'system'
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setAppLanguage') language = command.args.language
+      const result = command.operation === 'readDeviceSettings' ? { ...device, appLanguage: language }
+        : command.operation === 'readAccountSettings' ? account : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    const cookie = document.cookie
+    const view = renderSettings('appearance')
+    const trigger = screen.getByRole('button', { name: 'Language' })
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription('System'))
+    fireEvent.click(trigger)
+    expect(screen.getByRole('button', { name: 'System', pressed: true })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Italiano' })).toBeNull()
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    expect(trigger).toHaveFocus()
+    expect(bridge.commands.some(command => command.operation === 'setAppLanguage')).toBe(false)
+
+    for (const label of ['Deutsch', 'English', 'System']) {
+      choose(trigger, label)
+      await waitFor(() => expect(trigger).toHaveAccessibleDescription(label))
+    }
+    expect(bridge.commands.filter(command => command.operation === 'setAppLanguage').map(command => command.args))
+      .toEqual([{ language: 'de' }, { language: 'en' }, { language: 'system' }])
+    expect(document.cookie).toBe(cookie)
+
+    // The OS language picker can change the override while the app is in the background.
+    language = 'de'
+    fireEvent.focus(window)
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription('Deutsch'))
+    view.unmount()
+    renderSettings('sync')
+    expect(screen.queryByRole('button', { name: 'Language' })).toBeNull()
+  })
+
   it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
     const view = renderSettings('appearance')
+    expect(screen.getByRole('button', { name: 'Language' })).toBeDisabled()
     choose(screen.getByRole('button', { name: 'Theme' }), 'Light')
     expect(setTheme).toHaveBeenLastCalledWith('light')
     view.unmount()
@@ -1085,6 +1166,76 @@ describe('Android Settings', () => {
     window.dispatchEvent(new Event('focus'))
     await screen.findByText('Paused after an error. The current sync is used instead.')
     expect(toggle).toBeChecked()
+  })
+
+  it('turns faster calendar updates on after setup and always lets them be turned off', async () => {
+    let wake: AndroidSettingsResult<'readCalendarWake'> = { visible: true, on: false, enabled: true, status: 'off' }
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setCalendarWake') wake = command.args.enabled
+        ? { visible: true, on: true, enabled: true, status: 'settingUp' }
+        : { visible: true, on: false, enabled: false, status: 'off' }
+      const result = command.operation === 'readCalendarWake' || command.operation === 'setCalendarWake' ? wake
+        : command.operation === 'readDeviceSettings' ? device : account
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('experimental')
+    const toggle = await screen.findByRole('switch', { name: 'Faster calendar updates' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(screen.getByText('Uses your ntfy app')).toBeVisible()
+    fireEvent.click(toggle)
+    await screen.findByText('Setting up')
+    expect(toggle).toBeChecked()
+    wake = { visible: true, on: true, enabled: true, status: 'wrongPushServer', server: 'push.example.org' }
+    await screen.findByText(/default server to push\.example\.org/, undefined, { timeout: 5000 })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(toggle).toBeDisabled()
+    wake = { visible: false }
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Faster calendar updates' })).toBeNull())
+  }, 10_000)
+
+  it('opens the phone app of a type kept in both places and says when there is none', async () => {
+    const bridge = repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations,
+      contacts: { ...integration, mode: 'androidOnly' }, tasks: { ...integration, availability: 'permissionRequired' } } }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open calendar app' }))
+    expect(screen.queryByRole('button', { name: 'Open contacts app' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open tasks app' })).toBeNull()
+    const command = bridge.commands.find(item => item.operation === 'openSystemApp')!
+    expect(command.args).toEqual({ type: 'calendar' })
+    act(() => bridge.reply({ version: 1, id: command.id, ok: false, error: 'failed' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t open a compatible app.')
+  })
+
+  it('opens the certificate choice only for a server that can use one', async () => {
+    let clientCertificate = true
+    const bridge = new FakeBridge(command => {
+      if (command.operation !== 'openClientCertificate') bridge.reply({ version: 1, id: command.id, ok: true,
+        result: command.operation === 'readDeviceSettings' ? device : { ...account, clientCertificate } })
+    })
+    install(bridge)
+    renderSettings('network')
+    fireEvent.click(await screen.findByRole('button', { name: 'Client certificate' }))
+    const command = bridge.commands.find(item => item.operation === 'openClientCertificate')!
+    expect(command.args).toEqual({})
+    act(() => bridge.reply({ version: 1, id: command.id, ok: true, result: null }))
+    clientCertificate = false
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Client certificate' })).toBeNull())
+  })
+
+  it('offers a subscription only on the hosted service', async () => {
+    let hosted: boolean | undefined
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, hosted } }))
+    install(bridge)
+    renderSettings('account')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Subscription' })).toBeEnabled())
+    hosted = false
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Subscription' })).toBeNull())
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeEnabled()
   })
 
   it('keeps other controls available while Birthdays waits for its server state', async () => {

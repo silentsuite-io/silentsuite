@@ -13,6 +13,7 @@ export const ANDROID_SETTINGS_REPLY_BYTES = 8192
 export const integrationTypes = ['calendar', 'contacts', 'tasks'] as const
 export const integrationModes = ['both', 'androidOnly', 'webOnly'] as const
 export const notesNetworkPolicies = ['wifiOnly', 'any'] as const
+export const androidAppLanguages = ['system', 'en', 'de'] as const
 export const themeModes = ['system', 'light', 'dark'] as const
 export const syncIntervals = [-1, 900, 1800, 3600, 7200, 14400, 86400] as const
 
@@ -81,6 +82,9 @@ export interface AndroidSettingsArgs {
   setWidgetsEnabled: { enabled: boolean }
   setBackgroundRefresh: { enabled: boolean }
   setNewSync: { enabled: boolean }
+  readCalendarWake: NoArgs
+  setCalendarWake: { enabled: boolean }
+  openClientCertificate: NoArgs
   setSystemSync: { type: Integration; mode: IntegrationMode }
   openIntegrationPermissions: { type: Integration }
   setSyncInterval: { seconds: SyncInterval }
@@ -90,6 +94,7 @@ export interface AndroidSettingsArgs {
   openNotificationSettings: NoArgs
   setChangeNotifications: { enabled: boolean }
   setTheme: { mode: Theme }
+  setAppLanguage: { language: typeof androidAppLanguages[number] }
   resetHints: NoArgs
   recoverDeletedContacts: NoArgs
   openUnsyncedNotes: NoArgs
@@ -131,14 +136,33 @@ const systemLabel = z.enum([
   'TASK_APP_NEEDED', 'SETUP_NEEDED',
 ])
 
+const syncTime = z.number().int().positive().max(8640000000000000)
+const serviceStatus = z.object({
+  label: systemLabel,
+  lastSuccessAt: syncTime.nullable(),
+  lastIssue: z.object({
+    at: syncTime, recovered: z.boolean(),
+    reason: z.enum(['NETWORK', 'AUTHENTICATION', 'PERMISSION', 'PROVIDER', 'STORAGE', 'CONFIGURATION',
+      'SETUP_REQUIRED', 'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'INTERRUPTED']),
+  }).strict().optional(),
+}).strict()
+export type AndroidServiceStatus = z.infer<typeof serviceStatus>
+
+const calendarWake = z.union([
+  z.object({ visible: z.literal(false) }).strict(),
+  z.object({
+    visible: z.literal(true), on: z.boolean(), enabled: z.boolean(),
+    status: z.enum(['off', 'notSaved', 'settingUp', 'on', 'paused', 'installPushApp', 'wrongPushServer', 'noAnswer',
+      'unreachable', 'notAvailable', 'offline']),
+    server: z.string().max(253).optional(),
+  }).strict(),
+])
+
 const integration = z.object({
   mode: z.enum(integrationModes),
   availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
   automatic: z.boolean(),
-  status: z.object({
-    label: systemLabel,
-    lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
-  }).strict().optional(),
+  status: serviceStatus.optional(),
 }).strict()
 
 const navigationEntry = z.object({ mode: z.enum(integrationModes), label: systemLabel.optional() }).strict()
@@ -217,6 +241,7 @@ export const androidSettingsReadResults = {
     notificationsAllowed: z.boolean(),
     showChangeNotification: z.boolean(),
     theme: z.enum(themeModes),
+    appLanguage: z.enum(androidAppLanguages).nullable().optional(),
     proxyEnabled: z.boolean(),
     proxyConfigured: z.boolean(),
     distrustSystemCertificates: z.boolean(),
@@ -224,6 +249,7 @@ export const androidSettingsReadResults = {
     logToFile: z.boolean(),
     verboseLogging: z.boolean(),
   }).strict(),
+  readCalendarWake: calendarWake,
   readBirthdaysState: z.object({
     enabled: z.boolean().nullable(),
     blockedBy: z.enum(birthdaysBlockCodes).nullable(),
@@ -255,6 +281,8 @@ export const androidSettingsReadResults = {
         ticket: z.string().uuid(), service: z.enum(['calendar', 'contacts', 'tasks', 'notes']), recent: z.boolean(),
       }).strict()).max(4).optional(),
       failureDraft: z.boolean().optional(),
+      pendingNotes: z.number().int().nonnegative().safe().nullable().optional(),
+      notesStatus: serviceStatus.extend({ held: z.enum(['wifi', 'savedWifi']).optional() }).optional(),
     }).strict().optional(),
     integrations: z.object({ calendar: integration, contacts: integration, tasks: integration }).strict(),
     syncInterval: z.union([z.literal(-1), z.literal(900), z.literal(1800), z.literal(3600), z.literal(7200), z.literal(14400), z.literal(86400)]),
@@ -263,6 +291,8 @@ export const androidSettingsReadResults = {
     canRecoverDeletedContacts: z.boolean(),
     hasUnsyncedNotes: z.boolean(),
     canRemoveAccount: z.boolean(),
+    hosted: z.boolean().optional(),
+    clientCertificate: z.boolean().optional(),
   }).strict(),
 }
 
@@ -278,6 +308,7 @@ const androidSettingsResults = {
   useDebugInfo: z.object({ status: z.enum(['copied', 'opened']) }).strict(),
   // One place Android was asked to open, for example from a notification.
   takeDestination: z.object({ path: z.string().max(256).nullable() }).strict(),
+  setCalendarWake: calendarWake,
   startGuide: guideStatus,
   decideGuide: guideStatus,
   readReminders: z.object({

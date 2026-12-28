@@ -156,7 +156,8 @@ class PermissionsActivity : BaseActivity() {
                 field = value
             }
 
-        internal fun requestForAccount(activity: Activity, account: Account, creationId: String) {
+        /** [asked] is kept by a caller whose button must still lead somewhere once Android no longer asks. */
+        internal fun requestForAccount(activity: Activity, account: Account, creationId: String, asked: MutableSet<String>? = null) {
             val policy = SystemSyncPolicy(activity)
             val types = policy.read(account, creationId)?.types ?: return
             val missing = types.filterValues { it.mode.allowsAndroid && it.providerAvailable }.keys.flatMap { type ->
@@ -167,6 +168,13 @@ class PermissionsActivity : BaseActivity() {
                         TaskProviderHandling.getWantedTaskSyncProvider(activity)?.permissions?.toList().orEmpty()
                 }
             }.distinct().filterNot { SystemSyncPolicy.hasRuntimePermission(activity, it) }
+            if (asked != null && missing.any {
+                    it in asked && !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+                }) {
+                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
+                return
+            }
+            asked?.addAll(missing)
             if (missing.isNotEmpty()) {
                 accountPermissionRequestForTesting?.invoke(activity, missing)
                     ?: ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS)

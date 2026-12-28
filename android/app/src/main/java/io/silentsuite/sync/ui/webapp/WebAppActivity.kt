@@ -703,17 +703,13 @@ class WebAppActivity : BaseActivity() {
         fun fallback() {
             if (!current() || statusPrompt?.isShowing == true) return
             if (!subscription) {
-                val enable = action == AccountDashboardAction.ENABLE_SYNC
-                if (action == null || (!enable && action != AccountDashboardAction.RETRY_SYNC &&
-                        action != AccountDashboardAction.SYNC_NOW)) return openSyncRepair(row)
+                if (action == null) return
+                // Manual schedules don't benefit from a device-wide change. They sync once instead.
+                val enable = action == AccountDashboardAction.ENABLE_SYNC && channel.canEnableMasterSync()
+                val restore = action == AccountDashboardAction.OPEN_SYNC_SETTINGS
                 fun offered() = current() && homeStatus?.offers(action) == true &&
                     (!enable || channel.canEnableMasterSync())
-                if (!offered()) {
-                    // Manual schedules don't benefit from a device-wide change.
-                    if (enable && current() && homeStatus?.offers(action) == true)
-                        openSyncRepair(row)
-                    return
-                }
+                if (!offered()) return
                 statusPrompt = WebCalendarPrompts.dialogBuilder(this)
                     .setTitle(if (enable) R.string.dashboard_enable_sync else R.string.web_recovery_sync)
                     .setMessage(if (enable) getString(R.string.web_settings_device_scope)
@@ -721,19 +717,26 @@ class WebAppActivity : BaseActivity() {
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         if (!offered()) return@setPositiveButton
-                        val ok = runCatching {
-                            if (enable) {
-                                SystemAppActions.enableMasterSync()
-                                ContentResolver.getMasterSyncAutomatically()
-                            } else {
-                                val account = Account(row.name, row.type)
-                                SystemSyncPolicy(this).read(account, row.creationId)?.readable == true && offered() &&
-                                    requestSync(applicationContext, account, forceCollectionRefresh = true,
-                                        expectedCreationId = row.creationId)
+                        lifecycleScope.launch {
+                            val ok = try {
+                                if (enable) {
+                                    SystemAppActions.enableMasterSync()
+                                    ContentResolver.getMasterSyncAutomatically()
+                                } else {
+                                    if (restore) AccountSyncInterval(this@WebAppActivity, row).restore(::current)
+                                    val account = Account(row.name, row.type)
+                                    SystemSyncPolicy(this@WebAppActivity).read(account, row.creationId)?.readable == true && current() &&
+                                        requestSync(applicationContext, account, forceCollectionRefresh = true,
+                                            expectedCreationId = row.creationId)
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
                             }
-                        }.getOrDefault(false)
-                        if (!ok) Toast.makeText(this, R.string.web_recovery_sync_failed, Toast.LENGTH_LONG).show()
-                        homeStatus?.refresh()
+                            if (!ok) Toast.makeText(this@WebAppActivity, R.string.web_recovery_sync_failed, Toast.LENGTH_LONG).show()
+                            homeStatus?.refresh()
+                        }
                     }.show()
                 return
             }
@@ -756,10 +759,6 @@ class WebAppActivity : BaseActivity() {
             if (unhandled == "true" && channel === settingsChannel && channel.onAppPage()) fallback()
         }
     }
-
-    /** Android sync state and repair over the open page, which keeps its draft underneath. */
-    private fun openSyncRepair(row: ExactAccountIdentity) =
-        startActivity(WebRecoveryActivity.newIntent(this, row, WebHome.RecoveryReason.SYNC))
 
     internal fun hasBundledNotes(): Boolean =
         WebCalendar.get().bundle()?.file("/notes/")?.contentType == "text/html"

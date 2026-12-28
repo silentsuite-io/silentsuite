@@ -418,6 +418,25 @@ class WebAppActivityRuntimeTest {
                         onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
                         assertEquals(listOf(account to CalendarContract.AUTHORITY), requests.toList())
                         assertEquals(before, url(scenario))
+
+                        // A configuration problem is repaired over the same form. A manual schedule stays manual.
+                        val sync = SystemSyncPolicy(context)
+                        val interval = checkNotNull(sync.read(account, row.creationId)).interval
+                        sync.setInterval(account, row.creationId, AccountSettings.SYNC_INTERVAL_MANUALLY)
+                        try {
+                            calendarState(SyncStatusStore.FailureCategory.CONFIGURATION)
+                            scenario.onActivity { ViewModelProvider(it)[AccountInfoViewModel::class.java].loadAccount() }
+                            val repair = awaitHomeButton(scenario, R.string.dashboard_status_configuration)
+                            onMain { assertTrue(repair.performClick()) }
+                            awaitStatusPrompt(scenario)
+                            onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                            await("the repaired account to sync") { requests.takeIf { it.size == 2 } }
+                            assertEquals(AccountSettings.SYNC_INTERVAL_MANUALLY,
+                                checkNotNull(sync.read(account, row.creationId)).interval)
+                            assertEquals(before, url(scenario))
+                        } finally {
+                            sync.setInterval(account, row.creationId, interval)
+                        }
                     } finally {
                         ContentResolver.setIsSyncable(account, CalendarContract.AUTHORITY, 0)
                         requestSyncDispatchOverride = previousDispatch
@@ -1888,6 +1907,98 @@ class WebAppActivityRuntimeTest {
     fun settingsChannelRestrictsTransfersToSyncedDataAndConsumesPickerResultsOnce() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         withHomeFixture { syncedTransferCapabilities() }
+        checkSyncSummary()
+    }
+
+    /** Pending counts and terminal results belong to the Sync page only and carry no private names. */
+    private fun checkSyncSummary() {
+        val account = addHostedAccount("summary")
+        val row = identity(account)
+        val store = PendingNotesStore.forIdentity(context, row.type, row.name, row.creationId)
+        val note = "private-note-fixture"
+        val info = AccountInfo().apply {
+            notesEnabled = true
+            notes = AccountInfo.ServiceInfo().apply {
+                pending = true
+                status = SyncStatusStore.Status(lastSuccessAt = 100L, lastFailureAt = 200L,
+                    lastFailureCategory = SyncStatusStore.FailureCategory.NETWORK,
+                    lastTerminalAt = 100L, lastTerminalResult = SyncStatusStore.TerminalResult.SUCCESS)
+            }
+        }
+        try {
+            assertTrue(store.saveLocal(note, "private-notebook", "r1", byteArrayOf(1), isCreate = false)
+                is PendingNotesStore.SaveOutcome.Saved)
+            assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_NOTES_ENABLED, "true"))
+            assertTrue(onMain { WebHome.setChoice(context, row, true) })
+            withHomeFixture(load = { info }) {
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    loadSettings(scenario)
+                    fun repairs() = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
+                        .getJSONObject("repairs")
+                    evaluate(scenario, "location.hash = 'system-sync'; true")
+                    val summary = await("Notes queue in Sync settings") {
+                        repairs().takeIf { it.optJSONObject("notesStatus")?.optString("label") == "QUEUED" }
+                    }
+                    assertEquals(1, summary.getInt("pendingNotes"))
+                    val status = summary.getJSONObject("notesStatus")
+                    assertEquals(100L, status.getLong("lastSuccessAt"))
+                    val issue = status.getJSONObject("lastIssue")
+                    assertEquals(200L, issue.getLong("at"))
+                    assertTrue(issue.getBoolean("recovered"))
+                    assertEquals("NETWORK", issue.getString("reason"))
+                    for (privateValue in listOf(note, "private-notebook", row.creationId, account.name))
+                        assertFalse(summary.toString().contains(privateValue))
+                    evaluate(scenario, "location.hash = 'help'; true")
+                    val help = repairs()
+                    assertFalse(help.has("pendingNotes"))
+                    assertFalse(help.has("notesStatus"))
+                    checkSetupIssue(scenario, account, row)
+                }
+            }
+        } finally {
+            store.discard(note)
+        }
+    }
+
+    private fun checkSetupIssue(scenario: ActivityScenario<WebAppActivity>, account: Account, row: ExactAccountIdentity) {
+        val store = SyncStatusStore(context)
+        val owner = store.identity(account, row.creationId)
+        val service = SyncStatusStore.Service.CALENDAR
+        try {
+            // A setup failure leads to Sync settings, or to one sync over a form that stays open.
+            val type = SystemSyncPolicy.Type.CALENDAR
+            assertEquals(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy(context)
+                .setMode(account, row.creationId, type, SystemSyncPolicy.Mode.BOTH))
+            val at = System.currentTimeMillis()
+            assertTrue(store.beginAttempt(account, service, "setup-review", at, null))
+            assertTrue(store.recordFailure(account, service, "setup-review", SyncStatusStore.FailureCategory.SETUP_REQUIRED, at))
+            val displayed = store.status(owner, service)
+            val empty = AccountInfo().apply {
+                caldav = AccountInfo.ServiceInfo().apply { infos = emptyList(); status = displayed }
+                carddav = homeService(CollectionInfo.Type.ADDRESS_BOOK)
+                taskdav = homeService(CollectionInfo.Type.TASKS)
+            }
+            withHomeFixture(load = { empty }) {
+                lateinit var host: WebAppActivity
+                scenario.onActivity {
+                    host = it
+                    ViewModelProvider(it)[AccountInfoViewModel::class.java].loadAccount()
+                }
+                await("empty calendar review") {
+                    onMain { ViewModelProvider(host)[AccountInfoViewModel::class.java].value?.takeIf { it === empty } }
+                }
+                val before = url(scenario)
+                // The page declines to leave its form, so the same document offers one sync instead.
+                val setupButton = awaitHomeButton(scenario, R.string.dashboard_status_setup_needed)
+                onMain { assertTrue(setupButton.performClick()) }
+                awaitStatusPrompt(scenario)
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                assertEquals(before, url(scenario))
+            }
+        } finally {
+            store.clear(account)
+        }
     }
 
     private fun syncedTransferCapabilities() {
@@ -3534,6 +3645,11 @@ class WebAppActivityRuntimeTest {
             assertEquals("unavailable", settingsCommand(scenario, "readSystemSync", page).getString("error"))
             assertSystemSyncModeReadback(scenario, account, sibling)
             assertTrue(settingsCommand(scenario, "readBirthdaysState").getJSONObject("result").isNull("enabled"))
+            // Faster calendar updates exist on self-hosted servers only.
+            val wake = settingsCommand(scenario, "readCalendarWake").getJSONObject("result")
+            assertFalse(wake.getBoolean("visible"))
+            assertEquals(1, wake.length())
+            assertTrue(settingsCommand(scenario, "readAccountSettings").getJSONObject("result").getBoolean("hosted"))
             assertEquals("failed", settingsCommand(scenario, "setBirthdaysEnabled", """{"enabled":true}""").getString("error"))
             assertFalse(AccountSettings.notesEnabled(manager, account))
             assertTrue(settingsCommand(scenario, "setNotesEnabled", """{"enabled":true}""").getBoolean("ok"))
@@ -3927,11 +4043,43 @@ class WebAppActivityRuntimeTest {
                 await("resume asks the web Settings client for a fresh read") {
                     true.takeIf { evaluateOrNull(scenario, "window.fixtureRefresh") == true }
                 }
+                checkAppLanguage(scenario)
             }
         } finally {
             WebSettingsActions.beforeAccountReadForTesting = null
             release.countDown()
             onMain { prefs.themeMode = previous; AppCompatDelegate.setDefaultNightMode(previousDelegate) }
+        }
+    }
+
+    private fun checkAppLanguage(scenario: ActivityScenario<WebAppActivity>) {
+        val original = onMain { AppCompatDelegate.getApplicationLocales() }
+        val language = if (onMain { WebBundleResponses.languageMarker(context) }.contains(":de")) "en" else "de"
+        val args = """{"language":"$language"}"""
+        try {
+            assertEquals("unavailable", settingsCommand(scenario, "setAppLanguage", args).getString("error"))
+            evaluate(scenario, "history.replaceState(null, '', '/settings/android/#appearance'); true")
+            await("the appearance topic") { url(scenario)?.takeIf { it.endsWith("#appearance") } }
+            assertEquals("invalid", settingsCommand(scenario, "setAppLanguage", """{"language":"it"}""").getString("error"))
+            assertEquals(original, onMain { AppCompatDelegate.getApplicationLocales() })
+
+            // The old document may disappear before it can receive a reply.
+            postSettings(scenario, "setAppLanguage", args)
+            await("the restored local page in the chosen language") {
+                true.takeIf { evaluateOrNull(scenario,
+                    "Array.from(document.childNodes).some(n => n.nodeType === 8 && n.data === 'android-web-language:$language')") == true }
+            }
+            awaitPage(scenario, SETTINGS_TITLE)
+            assertEquals(language, onMain { AppCompatDelegate.getApplicationLocales().toLanguageTags() })
+            assertEquals(language, awaitSettings(scenario).getString("appLanguage"))
+            assertEquals("$ORIGIN/settings/android/#appearance", url(scenario))
+
+            postSettings(scenario, "setAppLanguage", """{"language":"system"}""")
+            await("Android follows the system again") {
+                true.takeIf { onMain { AppCompatDelegate.getApplicationLocales().toLanguageTags().isEmpty() } }
+            }
+        } finally {
+            onMain { AppCompatDelegate.setApplicationLocales(original) }
         }
     }
 

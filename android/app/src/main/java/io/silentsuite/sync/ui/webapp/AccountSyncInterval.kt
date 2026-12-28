@@ -25,6 +25,13 @@ internal class AccountSyncInterval(private val context: Context, private val row
         if (policy.hasManagedModes(account)) snapshot.interval
         else authorities().firstNotNullOfOrNull { settings.getSyncInterval(it) }
 
+    /** Put back a missing schedule without changing the interval the account already has. */
+    suspend fun restore(allowed: () -> Boolean) {
+        val snapshot = policy.read(account, row.creationId) ?: return
+        val seconds = read(snapshot, AccountSettings(context, account)) ?: return
+        if (seconds > 0) save(seconds, allowed)
+    }
+
     /** Null denotes an unavailable policy or no syncable authority. */
     suspend fun save(seconds: Long, allowed: () -> Boolean): Boolean? {
         if (seconds !in WebSettingsProtocol.intervals || !allowed() ||

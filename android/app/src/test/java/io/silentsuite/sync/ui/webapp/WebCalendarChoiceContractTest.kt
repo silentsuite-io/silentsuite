@@ -12,7 +12,7 @@ class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
-        val androidOnly = setOf("readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
+        val androidOnly = setOf("setAppLanguage", "readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
             "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
             "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")
         val shared = setOf("readPresentation", "takeDestination", "readNavigation", "syncAll", "readReminders", "beginReminders",
@@ -32,8 +32,10 @@ class WebCalendarChoiceContractTest {
             assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/", settings = true))
             assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
-            assertEquals(!setup && !accountOnly && op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && (op.name !in commands || op.name == "openSystemApp") &&
+                op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/android/", settings = true))
+            if (op.name == "openSystemApp") assertEquals(null, request.systemTypeOn(settings = true))
             if (accountOnly) {
                 assertTrue(request.allowedOn("/settings/account/", settings = true))
                 assertFalse(request.allowedOn("/settings/account/", settings = false))
@@ -44,6 +46,28 @@ class WebCalendarChoiceContractTest {
             }
             if (setup) assertFalse(request.allowedOn("/setup/", settings = false))
         }
+    }
+
+    @Test
+    fun appLanguageAcceptsOnlyNativeChoices() {
+        val operation = WebSettingsProtocol.Operation.setAppLanguage
+        for (language in listOf("system", "en", "de"))
+            assertTrue(operation.accepts(mapOf("language" to language)))
+        for (language in listOf("", "it", "de-DE", "en,de"))
+            assertFalse(operation.accepts(mapOf("language" to language)))
+        assertFalse(operation.accepts(mapOf("language" to "de", "account" to "other")))
+        assertFalse(operation.accepts(emptyMap()))
+    }
+
+    @Test
+    fun everyCalendarWakeStatusHasItsOwnWireName() {
+        val names = io.silentsuite.sync.wake.WakeStatus.entries.map(WebCalendarWake::wire)
+        assertEquals(names.size, names.toSet().size)
+        assertFalse("offline" in names)
+        assertEquals("push.example.org", WebCalendarWake.host("https://push.example.org"))
+        val operation = WebSettingsProtocol.Operation.setCalendarWake
+        assertTrue(operation.accepts(mapOf("enabled" to true)))
+        assertFalse(operation.accepts(mapOf("enabled" to true, "origin" to "https://other.example")))
     }
 
     @Test

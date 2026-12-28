@@ -30,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -50,13 +50,14 @@ internal object WebSettingsProtocol {
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
         setBackgroundRefresh(Shape.ENABLED), setNewSync(Shape.ENABLED),
         clearLegacyWifiNetwork, setPreferTasksOrg(Shape.ENABLED), openNotificationSettings,
-        setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), resetHints, recoverDeletedContacts,
+        setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), setAppLanguage(Shape.LANGUAGE), resetHints, recoverDeletedContacts,
         saveReportDraft(Shape.SAVE_DRAFT), readReportDraft(Shape.READ_DRAFT),
         openUnsyncedNotes, readReportPreview(Shape.PREVIEW), useReport(Shape.REPORT), useDebugInfo(Shape.DEBUG), readCredits, readLicense(Shape.LICENSE),
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         reviewRemoveAccount, adoptSession,
         readSignOutCount, reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
+        readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate,
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 
@@ -178,6 +179,7 @@ internal object WebSettingsProtocol {
                     (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
                     (args["revision"] as? Long)?.let { it >= 0L } == true
                 Shape.INTERVAL -> args.keys == setOf("seconds") && (args["seconds"] as? Long) in intervals
+                Shape.LANGUAGE -> args.keys == setOf("language") && (args["language"] as? String) in setOf("system", "en", "de")
                 Shape.THEME -> args.keys == setOf("mode") && (args["mode"] as? String) in setOf("system", "light", "dark")
                 Shape.PROXY -> args["enabled"] is Boolean &&
                     (args.keys == setOf("enabled") || args.keys == setOf("enabled", "endpoint") && endpoint(args["endpoint"]) != null)
@@ -199,8 +201,8 @@ internal object WebSettingsProtocol {
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
         // Reminder publication also carries a type, but runs on any protected page.
         fun systemTypeOn(settings: Boolean): String? = when (operation) {
-            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> string("type")
-            Operation.openIntegrationPermissions -> if (settings) null else string("type")
+            Operation.readSystemSync, Operation.syncSystemType, Operation.createCollection -> string("type")
+            Operation.openSystemApp, Operation.openIntegrationPermissions -> if (settings) null else string("type")
             else -> null
         }
 
@@ -208,11 +210,13 @@ internal object WebSettingsProtocol {
             Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
-            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"
+            Operation.readSystemSync, Operation.syncSystemType, Operation.createCollection -> path == "/${args["type"]}/"
+            // A type kept in both places has no page of its own on the phone side, so Sync settings opens its app.
+            Operation.openSystemApp -> path == "/${args["type"]}/" || (settings && path == "/settings/android/")
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
             Operation.reviewWebAppData, Operation.confirmWebDataDeletion,
             Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
-            Operation.readCredits, Operation.readLicense,
+            Operation.setAppLanguage, Operation.readCredits, Operation.readLicense,
             Operation.saveReportDraft, Operation.readReportDraft,
             Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"

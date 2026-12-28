@@ -292,6 +292,8 @@ internal class WebSettingsChannel(
         val storage = request.operation == Operation.reviewWebAppData || request.operation == Operation.confirmWebDataDeletion
         if (storage && !storageRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
         if (storage) onStorage = true
+        if (request.operation == Operation.setAppLanguage && view.url?.substringAfter('#', "") != "appearance")
+            return send(reply, id, error = Error.UNAVAILABLE)
         if (request.operation.guide) {
             if (guide == null || !guideRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
             onTransfers = true
@@ -322,7 +324,8 @@ internal class WebSettingsChannel(
         val reportUrl = if (request.operation.reporting || syncReport) view.url else null
         val pinned = accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
-            request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker
+            request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker ||
+            request.operation == Operation.setCalendarWake || request.operation == Operation.openSystemApp
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
             (!storage || (storageRoute(view.url) && revision == routeRevision)) &&

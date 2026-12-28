@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import at.bitfire.cert4android.CustomCertManager
@@ -48,6 +49,8 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.ClientCertificateActivity
+import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
@@ -60,6 +63,7 @@ import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.utils.packageInstalled
+import io.silentsuite.sync.wake.CalendarWake
 import io.silentsuite.sync.widgets.WidgetSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -397,6 +401,8 @@ internal class WebSettingsActions(
                         "tasks" -> R.string.dashboard_tasks_destination
                         else -> return unavailable()
                     }
+                    val service = sync().types.getValue(SystemSyncPolicy.Type.valueOf(request.string("type").uppercase()))
+                    if (!service.mode.allowsAndroid || !service.providerAvailable) return unavailable()
                     val intent = SystemAppActions.dashboardOpenIntent(activity, destination)
                     if (intent == null) return unavailable()
                     openingNativeScreen = SystemAppActions.launchSystemApp(intent) { activity.startActivity(it) }
@@ -414,16 +420,19 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {
                     activity.lifecycleScope.launch {
-                        val hasUnsyncedNotes = withContext(Dispatchers.IO) {
+                        val pendingNotes = withContext(Dispatchers.IO) {
                             if (BuildConfig.DEBUG) beforeAccountReadForTesting?.invoke()
                             runCatching {
-                                PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced().anything
-                            }.getOrDefault(true)
+                                PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced()
+                                    .takeUnless { it.unreadable }?.count
+                            }.getOrNull()
                         }
                         val failures = if (syncReport && allowed() && repairsEnabled(row))
                             withContext(Dispatchers.IO) { reports.failures(row) } else null
                         if (allowed()) {
-                            val snapshot = runCatching { accountSnapshot(row, account, hasUnsyncedNotes, androidSettings) }.getOrNull()
+                            val snapshot = runCatching {
+                                accountSnapshot(row, account, pendingNotes, androidSettings, syncReport)
+                            }.getOrNull()
                             if (failures != null) snapshot?.optJSONObject("repairs")?.apply {
                                 put("failures", reports.offers(failures))
                                 put("failureDraft", activity.reportDraft != null)
@@ -466,7 +475,8 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.addAccount -> done(open(Intent(activity, LoginActivity::class.java)))
                 WebSettingsProtocol.Operation.openSubscription ->
-                    confirm(R.string.subscription_manage, activity.getString(R.string.web_settings_open_subscription, row.name)) {
+                    if (CalendarWake.selfHosted(activity, account)) unavailable() // Billing lives on the hosted service.
+                    else confirm(R.string.subscription_manage, activity.getString(R.string.web_settings_open_subscription, row.name)) {
                         open(Intent(Intent.ACTION_VIEW, Uri.parse(BillingManager.BILLING_MANAGE_URL))
                             .addCategory(Intent.CATEGORY_BROWSABLE))
                     }
@@ -602,13 +612,15 @@ internal class WebSettingsActions(
                         complete(null, if (notesEditor(row) == "web") WebSettingsProtocol.Error.WEB_NOTES
                             else WebSettingsProtocol.Error.UNAVAILABLE)
                     } else admission.use {
-                        done(when (request.operation) {
+                        val saved = when (request.operation) {
                             WebSettingsProtocol.Operation.setNotesEnabled ->
                                 NativeSyncSettings.setNativeNotesEnabled(activity, account, row.creationId, request.enabled)
                             WebSettingsProtocol.Operation.setNotesAutomaticNetwork ->
                                 AccountSettings.writeNotesAutomaticNetwork(manager, account, request.notesNetwork())
                             else -> AccountSettings.writeNotesSyncNowNetwork(manager, account, request.notesNetwork())
-                        })
+                        }
+                        if (saved) systemPage?.refresh()
+                        done(saved)
                     }
                 }
                 WebSettingsProtocol.Operation.readBirthdaysState -> {
@@ -703,6 +715,7 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.setSyncWifiOnly -> {
                     val settings = AccountSettings(activity, account)
                     settings.setSyncWiFiOnly(request.enabled)
+                    systemPage?.refresh()
                     BackgroundRefresh.schedule(activity.applicationContext)
                     done(settings.syncWifiOnly == request.enabled)
                 }
@@ -719,6 +732,7 @@ internal class WebSettingsActions(
                         if (settings.syncWifiOnlySSID != before) false
                         else {
                             settings.syncWifiOnlySSID = null
+                            systemPage?.refresh()
                             settings.syncWifiOnlySSID == null
                         }
                     }
@@ -734,6 +748,40 @@ internal class WebSettingsActions(
                 )
                 WebSettingsProtocol.Operation.setChangeNotifications ->
                     done(storeBoolean(prefs, AppPreferences.KEY_CHANGE_NOTIFICATION, request.enabled))
+                Operation.openClientCertificate ->
+                    if (ClientCertificateSelection.read(activity, row) == null) unavailable()
+                    else done(open(ClientCertificateActivity.newIntent(activity, account, row.creationId)))
+                Operation.readCalendarWake -> activity.lifecycleScope.launch {
+                    val state = WebCalendarWake(activity, row).snapshot()
+                    if (allowed()) complete(state, null)
+                }
+                Operation.setCalendarWake -> {
+                    val wake = WebCalendarWake(activity, row)
+                    if (!request.enabled) wake.turnOff()
+                    activity.lifecycleScope.launch {
+                        val answer = if (request.enabled) wake.discover() else null
+                        if (!allowed()) return@launch unavailable()
+                        val origin = answer?.origin
+                        if (origin == null) {
+                            val state = wake.snapshot(answer?.refusal)
+                            if (allowed()) complete(state, null)
+                        } else confirmAction(R.string.settings_calendar_wake,
+                            activity.getString(R.string.calendar_wake_consent, WebCalendarWake.host(origin)),
+                            R.string.calendar_wake_turn_on) {
+                            activity.lifecycleScope.launch {
+                                val state = wake.turnOn(origin)
+                                if (allowed()) complete(state, null)
+                            }
+                        }
+                    }
+                }
+                Operation.setAppLanguage -> {
+                    val language = request.string("language")
+                    val locales = if (language == "system") LocaleListCompat.getEmptyLocaleList()
+                        else LocaleListCompat.forLanguageTags(language)
+                    AppCompatDelegate.setApplicationLocales(locales)
+                    done(AppCompatDelegate.getApplicationLocales() == locales)
+                }
                 WebSettingsProtocol.Operation.setTheme -> {
                     val mode = when (request.string("mode")) {
                         "light" -> AppCompatDelegate.MODE_NIGHT_NO
@@ -745,7 +793,11 @@ internal class WebSettingsActions(
                     if (saved && allowed()) AppCompatDelegate.setDefaultNightMode(mode)
                     done(saved)
                 }
-                WebSettingsProtocol.Operation.resetHints -> { HintManager.resetHints(activity); done() }
+                WebSettingsProtocol.Operation.resetHints -> {
+                    HintManager.resetHints(activity)
+                    feedback(R.string.app_settings_reset_hints_success)
+                    done()
+                }
                 WebSettingsProtocol.Operation.recoverDeletedContacts ->
                     done(open(AppSettingsActivity.newRecoverContactsIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openUnsyncedNotes -> done(open(AppSettingsActivity.newUnsyncedNotesIntent(activity)))
@@ -797,7 +849,9 @@ internal class WebSettingsActions(
                     if (!BuildConfig.customCerts) unavailable()
                     else confirmDevice(R.string.app_settings_reset_certificates,
                         activity.getString(R.string.app_settings_reset_certificates_summary)) {
-                        CustomCertManager.resetCertificates(activity)
+                        CustomCertManager.resetCertificates(activity).also {
+                            if (it) feedback(R.string.app_settings_reset_certificates_success)
+                        }
                     }
                 }
                 WebSettingsProtocol.Operation.setLogToFile ->
@@ -890,6 +944,12 @@ internal class WebSettingsActions(
 
     private fun deviceSnapshot(prefs: AppPreferences) = JSONObject()
         .put("appVersion", BuildConfig.VERSION_NAME)
+        // The selected override can be empty even when the bundled page is in German or Italian.
+        .put("appLanguage", when (val language = AppCompatDelegate.getApplicationLocales()[0]?.language) {
+            null -> "system"
+            "en", "de" -> language
+            else -> JSONObject.NULL
+        })
         .put("preferTasksOrg", prefs.preferTasksOrg)
         .put("notificationsAllowed", NotificationManagerCompat.from(activity).areNotificationsEnabled())
         .put("showChangeNotification", prefs.showChangeNotification)
@@ -905,7 +965,8 @@ internal class WebSettingsActions(
         .put("logToFile", prefs.logToFile)
         .put("verboseLogging", prefs.verboseLogging)
 
-    private fun accountSnapshot(row: ExactAccountIdentity, account: Account, hasUnsyncedNotes: Boolean, androidSettings: Boolean): JSONObject {
+    private fun accountSnapshot(row: ExactAccountIdentity, account: Account, pendingNotes: Int?,
+                                androidSettings: Boolean, syncDetails: Boolean): JSONObject {
         val records = checkNotNull(WebCalendar.get().records())
         val settings = AccountSettings(activity, account)
         val policy = SystemSyncPolicy(activity)
@@ -914,6 +975,7 @@ internal class WebSettingsActions(
         // This is the native row/profile match. The web session checks its own authenticated identity.
         val bound = activity.matchesBoundRow(row)
         val active = bound && WebCalendar.get().enabledProfile(row) != null
+        val showRepairs = androidSettings && active && repairsEnabled(row)
         fun NotesNetworkPolicy.Allowed.wire() = if (this == NotesNetworkPolicy.Allowed.WIFI_ONLY) "wifiOnly" else "any"
         val states = JSONObject()
         sync.types.forEach { (type, state) ->
@@ -929,7 +991,7 @@ internal class WebSettingsActions(
                 .put("automatic", state.automatic).apply {
                     if (androidSettings && active && sync.readable && state.mode.allowsAndroid) {
                         val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
-                        put("status", JSONObject().also { page.writeStatus(it, type, state, includeTime = true) })
+                        put("status", JSONObject().also { page.writeStatus(it, type, state, includeTime = true, includeIssue = syncDetails && showRepairs) })
                     }
                 })
         }
@@ -949,9 +1011,17 @@ internal class WebSettingsActions(
             .put("calendarWidgetsAvailable", states.getJSONObject("calendar").getString("availability") == "ready")
             .put("integrations", states)
             .apply {
-                if (androidSettings && active && repairsEnabled(row)) {
+                if (showRepairs) {
                     check(sync.readable || policy.hasUnreadableModes(account, row.creationId))
-                    put("repairs", syncRepairs(account, sync))
+                    val repairs = syncRepairs(account, sync)
+                    if (syncDetails) {
+                        repairs.put("pendingNotes", pendingNotes ?: JSONObject.NULL)
+                        if (getBoolean("notesEnabled") && getString("notesEditor") == "native") {
+                            val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                            repairs.put("notesStatus", page.notesStatus())
+                        }
+                    }
+                    put("repairs", repairs)
                 }
             }
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
@@ -960,8 +1030,11 @@ internal class WebSettingsActions(
             .put("newSync", NewSync.state(manager, account).name.lowercase())
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
-            .put("hasUnsyncedNotes", hasUnsyncedNotes)
+            // An unreadable count must keep recovery available.
+            .put("hasUnsyncedNotes", pendingNotes != 0)
             .put("canRemoveAccount", active && records.any { it.owner == row && it.live })
+            .put("hosted", !CalendarWake.selfHosted(activity, account))
+            .put("clientCertificate", ClientCertificateSelection.read(activity, row) != null)
     }
 
     fun canEnableMasterSync(row: ExactAccountIdentity): Boolean {

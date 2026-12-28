@@ -30,6 +30,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.DebugInfoActivity
@@ -153,6 +154,9 @@ class WebRecoveryActivity : BaseActivity() {
         }
         findViewById<View>(R.id.web_recovery_certificate).setOnClickListener {
             if (canRetry()) startActivity(ClientCertificateActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+        }
+        findViewById<View>(R.id.web_recovery_password).setOnClickListener {
+            if (canRetry()) startActivity(ChangeEncryptionPasswordActivity.newIntent(this, Account(row.name, row.type), row.creationId))
         }
         findViewById<View>(R.id.web_recovery_data).setOnClickListener {
             if (!canRetry()) return@setOnClickListener

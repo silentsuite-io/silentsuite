@@ -54,6 +54,9 @@ internal class WebHomeStatus(
     }
     private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
     private var billingJob: Job? = null
+    // Android stops asking after repeated refusals. The next tap then opens this app's system settings.
+    private val askedPermissions = mutableSetOf<String>()
+    private var visibleAction = AccountDashboardAction.NONE
 
     init {
         parent.addView(sync)
@@ -97,8 +100,6 @@ internal class WebHomeStatus(
         }
     }
 
-    private var visibleAction = AccountDashboardAction.NONE
-
     fun offers(action: AccountDashboardAction) = current() && sync.visibility == View.VISIBLE && visibleAction == action
 
     private fun renderSync(info: AccountInfo) {
@@ -130,7 +131,7 @@ internal class WebHomeStatus(
         sync.setOnClickListener {
             if (!current()) return@setOnClickListener
             when (presentation.action) {
-                AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
+                AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId, askedPermissions)
                 // A separate Android session can expire while the bundled app is still signed in.
                 AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> {
                     if (!activity.matchesBoundRow(row)) return@setOnClickListener
