@@ -438,6 +438,32 @@ impl CoreClient {
         .await
     }
 
+    /// Refresh once when opening a label editor. Typing only reads local data.
+    pub async fn refresh_label_suggestions(&self) -> Result<()> {
+        self.save(|account| match account {
+            Account::Fake(_) => Ok(()),
+            Account::Real(account) => account.refresh_label_suggestions(),
+        })
+        .await
+    }
+
+    /// The same suggestions across events, tasks and contacts. Exclude chosen
+    /// labels before limiting this list to eight.
+    pub async fn label_suggestions(
+        &self,
+        text: String,
+        chosen: Vec<String>,
+    ) -> Result<Vec<String>> {
+        self.read(
+            {
+                let (text, chosen) = (text.clone(), chosen.clone());
+                move |fake| fake.label_suggestions(&text, &chosen)
+            },
+            move |view| view.label_suggestions(&text, &chosen),
+        )
+        .await
+    }
+
     pub async fn settings(&self) -> Result<DesktopSettings> {
         self.save(|account| match account {
             Account::Fake(account) => account.settings(),

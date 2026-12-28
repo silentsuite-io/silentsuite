@@ -196,8 +196,15 @@ fn labels_survive_folded_legacy_edits_and_an_offline_restart() {
     drop(account);
     let mut account = device.start_offline();
     assert_eq!(shown(&account, "Supper").labels, ["Family"]);
+    let suggest = |a: &RealAccount| lock(&a.view).label_suggestions("fam", &[]).unwrap();
+    assert!(suggest(&account).is_empty());
+    assert!(account.opened().unwrap().label_uses.is_empty());
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(suggest(&account), ["Family"]);
+    let accepted = &account.opened().unwrap().label_uses;
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].1, ["Family"]);
     let saved = device.other.contents(&device.calendar);
     assert_eq!(saved.len(), 1);
     let saved = saved.values().next().unwrap();
@@ -1115,6 +1122,20 @@ fn a_kept_change_of_one_occurrence_follows_the_rule() {
         let replaces = Some(kept.change.as_str());
         account.update_event(&second.id, revision, &kept.draft, ONE, replaces)
     };
+    // If write access goes away the detached copy has only the second
+    // alarm, now at index zero. The server still has both.
+    let set_access = |writable| {
+        let mut view = lock(&account.view);
+        let calendar = view.collections.get_mut(&device.calendar).unwrap();
+        calendar.can_write = writable;
+    };
+    set_access(false);
+    let copy = entry(&account);
+    assert_eq!(copy.revision, None);
+    let rows = copy.draft.reminders.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].stored_row, rows[0].minutes), (Some(0), Some(60)));
+    set_access(true);
     // Its day is deleted meanwhile.
     let shorter = labeled.replace("BYDAY=TU", "BYDAY=TU;COUNT=1");
     device.other.edit(&device.calendar, &series, &shorter);
