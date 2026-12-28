@@ -432,7 +432,7 @@ impl FakeAccount {
         } = &mut session
         {
             is_kept = *remembered;
-            if *hosted {
+            if *hosted || username == "offline" {
                 kind.clone_from(username);
             }
             match kind.as_str() {
