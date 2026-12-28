@@ -88,6 +88,7 @@ public sealed partial class CalendarSection : Section
         {
             // It is gone, so this becomes a new event.
         }
+        if (kept.Draft is null && details is null) return null;
         var draft = kept.Draft ?? details!.Draft;
         if (kept.Draft is not null && details is not null && MustMove(details.Draft.CalendarId, details.CanWrite))
         {
@@ -369,6 +370,10 @@ public sealed partial class CalendarSection : Section
         openedResult = null;
         ShowItems();
     }
+
+    internal bool IsPending(EventDetails item) =>
+        days.SelectMany(day => day.Occurrences).Concat(matches ?? [])
+            .Any(row => row.Id == item.OccurrenceId && row.Revision == item.Revision && row.Waiting);
 
     private void OpenEvent(Occurrence item) => Page.Try(() => Open(item.Id));
 

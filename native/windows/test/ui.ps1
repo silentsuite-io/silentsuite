@@ -312,7 +312,7 @@ Check 'remove a default before creating and add a reminder to only one occurrenc
     Invoke-Element (Wait-Id 'AddReminder')
     Set-Text 'TitleBox' 'One reminder'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Invoke-Element (Wait-Name 'This event' $types::Button)
     Wait-Closed
     Open-Event 'One reminder'
     Assert ((Get-Choice 'Reminder 1') -eq '15 minutes before') 'one occurrence has the reminder'
@@ -331,7 +331,7 @@ Check 'changing one and all of a repeating event' {
     Save-Screenshot 'editor-repeating'
     Set-Text 'TitleBox' 'Moved'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Invoke-Element (Wait-Name 'This event' $types::Button)
     Wait-Closed
     Wait-Event 'Moved' | Out-Null
     Assert (@(Get-Events 'Moved').Count -eq 1) 'one changed event'
@@ -339,7 +339,7 @@ Check 'changing one and all of a repeating event' {
     Open-Event 'Stand-up'
     Set-Text 'TitleBox' 'Daily'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
     Wait-Event 'Daily' | Out-Null
     Assert (-not (Get-Events 'Stand-up')) 'no event with the old title'
@@ -351,8 +351,8 @@ Check 'changing the series warns before losing individual edits' {
     Set-Text 'TitleBox' 'Team planning'
     (Get-Pattern (Wait-Id 'AllDayBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
     Invoke-Element (Wait-Id 'SaveButton')
-    Assert (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled 'one date can still change'
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Assert (Wait-Name 'This event' $types::Button).Current.IsEnabled 'one date can still change'
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     $warning = 'Saving all events removes changes you made to individual dates.'
     Wait-Name $warning | Out-Null
     Save-Screenshot 'editor-change-all-day'
@@ -364,7 +364,7 @@ Check 'changing the series warns before losing individual edits' {
     Set-Text 'TitleBox' 'Final planning'
     (Get-Pattern (Wait-Id 'AllDayBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name $warning | Out-Null
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'the warning to close' { -not (Find-Name $warning) } | Out-Null
@@ -373,8 +373,8 @@ Check 'changing the series warns before losing individual edits' {
     # Stopping the repeat takes precedence even when the all-day setting also changed.
     Select-Item 'RepeatBox' 'Does not repeat'
     Invoke-Element (Wait-Id 'SaveButton')
-    Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) 'only the series can stop'
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) 'only the series can stop'
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'Only the first event in the series remains. All later dates and all individual edits are deleted.' | Out-Null
     Save-Screenshot 'editor-stop-repeating'
     Invoke-Element (Wait-Name 'Stop repeating' $types::Button)
@@ -389,10 +389,11 @@ Check 'a new repeat rule is for all events only' {
     Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no other calendar for an existing event'
     Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
-    Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) '"This event" is off'
-    Assert (Wait-Name 'All events' $types::MenuItem).Current.IsEnabled '"All events" is on'
+    Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) '"This event" is off'
+    Assert (Wait-Name 'All events' $types::Button).Current.IsEnabled '"All events" is on'
+    Assert (-not (Find-Name 'This and all future events' $types::Button)) 'demo does not offer a cut'
     Send '{ESC}'
-    Wait-For 'the menu to close' { -not (Find-Name 'All events') } | Out-Null
+    Wait-For 'the scope dialog to close' { -not (Find-Name 'All events') } | Out-Null
     Close-Losing 'The open event is not saved.'
 }
 
@@ -510,12 +511,12 @@ Check 'a series on several weekdays does not move to another day' {
     (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Wait-For 'the next day' { (Get-Text 'StartDate') -ne $day } | Out-Null
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'The change was not saved. Change the repeat days to move all events, or save only this event.' | Out-Null
     Assert ((Get-Text 'StartDate') -ne $day) 'the chosen day after the refusal'
     Save-Screenshot 'editor-repeat-days'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Invoke-Element (Wait-Name 'This event' $types::Button)
     Wait-Closed
 }
 
@@ -529,7 +530,7 @@ Check 'deleting one event and one of a repeating event' {
     $before = @(Get-Events 'Stand-up').Count
     Open-Event 'Stand-up'
     Invoke-Element (Wait-Id 'DeleteButton')
-    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Invoke-Element (Wait-Name 'This event' $types::Button)
     Wait-Closed
     Wait-For 'one event less' { @(Get-Events 'Stand-up').Count -eq $before - 1 } | Out-Null
 }
@@ -1470,7 +1471,7 @@ Check 'every kind of change that was kept' {
     $reset = 'The schedule changed. Review the date, repeat and reminders before saving.'
     Assert (-not (Find-Name $reset)) 'the time as it was typed'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Invoke-Element (Wait-Name 'This event' $types::Button)
     Wait-Closed
 
     Open-Kept "$(Quoted 'Planning and review') was changed elsewhere. Your changes are not saved."
@@ -1478,7 +1479,7 @@ Check 'every kind of change that was kept' {
     Wait-Name $reset | Out-Null
     Save-Screenshot 'event-kept'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
     Open-Agenda
     Wait-Event 'Planning and review' | Out-Null

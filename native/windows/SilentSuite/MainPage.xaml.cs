@@ -322,12 +322,20 @@ public sealed partial class MainPage : UserControl
         CheckWelcome();
     }
 
+    internal bool CanSplit(EventDetails item) =>
+        !IsLocked && session is SessionState.SignedIn { Access: AccountAccess.ReadWrite }
+        && Current is CalendarSection calendar && !calendar.IsPending(item)
+        && !waiting.Any(change => change.State is WaitingState.Waiting
+            && change.Content is WaitingContent.ForEvent pending
+            && (pending.Revision == item.Revision || pending.OccurrenceId == item.OccurrenceId));
+
     internal void Edit(EditorForm form, string? replaces = null)
     {
         HideWelcomeEntry();
         if (WelcomePage is not null) return;
         Problem.IsOpen = false;
         form.LabelInput?.Connect(this);
+        if (form is EventForm events && replaces is null) events.Owner = this;
         var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);

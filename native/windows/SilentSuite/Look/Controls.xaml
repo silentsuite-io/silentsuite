@@ -580,6 +580,7 @@
 
   <!-- A question. The button that changes nothing comes first and has the keys. -->
   <Style x:Key="Question" TargetType="ContentDialog">
+    <Setter Property="MinWidth" Value="384" />
     <Setter Property="CloseButtonStyle" Value="{StaticResource QuietButton}" />
     <Setter Property="FontFamily" Value="{StaticResource Inter}" />
     <Setter Property="Foreground" Value="{ThemeResource foreground}" />
@@ -634,7 +635,7 @@
               <Rectangle x:Name="SmokeLayerBackground" Fill="{ThemeResource smoke}" />
               <Border
                   x:Name="BackgroundElement"
-                  Width="384"
+                  Width="{TemplateBinding MinWidth}"
                   Padding="19"
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center"

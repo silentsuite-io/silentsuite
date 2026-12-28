@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Globalization;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -377,6 +378,13 @@ public sealed partial class EventForm : EditorForm
         ? "Check the repeat dates and reminders. To edit reminders for all events, open an unchanged occurrence."
         : "With this last day, the event never takes place.";
 
+    // Kept changes are never a starting point for a new cut.
+    internal MainPage? Owner { private get; set; }
+    internal bool Splitting { get; private set; }
+
+    private bool CanSplit => !keptDraft && opened is { CanWrite: true, FutureChanges: not null }
+        && Owner?.CanSplit(opened) == true;
+
     internal override void Save(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
         if (opened is null)
@@ -386,8 +394,8 @@ public sealed partial class EventForm : EditorForm
         }
         else if (opened.Repeats)
         {
-            var forAll = RepeatChanged || CalendarId != original.CalendarId;
-            AskScope(at, canBeThis: !forAll, Update);
+            var canBeThis = !RepeatChanged && CalendarId == original.CalendarId;
+            AskScope(at, deleting: false, canBeThis, Update);
         }
         else
         {
@@ -398,39 +406,63 @@ public sealed partial class EventForm : EditorForm
         {
             var current = opened!;
             var draft = Read(scope);
-            if (current.Repeats && scope == EditScope.AllOccurrences)
+            var future = scope == EditScope.ThisAndFuture;
+            var session = Owner?.TaskSession;
+            if (current.Repeats && scope != EditScope.ThisOccurrence)
             {
                 if (original.Repeat is RepeatRule.Pattern && draft.Repeat is RepeatRule.Every)
                 {
                     if (!await Messages.Confirm(XamlRoot, "Replace the original repeat days?",
-                        "Changing the frequency removes the original day pattern from the whole series.",
+                        future ? "Changing the frequency removes the original day pattern from this and all future events."
+                            : "Changing the frequency removes the original day pattern from the whole series.",
                         "Replace repeat days")) return;
                 }
                 if (draft.Repeat is RepeatRule.Never)
                 {
                     if (!await Messages.Confirm(XamlRoot, "Stop repeating?",
                         (original.Repeat is RepeatRule.Pattern ? "The original repeat days are removed. " : "") +
-                        "Only the first event in the series remains. All later dates and all individual edits are deleted.",
+                        (future ? "This event stays. All later dates are deleted. Earlier dates stay unchanged."
+                            : "Only the first event in the series remains. All later dates and all individual edits are deleted."),
                         "Stop repeating")) return;
                 }
                 else if ((draft.Span is EventSpan.AllDay) != (original.Span is EventSpan.AllDay))
                 {
-                    if (!await Messages.Confirm(XamlRoot, "Change all events?",
-                        "Saving all events removes changes you made to individual dates.", "Save all events")) return;
+                    if (!await Messages.Confirm(XamlRoot, future ? "Change this and all future events?" : "Change all events?",
+                        future ? "This changes the schedule from this event onward. Earlier dates stay unchanged."
+                            : "Saving all events removes changes you made to individual dates.",
+                        future ? "Save this and future events" : "Save all events")) return;
                 }
             }
-            if (!IsLoaded || !CanWrite) return;
+            if (!IsLoaded || !CanWrite || session != Owner?.TaskSession || (future && !CanSplit)) return;
+            Splitting = future;
             submit(replaces => core.UpdateEvent(current.OccurrenceId, current.Revision, draft, scope, replaces));
         }
     }
 
     internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
-        if (opened!.Repeats) AskScope(at, canBeThis: true, Delete);
+        if (opened!.Repeats) AskScope(at, deleting: true, canBeThis: true, Delete);
         else ConfirmDelete(at, () => Delete(EditScope.AllOccurrences));
 
-        void Delete(EditScope scope) =>
+        async void Delete(EditScope scope)
+        {
+            var future = scope == EditScope.ThisAndFuture;
+            var session = Owner?.TaskSession;
+            if (future && opened!.FutureChanges is { } count && count > 0)
+            {
+                var warning = count == 1 ? "1 individually changed event will also be deleted."
+                    : $"{count} individually changed events will also be deleted.";
+                if (!await Messages.Confirm(XamlRoot, "Delete this and all future events?",
+                    warning + " Earlier events stay unchanged.", "Delete future events"))
+                {
+                    if (at.IsLoaded) at.Focus(FocusState.Keyboard);
+                    return;
+                }
+            }
+            if (!IsLoaded || !CanWrite || session != Owner?.TaskSession || (future && !CanSplit)) return;
+            Splitting = future;
             submit(replaces => core.DeleteEvent(opened!.OccurrenceId, opened.Revision, scope, replaces));
+        }
     }
 
     internal override async Task<StoredItem> ReadStored()
@@ -440,13 +472,63 @@ public sealed partial class EventForm : EditorForm
             stored.Revision, stored.CanWrite, () => new EventForm(core, collections, stored, stored.Draft));
     }
 
-    private static void AskScope(Button at, bool canBeThis, Action<EditScope> then)
+    private async void AskScope(Button at, bool deleting, bool canBeThis, Action<EditScope> then)
     {
-        var flyout = new MenuFlyout();
-        var single = MenuItem("This event", () => then(EditScope.ThisOccurrence));
-        single.IsEnabled = canBeThis;
-        flyout.Items.Add(single);
-        flyout.Items.Add(MenuItem("All events", () => then(EditScope.AllOccurrences)));
-        flyout.ShowAt(at);
+        if (Messages.IsAsking || !CanWrite) return;
+        var session = Owner?.TaskSession;
+        using var dismiss = new CancellationTokenSource();
+        EditScope? selected = null;
+        var choices = new StackPanel { Spacing = 8 };
+        choices.Children.Add(new TextBlock
+        {
+            Text = deleting ? "This is a recurring event. Choose how broadly to delete it."
+                : "This is a recurring event. Choose how broadly to edit it.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+        });
+        Add(EditScope.ThisOccurrence, "This event",
+            deleting ? "Only remove this single occurrence" : "Only modify this single occurrence");
+        if (CanSplit)
+            Add(EditScope.ThisAndFuture, "This and all future events",
+                deleting ? "Remove this and all future occurrences" : "Modify this and all future occurrences");
+        Add(EditScope.AllOccurrences, "All events",
+            deleting ? "Permanently delete all occurrences" : "Modify every occurrence of this event");
+
+        Unloaded += Dismiss;
+        try
+        {
+            await Messages.PickScope(XamlRoot, deleting ? "Delete recurring event" : "Edit recurring event",
+                choices, dismiss.Token);
+        }
+        finally
+        {
+            Unloaded -= Dismiss;
+        }
+        if (!IsLoaded || !at.IsLoaded || session != Owner?.TaskSession) return;
+        at.Focus(FocusState.Keyboard);
+        if (selected is { } scope && at.IsEnabled && (scope != EditScope.ThisAndFuture || CanSplit)) then(scope);
+
+        void Dismiss(object sender, RoutedEventArgs args) => dismiss.Cancel();
+
+        void Add(EditScope value, string name, string detail)
+        {
+            var label = new StackPanel { Spacing = 2 };
+            label.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            label.Children.Add(new TextBlock { Text = detail, Style = (Style)Resources["ScopeDetail"] });
+            var button = new Button
+            {
+                Content = label,
+                Style = (Style)Resources[deleting && value == EditScope.AllOccurrences ? "DeleteSeries" : "ScopeChoice"],
+                IsEnabled = canBeThis || value != EditScope.ThisOccurrence,
+            };
+            AutomationProperties.SetName(button, name);
+            AutomationProperties.SetHelpText(button, detail);
+            button.Click += (_, _) =>
+            {
+                if (dismiss.IsCancellationRequested) return;
+                selected = value;
+                dismiss.Cancel();
+            };
+            choices.Children.Add(button);
+        }
     }
 }

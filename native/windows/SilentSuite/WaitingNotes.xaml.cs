@@ -53,9 +53,10 @@ public sealed partial class WaitingNotes : UserControl
 
         var button = new Button();
         AutomationProperties.SetAutomationId(button, "WaitingButton");
-        if (change.Content is WaitingContent.ForNote { Draft: null } && change.State is not WaitingState.Waiting)
+        if (change.State is not WaitingState.Waiting && change.Content is
+            (WaitingContent.ForNote { Draft: null } or WaitingContent.ForEvent { Scope: EditScope.ThisAndFuture, Draft: null }))
         {
-            // Only dismiss the rejected deletion. Never retry on a newer note.
+            // Only dismiss the rejected deletion. Never retry on newer data.
             return note;
         }
         if (change.State is WaitingState.Conflict || (change.State is WaitingState.Refused && !IsDeletion(change)))
@@ -85,6 +86,10 @@ public sealed partial class WaitingNotes : UserControl
         {
             WaitingState.Waiting => $"{name} is not confirmed by the server.",
             WaitingState.Unreadable => "Changes on this device could not be read.",
+            _ when change.Content is WaitingContent.ForEvent { Scope: EditScope.ThisAndFuture, Draft: null } =>
+                $"{name} was not deleted. Open the series again to review which events to delete.",
+            _ when change.Content is WaitingContent.ForEvent { Scope: EditScope.ThisAndFuture } =>
+                $"{name} could not be split. Open your changes to save them as a new event.",
             WaitingState.Conflict when IsDeletion(change) => $"{name} was changed elsewhere and not deleted.",
             WaitingState.Conflict when !IsNew(change) => $"{name} was changed elsewhere. Your changes are not saved.",
             WaitingState.Refused refused => Messages.NotSaved(name, refused.Reason, IsDeletion(change)),

@@ -89,7 +89,7 @@ function Send-RecoveryCode([string] $Code) {
 function Save-As([string] $Title, [string] $Which) {
     Set-Text 'TitleBox' $Title
     Invoke-Element (Wait-Id 'SaveButton')
-    if ($Which) { Invoke-Element (Wait-Name $Which $types::MenuItem) }
+    if ($Which) { Invoke-Element (Wait-Name $Which $types::Button) }
 }
 
 function Send-SignOut {
@@ -485,6 +485,92 @@ Check 'a new event that the server has after all is not made twice' {
 Remove-Item $lose -ErrorAction Ignore
 
 $ready = { Wait-Synced }
+Check 'split a series through the editor and review changed future dates before deletion' {
+    Wait-Event 'Kept' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    $first = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 1)
+    $later = $first.AddDays(5).ToString('yyyyMMdd')
+    $series = New-Text 'Original dates' $first 'RRULE:FREQ=DAILY;COUNT=6'
+    $uid = ($series -split "`r`n" | Where-Object { $_.StartsWith('UID:') })
+    $exception = 'BEGIN:VEVENT', $uid, 'SUMMARY:Moved date', "RECURRENCE-ID;TZID=Europe/Berlin:${later}T100000",
+        "DTSTART;TZID=Europe/Berlin:${later}T140000", "DTEND;TZID=Europe/Berlin:${later}T150000", 'END:VEVENT', 'END:VCALENDAR' -join "`r`n"
+    $series.Replace('END:VCALENDAR', $exception) | node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'all six dates' { @(Get-Events 'Original dates').Count -eq 5 -and (Get-Events 'Moved date') } | Out-Null
+    $future = 'This and all future events'
+    Open-Event 'Original dates'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Wait-Name 'All events' $types::Button | Out-Null
+    Assert (-not (Find-Name $future $types::Button)) 'no split at the first date'
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'delete focus' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+
+    Invoke-Element (@(Get-Events 'Original dates')[2])
+    Set-Text 'TitleBox' 'Later dates'
+    (Wait-Id 'TitleBox').SetFocus()
+    Send '^s'
+    $one = Wait-Name 'This event' $types::Button
+    $cut = Wait-Name $future $types::Button
+    Wait-Name 'All events' $types::Button | Out-Null
+    Save-Screenshot 'calendar-series-question'
+    $one.SetFocus()
+    Send '{TAB}'
+    Wait-For 'future scope by keyboard' { $cut.Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-For 'save focus' { (Find-Id 'SaveButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Later dates') 'cancel keeps the title'
+    Assert (-not (Get-Stored 'SUMMARY:Later dates')) 'cancel wrote nothing'
+
+    # A new interval would hide the exception. Do not retry with a broader scope.
+    Show-RepeatOptions
+    Send-Number 'IntervalBox' '2'
+    Send '^s'
+    Invoke-Element (Wait-Name $future $types::Button)
+    Wait-Name 'This series cannot be split safely. Review your changes or choose another scope.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Later dates') 'refusal keeps the draft'
+    Assert (-not (Get-Stored 'SUMMARY:Later dates')) 'refusal wrote nothing'
+    Send-Number 'IntervalBox' '1'
+    Send '^s'
+    (Wait-Name $future $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-Closed
+    Wait-Synced
+    Wait-For 'the two halves' {
+        @(Get-Events 'Original dates').Count -eq 2 -and @(Get-Events 'Later dates').Count -eq 3
+    } | Out-Null
+    $early = (Get-Stored 'SUMMARY:Original dates').content
+    $late = (Get-Stored 'SUMMARY:Later dates').content
+    Assert ($early.Contains($uid) -and $early.Contains('UNTIL=') -and -not $early.Contains('RECURRENCE-ID')) 'earlier series intact'
+    Assert ($late.Contains('COUNT=4') -and $late.Contains('RECURRENCE-ID') -and -not $late.Contains($uid)) 'exception follows the new series'
+
+    Invoke-Element (@(Get-Events 'Original dates')[1])
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Wait-Name $future $types::Button | Out-Null
+    Send '{ESC}'
+    Wait-For 'zero exceptions still allow a split' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+    Invoke-Element (@(Get-Events 'Later dates')[1])
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name $future $types::Button)
+    Wait-Name '1 individually changed event will also be deleted. Earlier events stay unchanged.' | Out-Null
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'delete focus after the warning' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Stored 'SUMMARY:Later dates').content -eq $late) 'cancel preserved the override'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name $future $types::Button)
+    Invoke-Element (Wait-Name 'Delete future events' $types::Button)
+    Wait-Closed
+    Wait-Synced
+    Wait-For 'only the first later date' { @(Get-Events 'Later dates').Count -eq 1 -and -not (Get-Events 'Moved date') } | Out-Null
+    Assert ((Get-Stored 'SUMMARY:Original dates').content -eq $early) 'earlier series unchanged on the server'
+    $remaining = (Get-Stored 'SUMMARY:Later dates').content
+    Assert ($remaining.Contains('UNTIL=') -and -not $remaining.Contains('RECURRENCE-ID')) 'future dates and override removed'
+}
+
 Check 'editing a stored day pattern keeps the original days until replacement is confirmed' {
     Wait-Event 'Kept' | Out-Null
     (Wait-Id 'NewButton').SetFocus()
@@ -506,8 +592,8 @@ Check 'editing a stored day pattern keeps the original days until replacement is
     Assert ((Get-Number 'IntervalBox') -eq 2 -and (Wait-Id 'UntilDate').Current.IsEnabled) 'stored interval and end date'
     Send-Number 'IntervalBox' '3'
     Send '^s'
-    Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) 'interval applies only to the series'
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) 'interval applies only to the series'
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
     $changed = (Get-Stored 'SUMMARY:Calendar days').content
     Assert ($changed.Contains("RRULE:FREQ=MONTHLY;BYMONTHDAY=1;UNTIL=$limit;INTERVAL=3")) 'new interval keeps the exact cutoff'
@@ -516,7 +602,7 @@ Check 'editing a stored day pattern keeps the original days until replacement is
     Select-RepeatEnd 'After'
     Send-Number 'CountBox' '4'
     Send '^s'
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
     $counted = 'RRULE:FREQ=MONTHLY;BYMONTHDAY=1;INTERVAL=3;COUNT=4'
     $changed = (Get-Stored 'SUMMARY:Calendar days').content
@@ -526,7 +612,7 @@ Check 'editing a stored day pattern keeps the original days until replacement is
     Assert ((Get-Number 'CountBox') -eq 4) 'stored pattern count'
     Select-Item 'RepeatBox' 'Weekly'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'Replace the original repeat days?' | Out-Null
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'replacement canceled' { -not (Find-Name 'Replace the original repeat days?') } | Out-Null
@@ -547,13 +633,13 @@ Check 'editing a stored day pattern keeps the original days until replacement is
     Assert (-not (Find-Name 'Monday' $types::Button)) 'stored weekdays are not editable'
     Select-Item 'RepeatBox' 'Does not repeat'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'Stop repeating?' | Out-Null
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'stopping canceled' { -not (Find-Name 'Stop repeating?') } | Out-Null
     Select-Item 'RepeatBox' 'Daily'
     Invoke-Element (Wait-Id 'SaveButton')
-    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Invoke-Element (Wait-Name 'All events' $types::Button)
     Invoke-Element (Wait-Name 'Replace repeat days' $types::Button)
     Wait-Closed
     $changed = (Get-Stored 'SUMMARY:Restricted weeks').content

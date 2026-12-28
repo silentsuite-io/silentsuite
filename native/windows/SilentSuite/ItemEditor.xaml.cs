@@ -91,7 +91,7 @@ public sealed partial class ItemEditor : UserControl
 
     private async void OnSave(object sender, RoutedEventArgs e)
     {
-        if (SaveButton.Visibility != Visibility.Visible || !SaveButton.IsEnabled) return;
+        if (Messages.IsAsking || SaveButton.Visibility != Visibility.Visible || !SaveButton.IsEnabled) return;
         if (form.Mistake is { } mistake) Tell(InfoBarSeverity.Error, mistake);
         else if (form is NoteForm note)
         {
@@ -133,6 +133,11 @@ public sealed partial class ItemEditor : UserControl
             sessionEnded = true;
             Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to save.", "Sign in",
                 () => SignInRequested?.Invoke());
+        }
+        catch (CoreException error) when (form is EventForm { Splitting: true }
+            && error is CoreException.Unsupported or CoreException.InvalidInput)
+        {
+            Tell(InfoBarSeverity.Error, "This series cannot be split safely. Review your changes or choose another scope.");
         }
         catch (CoreException error)
         {
@@ -281,6 +286,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        if (Messages.IsAsking) return;
         args.Handled = true;
         if (Labels?.DismissSuggestions() != true) Close();
     }
