@@ -333,12 +333,10 @@ impl CoreClient {
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
     /// is stored.
     ///
-    /// With `AllOccurrences`, moving the opened occurrence moves the series by the same amount.
-    /// Occurrences that were changed on their own earlier keep their own time and texts, even the
-    /// opened one. A series on one weekday then takes place on the new one. If the series is on several
-    /// weekdays, or repeats in a way the editor cannot show, a move to another day is refused with
-    /// `RepeatDaysFixed`, unless the user has changed the weekdays as well. A new time of day is
-    /// possible for editable series.
+    /// With `AllOccurrences`, a move within the week can change one named weekday without
+    /// shifting its neighbours. A collision, a change in order or an unsupported pattern
+    /// returns `RepeatDaysFixed`. A whole-week move shifts every slot. Individual overrides
+    /// keep their own time and text.
     ///
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
     /// its own. With `replaces` as well, the rule in the draft is ignored. `Unsupported` for one
@@ -919,7 +917,7 @@ impl CoreClient {
     /// Finds out whether the server has the change and sends it, and what it is based on, if not.
     /// Without a connection the answer is `Waiting`. A conflict stays a conflict: open the current
     /// version and save with `replaces`. After any answer but `Saved` the entry stays. `InvalidInput` for
-    /// one that is `Unreadable`.
+    /// one that is `Unreadable`. A refused series split requires fresh review and returns `Conflict`.
     pub async fn retry_change(&self, change_id: String) -> Result<SaveResult> {
         if self.reads.is_none() {
             let id = change_id.clone();

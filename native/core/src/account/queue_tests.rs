@@ -974,6 +974,30 @@ fn weekly(title: &str, hour: u32) -> String {
 }
 
 #[test]
+fn retry_does_not_repeat_a_refused_split() {
+    let device = Device::new(false);
+    device.other.add(&device.calendar, &weekly("Old", 10));
+    device.sync_once();
+    let mut account = device.start_offline();
+    let third = occurrences(&account).remove(2);
+    let id = waits(edit(
+        &mut account,
+        &third,
+        EditScope::ThisAndFuture,
+        None,
+        |draft| draft.title = "New".into(),
+    ));
+    device.server.refuses.set(Some((403, "hosted_limit")));
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert!(matches!(states(&account)[0], WaitingState::Refused { .. }));
+    device.server.refuses.set(None);
+    assert_eq!(account.retry_change(&id), Ok(SaveResult::Conflict));
+    assert_eq!(on_server(&device), ["Old"]);
+    assert_eq!(entry(&account).draft.title, "New");
+}
+
+#[test]
 fn a_split_waits_as_one_change_and_does_not_cut_a_conflicting_series() {
     for conflict in [false, true] {
         let device = Device::new(false);

@@ -144,17 +144,39 @@ pub(crate) fn invalid(detail: &str) -> CoreError {
     }
 }
 
-/// The rule for a series that moves by some days. A series on one weekday, or up to a last day,
-/// takes them along. `None` when the rule names days that would stay, unless the user has changed
-/// those days too.
+/// Moving one named weekday keeps its neighbours in their original slots.
+/// Do not change their order or combine two dates under one exception key.
+#[derive(Clone, Copy)]
+pub(crate) struct DayShift {
+    days: i64,
+    only: Option<i64>,
+}
+
+impl DayShift {
+    pub(crate) fn at(self, day: Date) -> i64 {
+        let weekday = i64::from(day.weekday().to_monday_zero_offset());
+        if self.only.is_some_and(|from| from != weekday) {
+            0
+        } else {
+            self.days
+        }
+    }
+
+    pub(crate) fn selective(self) -> bool {
+        self.only.is_some()
+    }
+}
+
 pub(crate) fn move_rule(
     before: &RepeatRule,
     after: &RepeatRule,
     days: i64,
-) -> Result<Option<RepeatRule>> {
+    opened: Date,
+) -> Result<Option<(RepeatRule, DayShift)>> {
+    let mut shift = DayShift { days, only: None };
     let mut rule = after.clone();
     let RepeatRule::Every { weekdays, ends, .. } = &mut rule else {
-        return Ok((*after == RepeatRule::Never || days == 0).then_some(rule));
+        return Ok((*after == RepeatRule::Never || days == 0).then_some((rule, shift)));
     };
     let RepeatRule::Every {
         weekdays: old_weekdays,
@@ -162,21 +184,54 @@ pub(crate) fn move_rule(
         ..
     } = before
     else {
-        return Ok(Some(rule));
+        return Ok(Some((rule, shift)));
     };
     if *weekdays == *old_weekdays && days % 7 != 0 {
         match weekdays.as_mut_slice() {
             [] => {}
             [only] => *only = move_weekday(*only, days),
-            _ => return Ok(None),
+            _ => {
+                let from = i64::from(opened.weekday().to_monday_zero_offset());
+                let to = from + days;
+                if before != after || !(0..7).contains(&to) {
+                    return Ok(None);
+                }
+                let mut changed = false;
+                for day in weekdays {
+                    let index = *day as i64;
+                    if index == from && !changed {
+                        *day = move_weekday(*day, days);
+                        changed = true;
+                    } else if (from.min(to)..=from.max(to)).contains(&index) {
+                        return Ok(None);
+                    }
+                }
+                if !changed {
+                    return Ok(None);
+                }
+                shift.only = Some(from);
+            }
         }
     }
     if *ends == *old_ends {
         if let RepeatEnd::OnDate { last_day } = ends {
-            *last_day = civil(add_days(date(*last_day)?, days)?);
+            let last = date(*last_day)?;
+            let distance = if let Some(from) = shift.only {
+                // Keep the same final week. Include the moved day exactly when
+                // the old cutoff included it.
+                let end = i64::from(last.weekday().to_monday_zero_offset());
+                if end >= from {
+                    (from + days - end).max(0)
+                } else {
+                    (from + days - end - 1).min(0)
+                }
+            } else {
+                days
+            };
+            *last_day = civil(add_days(last, distance)?);
         }
     }
-    Ok(Some(rule))
+    Ok(Some((rule, shift)))
 }
 
 fn move_weekday(weekday: Weekday, days: i64) -> Weekday {
