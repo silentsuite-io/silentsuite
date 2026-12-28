@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import type { Notebook } from '@/app/stores/use-notebook-store'
+import { haptic } from '@/app/lib/haptics'
 
 /** "Household", or "Household and 2 more": the first of the selection and how many follow. */
 export function summarizeNotebooks(t: ReturnType<typeof useTranslations<'Notes'>>, notebooks: Notebook[]): string {
@@ -34,6 +35,11 @@ export function NotebookFilterLabel({ notebooks, onClear }: {
 }) {
   const t = useTranslations('Notes')
   const names = notebooks.map((notebook) => notebook.name).join(', ')
+  // One tick for the first press of the cross only. Holding it, or a held
+  // Enter key repeating the click, must not buzz again and again; the guard
+  // re-arms only once the press is released.
+  const pressed = useRef(false)
+  const release = () => { pressed.current = false }
   return (
     <div
       role="group"
@@ -48,7 +54,17 @@ export function NotebookFilterLabel({ notebooks, onClear }: {
       <span className="sr-only">{names}</span>
       <button
         type="button"
-        onClick={onClear}
+        onClick={() => {
+          if (!pressed.current) {
+            pressed.current = true
+            haptic('selection')
+          }
+          onClear()
+        }}
+        onPointerUp={release}
+        onPointerLeave={release}
+        onKeyUp={release}
+        onBlur={release}
         aria-label={t('showAllNotebooks')}
         title={t('showAllNotebooks')}
         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-[rgb(var(--primary))]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
