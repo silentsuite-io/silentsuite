@@ -26,6 +26,21 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     // Keep postponements in memory only. Switching accounts or quitting cancels them.
     private readonly HashSet<DispatcherQueueTimer> snoozed = [];
 
+    public bool ReminderSound
+    {
+        get
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey($@"Software\{id}");
+            return entry?.GetValue("ReminderSound") is not 0;
+        }
+    }
+
+    public bool SetReminderSound(bool enabled) => Store(() =>
+    {
+        using var entry = Registry.CurrentUser.CreateSubKey($@"Software\{id}");
+        entry.SetValue("ReminderSound", enabled ? 1 : 0);
+    });
+
     public int SnoozeMinutes
     {
         get
@@ -43,6 +58,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
 
     private bool isLooking; // The core looks for reminders once it was asked.
     private bool isStopped;
+    private int generation;
     private Task<bool>? asking;
 
     // The user clicked on one.
@@ -148,6 +164,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     // Removes what is shown.
     public void Clear()
     {
+        generation++;
         foreach (var timer in snoozed) timer.Stop();
         snoozed.Clear();
         shown.Clear();
@@ -196,9 +213,10 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         isLooking = true;
         try
         {
+            var started = generation;
             foreach (var reminder in await core.TakeDueReminders(Dates.Zone))
             {
-                if (show && IsOn) Show(reminder);
+                if (show && IsOn && !isStopped && started == generation) Show(reminder);
             }
         }
         catch (CoreException)
@@ -225,7 +243,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         }
         // The ID can be longer than a tag, and says more than Windows has to know.
         var tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reminder.Id)));
-        var toast = new ToastNotification(Content(title, when)) { Tag = tag };
+        var toast = new ToastNotification(Content(title, when, ReminderSound)) { Tag = tag };
         toast.Activated += (_, e) =>
         {
             // The Dismiss button of Windows comes as a click, too.
@@ -263,13 +281,15 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
     }
 
     // With a button of its own it stays until the user dismisses it, and not for a few seconds only.
-    private static XmlDocument Content(string title, string text)
+    private static XmlDocument Content(string title, string text, bool sound = false)
     {
         var content = new XmlDocument();
+        var audio = sound ? "" : "<audio silent=\"true\"/>";
         content.LoadXml(
             $"""
             <toast scenario="reminder" launch="open">
               <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual>
+              {audio}
               <actions>
                 <action activationType="foreground" arguments="snooze" content="Snooze"/>
                 <action activationType="system" arguments="dismiss" content=""/>

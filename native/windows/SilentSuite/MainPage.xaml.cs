@@ -359,6 +359,8 @@ public sealed partial class MainPage : UserControl
         await sections[page].Open(id);
     });
 
+    internal bool ReminderSound => reminders.ReminderSound;
+    internal bool SetReminderSound(bool enabled) => reminders.SetReminderSound(enabled);
     internal int SnoozeMinutes => reminders.SnoozeMinutes;
     internal bool SetSnoozeMinutes(int minutes) => reminders.SetSnoozeMinutes(minutes);
 
