@@ -618,6 +618,93 @@ function Wait-TaskFolded {
     Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
 }
 
+function Start-TaskDraft([string] $Trigger) {
+    Open-Section 'Tasks'
+    Wait-Line 'Tax return' | Out-Null
+    # The demo core delivers the account change three seconds after creating this task.
+    Set-Text 'QuickTitle' $Trigger
+    Wait-For 'quick add ready' { (Find-Id 'AddButton').Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'AddButton')
+    Wait-For 'trigger saved' { (Get-Text 'QuickTitle') -eq '' } | Out-Null
+    Expand-TaskRow 'Tax return'
+    Set-Text 'RowDescription' 'Draft in progress'
+}
+
+Check 'a lock leaves just the expanded task draft accessible until discard' {
+    Start-TaskDraft 'locked later'
+    $locked = 'Connect to the internet to see your data.'
+    Wait-Name $locked | Out-Null
+    Assert ((Get-Text 'RowDescription') -eq 'Draft in progress') 'the draft stays visible'
+    Assert (-not (Find-Name 'Tasks' $types::List) -and -not (Get-Lines 'Send the offer') -and -not (Find-Id 'QuickTitle')) 'the list stays hidden'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Access is not confirmed yet. Try again later.' | Out-Null
+    Assert (-not (Find-Name 'Discard and reload')) 'access failure is not a revision conflict'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-TaskFolded
+    Wait-Name $locked | Out-Null
+    Assert (-not (Find-Name 'Tasks' $types::List)) 'discard cannot reveal the locked list'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Line 'Tax return' 'TitleBox'
+    Assert ((Get-Text 'NotesBox') -eq 'The papers are in the blue folder.') 'the locked edit was never written'
+    Send '{ESC}'
+    Wait-Closed
+}
+
+Check 'unlocking returns the same draft to the list' {
+    Start-TaskDraft 'locked later'
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the list is writable again' { (Find-Id 'NewButton').Current.IsEnabled } | Out-Null
+    Assert ((Get-Text 'RowDescription') -eq 'Draft in progress') 'unlock keeps the draft'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-TaskFolded
+    Open-Line 'Tax return' 'TitleBox'
+    Assert ((Get-Text 'NotesBox') -eq 'Draft in progress') 'saved after unlock'
+    Send '{ESC}'
+    Wait-Closed
+}
+
+Check 'a session ending before Save offers sign-in and keeps the expanded task draft' {
+    Start-TaskDraft 'ended later'
+    Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    $ended = 'Your session ended. Sign in to save.'
+    Wait-Name $ended | Out-Null
+    Assert (-not (Find-Name 'Discard and reload')) 'an ended session is not a revision conflict'
+    # The account banner has its own SignInButton. Use the editor's recovery action.
+    $action = [Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Sign in')
+    Invoke-Element (Wait-For 'sign-in action in the task editor' {
+        Search $action | Where-Object {
+            $_.Current.ControlType -eq $types::Button -and $_.Current.AutomationId -ne 'SignInButton'
+        } | Select-Object -First 1
+    })
+    (Wait-Id 'PasswordField').SetFocus()
+    Send 'synthetic{ENTER}'
+    Wait-For 'write access restored' { (Find-Id 'NewButton').Current.IsEnabled } | Out-Null
+    Assert (-not (Find-Name $ended)) 'the session warning cleared'
+    Assert ((Get-Text 'RowDescription') -eq 'Draft in progress') 'the draft survived sign-in'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-TaskFolded
+    Open-Line 'Tax return' 'TitleBox'
+    Assert ((Get-Text 'NotesBox') -eq 'Draft in progress') 'the same account saved the draft'
+    Send '{ESC}'
+    Wait-Closed
+}
+
+Check 'a clean expansion allows another task to be completed or deleted' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    Toggle-Element (Wait-Name 'Send the offer' $types::CheckBox)
+    Wait-TaskFolded
+    Wait-NoLine 'Send the offer'
+    Expand-TaskRow 'Tax return'
+    Invoke-Element (Wait-Name 'Delete task: Water the plants' $types::Button)
+    Invoke-Element (Wait-Name 'Delete task' $types::Button)
+    Wait-TaskFolded
+    Wait-NoLine 'Water the plants'
+}
+
 Check 'edit an expanded task and keep the other fields' {
     Open-Section 'Tasks'
     Set-Text 'SearchBox' 'Tax return'

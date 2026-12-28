@@ -43,7 +43,7 @@ public sealed partial class TaskExpansion : EditorForm
 
         priority = draft.Priority;
         RowPriority.IsEnabled = CanWrite;
-        MenuItem.EnableNavigation(Priorities, RowPriority);
+        SilentSuite.MenuItem.EnableNavigation(Priorities, RowPriority);
         ActualThemeChanged += (_, _) => ShowPriority();
         ShowPriority();
 
@@ -174,13 +174,25 @@ public sealed partial class TaskExpansion : EditorForm
         owner is not null && state is SessionState.SignedIn { Access: AccountAccess.ReadWrite } account
         && account.Username == owner.Username && account.ServerUrl == owner.ServerUrl && account.Hosted == owner.Hosted;
 
+    // Let ItemEditor offer sign-in or explain lost access without suggesting the draft be discarded.
+    private void RequireAccess(SessionState state)
+    {
+        if (state is SessionState.Ended) throw new CoreException.SessionEnded();
+        if (state is not SessionState.SignedIn account) throw new CoreException.NotSignedIn();
+        if (page.IsLocked || account.Access == AccountAccess.Unconfirmed) throw new CoreException.AccessUnconfirmed();
+        if (!CanWrite || !section.IsLoaded || !SameAccount(account)) throw new CoreException.ReadOnly();
+    }
+
     private async Task<bool> Writable()
     {
-        if (!CanWrite || !SameAccount(page.TaskAccount) || page.IsLocked || !section.IsLoaded) return false;
+        RequireAccess(await core.SessionState());
         var current = await core.TaskDetails(opened.TaskId);
-        if (!current.CanWrite || current.Revision != Revision || current.Draft.ListId != opened.Draft.ListId) return false;
-        return !await section.HasPendingChange(opened.TaskId) && SameAccount(await core.SessionState()) && SameAccount(page.TaskAccount)
-            && !page.IsLocked && section.CurrentVersion(Line, opened.Draft.ListId);
+        var pending = await section.HasPendingChange(opened.TaskId);
+        var matches = await section.CurrentVersion(Line, opened.Draft.ListId);
+        RequireAccess(await core.SessionState());
+        RequireAccess(page.TaskSession);
+        if (!current.CanWrite) throw new CoreException.ReadOnly();
+        return !pending && matches && current.Revision == Revision && current.Draft.ListId == opened.Draft.ListId;
     }
 
     internal override void Save(Button at, Action<Func<string?, Task<SaveResult>>> submit)
@@ -198,7 +210,7 @@ public sealed partial class TaskExpansion : EditorForm
     internal override async Task<StoredItem> ReadStored()
     {
         var stored = await core.TaskDetails(opened.TaskId);
-        if (await section.HasPendingChange(opened.TaskId) || !SameAccount(page.TaskAccount))
+        if (await section.HasPendingChange(opened.TaskId) || !SameAccount(page.TaskSession))
             stored = stored with { CanWrite = false };
         return new StoredItem(stored.Revision, stored.CanWrite && !Line.Waiting,
             () => new TaskForm(core, section.Collections, stored, stored.Draft));

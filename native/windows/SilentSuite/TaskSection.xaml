@@ -29,7 +29,7 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <Grid>
+    <Grid x:Name="TaskHeader">
       <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
           Style="{ThemeResource SubtitleTextBlockStyle}" Text="Tasks" />
       <Button x:Name="NewButton" Click="OnNew" AutomationProperties.Name="New task" IsEnabled="False"
@@ -43,7 +43,7 @@
         </StackPanel>
       </Button>
     </Grid>
-    <Grid Grid.Row="1" ColumnSpacing="8">
+    <Grid x:Name="QuickBar" Grid.Row="1" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
@@ -181,9 +181,17 @@
     <TextBlock x:Name="EmptyText" Grid.Row="3" HorizontalAlignment="Left" VerticalAlignment="Top" FontSize="16"
         Text="No tasks" Visibility="Collapsed" />
     <!-- Keep both preferences in the Tab order, even while their groups have no rows. -->
-    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8">
+    <StackPanel x:Name="GroupButtons" Grid.Row="4" Orientation="Horizontal" Spacing="8">
       <ToggleButton x:Name="CompletedButton" Click="OnCompleted" Content="Completed" />
       <ToggleButton x:Name="CancelledButton" Click="OnCompleted" Content="Cancelled" />
     </StackPanel>
+    <Grid x:Name="LockedPane" Grid.RowSpan="5" RowSpacing="12" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+      <TextBlock Text="Connect to the internet to see your data." TextWrapping="Wrap" />
+      <Border x:Name="LockedHost" Grid.Row="1" />
+    </Grid>
   </Grid>
 </local:Section>

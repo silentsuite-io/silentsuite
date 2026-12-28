@@ -93,12 +93,12 @@ public sealed partial class TaskSection : Section
             }
         });
         EmptyText.Text = string.IsNullOrWhiteSpace(search) ? "No tasks" : "No tasks match your search";
-        EmptyText.Visibility = VisibleIf(headings.Count == 0);
+        EmptyText.Visibility = VisibleIf(headings.Count == 0 && !Page.IsLocked);
     }
 
     internal override void OnEditorClosed()
     {
-        if (!Lines.Focus(List, lastOpened)) base.OnEditorClosed();
+        if (!Page.IsLocked && !Lines.Focus(List, lastOpened)) base.OnEditorClosed();
         lastOpened = null;
     }
 
@@ -128,11 +128,17 @@ public sealed partial class TaskSection : Section
         Page.Try(() => Expand(line));
     }
 
-    internal bool CurrentVersion(TaskLine line, string listId) =>
-        IsLoaded && lastOpened == line.Id && InlineEditor is not null && !IsChanging(line.Id, line.Revision)
-        && Collections.Any(list => list.Id == listId && list.CanWrite && list.IsShown)
-        && tasks?.Any(task => task.Id == line.Id && task.Revision == line.Revision && task.ListId == listId
-            && task.CanWrite && !task.Waiting) == true;
+    internal async Task<bool> CurrentVersion(TaskLine line, string listId)
+    {
+        var snapshot = tasks?.FirstOrDefault(task => task.Id == line.Id);
+        // A late search or an old access state can leave a stale list after the account is writable again.
+        if (snapshot is null or { CanWrite: false })
+            snapshot = (await Core.Tasks("", Dates.Today.ToCivil(), Dates.Zone)).FirstOrDefault(task => task.Id == line.Id);
+        if (lastOpened != line.Id || InlineEditor is null || IsChanging(line.Id, line.Revision)) return false;
+        if (snapshot is { CanWrite: false } || !Collections.Any(list => list.Id == listId && list.CanWrite && list.IsShown))
+            throw new CoreException.ReadOnly();
+        return snapshot is not null && snapshot.Revision == line.Revision && snapshot.ListId == listId && !snapshot.Waiting;
+    }
 
     // A refused or conflicting draft can still be in the queue after its optimistic row is gone.
     internal async Task<bool> HasPendingChange(string id) => (await Core.WaitingChanges()).Any(change =>
@@ -142,11 +148,11 @@ public sealed partial class TaskSection : Section
     {
         if (Page.IsEditing || Page.IsLocked || IsChanging(line.Id, line.Revision)) return;
         var request = ++latestOpen;
-        var owner = Page.TaskAccount;
+        var owner = Page.TaskSession;
         var details = await Core.TaskDetails(line.Id);
         if (details.CanWrite && !line.Waiting && await HasPendingChange(line.Id))
             details = details with { CanWrite = false };
-        if (!IsLoaded || Page.IsEditing || Page.IsLocked || request != latestOpen || owner != Page.TaskAccount
+        if (!IsLoaded || Page.IsEditing || Page.IsLocked || request != latestOpen || owner != Page.TaskSession
             || IsChanging(line.Id, line.Revision) || !List.Items.Contains(line)) return;
         if (details.TaskId != line.Id || details.Revision != line.Revision)
         {
@@ -154,7 +160,7 @@ public sealed partial class TaskSection : Section
             await LoadItems();
             return;
         }
-        Page.Edit(new TaskExpansion(Core, this, Page, owner, line, details));
+        Page.Edit(new TaskExpansion(Core, this, Page, owner as SessionState.SignedIn, line, details));
     }
 
     internal void Host(TaskLine line, ItemEditor editor)
@@ -184,8 +190,31 @@ public sealed partial class TaskSection : Section
             || host == rowHost) return;
         if (rowHost is not null) rowHost.Child = null;
         rowHost = host;
-        host.Child = InlineEditor;
+        if (!Page.IsLocked) host.Child = InlineEditor;
     }
+
+    // Keep only the open editor reachable. The frozen list may still hold other tasks from before the lock.
+    internal void ShowLock(bool locked)
+    {
+        if (locked == (LockedPane.Visibility == Visibility.Visible)) return;
+        if (!locked) LockedHost.Child = null;
+        TaskHeader.Visibility = QuickBar.Visibility = SearchBox.Visibility = List.Visibility =
+            GroupButtons.Visibility = VisibleIf(!locked);
+        EmptyText.Visibility = VisibleIf(!locked && headings.Count == 0);
+        LockedPane.Visibility = VisibleIf(locked);
+        if (locked)
+        {
+            if (rowHost is not null) rowHost.Child = null;
+            LockedHost.Child = InlineEditor;
+        }
+        else
+        {
+            if (rowHost is not null && rowHost.Child is null) rowHost.Child = InlineEditor;
+            if (InlineEditor is not null) ScrollToRow();
+        }
+    }
+
+    private void ScrollToRow() => List.ScrollIntoView(List.Items.OfType<TaskLine>().First(line => line.Expanded));
 
     internal bool LeaveRow()
     {
@@ -193,7 +222,7 @@ public sealed partial class TaskSection : Section
         if (InlineEditor.IsSaving || InlineEditor.HasUnsavedText)
         {
             Page.Tell(DraftWarning);
-            List.ScrollIntoView(List.Items.OfType<TaskLine>().First(line => line.Expanded));
+            if (!Page.IsLocked) ScrollToRow();
             return false;
         }
         Page.CloseEditor();
@@ -202,6 +231,7 @@ public sealed partial class TaskSection : Section
 
     internal void CloseRow()
     {
+        LockedHost.Child = null;
         if (rowHost is not null) rowHost.Child = null;
         rowHost = null;
         InlineEditor = null;
@@ -333,7 +363,8 @@ public sealed partial class TaskSection : Section
 
     private async void Delete(TaskLine line)
     {
-        if (!line.CanDelete || Page.IsEditing || IsChanging(line.Id, line.Revision)) return;
+        if (!line.CanDelete || !LeaveRow() || Page.IsEditing || Page.IsLocked || !List.Items.Contains(line)
+            || IsChanging(line.Id, line.Revision)) return;
         if (!await Messages.Confirm(XamlRoot, "Delete task?", line.Title, "Delete task")) return;
         if (!IsLoaded || Page.IsEditing || Page.IsLocked || !List.Items.Contains(line)) return;
         await SaveOnce(line.Id, line.Revision, line.Title, () => Core.DeleteTask(line.Id, line.Revision, null));
@@ -360,7 +391,7 @@ public sealed partial class TaskSection : Section
     }
 
     private Task<bool> SetDone(TaskLine line, bool isDone) =>
-        !line.CanToggle || Page.IsEditing || Page.IsLocked ? Task.FromResult(false)
+        !line.CanToggle || !LeaveRow() || Page.IsEditing || Page.IsLocked || !List.Items.Contains(line) ? Task.FromResult(false)
             : SaveOnce(line.Id, line.Revision, line.Title, () => Core.SetTaskDone(line.Id, line.Revision, isDone));
 
     private void OnSearch(object sender, TextChangedEventArgs e) => Page.Try(LoadItems);

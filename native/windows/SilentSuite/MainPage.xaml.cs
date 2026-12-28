@@ -131,7 +131,7 @@ public sealed partial class MainPage : UserControl
 
     private NoteSection Notes => (NoteSection)sections[Place.Notes];
     private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
-    internal SessionState.SignedIn? TaskAccount => session as SessionState.SignedIn;
+    internal SessionState TaskSession => session;
     private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
     internal bool IsEditing => Editor is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
@@ -210,7 +210,8 @@ public sealed partial class MainPage : UserControl
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
         // The lists are empty then, and an empty calendar would look like lost data.
-        var hideSection = isLocked && Current is not null && Notes.InlineEditor is null;
+        Tasks.ShowLock(isLocked);
+        var hideSection = isLocked && Current is not null && Notes.InlineEditor is null && Tasks.InlineEditor is null;
         LockedText.Visibility = VisibleIf(hideSection);
         SectionArea.Visibility = VisibleIf(!hideSection);
     }
@@ -285,6 +286,7 @@ public sealed partial class MainPage : UserControl
         {
             Tasks.CloseRow();
             if (Problem.Message == TaskSection.DraftWarning) Problem.IsOpen = false;
+            ShowAccount();
         }
         if (Notes.InlineEditor is not null)
         {
