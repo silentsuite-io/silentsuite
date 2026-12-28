@@ -245,6 +245,7 @@ fn entry(unit: &[Component], task: bool, zones: &Zones, remaining: usize) -> Opt
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| fallback.to_owned());
     Some(Entry {
+        csv_hash: None,
         key: key(main).unwrap_or_default(),
         title,
         content,

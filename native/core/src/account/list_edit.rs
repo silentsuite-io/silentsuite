@@ -189,7 +189,7 @@ impl Open {
 
     // The local view can omit unreadable items. Check every live server item and use
     // the root token so even a write during this scan stops the deletion.
-    fn checked_contents(&self, manager: &ItemManager, known: &Synced) -> Attempt<bool> {
+    pub(super) fn checked_contents(&self, manager: &ItemManager, known: &Synced) -> Attempt<bool> {
         let mut token: Option<String> = None;
         let mut unseen: HashSet<_> = known.items.keys().map(String::as_str).collect();
         for _ in 0..MOST_COLLECTION_PAGES {

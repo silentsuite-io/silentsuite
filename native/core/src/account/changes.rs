@@ -7,6 +7,7 @@
 use super::*;
 use crate::queue::{read_name, ItemChange, Record, Version};
 
+mod clearing;
 mod importing;
 mod items;
 
