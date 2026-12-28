@@ -163,7 +163,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 227, f"expected 227 Android resource XML files, found {len(files)}"
+    assert len(files) == 228, f"expected 228 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.

@@ -312,6 +312,8 @@ class SettingsRuntimeTest {
         val currentAccount = manager.getAccountsByType(account.type).single { it == account }
         assertEquals(oldGeneration, manager.getUserData(currentAccount, AccountSettings.KEY_CREATION_ID))
         val directIntent = AppSettingsActivity.newIntent(context, currentAccount, oldGeneration, SettingsCategory.SYNC)
+        val certificateIntent = ClientCertificateActivity.newIntent(context, currentAccount, oldGeneration)
+        assertEquals(setOf("account", "creationId"), certificateIntent.extras?.keySet())
         val notificationIntent = SyncNotification.settingsIntent(context, Bundle().apply {
             putParcelable(Constants.KEY_ACCOUNT, currentAccount)
             putString(AppSettingsActivity.EXTRA_CREATION_ID, oldGeneration)
@@ -322,6 +324,34 @@ class SettingsRuntimeTest {
         )
 
         try {
+            val server = URI("https://certificate.example.invalid:8443/")
+            AccountSettings.setUserData(manager, currentAccount, server, currentAccount.name)
+            val original = ExactAccountIdentity(currentAccount.type, currentAccount.name, oldGeneration)
+            val selection = checkNotNull(ClientCertificateSelection.read(context, original))
+            val settings = AccountSettings(context, currentAccount)
+            settings.uri = URI("https://certificate.example.invalid:9443/")
+            assertFalse(selection.current(context))
+            for (excluded in listOf("http://certificate.example.invalid/", "https://server.silentsuite.io/",
+                "https://user@certificate.example.invalid/")) {
+                settings.uri = URI(excluded)
+                assertNull(ClientCertificateSelection.read(context, original))
+            }
+            settings.uri = server
+            assertTrue(selection.current(context))
+
+            // A certificate alert posted by an older app still targets Advanced.
+            val advanced = AppSettingsActivity.newIntent(context, currentAccount, oldGeneration, SettingsCategory.ADVANCED)
+            ActivityScenario.launch<AppSettingsActivity>(advanced).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.supportFragmentManager.executePendingTransactions()
+                    val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
+                        as AppSettingsActivity.CategoryFragment
+                    val entry = checkNotNull(fragment.findPreference<Preference>("client_certificate"))
+                    assertTrue(entry.isVisible)
+                    assertTrue(entry.summary == selection.summary(activity))
+                }
+            }
+
             removeAccountAndWait(manager, account)
             check(manager.addAccountExplicitly(account, null, Bundle().apply {
                 putString(AccountSettings.KEY_CREATION_ID, "settings-new")
@@ -332,6 +362,19 @@ class SettingsRuntimeTest {
             while (manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID) == null &&
                 SystemClock.uptimeMillis() < deadline) SystemClock.sleep(25)
             assertEquals("settings-new", manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
+
+            // The replacement is eligible and active. Neither an old nor an incomplete alert may select it.
+            AccountSettings.setUserData(manager, replacement, server, replacement.name)
+            assertFalse(selection.current(context))
+            check(ActiveAccountManager.setActiveAccount(context, replacement))
+            val current = ExactAccountIdentity(replacement.type, replacement.name, "settings-new")
+            assertNotNull(ClientCertificateSelection.read(context, current))
+            for (route in listOf(certificateIntent, ClientCertificateActivity.newIntent(context, replacement, null))) {
+                ActivityScenario.launch<ClientCertificateActivity>(route).use { scenario ->
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                    assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+                }
+            }
 
             listOf(directIntent, notificationIntent, legacyIntent).forEach { staleIntent ->
                 ActivityScenario.launch<AppSettingsActivity>(Intent(staleIntent)).use { scenario ->

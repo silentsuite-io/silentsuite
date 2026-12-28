@@ -6,17 +6,20 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.HostedPlan
 import io.silentsuite.sync.ui.setup.ConnectivityPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.setup.SharedSessionRows
 
 internal object WebHome {
     @Volatile
@@ -33,8 +36,20 @@ internal object WebHome {
             field = value
         }
 
-    /** Why we opened [WebRecoveryActivity]. SIGN_IN also offers account actions while offline. */
-    enum class RecoveryReason { BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN }
+    @Volatile
+    internal var webPasswordSignInForTesting: Boolean? = null
+        set(value) {
+            check(BuildConfig.DEBUG)
+            field = value
+        }
+
+    /**
+     * Why we opened [WebRecoveryActivity]. SIGN_IN also offers account actions while offline.
+     * WEB_SIGN_IN_UNSUPPORTED: the page cannot derive a password on this 32-bit device.
+     */
+    enum class RecoveryReason {
+        BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN, WEB_SIGN_IN_UNSUPPORTED
+    }
 
     fun choice(context: Context, row: ExactAccountIdentity): Boolean? =
         runCatching { AccountSettings.webHomeChoice(AccountManager.get(context), account(row), row.creationId) }.getOrNull()
@@ -87,6 +102,30 @@ internal object WebHome {
     fun recoveryReason(context: Context, row: ExactAccountIdentity): RecoveryReason? =
         if (optedIn(context, row)) capabilityFailure(context, row) else null
 
+    /** The exact row still exists and finished setup. Recovery needs no web profile or consent beyond this. */
+    fun finished(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+        App.postLoginBootstrapSucceeded && WebCalendar.get().current(row) &&
+            AccountSettings.setupState(AccountManager.get(context), account(row), PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.COMPLETE
+    }.getOrDefault(false)
+
+    /**
+     * Like [recoveryReason], also for a finished row that never chose web home or lives on another server:
+     * what sends it to recovery once no native overview is left to fall back to.
+     */
+    fun deviceFailure(context: Context, row: ExactAccountIdentity): RecoveryReason? =
+        if (!finished(context, row)) null
+        else capabilityFailure(context, row) ?: RecoveryReason.WEB_SIGN_IN_UNSUPPORTED.takeIf { needsUnsupportedWebSignIn(context, row) }
+
+    /** A hosted row whose web copy would first need the password, on a device whose page cannot derive it. */
+    private fun needsUnsupportedWebSignIn(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+        if (webPasswordSignInForTesting ?: Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) return@runCatching false
+        val manager = AccountManager.get(context)
+        HostedPlan.hosted(manager.getUserData(account(row), AccountSettings.KEY_URI)) &&
+            !SharedSessionRows.isShared(manager.getUserData(account(row), AccountSettings.KEY_SESSION_SHARED)) &&
+            WebCalendar.get().canOpenInBuild() && WebCalendar.get().reminderProfile(row) == null
+    }.getOrDefault(false)
+
     /** The device problem, if any, regardless of the row's choice. */
     fun capabilityFailure(context: Context, row: ExactAccountIdentity): RecoveryReason? =
         when (runCatching { WebCalendar.get().availability(row) }.getOrDefault(WebCalendar.Availability.UNAVAILABLE)) {
@@ -115,6 +154,14 @@ internal object WebHome {
                 PostLoginSetupState.ACCOUNT_CREATED &&
             choice(context, row) == true && !SystemSyncPolicy(context).hasManagedModes(account(row))
     }.getOrNull()
+
+    /** Earlier web data of this row that must be reviewed before a new home can start, or null. */
+    fun keptOffer(row: ExactAccountIdentity): WebCalendarOffer? {
+        val calendar = WebCalendar.get()
+        return calendar.records().orEmpty().filter { it.state == WebCalendarProfileState.KEPT }
+            .sortedByDescending { it.owner == row }.map { it.offer() }
+            .firstOrNull { calendar.canReviewKept(row, it) }
+    }
 
     /** Whether the bundled setup page can run for this row now. */
     fun canOpenSetup(row: ExactAccountIdentity): Boolean = runCatching {

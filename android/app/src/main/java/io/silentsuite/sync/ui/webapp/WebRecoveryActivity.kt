@@ -30,17 +30,20 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.ClientCertificateActivity
+import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.DiagnosticsPreview
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.UnsyncedNotesStores
-import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.ui.account.AccountDashboardInput
 import io.silentsuite.sync.ui.account.presentAccountDashboard
 import io.silentsuite.sync.ui.dashboardStatusLabel
 import io.silentsuite.sync.ui.setup.LoginActivity
+import io.silentsuite.sync.ui.setup.SignInAgain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -48,10 +51,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Also offers account actions from the first sign-in page before the settings bridge is available.
- * Shown instead of web home when a row that chose it cannot open it on this device: the
- * bundle is unreadable, the WebView is missing or too old, its renderer died, or the start
- * page failed. It needs no WebView and deletes nothing: web storage, the offline copy, queued
- * edits and pending Notes stay where they are until the web app opens again.
+ * Shown instead of web home when this device cannot open it for a finished row: the bundle is
+ * unreadable, the WebView is missing or too old, its renderer died, or the start page failed.
+ * The row needs no web profile and no earlier choice of web home. It needs no WebView and deletes
+ * nothing: web storage, the offline copy, queued edits and pending Notes stay where they are until
+ * the web app opens again. No action leads to the old Android overview or settings.
  *
  * Resuming only rechecks. Only Try again reopens this row's home, once per tap. Selecting
  * another account goes through its own setup, recovery and home routing.
@@ -64,6 +68,7 @@ class WebRecoveryActivity : BaseActivity() {
     private var syncLoad: Job? = null
     private var accountPicker: AlertDialog? = null
     private val diagnostics = DiagnosticsPreview(this, ::canRetry)
+    private val signInAgain = SignInAgain()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +86,12 @@ class WebRecoveryActivity : BaseActivity() {
                 return@setOnClickListener
             }
             retry.isEnabled = false
-            if (WebHome.open(this, row)) {
+            val opened = if (WebHome.optedIn(this, row)) WebHome.open(this, row)
+            // Without an earlier choice of web home, the launcher's own routing offers it.
+            else (WebHome.deviceFailure(this, row) == null).also {
+                if (it) startActivity(HomeActivity.newIntent(this, row))
+            }
+            if (opened) {
                 finish()
             } else {
                 // Nothing was launched, so the next tap is still a single attempt.
@@ -136,25 +146,20 @@ class WebRecoveryActivity : BaseActivity() {
             button.isEnabled = false
             startActivity(Intent(this, LoginActivity::class.java))
         }
-        findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener {
-            if (!canRetry()) return@setOnClickListener
-            // The profile ledger is available even when Android cannot create a WebView.
-            val profile = WebCalendar.get().reminderProfile(row) ?: return@setOnClickListener
-            val target = DeviceSignOut.Marker(row, profile.name, profile.generation)
-            DeviceSignOut.dropReview(row)
-            startActivity(DeviceSignOutActivity.newIntent(this, target, reason))
-            finish()
+        findViewById<View>(R.id.web_recovery_sign_in).setOnClickListener {
+            // Keeps the row, its profile and every unsent change; a shared session explains its own way back.
+            if (canRetry()) signInAgain.show(this, row, allowed = ::canRetry)
         }
-        // Web home can be switched off only in the web app's own Settings, which cannot load here.
-        // While the native overview exists, offer it; remove this with the legacy screens.
-        findViewById<View>(R.id.web_recovery_native).setOnClickListener {
-            if (!canRetry()) return@setOnClickListener
-            // Opening Sync overview from sign-in must never change the chosen home.
-            if (reason == WebHome.RecoveryReason.SIGN_IN || WebHome.setChoice(this, row, enabled = false)) {
-                startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
-                finish()
-            }
+        findViewById<View>(R.id.web_recovery_certificate).setOnClickListener {
+            if (canRetry()) startActivity(ClientCertificateActivity.newIntent(this, Account(row.name, row.type), row.creationId))
         }
+        findViewById<View>(R.id.web_recovery_data).setOnClickListener {
+            if (!canRetry()) return@setOnClickListener
+            val offer = WebHome.keptOffer(row)
+            if (offer == null) it.visibility = View.GONE
+            else startActivity(HomeActivity.newKeptDataIntent(this, row, offer))
+        }
+        findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener { signOut() }
         lifecycleScope.launch {
             // Web edits waiting in the WebView's storage cannot be read without it; they are kept, not counted.
             val unsent = withContext(Dispatchers.IO) {
@@ -162,6 +167,19 @@ class WebRecoveryActivity : BaseActivity() {
             }
             findViewById<View>(R.id.web_recovery_unsent).visibility = if (unsent) View.VISIBLE else View.GONE
         }
+    }
+
+    private fun signOut() {
+        if (!canRetry()) return
+        // The profile ledger is available even when Android cannot create a WebView.
+        val target = DeviceSignOut.target(row)
+        if (target == null) {
+            Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        DeviceSignOut.dropReview(row)
+        startActivity(DeviceSignOutActivity.newIntent(this, target, reason))
+        finish()
     }
 
     override fun onStop() {
@@ -172,6 +190,7 @@ class WebRecoveryActivity : BaseActivity() {
 
     override fun onDestroy() {
         diagnostics.dismiss()
+        signInAgain.dismiss()
         super.onDestroy()
     }
 
@@ -197,6 +216,8 @@ class WebRecoveryActivity : BaseActivity() {
         syncLoad?.cancel()
         val permissions = findViewById<View>(R.id.web_recovery_permissions)
         permissions.visibility = View.GONE
+        val signIn = findViewById<View>(R.id.web_recovery_sign_in)
+        signIn.visibility = View.GONE
         val summary = findViewById<TextView>(R.id.web_recovery_summary)
         summary.setText(R.string.dashboard_status_checking)
         syncLoad = lifecycleScope.launch {
@@ -206,24 +227,29 @@ class WebRecoveryActivity : BaseActivity() {
                 // A permission grant may have completed an existing activation while we were away.
                 if (resume) policy.resumePendingActivations(account, row.creationId)
                 val snapshot = policy.read(account, row.creationId) ?: return@withContext null
-                if (!snapshot.readable) return@withContext null
-                val lines = runCatching { syncSummary(account, policy, snapshot) }.getOrNull()
-                lines to snapshot
+                if (!snapshot.readable) return@withContext null to snapshot
+                val status = runCatching { syncSummary(account, policy, snapshot) }.getOrNull()
+                status to snapshot
             }
             if (!canRetry()) return@launch
-            summary.text = result?.first ?: getString(R.string.settings_sync_summary_not_available)
+            summary.text = result?.first?.text ?: getString(R.string.settings_sync_summary_not_available)
+            signIn.visibility = if (result?.first?.refused == true) View.VISIBLE else View.GONE
             schedule.render(result?.second)
             permissions.visibility = if (result?.second?.needsPermissions() == true) View.VISIBLE else View.GONE
         }
     }
 
-    private fun syncSummary(account: Account, policy: SystemSyncPolicy, snapshot: SystemSyncPolicy.Snapshot): String {
+    /** [refused]: the server no longer accepts this account's Android session. */
+    private class SyncStatusText(val text: String, val refused: Boolean)
+
+    private fun syncSummary(account: Account, policy: SystemSyncPolicy, snapshot: SystemSyncPolicy.Snapshot): SyncStatusText {
+        var refused = false
         val schedules = policy.schedules(account, row.creationId)
         val master = ContentResolver.getMasterSyncAutomatically()
         // Read the captured generation without binding the dashboard's collection service.
         val store = SyncStatusStore(applicationContext)
         val identity = store.identity(account, row.creationId)
-        return SystemSyncPolicy.Type.entries.joinToString("\n") { type ->
+        val lines = SystemSyncPolicy.Type.entries.joinToString("\n") { type ->
             val state = snapshot.types.getValue(type)
             val title = when (type) {
                 SystemSyncPolicy.Type.CALENDAR -> R.string.post_login_integration_calendar
@@ -246,7 +272,9 @@ class WebRecoveryActivity : BaseActivity() {
                         permissionReady = true, providerReady = true, collectionsAvailable = true,
                         schedule = schedules[type] ?: SyncSchedule.MISSING, status = status, now = System.currentTimeMillis(),
                     ))
-                    dashboardStatusLabel(presentAccountDashboard(model, null).label)
+                    val presentation = presentAccountDashboard(model, null)
+                    if (presentation.action == AccountDashboardAction.OPEN_ACCOUNT_SETTINGS) refused = true
+                    dashboardStatusLabel(presentation.label)
                 }.getOrDefault(R.string.dashboard_status_storage)
             }
             // This screen refreshes on resume. An absolute time stays accurate while it remains open.
@@ -256,6 +284,7 @@ class WebRecoveryActivity : BaseActivity() {
             }
             listOfNotNull(getString(title), getString(label), last).joinToString(" · ")
         }
+        return SyncStatusText(lines, refused)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -269,8 +298,9 @@ class WebRecoveryActivity : BaseActivity() {
         val marker = DeviceSignOut.readMarker(this)
         when {
             marker?.row == row -> startActivity(DeviceSignOutActivity.newIntent(this, marker, reason))
-            WebHome.optedIn(this, row) -> return true
-            else -> startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+            WebHome.finished(this, row) -> return true
+            // Removed, replaced or back in setup: the launcher's routing never picks another account for it.
+            else -> startActivity(HomeActivity.newIntent(this, row))
         }
         finish()
         return false
@@ -279,7 +309,7 @@ class WebRecoveryActivity : BaseActivity() {
     private fun revalidate() {
         if (!canRetry()) return
         // A device check that passes keeps the reason a running web view reported.
-        WebHome.capabilityFailure(this, row)?.let { reason = it }
+        WebHome.deviceFailure(this, row)?.let { reason = it }
         val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
         findViewById<TextView>(R.id.web_recovery_message).text =
             if (signingIn) row.name else getString(R.string.web_recovery_failed)
@@ -287,10 +317,14 @@ class WebRecoveryActivity : BaseActivity() {
             text = row.name
             visibility = if (signingIn) View.GONE else View.VISIBLE
         }
-        findViewById<View>(R.id.web_recovery_retained).visibility = if (signingIn) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.web_recovery_retained).visibility =
+            if (signingIn || WebCalendar.get().ownProfile(row) == null) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.web_recovery_data).visibility = if (WebHome.keptOffer(row) == null) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.web_recovery_certificate).visibility =
+            if (ClientCertificateSelection.read(this, row) == null) View.GONE else View.VISIBLE
+        // On this device another attempt cannot succeed; every other action still works.
+        retry.visibility = if (reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) View.GONE else View.VISIBLE
         retry.setText(if (signingIn) R.string.account_choice_sign_in else R.string.retry)
-        findViewById<MaterialButton>(R.id.web_recovery_native).setText(
-            if (signingIn) R.string.post_login_open_sync_overview else R.string.web_home_keep_android)
         val webView = reason == WebHome.RecoveryReason.WEBVIEW_MISSING || reason == WebHome.RecoveryReason.WEBVIEW_OUTDATED
         findViewById<TextView>(R.id.web_recovery_detail).apply {
             visibility = if (webView) View.VISIBLE else View.GONE

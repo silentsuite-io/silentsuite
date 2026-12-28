@@ -90,6 +90,29 @@
             android:gravity="center" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_sign_in"
+            style="@style/Widget.AppTheme.Material3.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/sign_in_again"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_certificate"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_settings_client_certificate"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_modes"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_permissions"
             style="@style/Widget.AppTheme.Material3.Button.Text"
             android:layout_width="wrap_content"
@@ -137,6 +160,14 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_data"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/web_calendar_data_title"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_report"
             style="@style/Widget.AppTheme.Material3.Button.Text"
             android:layout_width="wrap_content"
@@ -163,13 +194,5 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/navigation_drawer_logout" />
-
-        <!-- Remove together with the native overview. -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/web_recovery_native"
-            style="@style/Widget.AppTheme.Material3.Button.Text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/web_home_keep_android" />
     </LinearLayout>
 </ScrollView>

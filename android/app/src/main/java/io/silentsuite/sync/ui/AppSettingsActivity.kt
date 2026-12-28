@@ -17,7 +17,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.CalendarContract
-import android.security.KeyChain
 import android.view.View
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
@@ -40,7 +39,6 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
-import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.InvalidAccountException
 import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
@@ -68,8 +66,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** An address book offered by Settings → Recover deleted contacts; identifiers and name only. */
 internal data class RecoveryAddressBook(val uid: String, val name: String)
@@ -1070,73 +1066,23 @@ class AppSettingsActivity : BaseActivity() {
             }
         }
 
-        /**
-         * The certificate origin of the selected account: its exact self-hosted HTTPS server, or null for a missing or
-         * replaced account, the hosted service, plain HTTP and URLs with credentials.
-         */
-        private fun clientCertificateOrigin(): HttpUrl? {
-            val url = accountSettings()?.uri?.toString() ?: return null
-            if (HostedPlan.hosted(url)) return null
-            return url.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin)
-        }
-
         private fun renderClientCertificate() {
             val preference = findPreference<Preference>("client_certificate") ?: return
-            val origin = clientCertificateOrigin()
-            preference.isVisible = origin != null
-            if (origin == null) return
-            // One selection per origin, shared by every account on it, as the sign-in screen stores it.
-            val alias = EtebaseClientCertificates.alias(requireContext(), origin)
-            val server = "${origin.host}:${origin.port}"
-            preference.summary = if (alias == null) getString(R.string.app_settings_client_certificate_none, server)
-                else getString(R.string.app_settings_client_certificate_selected, alias, server)
+            val account = exactSelectedAccount()
+            val generation = host.selectedCreationId
+            val selection = if (account != null && generation != null)
+                ClientCertificateSelection.read(requireContext(), ExactAccountIdentity(account.type, account.name, generation))
+            else null
+            preference.isVisible = selection != null
+            preference.summary = selection?.summary(requireContext())
         }
 
         private fun setupClientCertificate() {
             requirePreference<Preference>("client_certificate").setOnPreferenceClickListener {
-                val account = exactSelectedAccount()
-                val creationId = host.selectedCreationId
-                val origin = clientCertificateOrigin()
-                if (account == null || creationId == null || origin == null) {
-                    renderClientCertificate()
-                    return@setOnPreferenceClickListener true
-                }
-                val previous = EtebaseClientCertificates.alias(requireContext(), origin)
-                if (previous == null) chooseClientCertificate(account, creationId, origin, null)
-                else MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.app_settings_client_certificate)
-                    .setItems(arrayOf(getString(R.string.login_choose_client_certificate),
-                        getString(R.string.login_clear_client_certificate))) { _, which ->
-                        if (which == 0) chooseClientCertificate(account, creationId, origin, previous)
-                        else applyClientCertificate(account, creationId, origin, previous, null)
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                val account = exactSelectedAccount() ?: return@setOnPreferenceClickListener false
+                startActivity(ClientCertificateActivity.newIntent(requireContext(), account, host.selectedCreationId))
                 true
             }
-            renderClientCertificate()
-        }
-
-        private fun chooseClientCertificate(account: Account, creationId: String, origin: HttpUrl, previous: String?) {
-            val activity = requireActivity()
-            KeyChain.choosePrivateKeyAlias(activity, { alias ->
-                // Cancel leaves the selection as it is.
-                if (alias != null)
-                    activity.runOnUiThread { applyClientCertificate(account, creationId, origin, previous, alias) }
-            }, null, null, origin.host, origin.port, previous)
-        }
-
-        /**
-         * Stores [alias] (null removes it) only if this screen still shows the same account generation and server
-         * and nobody changed the selection meanwhile. Never deletes a key from the system or touches a session.
-         */
-        private fun applyClientCertificate(account: Account, creationId: String, origin: HttpUrl, previous: String?,
-            alias: String?) {
-            if (!isAdded) return
-            val context = requireContext()
-            if (host.selectedAccount == account && host.selectedCreationId == creationId &&
-                clientCertificateOrigin() == origin && EtebaseClientCertificates.alias(context, origin) == previous)
-                mutateExactAccount { EtebaseClientCertificates.setAlias(context, origin, alias) }
             renderClientCertificate()
         }
 

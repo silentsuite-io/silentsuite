@@ -692,6 +692,7 @@
     <string name="web_recovery_sync_requested">Synchronisierung für aktive Android-Dienste angefordert. Öffne die Web-App, um ihre Änderungen zu synchronisieren.</string>
     <string name="web_recovery_sync_failed">Android-Synchronisierung konnte nicht starten. Prüfe deine Synchronisierungseinstellungen.</string>
     <string name="web_recovery_report_failed">Debug-Informationen konnten nicht geladen werden. Versuche es erneut.</string>
+    <string name="web_recovery_sync_more">Mehr mit Android synchronisieren</string>
     <string name="web_recovery_unsent">Nicht gesendete Änderungen bleiben auf diesem Gerät.</string>
     <string name="web_calendar_needs_hosted_account">Diese Ansichten sind nur mit einem gehosteten SilentSuite-Konto verfügbar.</string>
     <string name="web_calendar_offer_changed">Diese Auswahl ist veraltet. Öffne die Einstellungen, um die aktuellen Optionen zu sehen.</string>

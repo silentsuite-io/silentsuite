@@ -278,6 +278,12 @@
             android:theme="@style/AppTheme.Material3" />
 
         <activity
+            android:name=".ui.ClientCertificateActivity"
+            android:exported="false"
+            android:label="@string/app_settings_client_certificate"
+            android:theme="@style/AppTheme.Material3" />
+
+        <activity
             android:name=".ui.AppSettingsActivity"
             android:exported="false"
             android:label="@string/app_settings"

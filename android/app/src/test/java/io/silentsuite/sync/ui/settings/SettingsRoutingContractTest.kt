@@ -77,6 +77,12 @@ class SettingsRoutingContractTest {
         val recovery = File(sourceRoot, "ui/webapp/WebRecoveryActivity.kt").readText()
         assertTrue(recovery.contains("DiagnosticsPreview(this, ::canRetry)"))
         assertTrue(recovery.contains("putString(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)"))
+        for (name in listOf("ui/webapp/WebRecoveryActivity.kt", "ui/webapp/RecoverySchedule.kt",
+            "ui/webapp/DeviceSignOutActivity.kt", "ui/ClientCertificateActivity.kt")) {
+            val screen = File(sourceRoot, name).readText()
+            assertFalse("$name must not lead to the old overview", screen.contains(".account.AccountActivity"))
+            assertFalse("$name must not lead to the old settings", screen.contains("AppSettingsActivity"))
+        }
         val preview = File(sourceRoot, "ui/DiagnosticsPreview.kt").readText()
         assertTrue(preview.contains("DebugInfoActivity.ReportBuilder("))
         assertTrue(preview.contains("host.lifecycle.withResumed"))

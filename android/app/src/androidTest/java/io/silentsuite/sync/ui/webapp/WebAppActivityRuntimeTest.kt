@@ -297,15 +297,7 @@ class WebAppActivityRuntimeTest {
             onMain { assertEquals(View.GONE, options.findViewById<View>(R.id.web_recovery_retained).visibility) }
             onMain {
                 assertEquals(home.taskId, options.taskId)
-                assertTrue(options.findViewById<View>(R.id.web_recovery_native).performClick())
-            }
-            val dashboard = awaitNativeDashboard(account)
-            onMain {
-                assertEquals(home.taskId, dashboard.taskId)
-                val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
-                assertTrue(menu.findItem(R.id.nav_about).isVisible)
-                assertTrue(menu.findItem(R.id.nav_invitations).isVisible)
-                dashboard.onBackPressedDispatcher.onBackPressed()
+                options.onBackPressedDispatcher.onBackPressed()
             }
             await("Back returns to the same web home") {
                 onMain {
@@ -694,7 +686,7 @@ class WebAppActivityRuntimeTest {
                         }
                         val theme = if (night) "dark" else "light"
                         capture.accept("parity-recovery-$theme")
-                        onView(withId(R.id.web_recovery_native))
+                        onView(withId(R.id.web_recovery_sign_out))
                             .perform(androidx.test.espresso.action.ViewActions.scrollTo())
                             .check(matches(androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed()))
                         capture.accept("parity-recovery-actions-$theme")
@@ -897,6 +889,20 @@ class WebAppActivityRuntimeTest {
                         }
                     }
                     assertEquals(1, permissions.hits)
+
+                    // Only a refused Android session offers to sign in again. A hosted account has no certificate.
+                    onMain {
+                        assertEquals(View.GONE, missing.findViewById<View>(R.id.web_recovery_sign_in).visibility)
+                        assertEquals(View.GONE, missing.findViewById<View>(R.id.web_recovery_certificate).visibility)
+                        assertEquals(View.GONE, missing.findViewById<View>(R.id.web_recovery_data).visibility)
+                    }
+                    assertTrue(SyncStatusStore(context).recordFailure(account, SyncStatusStore.Service.CALENDAR,
+                        SyncStatusStore.FailureCategory.AUTHENTICATION))
+                    pauseAndResume(missing)
+                    await("recovery offers to sign in again") {
+                        onMain { missing.findViewById<View>(R.id.web_recovery_sign_in).takeIf { it.isShown } }
+                    }
+                    assertTrue(SyncStatusStore(context).recordSuccess(account, SyncStatusStore.Service.CALENDAR))
                 } finally {
                     SystemSyncPolicy.permissionGrantedForTesting = previousPermission
                     instrumentation.removeMonitor(permissions)
@@ -939,6 +945,30 @@ class WebAppActivityRuntimeTest {
                     onView(withText(R.string.settings_sync_wifi_only_ssid_remove_title)).inRoot(isDialog()).check(matches(isDisplayed()))
                     onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
                     assertEquals("synthetic-network", settings.syncWifiOnlySSID)
+
+                    // A type that is only in the web app can be synced to Android from here, after one question.
+                    fun taskMode() = SystemSyncPolicy(context).read(account, row.creationId)
+                        ?.types?.get(SystemSyncPolicy.Type.TASKS)?.mode
+                    assertEquals(SystemSyncPolicy.Mode.WEB_ONLY, taskMode())
+                    requestSyncDispatchOverride = { _, _, _ -> }
+                    try {
+                        for (accept in listOf(false, true)) {
+                            onMain { assertTrue(missing.findViewById<View>(R.id.web_recovery_modes).performClick()) }
+                            onView(withText(R.string.settings_taskdav)).inRoot(isDialog()).perform(click())
+                            onView(withText(context.getString(R.string.web_settings_account_scope, account.name) + "\n\n" +
+                                context.getString(R.string.web_settings_sync_both))).inRoot(isDialog()).check(matches(isDisplayed()))
+                            onView(withText(if (accept) android.R.string.ok else android.R.string.cancel))
+                                .inRoot(isDialog()).perform(click())
+                            if (!accept) assertEquals(SystemSyncPolicy.Mode.WEB_ONLY, taskMode())
+                        }
+                        await("Tasks sync to Android too") { true.takeIf { taskMode() == SystemSyncPolicy.Mode.BOTH } }
+                        await("the control for web-only types is gone") {
+                            onMain { true.takeIf { !missing.findViewById<View>(R.id.web_recovery_modes).isShown &&
+                                missing.findViewById<View>(R.id.web_recovery_interval).isShown } }
+                        }
+                    } finally {
+                        requestSyncDispatchOverride = previousDispatch
+                    }
                 } finally {
                     settings.syncWifiOnlySSID = null
                 }
@@ -1043,13 +1073,23 @@ class WebAppActivityRuntimeTest {
                     DeviceSignOut.deleteMarker(context, row)
                 }
 
-                // (e) The recovery screen can switch web home off for this row only and open the native overview;
-                // with the choice off, the same failure keeps the native overview from the launcher.
+                // (e) Recovery needs no choice of web home: with it off, the same screen stays, Try again
+                // changes nothing while the bundle is missing, and sign-out still asks and returns here.
                 WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
-                launchHomeEntry()
+                assertTrue(onMain { WebHome.setChoice(context, row, enabled = false) })
+                assertEquals(WebHome.RecoveryReason.BUNDLE, onMain { WebHome.deviceFailure(context, row) })
+                onMain {
+                    context.startActivity(WebRecoveryActivity.newIntent(context, row, WebHome.RecoveryReason.BUNDLE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 val stuck = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
-                onMain { assertTrue(stuck.findViewById<View>(R.id.web_recovery_native).performClick()) }
-                finishExactOverview(account)
+                tapRetry(stuck)
+                assertFalse(onMain { stuck.isFinishing })
+                onMain { assertTrue(stuck.findViewById<View>(R.id.web_recovery_sign_out).performClick()) }
+                awaitSignOutReview(account)
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.BUNDLE))
+                assertNull(DeviceSignOut.readMarker(context))
                 assertEquals(false, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
                 assertNull(onMain { WebHome.recoveryReason(context, row) })
@@ -1156,9 +1196,7 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
                 UiDevice.getInstance(instrumentation).pressBack()
-                val reopened = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
-                onMain { assertTrue(reopened.findViewById<View>(R.id.web_recovery_native).performClick()) }
-                finishExactOverview(account)
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN))
                 assertTrue("account actions must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)

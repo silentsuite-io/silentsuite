@@ -19,6 +19,7 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.WebViewActivity
@@ -206,8 +207,8 @@ class SyncNotification(internal val context: Context, internal val notificationT
 
         /**
          * One notification per account that its server asked for a client certificate or rejected the
-         * selected one. Each new failure replaces it. Tapping it opens Settings › Advanced of the account
-         * generation the sync started with, where the certificate is chosen.
+         * selected one. Each new failure replaces it. Tapping it opens the device certificate panel
+         * for the exact account generation the sync started with.
          */
         internal fun notifyClientCertificate(context: Context, account: Account, creationId: String?,
             alert: LoginFailureMessagePolicy.Message) {
@@ -217,12 +218,10 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 else -> return
             })
             val tag = clientCertificateTag(account)
-            val intent = settingsIntent(context, Bundle().apply {
-                putParcelable(Constants.KEY_ACCOUNT, account)
-                putString(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
-            }, SettingsCategory.ADVANCED).apply {
-                // Distinct per account, so one account's notification never redirects another's.
-                data = Uri.parse("uri://" + SyncNotification::class.java.name + "/" + Uri.encode(tag))
+            val intent = ClientCertificateActivity.newIntent(context, account, creationId).apply {
+                // PendingIntent identity ignores extras. Never retarget an older generation's tap.
+                data = Uri.Builder().scheme("uri").authority(SyncNotification::class.java.name)
+                    .appendPath(tag).appendPath(creationId.orEmpty()).build()
             }
             val notification = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_SYNC_ERRORS)
                 .setSmallIcon(R.drawable.ic_error_light)

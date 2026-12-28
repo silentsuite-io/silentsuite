@@ -13,9 +13,9 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.util.Base64
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import androidx.preference.Preference
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -34,8 +34,9 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncNotification
-import io.silentsuite.sync.ui.AppSettingsActivity
-import io.silentsuite.sync.ui.settings.SettingsCategory
+import io.silentsuite.sync.ui.ClientCertificateActivity
+import io.silentsuite.sync.ui.ClientCertificateSelection
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder
 import io.silentsuite.sync.ui.setup.LoginCredentials
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
@@ -184,21 +185,36 @@ class MtlsRuntimeTest {
             assertNull(background(allowed))
             EtebaseClientCertificates.setAlias(context, origin, null)
 
-            notificationOpensAdvanced(account, creationId)
+            notificationOpensCertificatePanel(account, creationId)
             val host = "${origin.host}:${origin.port}"
-            awaitRow(account, context.getString(R.string.app_settings_client_certificate_none, host))
+            // Preserve the screenshot names consumed by run-mtls-runtime.sh.
+            awaitSummary(account, context.getString(R.string.app_settings_client_certificate_none, host))
             screenshot("advanced-none-en")
 
-            EtebaseClientCertificates.setAlias(context, origin, allowed)
-            instrumentation.runOnMainSync { resumedSettings()?.recreate() }
-            awaitRow(account, context.getString(R.string.app_settings_client_certificate_selected, allowed, host))
+            val row = ExactAccountIdentity(account.type, account.name, creationId)
+            val beforeChoice = checkNotNull(ClientCertificateSelection.read(context, row))
+            beforeChoice.applyIfCurrent(context, allowed)
+            // A late result from a chooser opened before this selection must not replace it.
+            beforeChoice.applyIfCurrent(context, aliases.getValue("removed"))
+            assertTrue(EtebaseClientCertificates.alias(context, origin) == allowed)
+            instrumentation.runOnMainSync { resumedPanel()?.recreate() }
+            awaitSummary(account, context.getString(R.string.app_settings_client_certificate_selected, allowed, host))
             screenshot("advanced-selected-en")
             val german = context.createConfigurationContext(
                 android.content.res.Configuration(context.resources.configuration).apply { setLocale(Locale.GERMAN) })
             try {
                 instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("de")) }
-                awaitRow(account, german.getString(R.string.app_settings_client_certificate_selected, allowed, host))
+                awaitSummary(account, german.getString(R.string.app_settings_client_certificate_selected, allowed, host))
                 screenshot("advanced-selected-de")
+                instrumentation.runOnMainSync {
+                    val panel = checkNotNull(resumedPanel())
+                    assertEquals(row, panel.row)
+                    val clear = panel.findViewById<android.view.View>(R.id.certificate_clear)
+                    assertTrue(clear.isShown)
+                    assertTrue(clear.performClick())
+                    assertTrue(!clear.isShown)
+                }
+                assertNull(EtebaseClientCertificates.alias(context, origin))
             } finally {
                 instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
             }
@@ -227,7 +243,7 @@ class MtlsRuntimeTest {
         generateSequence(error) { it.cause }.take(8).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
 
     /** Posts the background notification and opens it from the shade, as a person would. */
-    private fun notificationOpensAdvanced(account: Account, creationId: String) {
+    private fun notificationOpensCertificatePanel(account: Account, creationId: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
         SyncNotification.notifyClientCertificate(context, account, creationId, Message.ClientCertificateRequired)
@@ -239,34 +255,32 @@ class MtlsRuntimeTest {
         entry.click()
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (true) {
-            var route: Triple<Account?, String?, SettingsCategory>? = null
-            instrumentation.runOnMainSync {
-                resumedSettings()?.let { route = Triple(it.selectedAccount, it.selectedCreationId, it.currentCategory) }
-            }
-            if (route == Triple(account, creationId, SettingsCategory.ADVANCED)) return
-            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("notification opened $route")
+            var route: ExactAccountIdentity? = null
+            instrumentation.runOnMainSync { route = resumedPanel()?.row }
+            if (route == ExactAccountIdentity(account.type, account.name, creationId)) return
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("notification did not open the exact certificate panel")
             SystemClock.sleep(100)
         }
     }
 
-    private fun resumedSettings(): AppSettingsActivity? =
+    private fun resumedPanel(): ClientCertificateActivity? =
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-            .filterIsInstance<AppSettingsActivity>().singleOrNull()
+            .filterIsInstance<ClientCertificateActivity>().singleOrNull()
 
-    /** Waits until the resumed Settings screen shows the account's Client certificate row with [summary]. */
-    private fun awaitRow(account: Account, summary: String) {
+    /** Waits until the resumed certificate panel shows the account with [summary]. */
+    private fun awaitSummary(account: Account, summary: String) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (true) {
             var shown: String? = null
             instrumentation.runOnMainSync {
-                val activity = resumedSettings()?.takeIf { it.selectedAccount == account } ?: return@runOnMainSync
-                activity.supportFragmentManager.executePendingTransactions()
-                val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                    as? AppSettingsActivity.CategoryFragment
-                shown = fragment?.findPreference<Preference>("client_certificate")?.takeIf { it.isVisible }?.summary?.toString()
+                val activity = resumedPanel()?.takeIf { it.row.name == account.name } ?: return@runOnMainSync
+                val owner = activity.findViewById<TextView>(R.id.certificate_account)
+                assertEquals(account.name, owner.text.toString())
+                assertEquals(activity.getColor(R.color.semantic_on_surface), owner.currentTextColor)
+                shown = activity.findViewById<TextView>(R.id.certificate_summary).text.toString()
             }
             if (shown == summary) return
-            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("Client certificate row: expected $summary, shown $shown")
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("Client certificate summary did not refresh")
             SystemClock.sleep(100)
         }
     }
