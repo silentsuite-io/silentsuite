@@ -236,11 +236,13 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
         Take 'settings-export'
-        # The button becomes enabled before the list controls have their final bounds.
+        # UI Automation includes a four-pixel focus margin on each side of the
+        # ComboBox. The visible 320 px field starts at the same x as the button.
         $picker = (Wait-Id 'ExportEventList').Current.BoundingRectangle
         $download = (Wait-Id 'ExportEvent').Current.BoundingRectangle
-        Assert ($picker.Width -gt 0 -and $picker.Width -le 321 -and
-            [Math]::Abs($picker.Left - $download.Left) -lt 2) "calendar export picker is left aligned ($picker vs $download)"
+        $margin = 4
+        Assert ([Math]::Abs($picker.Width - 2 * $margin - 320) -lt 2 -and
+            [Math]::Abs($picker.Left + $margin - $download.Left) -lt 2) "calendar export picker is left aligned ($picker vs $download)"
         foreach ($route in ('Security', 'security'), ('Sharing', 'sharing'), ('Import', 'import'),
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
