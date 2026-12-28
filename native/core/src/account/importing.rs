@@ -163,6 +163,7 @@ impl Open {
             || fresh.etag() != root.etag()
             || fresh.is_deleted()
             || fresh.access_level() == CollectionAccessLevel::ReadOnly
+            || fresh.access_level() != root.access_level()
             || !matches!(fresh.verify(), Ok(true))
         {
             return Ok(false);
