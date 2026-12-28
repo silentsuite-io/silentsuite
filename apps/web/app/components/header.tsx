@@ -157,20 +157,20 @@ export function Header() {
         </span>
       </div>
 
-      <div className="ml-auto flex items-center gap-1 max-md:gap-0">
+      <div className="ml-auto flex items-center gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-0">
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
         {!isAndroidBundle && <ThemeToggle />}
 
         {/* User menu */}
-        {isAndroidBundle ? (menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />) : <div ref={menuRef} className="relative">
+        {isAndroidBundle ? (menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />) : <div ref={menuRef} className="md:relative">
           <button
             ref={triggerRef}
             // Keep a pointer click on the trigger from closing on blur and reopening on click.
             onMouseDown={(event) => { if (menuOpen) event.preventDefault() }}
             onClick={() => setMenuOpen(!menuOpen)}
-            className="flex items-center gap-1 rounded-md px-2 py-1.5 min-h-[44px] md:min-h-0 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
+            className="flex items-center gap-1 rounded-md max-md:min-w-[44px] max-md:justify-center md:px-2 py-1.5 min-h-[44px] md:min-h-0 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
             aria-label={chrome('userMenu')}
             aria-haspopup="true"
             aria-expanded={menuOpen}
@@ -184,7 +184,7 @@ export function Header() {
 
           {menuOpen && (
             <div
-              className="absolute right-0 top-full z-[100] mt-1 w-48 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg focus:outline-none"
+              className="absolute right-0 top-full z-[100] mt-1 w-48 max-md:max-w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg focus:outline-none"
               role="menu"
               // Focusable, so a click on the email address keeps focus inside and the menu open.
               tabIndex={-1}
