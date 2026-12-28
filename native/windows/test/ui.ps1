@@ -738,11 +738,13 @@ Check 'expanded task drafts survive navigation and require explicit discard' {
     Choose-Page 'Contacts'
     Wait-Name 'Save or discard your task changes first.' | Out-Null
     Assert ((Get-Text 'RowDescription') -eq 'Not saved') 'navigation keeps the draft'
-    Invoke-Element (Wait-Id 'CloseButton')
+    # The navigation warning has a CloseButton of its own outside the task row.
+    $close = [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'CloseButton')
+    Invoke-Element ((Wait-Line 'Tax return').FindFirst($scope::Descendants, $close))
     Invoke-Element (Wait-Name 'Keep editing' $types::Button)
     Wait-For 'discard dialog dismissed' { -not (Find-Name 'Keep editing') } | Out-Null
     Assert ((Get-Text 'RowDescription') -eq 'Not saved') 'cancel discard'
-    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element ((Wait-Line 'Tax return').FindFirst($scope::Descendants, $close))
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-TaskFolded
     Expand-TaskRow 'Tax return'
