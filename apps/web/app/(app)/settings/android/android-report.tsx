@@ -177,7 +177,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
       className="bottom-[var(--android-bottom,0px)] m-auto max-h-[90dvh] w-[min(34rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-sm text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
       <div className="sticky top-0 z-10 flex items-center justify-between bg-[rgb(var(--background))] px-4 py-1">
         <h2 className="text-lg font-semibold">{title}</h2>
-        <button type="button" className={button} disabled={busy} onClick={leave} aria-label={android('closeReport')}><X size={20} /></button>
+        <button type="button" className={button} disabled={busy} onClick={dismiss} aria-label={android('closeReport')}><X size={20} /></button>
       </div>
       <div className="space-y-3 px-4 pb-4">
         {scope === 'report' ? <>

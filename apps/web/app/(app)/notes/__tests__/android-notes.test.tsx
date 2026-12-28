@@ -16,6 +16,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useToastStore } from '@/app/stores/use-toast-store'
+import { chooseNoteAction } from './note-actions'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const sdk = vi.hoisted(() => ({ createCollection: vi.fn(), deleteItem: vi.fn(), listCollections: vi.fn() }))
@@ -179,6 +180,27 @@ describe('Notes in the Android bundle', () => {
     unsyncedNotes = false
     await changeOwner('web')
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Unsynced Notes' })).toBeNull())
+  })
+
+  it('returns to the list when Back is pressed in an open note, and closes its delete question first', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    notesInStore()
+    window.history.pushState({ page: 'notes' }, '', '/notes/')
+    bundle()
+    fireEvent.click(await screen.findByRole('button', { name: /Shopping/ }))
+    expect(await screen.findByRole('textbox', { name: 'Note title' })).toHaveValue('Shopping')
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    chooseNoteAction('Delete note…')
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('textbox', { name: 'Note title' })).toBeVisible()
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull())
+    expect(window.history.state).toEqual({ page: 'notes' })
+    expect(window.location.pathname).toBe('/notes/')
   })
 
   it('keeps an open editor when Android asks for another place', async () => {

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { setImportTarget, takeImportTarget } from '@/app/lib/collection-link'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
@@ -698,6 +698,12 @@ describe('Android Settings', () => {
       const saved = bridge.commands.at(-1)
       if (saved?.operation !== 'saveReportDraft') throw new Error('No draft saved')
       expect(JSON.parse(saved.args.text)).toMatchObject({ summary: 'Unfinished', kind: 'problem' })
+      // Android Back asks first; the X closes.
+      fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+      const question = screen.getByRole('dialog', { name: 'Discard changes?' })
+      expect(bridge.commands.at(-1)).toEqual(saved)
+      fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close' })) })
       expect(bridge.commands.at(-1)).toMatchObject({ operation: 'saveReportDraft', args: { text: '' } })
       expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)

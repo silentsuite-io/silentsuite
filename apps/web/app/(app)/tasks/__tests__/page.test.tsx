@@ -1150,8 +1150,16 @@ describe('TasksPage overlays mount above the bottom nav', () => {
     await act(async () => { refuse(false) })
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Failed to save task. Please try again.')
     expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('New title')
-    window.history.back()
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Task' })).toBeNull())
+    // Back asks before the typed title is dropped, and asks again after it was kept.
+    for (const answer of ['Cancel', 'Discard']) {
+      window.history.back()
+      const question = await screen.findByRole('dialog', { name: 'Discard changes?' })
+      expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('New title')
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+      fireEvent.click(within(question).getByRole('button', { name: answer }))
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays ?? []).toHaveLength(answer === 'Cancel' ? 1 : 0))
+    }
+    expect(screen.queryByRole('dialog', { name: 'Edit Task' })).toBeNull()
     expect(window.location.pathname).toBe('/tasks/')
   })
 
