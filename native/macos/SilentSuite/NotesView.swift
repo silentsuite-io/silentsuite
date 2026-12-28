@@ -6,6 +6,20 @@ struct NotesView: View {
     let state: WindowState
     // Deleting the last notebook elsewhere must not create one in an open page.
     @State private var sawNotebook = false
+    // A session ending refreshes the list. Retain only the selection, and
+    // require a new list match and details read before showing any text.
+    @State private var reading: (owner: AccountPreferences, id: String)?
+
+    private var opened: Binding<String?> {
+        let owner = model.preferences
+        return Binding(get: {
+            guard !model.isLocked, owner === model.preferences, reading?.owner === owner else { return nil }
+            return reading?.id
+        }, set: { id in
+            guard owner === model.preferences, !model.isLocked else { return }
+            reading = id.map { (owner, $0) }
+        })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,7 +41,7 @@ struct NotesView: View {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
                     if !model.isLocked && (!editing || proxy.size.width >= 820) {
                         // Only the list and preview are rebuilt by sync, including our own saves.
-                        NotesContent(model: model, state: state, sawNotebook: $sawNotebook)
+                        NotesContent(model: model, state: state, sawNotebook: $sawNotebook, opened: opened)
                             .id(model.notesGeneration)
                             .frame(width: editing ? 320 : nil)
                             .disabled(editing)
@@ -40,6 +54,8 @@ struct NotesView: View {
             }
         }
         .padding(16)
+        .onChange(of: model.isLocked) { if model.isLocked { reading = nil } }
+        .onChange(of: model.account) { reading = nil }
     }
 }
 
@@ -47,6 +63,7 @@ private struct NotesContent: View {
     let model: AppModel
     let state: WindowState
     @Binding var sawNotebook: Bool
+    @Binding var opened: String?
     @State private var ready = false
     @State private var failed = false
     @State private var retry = 0
@@ -62,7 +79,7 @@ private struct NotesContent: View {
                     model.listChoices.hidden[.notes]?.contains(book.id) != true && (state.notebook == nil || state.notebook == book.id)
                 }
                 if !model.notebooks.isEmpty {
-                    NoteBrowser(model: model, state: state, books: books)
+                    NoteBrowser(model: model, state: state, books: books, opened: $opened)
                         .task(id: model.listChoices.firstNotebook.busy) {
                             await model.listChoices.firstNotebook.observedBook(model)
                         }
@@ -96,7 +113,7 @@ private struct NoteBrowser: View {
     let books: [ItemList]
     @State private var shown: [NoteEntry] = []
     @State private var selection: String?
-    @State private var opened: String?
+    @Binding var opened: String?
     @State private var loaded: Query?
     @State private var failed = false
     @State private var retry = 0
@@ -168,7 +185,8 @@ private struct NoteBrowser: View {
             }
         }
         .task(id: request) {
-            opened = nil
+            guard !Task.isCancelled else { return }
+            if !model.hasEnded || loaded != nil || state.noteInPane != nil { opened = nil }
             selection = nil
             loaded = nil
             shown = []
@@ -176,6 +194,7 @@ private struct NoteBrowser: View {
             do {
                 let entries = try await model.client.notes(search: request.search, notebookIds: request.ids)
                 guard !Task.isCancelled, request == query else { return }
+                if let id = opened, !entries.contains(where: { $0.id == id }) { opened = nil }
                 shown = entries
                 loaded = request
             } catch {

@@ -23,6 +23,8 @@ struct NoteReading: View {
     }
 
     private var request: Request? {
+        // An ended session can still read this account's unlocked copy and
+        // preview unsent edits. A lock or account replacement must hide them.
         guard let session = model.session, model.account != nil, !model.isLocked else { return nil }
         return Request(owner: ObjectIdentifier(model.preferences), session: session,
                        noteID: noteID, text: text, source: source)

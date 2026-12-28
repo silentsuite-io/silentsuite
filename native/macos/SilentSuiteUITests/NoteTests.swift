@@ -2,6 +2,12 @@
 import XCTest
 
 final class NoteTests: AppTestCase {
+    // Headings can expose their string as the label with an empty AX value.
+    private func displayedText(_ element: XCUIElement) -> String {
+        if let value = element.value as? String, !value.isEmpty { return value }
+        return element.label
+    }
+
     func testFirstNotebookUsesTheLanguageAtCreationOnly() {
         let app = launchDemo()
         openEmptyCalendar(app)
@@ -186,7 +192,7 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(row.exists)
         let reading = app.staticTexts["note-text"]
         XCTAssertTrue(reading.waitForExistence(timeout: 5))
-        XCTAssertEqual((reading.value as? String ?? reading.label).trimmingCharacters(in: .newlines), "Agenda draft")
+        XCTAssertEqual(displayedText(reading).trimmingCharacters(in: .newlines), "Agenda draft")
         XCTAssertTrue(problem(app).exists)
         app.buttons["Show source"].click()
         XCTAssertEqual(app.textViews["note-body"].value as? String, "## Agenda draft")
@@ -237,7 +243,7 @@ final class NoteTests: AppTestCase {
         app.buttons["Show source"].click()
         XCTAssertTrue(checked.waitForNonExistence(timeout: 5))
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        XCTAssertTrue((note.value as? String ?? note.label).contains("[example.org](https://example.org/lisbon)"))
+        XCTAssertTrue(displayedText(note).contains("[example.org](https://example.org/lisbon)"))
         app.checkBoxes["Personal Notes"].click()
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
         XCTAssertTrue(text("No matching notes", in: app).waitForExistence(timeout: 5))
@@ -262,7 +268,7 @@ final class NoteTests: AppTestCase {
         app.typeKey(.return, modifierFlags: [])
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(note.value as? String ?? note.label, "Agenda")
+        XCTAssertEqual(displayedText(note), "Agenda")
         XCTAssertTrue(text("Room 2 or the big one?", in: app).waitForExistence(timeout: 5))
         screenshot(app, "notes-read-only")
     }
@@ -316,7 +322,7 @@ final class NoteTests: AppTestCase {
         saved.click()
         let preview = app.staticTexts["note-text"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        let shown = preview.value as? String ?? preview.label
+        let shown = displayedText(preview)
         XCTAssertEqual(shown.trimmingCharacters(in: .newlines), "Keep my unsaved text")
     }
 
@@ -442,6 +448,118 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
     }
 
+    func testMarkdownKeepsTypedQuotesAndDashesThroughSave() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
+        create("Literal punctuation", in: app)
+        let body = app.textViews["note-body"]
+        let original = """
+        "quoted" and 'single'
+
+        --flag
+
+        ---
+        """
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        type(original, into: body)
+        XCTAssertEqual(body.value as? String, original)
+        app.buttons["Preview"].click()
+        let preview = app.staticTexts["note-text"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(displayedText(preview), #""quoted" and 'single'"#)
+        app.buttons["Show source"].click()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.click()
+        body.typeKey(.downArrow, modifierFlags: .command)
+        let suffix = #" --after "preview""#
+        body.typeText(suffix)
+        XCTAssertEqual(body.value as? String, original + suffix)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 8))
+        let row = noteRow("Literal punctuation", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let source = app.buttons["Show source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        source.click()
+        let saved = app.staticTexts.matching(NSPredicate(
+            format: "value == %@ OR label == %@", original + suffix, original + suffix)).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    }
+
+    func testExpiredSessionStillPreviewsDraftAndStoredNotes() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = noteRow("Planning", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let body = app.textViews["note-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        replaceTitle("ended", in: app)
+        XCTAssertTrue(app.buttons["Sign In"].firstMatch.waitForExistence(timeout: 8))
+        type("## Unsent agenda", into: body)
+        app.buttons["Preview"].click()
+        let unsent = text("Unsent agenda", in: app)
+        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        app.buttons["Show source"].click()
+        XCTAssertEqual(body.value as? String, "## Unsent agenda")
+        app.buttons["Discard…"].click()
+        choose("Discard Changes", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        XCTAssertTrue(text("Room 2 or the big one?", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(unsent.exists)
+        XCTAssertTrue(app.buttons["Sign In"].firstMatch.exists)
+    }
+
+    func testOpenReaderKeepsItsSelectionWhenSessionEnds() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let plan = noteRow("Planning", in: app)
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        create("ended later", in: app)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        plan.click()
+        let agenda = text("Room 2 or the big one?", in: app)
+        XCTAssertTrue(agenda.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Sign In"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(agenda.waitForExistence(timeout: 5))
+        let source = app.buttons["Show source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        source.click()
+        let raw = app.staticTexts.matching(NSPredicate(
+            format: "identifier == 'note-text' AND (value CONTAINS %@ OR label CONTAINS %@)",
+            "## Agenda", "## Agenda")).firstMatch
+        XCTAssertTrue(raw.waitForExistence(timeout: 5))
+    }
+
+    func testLockHidesAnOpenMarkdownPreview() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        app.buttons["Preview"].click()
+        let passport = text("Passport", in: app)
+        XCTAssertTrue(passport.waitForExistence(timeout: 5))
+        replaceTitle("locked", in: app)
+        XCTAssertTrue(text("Connect to the internet to see your data.", in: app).waitForExistence(timeout: 8))
+        XCTAssertTrue(passport.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["note-text"].exists)
+        XCTAssertFalse(app.textViews["note-body"].exists)
+    }
+
     func testPreviewFollowsTheSelectedNoteAndLogin() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -498,9 +616,9 @@ final class NoteTests: AppTestCase {
         let castle = app.staticTexts["note-cell-1-1"]
         let palace = app.staticTexts["note-cell-2-1"]
         XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertEqual(heading.value as? String ?? heading.label, "Day")
-        XCTAssertEqual(castle.value as? String ?? castle.label, "Castle")
-        XCTAssertEqual(palace.value as? String ?? palace.label, "Palace")
+        XCTAssertEqual(displayedText(heading), "Day")
+        XCTAssertEqual(displayedText(castle), "Castle")
+        XCTAssertEqual(displayedText(palace), "Palace")
         XCTAssertEqual(castle.frame.midX, palace.frame.midX, accuracy: 3)
         XCTAssertGreaterThan(castle.frame.minX, heading.frame.maxX)
         XCTAssertGreaterThan(palace.frame.minY, castle.frame.minY)
@@ -542,7 +660,7 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["note-plain-warning"].waitForExistence(timeout: 10))
         XCTAssertFalse(cell.exists)
         let source = app.staticTexts["note-text"]
-        XCTAssertEqual(source.value as? String ?? source.label, table + "\n|b|")
+        XCTAssertEqual(displayedText(source), table + "\n|b|")
     }
 
     func testPreviewDoesNotResolveImagesOrRawHTML() {
@@ -567,7 +685,7 @@ final class NoteTests: AppTestCase {
         row.click()
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        let shown = note.value as? String ?? note.label
+        let shown = displayedText(note)
         XCTAssertTrue(shown.contains("Image not shown: Map"))
         XCTAssertTrue(shown.contains("<b>HTML</b>"))
         XCTAssertFalse(shown.contains("map.png"))

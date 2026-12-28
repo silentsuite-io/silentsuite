@@ -3,7 +3,7 @@ import Foundation
 
 /// Plain values only. Fonts, colors and the visible cells are resolved by the view.
 struct NoteDocument: Sendable {
-    struct Style: Sendable {
+    struct Style: Sendable, Equatable {
         var bold = false
         var italic = false
         var struck = false
@@ -13,7 +13,7 @@ struct NoteDocument: Sendable {
     }
 
     struct Span: Sendable {
-        let text: String
+        var text: String
         var style = Style()
     }
 
@@ -62,9 +62,18 @@ struct NoteDocument: Sendable {
         var remaining = value[...]
         var blocks: [Block] = []
         while !remaining.isEmpty && !Task.isCancelled {
-            let chunk = remaining.prefix(4096)
-            blocks.append(Block(content: .text([Span(text: String(chunk))])))
-            remaining = remaining[chunk.endIndex...]
+            // Keep normal notes selectable as one string. In larger notes,
+            // prefer a real line or word boundary to a mid-word visual break.
+            let page = remaining.prefix(16_384)
+            var end = page.endIndex
+            if end != remaining.endIndex {
+                let tail = page.suffix(4096)
+                if let split = tail.lastIndex(where: \.isNewline) ?? tail.lastIndex(where: \.isWhitespace) {
+                    end = remaining.index(after: split)
+                }
+            }
+            blocks.append(Block(content: .text([Span(text: String(remaining[..<end]))])))
+            remaining = remaining[end...]
         }
         return Self(blocks: blocks, fallback: fallback)
     }
@@ -174,7 +183,11 @@ extension NoteDocument {
                     case .heading(let level): flush(); heading = Int(level)
                     case .quote: flush(); quotes += 1
                     case .codeBlock: flush(); code = true
-                    case .list(let start): flush(); counters.append(start)
+                    case .list(let start):
+                        // A nested list can be the first content of an item ("- - a").
+                        if marker != nil && spans.isEmpty { append("") }
+                        flush()
+                        counters.append(start)
                     case .item:
                         flush()
                         guard !counters.isEmpty else { return nil }
@@ -206,7 +219,13 @@ extension NoteDocument {
 
         private mutating func append(_ value: String, _ custom: Style? = nil) {
             bytes += value.utf8.count
-            spans.append(Span(text: value, style: custom ?? style))
+            let attributes = custom ?? style
+            // A soft break or code line need not cost another attributed run.
+            if spans.last?.style == attributes {
+                spans[spans.count - 1].text.append(contentsOf: value)
+            } else {
+                spans.append(Span(text: value, style: attributes))
+            }
         }
 
         private mutating func flush() {

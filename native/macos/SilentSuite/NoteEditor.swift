@@ -186,6 +186,11 @@ struct NoteEditor: View {
                 .focused($focus, equals: .body)
                 .accessibilityLabel("Note text")
                 .accessibilityIdentifier("note-body")
+                .background {
+                    MarkdownTyping(focused: focus == .body)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                }
                 .scrollContentBackground(.hidden)
                 .inter(inline ? .px15 : .sm)
                 .lineSpacing(inline ? 5 : 0)
@@ -315,5 +320,26 @@ struct NoteEditor: View {
             .disabled(note.deleting)
         }
         .disabled(covered)
+    }
+}
+
+// SwiftUI's TextEditor inherits smart punctuation. Only change the NSTextView
+// underneath this body, never a shared field editor or an application default.
+private struct MarkdownTyping: NSViewRepresentable {
+    let focused: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ anchor: NSView, context: Context) {
+        guard focused else { return }
+        // SwiftUI applies the first responder change after this update.
+        DispatchQueue.main.async {
+            guard let body = anchor.window?.firstResponder as? NSTextView, !body.isFieldEditor,
+                  let scroll = body.enclosingScrollView else { return }
+            let center = NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY)
+            guard scroll.bounds.contains(scroll.convert(center, from: anchor)) else { return }
+            body.isAutomaticDashSubstitutionEnabled = false
+            body.isAutomaticQuoteSubstitutionEnabled = false
+        }
     }
 }
