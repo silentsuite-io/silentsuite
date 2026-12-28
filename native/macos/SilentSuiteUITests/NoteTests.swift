@@ -224,9 +224,19 @@ final class NoteTests: AppTestCase {
         trip.click()
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue((note.value as? String ?? note.label).contains("☑ Passport"))
+        // The check is an inert image alongside the selectable text.
+        let passport = text("Passport", in: app)
+        let checked = app.images["note-task-checked"].firstMatch
+        XCTAssertTrue(passport.waitForExistence(timeout: 5))
+        XCTAssertTrue(checked.waitForExistence(timeout: 5))
+        XCTAssertEqual(checked.label, "Checked")
+        XCTAssertEqual(checked.frame.midY, passport.frame.midY, accuracy: 5)
+        XCTAssertFalse(app.checkBoxes["Passport"].exists)
+        XCTAssertTrue(app.images["note-task-unchecked"].firstMatch.exists)
         screenshot(app, "notes-formatted")
         app.buttons["Show source"].click()
+        XCTAssertTrue(checked.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
         XCTAssertTrue((note.value as? String ?? note.label).contains("[example.org](https://example.org/lisbon)"))
         app.checkBoxes["Personal Notes"].click()
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
@@ -252,7 +262,8 @@ final class NoteTests: AppTestCase {
         app.typeKey(.return, modifierFlags: [])
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue((note.value as? String ?? note.label).contains("Room 2"))
+        XCTAssertEqual(note.value as? String ?? note.label, "Agenda")
+        XCTAssertTrue(text("Room 2 or the big one?", in: app).waitForExistence(timeout: 5))
         screenshot(app, "notes-read-only")
     }
 
@@ -431,13 +442,125 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
     }
 
+    func testPreviewFollowsTheSelectedNoteAndLogin() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let trip = noteRow("Lisbon in December", in: app)
+        let plan = noteRow("Planning", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        trip.click()
+        let passport = text("Passport", in: app)
+        XCTAssertTrue(passport.waitForExistence(timeout: 5))
+        plan.click()
+        let agenda = text("Room 2 or the big one?", in: app)
+        XCTAssertTrue(agenda.waitForExistence(timeout: 5))
+        XCTAssertFalse(passport.exists)
+        trip.click()
+        plan.click()
+        XCTAssertTrue(agenda.waitForExistence(timeout: 5))
+        XCTAssertFalse(passport.exists)
+        openEmptyCalendar(app)
+        app.buttons["Notes"].click()
+        XCTAssertTrue(app.checkBoxes["Personal Notes"].waitForExistence(timeout: 10))
+        XCTAssertFalse(agenda.exists)
+        XCTAssertFalse(passport.exists)
+        XCTAssertFalse(app.staticTexts["note-text"].exists)
+    }
+
+    func testPreviewTableAndSourceAtNarrowWidth() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.buttons["Notes"].click()
+        let trip = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        trip.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let body = app.textViews["note-body"]
+        let original = """
+        | **Day** | Place | Cost |
+        | --- | :---: | ---: |
+        | Sat | *Castle* | 15 |
+        | Sun | ~~Palace~~ | 20 |
+
+        > A short
+        > quote
+
+        3. Third
+        4. Fourth
+
+        <div>**literal**</div>
+        """
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        type(original, into: body)
+        app.buttons["Preview"].click()
+        let heading = app.staticTexts["note-cell-0-0"]
+        let castle = app.staticTexts["note-cell-1-1"]
+        let palace = app.staticTexts["note-cell-2-1"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(heading.value as? String ?? heading.label, "Day")
+        XCTAssertEqual(castle.value as? String ?? castle.label, "Castle")
+        XCTAssertEqual(palace.value as? String ?? palace.label, "Palace")
+        XCTAssertEqual(castle.frame.midX, palace.frame.midX, accuracy: 3)
+        XCTAssertGreaterThan(castle.frame.minX, heading.frame.maxX)
+        XCTAssertGreaterThan(palace.frame.minY, castle.frame.minY)
+        XCTAssertTrue(text("A short quote", in: app).exists)
+        XCTAssertTrue(text("3.", in: app).exists)
+        XCTAssertTrue(text("4.", in: app).exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "<div>**literal**</div>", "<div>**literal**</div>")).firstMatch.exists)
+        screenshot(app, "notes-table")
+        app.buttons["Show source"].click()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, original)
+        type("## Replacement", into: body)
+        app.buttons["Preview"].click()
+        XCTAssertTrue(text("Replacement", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(castle.exists)
+    }
+
+    func testPreviewCountsPaddedCellsAndFallsBackToLiteralSource() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
+        create("Cell budget", in: app)
+        let body = app.textViews["note-body"]
+        let header = String(repeating: "|a", count: 100) + "\n" + String(repeating: "|---", count: 100)
+        let table = header + String(repeating: "\n|b|", count: 99)
+        type(table, into: body)
+        app.buttons["Preview"].click()
+        let cell = app.staticTexts["note-cell-0-0"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["note-plain-warning"].exists)
+        app.buttons["Show source"].click()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, table)
+        body.click()
+        body.typeKey(.downArrow, modifierFlags: .command)
+        body.typeText("\n|b|")
+        app.buttons["Preview"].click()
+        XCTAssertTrue(app.staticTexts["note-plain-warning"].waitForExistence(timeout: 10))
+        XCTAssertFalse(cell.exists)
+        let source = app.staticTexts["note-text"]
+        XCTAssertEqual(source.value as? String ?? source.label, table + "\n|b|")
+    }
+
     func testPreviewDoesNotResolveImagesOrRawHTML() {
         let app = launchDemo()
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("Preview safety", in: app)
-        type("![Map](https://example.org/map.png)\n<b>HTML</b>\n[Unsafe](file:///tmp/x)",
-             into: app.textViews["note-body"])
+        let source = """
+        ![Map](https://example.org/map.png)
+        <b>HTML</b>
+        [Unsafe](file:///tmp/x)
+        ![**Photo**][picture]
+        [Relative](//example.org/)
+        [Script](javascript:alert)
+
+        [picture]: https://example.org/tracker.png
+        """
+        type(source, into: app.textViews["note-body"])
         app.buttons["Done"].firstMatch.click()
         let row = noteRow("Preview safety", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -448,6 +571,15 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(shown.contains("Image not shown: Map"))
         XCTAssertTrue(shown.contains("<b>HTML</b>"))
         XCTAssertFalse(shown.contains("map.png"))
+        XCTAssertTrue(shown.contains("Image not shown: Photo"))
+        XCTAssertFalse(shown.contains("tracker.png"))
+        XCTAssertFalse(shown.contains("file:///"))
+        XCTAssertFalse(app.links["Unsafe"].exists)
+        XCTAssertFalse(app.links["Relative"].exists)
+        XCTAssertFalse(app.links["Script"].exists)
+        app.buttons["Show source"].click()
+        let raw = app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", source, source)).firstMatch
+        XCTAssertTrue(raw.waitForExistence(timeout: 5))
         XCTAssertFalse(app.links["Unsafe"].exists)
     }
 

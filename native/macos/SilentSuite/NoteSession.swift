@@ -74,6 +74,7 @@ final class NoteSession {
         if id == nil && !conflict && draft.title.isEmpty && draft.text.isEmpty { return false }
         return draft != saved
     }
+    var canPreview: Bool { owner === model.preferences && account == model.account && !model.isLocked }
     var canWrite: Bool {
         !blocked && !deleted && account == model.account && model.allowsNoteWrites && !model.hasEnded
     }

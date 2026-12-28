@@ -354,7 +354,7 @@ private struct NotePreview: View {
                 .overlay(alignment: .bottom) { Look.border.frame(height: 1) }
                 .help(note.title)
             if let text = details?.draft.text {
-                NoteReading(text: text, source: source).padding(.top, 4)
+                NoteReading(model: model, noteID: note.id, text: text, source: source).padding(.top, 4)
             } else if failed {
                 Text("Couldn’t open this note.").foregroundStyle(Look.dangerText)
             } else {
@@ -363,9 +363,13 @@ private struct NotePreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: note.revision) {
+            let scope = model.preferences
+            let session = model.session
+            guard !Task.isCancelled, !model.isLocked else { return }
             do {
                 let details = try await model.client.noteDetails(noteId: note.id)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, scope === model.preferences,
+                      model.session == session, !model.isLocked else { return }
                 guard details.noteId == note.id, details.revision == note.revision,
                       details.draft.notebookId == note.notebookId else {
                     failed = true
@@ -373,7 +377,7 @@ private struct NotePreview: View {
                 }
                 self.details = details
             } catch {
-                if !Task.isCancelled { failed = true }
+                if !Task.isCancelled, scope === model.preferences, model.session == session { failed = true }
             }
         }
     }

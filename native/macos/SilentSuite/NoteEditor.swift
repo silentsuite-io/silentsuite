@@ -197,7 +197,9 @@ struct NoteEditor: View {
                 .disabled(preview)
                 .accessibilityHidden(preview)
                 .overlay {
-                    if preview { NoteReading(text: note.draft.text, source: false) }
+                    if preview, note.canPreview {
+                        NoteReading(model: note.model, noteID: note.id, text: note.draft.text, source: false)
+                    }
                 }
                 .padding(.top, inline ? 4 : 0)
         }
