@@ -643,7 +643,7 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
     assert_eq!(discarded, Err(CoreError::AccessUnconfirmed));
 
     block_on(app.0.sync_now()).unwrap();
-    app.until("confirmation", || copy() == OfflineCopy::Kept);
+    app.until("confirmation", || copy() == OfflineCopy::NotKept);
     assert_eq!(block_on(app.0.calendars()).unwrap().len(), 4);
     let entry = app.entry("Dinner with the neighbours");
     assert_eq!(app.retry(&entry.change_id), SAVED);
@@ -658,6 +658,7 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
 fn an_account_can_close_some_time_after_a_save() {
     let app = App::new("ada", true);
     let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
+    block_on(app.0.set_offline_copy(true)).unwrap();
     assert_eq!(app.create("locked later", 2), SAVED);
     assert_eq!(copy(), OfflineCopy::Kept);
     app.until("lock", || copy() == OfflineCopy::Locked);
@@ -692,8 +693,18 @@ fn a_change_says_whether_it_is_stored() {
         let app = App::new(username, remember);
         let sync = block_on(app.0.sync_status()).unwrap();
         assert_eq!(sync.copy_state, state);
-        app.create("unconfirmed", 2).unwrap();
-        assert!(!app.entry("unconfirmed").stored);
+        if remember {
+            assert!(matches!(
+                app.create("unconfirmed", 2),
+                Ok(SaveResult::Refused {
+                    reason: RefusalReason::NotStored,
+                    ..
+                })
+            ));
+        } else {
+            app.create("unconfirmed", 2).unwrap();
+            assert!(!app.entry("unconfirmed").stored);
+        }
         let unreadable = app.waiting();
         let mut unreadable = unreadable.iter().filter(|entry| entry.title.is_empty());
         assert!(unreadable.all(|entry| entry.stored));
@@ -1073,4 +1084,21 @@ fn export_is_available_read_only_but_not_while_locked() {
     }
     let locked = App::new("locked", true);
     assert!(block_on(locked.0.export_data(ListKind::Event, None)).is_err());
+}
+
+#[test]
+fn the_copy_switch_requires_a_remembered_session_and_keeps_waiting_edits() {
+    let temporary = App::new("ada", false);
+    assert!(block_on(temporary.0.set_offline_copy(true)).is_err());
+
+    let app = App::new("ada", true);
+    block_on(app.0.set_offline_copy(false)).unwrap();
+    let state = || block_on(app.0.sync_status()).unwrap().copy_state;
+    assert_eq!(state(), OfflineCopy::NotKept);
+    app.create("unconfirmed", 2).unwrap();
+    let entry = app.entry("unconfirmed");
+    assert!(entry.stored);
+    block_on(app.0.set_offline_copy(true)).unwrap();
+    assert_eq!(state(), OfflineCopy::Kept);
+    assert_eq!(app.entry("unconfirmed").change_id, entry.change_id);
 }

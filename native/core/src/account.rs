@@ -489,6 +489,18 @@ impl RealAccount {
         replaced
     }
 
+    /// A renewal can be the first time the key store accepts the session.
+    /// Persist earlier edits before the worker advertises the saved session.
+    pub(crate) fn remember_queue(&mut self) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if open.due.is_some() && open.kept.is_saved.get() && open.copy.remember_queue() {
+            open.store_queue("", &[]);
+            self.show_waiting();
+        }
+    }
+
     /// Of what can change in the middle of anything.
     pub(crate) fn show_state(&self) {
         let Some(open) = &self.open else {
@@ -704,6 +716,11 @@ impl RealAccount {
     }
 
     fn finish(&mut self, round: &Round) {
+        // An offline interruption never reaches here. Once each list has
+        // been tried, a broken list must not silence reminders in healthy ones.
+        if let Some(open) = &mut self.open {
+            open.is_read |= open.is_listed;
+        }
         if round.failed {
             self.stop(&Failure::Other);
             return;
@@ -763,7 +780,6 @@ impl RealAccount {
     fn pause(&mut self) {
         if let Some(open) = &mut self.open {
             open.due = Some(Instant::now() + PAUSE);
-            open.is_read |= open.is_listed;
         }
     }
 
@@ -794,6 +810,9 @@ impl Open {
         view.sync.last_synced = since_1970.map(|passed| SystemTime::UNIX_EPOCH + passed);
         let mut behind = BTreeSet::new();
         let (mut lost, mut unread) = (Vec::new(), Vec::new());
+        // A completed empty list may have no cursor. It still supports
+        // reminders for new events created offline.
+        let complete = contents.collections.values().all(|list| !list.behind);
         for (uid, stored) in contents.collections {
             let loaded = contained(|| self.load_collection(&uid, &stored)).flatten();
             let Some((mut synced, mut shown)) = loaded else {
@@ -814,7 +833,11 @@ impl Open {
             self.collections.insert(uid.clone(), synced);
             view.collections.insert(uid, shown);
         }
-        self.is_read = !view.collections.is_empty();
+        // A restart between the collection listing and the first item page
+        // must not advance the reminder clock past events still to arrive.
+        let complete = complete && unread.is_empty() && lost.is_empty();
+        self.is_read = (!view.collections.is_empty() && complete)
+            || self.collections.values().any(|list| !list.items.is_empty());
         if !lost.is_empty() {
             // Only a full list has them again.
             self.stoken = None;

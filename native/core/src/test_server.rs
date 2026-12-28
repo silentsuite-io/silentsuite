@@ -221,7 +221,7 @@ impl TestServer {
             200,
             &List {
                 data: changed.iter().map(|stored| stored.item.clone()).collect(),
-                stoken: Some(last.to_string()),
+                stoken: (last != 0).then(|| last.to_string()),
                 done,
             },
         )
